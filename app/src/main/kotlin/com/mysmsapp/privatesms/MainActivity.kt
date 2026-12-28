@@ -2050,6 +2050,7 @@ class MainActivity : FragmentActivity() {
                                                     focusedBillReminderId = reminderId
                                                     selectHubSection(PrimarySectionTab.REMINDERS)
                                                 },
+                                                passbookReceiptViewModel = hiltViewModel(),
                                             )
                                         },
                                         highlightedAllMessagesContent = { smsId ->

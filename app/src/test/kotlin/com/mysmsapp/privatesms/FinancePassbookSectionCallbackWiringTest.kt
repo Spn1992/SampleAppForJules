@@ -8,10 +8,12 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -19,6 +21,9 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
@@ -35,6 +40,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
@@ -50,6 +56,9 @@ import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
 import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryCreateResult
 import com.mysmsapp.privatesms.feature.finance.PassbookExportFormat
 import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentRepository
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -70,10 +79,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -609,6 +620,89 @@ class FinancePassbookSectionCallbackWiringTest {
         assertTrue(csvLines[1].contains("900.00"))
         assertFalse(csvLines[1].contains("2500.00"))
     }
+
+    @Test
+    fun financePassbookSection_handlesNullAndNonNullPassbookReceiptViewModel() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val tempFilesDir = Files.createTempDirectory("passbook_receipt_wiring_test").toFile()
+        val viewModelStore = ViewModelStore()
+        try {
+            val now = istEpoch(2026, 12, 20)
+            val passbookViewModel = createInMemoryViewModel(now)
+            runBlocking {
+                passbookViewModel.ingestMessages(
+                    listOf(debitSms("sms-receipt-1", "Swiggy", 1200, istEpoch(2026, 12, 12))),
+                    referenceTimeMillis = now,
+                )
+            }
+            val txn =
+                passbookViewModel.uiState.value.summary.settledActivity
+                    .first()
+            passbookViewModel.selectTransaction(txn.id)
+
+            val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+            val receiptViewModel = createTestReceiptViewModel(context, database, tempFilesDir, viewModelStore)
+            var activeReceiptViewModel by mutableStateOf<PassbookReceiptAttachmentViewModel?>(null)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = passbookViewModel,
+                        passbookReceiptViewModel = activeReceiptViewModel,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Null passbookReceiptViewModel provides null LocalPassbookReceiptHostCallbacks -> receipt strip hidden
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.STRIP).assertCountEquals(0)
+
+            // Non-null passbookReceiptViewModel wires LocalPassbookReceiptHostCallbacks -> receipt controls shown
+            activeReceiptViewModel = receiptViewModel
+            composeRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.STRIP).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.ADD_PHOTO_BUTTON).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.ADD_PDF_BUTTON).performScrollTo().assertIsDisplayed()
+        } finally {
+            viewModelStore.clear()
+            database.close()
+            tempFilesDir.deleteRecursively()
+        }
+    }
+}
+
+private fun createTestReceiptViewModel(
+    context: Context,
+    database: PrivateSmsDatabase,
+    tempFilesDir: File,
+    viewModelStore: ViewModelStore,
+): PassbookReceiptAttachmentViewModel {
+    val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    val vaultCrypto = PassbookReceiptVaultCrypto.createForTest(tempFilesDir, key)
+    val repository =
+        PassbookReceiptAttachmentRepository(
+            context = context,
+            dao = database.passbookReceiptAttachmentDao(),
+            vaultCrypto = vaultCrypto,
+        )
+    val factory =
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                PassbookReceiptAttachmentViewModel(
+                    context = context,
+                    repository = repository,
+                ) as T
+        }
+    return ViewModelProvider(viewModelStore, factory)[PassbookReceiptAttachmentViewModel::class.java]
 }
 
 @Suppress("LongMethod")
