@@ -192,6 +192,7 @@ internal class StreamingDeviceBackupDataSource(
         }
         currentCoroutineContext().ensureActive()
         collectDynamicSimSignatureSettings(dao, collected)
+        collectDynamicPromoOptOutSettings(dao, collected)
         collectExternalContributorSettings(externalPreferencesContributors, collected)
         return BackupSettingsAllowlist.filterAllowed(collected).also { cachedSettings = it }
     }
@@ -1688,6 +1689,24 @@ private suspend fun collectDynamicSimSignatureSettings(
         throw e
     } catch (_: Exception) {
         // Best-effort collection of dynamic per-SIM signature settings.
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun collectDynamicPromoOptOutSettings(
+    dao: AppMetadataDao,
+    destination: MutableMap<String, String>,
+) {
+    try {
+        for (entity in dao.getByKeyPrefix(BackupSettingsAllowlist.PROMO_OPT_OUT_KEY_PREFIX)) {
+            if (BackupSettingsAllowlist.isAllowedKey(entity.metadataKey)) {
+                destination[entity.metadataKey] = entity.metadataValue
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Best-effort collection of dynamic promotional opt-out settings.
     }
 }
 
