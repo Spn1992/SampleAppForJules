@@ -6,7 +6,14 @@ import android.provider.Telephony
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -14,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -50,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -361,6 +371,41 @@ class MmsConversationViewModelAndUiTest {
             .assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText(mappedError.resolveTitle(context)).assertIsDisplayed()
         composeRule.onNodeWithText(mappedError.resolveMessage(context)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `MmsAttachmentRowCard wraps long title and subtitle without clipping at 200 percent font scale`() {
+        val longFilename = "annual_medical_insurance_reimbursement_statement_2026.pdf"
+        val state = buildAttachmentReflowState(scopedInboxRepository, longFilename)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp).height(844.dp)) {
+                        ConversationMoveRuleScreen(state = state)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("mms_attachment_chip_301", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        composeRule
+            .onNodeWithTag("mms_save_part_301", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        val titleLayout = composeRule.assertTextReflowsWithoutClipping(longFilename, requireMultiLine = true)
+        assertTrue("Expected wrapped attachment title, got ${titleLayout.lineCount}", titleLayout.lineCount > 1)
+        val pdfLabel = context.getString(R.string.inbox_media_pdf_document_label)
+        composeRule.assertTextReflowsWithoutClipping(pdfLabel, requireMultiLine = false)
     }
 
     @Test
@@ -755,63 +800,6 @@ class MmsConversationViewModelAndUiTest {
         )[0].captureRoboImage(file)
     }
 
-    private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {
-        override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
-        val sentRequests = ArrayList<OutboundMmsRequest>()
-        val retriedNotifications = ArrayList<Pair<Long, String>>()
-
-        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
-            sentRequests += request
-            return MmsSubmissionResult.InFlight(
-                transferId = "tx-send-${sentRequests.size}",
-                mmsId = 500L + sentRequests.size,
-                stagedContentUri = Uri.parse("content://mms/staged/1"),
-                slotId = "slot-1",
-            )
-        }
-
-        override fun handleInboundWapPush(
-            rawPduBytes: ByteArray,
-            subscriptionId: Int,
-            autoDownload: Boolean,
-        ): InboundWapPushOutcome = error("Not used in test")
-
-        override fun retryDownloadNotification(
-            notificationMmsId: Long,
-            contentLocation: String,
-            transactionId: String,
-            subscriptionId: Int,
-        ): MmsSubmissionResult {
-            retriedNotifications += notificationMmsId to contentLocation
-            return MmsSubmissionResult.InFlight(
-                transferId = "tx-dl-$notificationMmsId",
-                mmsId = notificationMmsId,
-                stagedContentUri = Uri.parse("content://mms/staged/dl"),
-                slotId = "slot-dl",
-            )
-        }
-
-        override fun retryFailedOutboundMms(
-            mmsId: Long,
-            subscriptionIdOverride: Int?,
-        ): MmsSubmissionResult =
-            MmsSubmissionResult.InFlight(
-                transferId = "tx-retry-$mmsId",
-                mmsId = mmsId,
-                stagedContentUri = Uri.parse("content://mms/staged/retry"),
-                slotId = "slot-retry",
-            )
-
-        override fun onPendingIntentResult(
-            transferId: String,
-            resultCode: Int,
-            responseData: ByteArray?,
-            httpStatusCode: Int,
-        ) {
-            // No-op in test
-        }
-    }
-
     private fun createUnreadSampleRecords(count: Int): List<ThreadSmsRecord> =
         (1..count).map { idx ->
             ThreadSmsRecord(
@@ -873,4 +861,129 @@ class MmsConversationViewModelAndUiTest {
 
             override fun observeSmsChanges(): kotlinx.coroutines.flow.Flow<Unit> = observerFlow
         }
+}
+
+private fun buildAttachmentReflowState(
+    scopedInboxRepository: ScopedInboxRepository,
+    longFilename: String,
+): ConversationMoveUiState {
+    val evaluated =
+        runBlocking {
+            scopedInboxRepository.evaluateAndPersistBatch(
+                listOf(
+                    IncomingSms(
+                        messageId = "mms:30",
+                        sender = "Priya Sharma",
+                        body = "",
+                        timestampEpochMs = 1_730_000_400_000L,
+                        formattedTime = "4:10 PM",
+                    ),
+                ),
+            )
+        }
+    return ConversationMoveUiState(
+        threadHeader = TraiHeaderParser.parse("Priya Sharma"),
+        dateLabel = "Today",
+        messages = evaluated,
+        selectedMessageId = null,
+        activeSheetMode = ActiveSheetMode.NONE,
+        mmsMetaByMessageId =
+            mapOf(
+                "mms:30" to
+                    MmsMessageMeta(
+                        mmsId = 30L,
+                        parts =
+                            listOf(
+                                ThreadMmsPart(
+                                    partId = 301L,
+                                    partUri = Uri.parse("content://mms/part/301"),
+                                    contentType = "application/pdf",
+                                    filename = longFilename,
+                                ),
+                            ),
+                        downloadState = MmsDownloadState.DOWNLOADED,
+                    ),
+            ),
+        isSmsRoleHeld = true,
+    )
+}
+
+private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.assertTextReflowsWithoutClipping(
+    text: String,
+    requireMultiLine: Boolean,
+): TextLayoutResult {
+    val layouts = mutableListOf<TextLayoutResult>()
+    val resolved =
+        onNodeWithText(text, useUnmergedTree = true)
+            .fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult]
+            .action
+            ?.invoke(layouts) == true
+    assertTrue("Expected TextLayoutResult for '$text'", resolved && layouts.isNotEmpty())
+    val layout = layouts.first()
+    if (requireMultiLine) {
+        assertTrue("Expected wrapped text for '$text', got ${layout.lineCount}", layout.lineCount > 1)
+    }
+    assertFalse("Expected '$text' without height overflow", layout.didOverflowHeight)
+    for (line in 0 until layout.lineCount) {
+        assertFalse("Expected line $line of '$text' not to be ellipsized", layout.isLineEllipsized(line))
+    }
+    return layout
+}
+
+private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {
+    override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+    val sentRequests = ArrayList<OutboundMmsRequest>()
+    val retriedNotifications = ArrayList<Pair<Long, String>>()
+
+    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+        sentRequests += request
+        return MmsSubmissionResult.InFlight(
+            transferId = "tx-send-${sentRequests.size}",
+            mmsId = 500L + sentRequests.size,
+            stagedContentUri = Uri.parse("content://mms/staged/1"),
+            slotId = "slot-1",
+        )
+    }
+
+    override fun handleInboundWapPush(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int,
+        autoDownload: Boolean,
+    ): InboundWapPushOutcome = error("Not used in test")
+
+    override fun retryDownloadNotification(
+        notificationMmsId: Long,
+        contentLocation: String,
+        transactionId: String,
+        subscriptionId: Int,
+    ): MmsSubmissionResult {
+        retriedNotifications += notificationMmsId to contentLocation
+        return MmsSubmissionResult.InFlight(
+            transferId = "tx-dl-$notificationMmsId",
+            mmsId = notificationMmsId,
+            stagedContentUri = Uri.parse("content://mms/staged/dl"),
+            slotId = "slot-dl",
+        )
+    }
+
+    override fun retryFailedOutboundMms(
+        mmsId: Long,
+        subscriptionIdOverride: Int?,
+    ): MmsSubmissionResult =
+        MmsSubmissionResult.InFlight(
+            transferId = "tx-retry-$mmsId",
+            mmsId = mmsId,
+            stagedContentUri = Uri.parse("content://mms/staged/retry"),
+            slotId = "slot-retry",
+        )
+
+    override fun onPendingIntentResult(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+    ) {
+        // No-op in test
+    }
 }
