@@ -13,16 +13,25 @@ import android.net.Uri
 import android.provider.BlockedNumberContract
 import android.provider.BlockedNumberContract.BlockedNumbers
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -386,6 +395,122 @@ class SystemBlockedNumbersProviderTest {
                 ),
                 UnavailableSystemBlockedNumbersProvider.unblockNumbers(listOf("+15550001111", "+15550002222")),
             )
+        }
+
+    @Test
+    fun `offloads queryBlockedNumbers blockNumber and unblockNumber IPC onto ioDispatcher`() =
+        runTest {
+            val ioExecutor =
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "test-system-blocklist-io")
+                }
+            try {
+                val canBlockThreads = mutableListOf<String>()
+                val queryThread = AtomicReference<String?>()
+                val insertThread = AtomicReference<String?>()
+                val deleteThread = AtomicReference<String?>()
+                val provider =
+                    AndroidSystemBlockedNumbersProvider(
+                        context = context,
+                        smsRoleController = FakeSmsRoleController(held = true),
+                        canCurrentUserBlock = {
+                            canBlockThreads.add(Thread.currentThread().name)
+                            true
+                        },
+                        queryEntries = {
+                            queryThread.set(Thread.currentThread().name)
+                            emptyList()
+                        },
+                        insertBlockedNumber = { _, _ -> insertThread.set(Thread.currentThread().name) },
+                        deleteBlockedNumber = { _, _ -> deleteThread.set(Thread.currentThread().name) },
+                        ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                    )
+
+                assertEquals(SystemBlocklistReadResult.Success(emptyList()), provider.queryBlockedNumbers())
+                assertEquals(SystemBlocklistWriteResult.Applied, provider.blockNumber("+919876543210"))
+                assertEquals(SystemBlocklistWriteResult.Applied, provider.unblockNumber("+919876543210"))
+
+                assertEquals(3, canBlockThreads.size)
+                assertTrue(canBlockThreads.all { it.startsWith("test-system-blocklist-io") })
+                assertTrue(queryThread.get()?.startsWith("test-system-blocklist-io") == true)
+                assertTrue(insertThread.get()?.startsWith("test-system-blocklist-io") == true)
+                assertTrue(deleteThread.get()?.startsWith("test-system-blocklist-io") == true)
+            } finally {
+                ioExecutor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `blank numbers short-circuit before dispatching onto ioDispatcher`() =
+        runTest {
+            val dispatchCount = AtomicInteger(0)
+            val countingDispatcher =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        dispatchCount.incrementAndGet()
+                        block.run()
+                    }
+                }
+            val provider =
+                AndroidSystemBlockedNumbersProvider(
+                    context = context,
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    canCurrentUserBlock = { true },
+                    queryEntries = { emptyList() },
+                    insertBlockedNumber = { _, _ -> fail("insert should not be called for blank number") },
+                    deleteBlockedNumber = { _, _ -> fail("delete should not be called for blank number") },
+                    ioDispatcher = countingDispatcher,
+                )
+
+            assertEquals(SystemBlocklistWriteResult.Applied, provider.blockNumber("   "))
+            assertEquals(SystemBlocklistWriteResult.Applied, provider.unblockNumber("   "))
+            assertEquals(
+                SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = 0),
+                provider.blockNumbers(listOf(" ", "")),
+            )
+            assertEquals(
+                SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = 0),
+                provider.unblockNumbers(listOf(" ", "")),
+            )
+            assertEquals(0, dispatchCount.get())
+        }
+
+    @Test
+    fun `propagates CancellationException from IPC callbacks without mapping to PROVIDER_ERROR`() =
+        runTest {
+            val provider =
+                AndroidSystemBlockedNumbersProvider(
+                    context = context,
+                    smsRoleController = FakeSmsRoleController(held = true),
+                    canCurrentUserBlock = { true },
+                    queryEntries = { throw CancellationException("query cancelled") },
+                    insertBlockedNumber = { _, _ -> throw CancellationException("insert cancelled") },
+                    deleteBlockedNumber = { _, _ -> throw CancellationException("delete cancelled") },
+                )
+
+            try {
+                provider.queryBlockedNumbers()
+                fail("Expected CancellationException from queryBlockedNumbers")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+
+            try {
+                provider.blockNumber("+919876543210")
+                fail("Expected CancellationException from blockNumber")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+
+            try {
+                provider.unblockNumber("+919876543210")
+                fail("Expected CancellationException from unblockNumber")
+            } catch (_: CancellationException) {
+                // Expected
+            }
         }
 
     class FakeBlockedNumberContentProvider : ContentProvider() {

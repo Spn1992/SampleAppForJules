@@ -4731,7 +4731,23 @@ class PassbookViewModel(
         if (normalized.isEmpty()) return
         _uiState.update { current ->
             val next = if (current.selectedCurrencyCode.equals(normalized, ignoreCase = true)) null else normalized
-            current.copy(selectedCurrencyCode = next)
+            val availableCurrencies = current.availableCurrencyCodes
+            val effectiveBefore =
+                resolvePassbookAmountFilterCurrencyCode(
+                    selectedCurrencyCode = current.selectedCurrencyCode,
+                    availableCurrencyCodes = availableCurrencies,
+                )
+            val shouldClearAmountFilter =
+                current.hasActiveAmountFilter &&
+                    (
+                        (next == null && availableCurrencies.size > 1) ||
+                            (next != null && !next.equals(effectiveBefore, ignoreCase = true))
+                    )
+            current.copy(
+                selectedCurrencyCode = next,
+                minAmountPaise = if (shouldClearAmountFilter) null else current.minAmountPaise,
+                maxAmountPaise = if (shouldClearAmountFilter) null else current.maxAmountPaise,
+            )
         }
     }
 

@@ -3104,8 +3104,18 @@ fun PassbookScreen(
                 initialMinPaise = effectiveState.minAmountPaise,
                 initialMaxPaise = effectiveState.maxAmountPaise,
                 hideBalances = effectiveState.hideBalances,
+                selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+                availableCurrencyCodes = effectiveState.availableCurrencyCodes,
                 onDismiss = { showAmountFilterDialog = false },
                 onApply = { minPaise, maxPaise ->
+                    effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
+                },
+                onApplyWithCurrency = { minPaise, maxPaise, targetCurrencyCode ->
+                    if (targetCurrencyCode != null &&
+                        !effectiveState.selectedCurrencyCode.equals(targetCurrencyCode, ignoreCase = true)
+                    ) {
+                        effectiveOnToggleCurrencyFilter(targetCurrencyCode)
+                    }
                     effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
                 },
             )

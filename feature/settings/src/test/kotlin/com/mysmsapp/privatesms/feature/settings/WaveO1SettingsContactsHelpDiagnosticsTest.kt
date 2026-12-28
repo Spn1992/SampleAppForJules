@@ -219,10 +219,9 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
                 viewModel.onForegroundResume()
                 assertTrue(viewModel.uiState.value.isContactsGranted)
                 assertFalse(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
-                assertEquals(
-                    "+919876500099",
-                    viewModel.uiState.value.awayModePickedExclusionEvent
-                        ?.phoneNumber,
+                assertTrue(
+                    viewModel.uiState.value.awayModeSettings.doNotReplyExclusions
+                        .contains("+919876500099"),
                 )
                 cancelAndIgnoreRemainingEvents()
             }

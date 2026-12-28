@@ -142,6 +142,7 @@ internal class StreamingDeviceBackupDataSource(
     private var cachedSmsAddressByThreadId: Map<Long, String>? = null
     private var cachedMmsAddressByThreadId: Map<Long, String>? = null
     private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
+    private var cachedFinanceTransactions: List<FinanceTransactionRecord>? = null
 
     private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
         cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
@@ -205,6 +206,7 @@ internal class StreamingDeviceBackupDataSource(
         cachedSmsAddressByThreadId = null
         cachedMmsAddressByThreadId = null
         cachedNormalizedAddressByThreadId = null
+        cachedFinanceTransactions = null
         cachedHiddenMetasByProtocol = null
         cachedSettings = null
         while (true) {
@@ -373,7 +375,12 @@ internal class StreamingDeviceBackupDataSource(
             val excludedKeys = loadExcludedPinnedMessageKeys(database.vaultTrashDao(), candidates)
             val activeCandidates = candidates.filterNot { (it.protocol to it.providerId) in excludedKeys }
             if (activeCandidates.isEmpty()) return@flow
-            val addressByThreadId = getOrLoadNormalizedAddressByThreadId()
+            val addressByThreadId =
+                if (cachedSmsAddressByThreadId != null && cachedMmsAddressByThreadId != null) {
+                    getOrLoadNormalizedAddressByThreadId()
+                } else {
+                    null
+                }
             for (candidate in activeCandidates) {
                 currentCoroutineContext().ensureActive()
                 val entity = candidate.entity
@@ -384,11 +391,13 @@ internal class StreamingDeviceBackupDataSource(
                         previewText = entity.previewText,
                         messageTimestampEpochMillis = entity.messageTimestampEpochMillis,
                         pinnedAtEpochMillis = entity.pinnedAtEpochMillis,
-                        normalizedAddressKey = addressByThreadId[entity.threadId],
+                        normalizedAddressKey = addressByThreadId?.get(entity.threadId),
                     ),
                 )
             }
         }
+
+    override fun resolveThreadNormalizedAddressKey(threadId: Long): String? = getOrLoadNormalizedAddressByThreadId()[threadId]
 
     private fun parsePinnedBackupCandidate(entity: PinnedMessageEntity): ParsedPinnedBackupCandidate? {
         val parsed = CanonicalMessageIdCodec.parse(entity.messageId) ?: return null
@@ -727,11 +736,24 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun financeTransactions(): Flow<FinanceTransactionRecord> =
         flow {
-            val accountsById = database.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
-            for (entity in database.passbookDao().getTransactionsSnapshot()) {
-                currentCoroutineContext().ensureActive()
-                emit(entity.toFinanceTransactionRecord(accountsById[entity.accountId]))
+            val cached = cachedFinanceTransactions
+            if (cached != null) {
+                for (record in cached) {
+                    currentCoroutineContext().ensureActive()
+                    emit(record)
+                }
+                return@flow
             }
+            val accountsById = database.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
+            val entities = database.passbookDao().getTransactionsSnapshot()
+            val snapshot = ArrayList<FinanceTransactionRecord>(entities.size)
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                val record = entity.toFinanceTransactionRecord(accountsById[entity.accountId])
+                snapshot.add(record)
+                emit(record)
+            }
+            cachedFinanceTransactions = snapshot
         }
 
     override fun passbookTransactionOverrides(): Flow<PassbookTransactionOverrideBackupRecord> =

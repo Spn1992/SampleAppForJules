@@ -842,6 +842,7 @@
     <string name="private_vault_reader_date_time_format">%1$s • %2$s</string>
     <string name="private_vault_reader_metadata_format">%1$s • %2$s • %3$s</string>
     <string name="private_vault_reader_loading">Loading encrypted message…</string>
+    <string name="private_vault_jump_to_latest_cd">Jump to latest messages</string>
     <string name="private_vault_reader_subject_format">Subject: %1$s</string>
     <string name="private_vault_reader_no_text">No text content in this message.</string>
     <string name="private_vault_reader_attachments_header">Attachments (Encrypted)</string>
@@ -1158,6 +1159,8 @@
     <string name="settings_auto_reply_exclusions_empty">No excluded numbers yet.</string>
     <string name="settings_auto_reply_exclusions_remove_cd">Remove %1$s from Do Not Reply list</string>
     <string name="settings_auto_reply_exclusions_pick_contact_cd">Pick contact to exclude</string>
+    <string name="settings_auto_reply_exclusions_error_invalid">Enter a valid phone number to exclude.</string>
+    <string name="settings_auto_reply_exclusions_error_duplicate">This phone number is already in your Do Not Reply list.</string>
     <string name="settings_auto_reply_choose_phone_number_title">Choose phone number</string>
     <string name="settings_auto_reply_contact_no_phone_number">Selected contact has no phone number.</string>
     <string name="settings_auto_reply_contact_picker_unavailable">No contacts app found on this device.</string>
@@ -1181,6 +1184,7 @@
     <string name="settings_status_auto_reply_disabled">Away Mode turned off.</string>
     <string name="settings_status_auto_reply_message_saved">Auto-reply message saved.</string>
     <string name="settings_status_auto_reply_exclusion_added">Added to Do Not Reply list.</string>
+    <string name="settings_status_auto_reply_exclusion_duplicate">Number is already in your Do Not Reply list.</string>
     <string name="settings_status_auto_reply_exclusion_removed">Removed from Do Not Reply list.</string>
     <string name="settings_status_auto_reply_schedule_saved">Recurring schedule saved.</string>
     <string name="settings_status_auto_reply_schedule_deleted">Recurring schedule deleted.</string>
@@ -1192,6 +1196,7 @@
     <string name="settings_auto_reply_schedules_limit_reached">Maximum of 5 recurring schedules reached.</string>
     <string name="settings_auto_reply_schedules_window_format">%1$s – %2$s</string>
     <string name="settings_auto_reply_schedules_window_overnight_format">%1$s – %2$s (next day)</string>
+    <string name="settings_auto_reply_schedules_window_all_day">All day (24 hours)</string>
     <string name="settings_auto_reply_schedules_days_every_day">Every day</string>
     <string name="settings_auto_reply_schedules_days_weekdays">Weekdays</string>
     <string name="settings_auto_reply_schedules_days_weekends">Weekends</string>
@@ -1204,6 +1209,8 @@
     <string name="settings_auto_reply_schedule_editor_label_placeholder">Morning commute</string>
     <string name="settings_auto_reply_schedule_editor_preset_heading">Preset for this schedule</string>
     <string name="settings_auto_reply_schedule_editor_overnight_hint">Crosses midnight and ends the next morning.</string>
+    <string name="settings_auto_reply_schedule_editor_all_day_hint">Same start and end time runs all day (24 hours) on selected days.</string>
+    <string name="settings_schedule_min_one_day_hint">At least one day must remain selected.</string>
     <string name="settings_auto_reply_schedule_editor_save_cta">Save schedule</string>
     <string name="settings_auto_reply_reply_log_header">Recent auto-replies</string>
     <string name="settings_auto_reply_reply_log_subtitle">Stored locally in encrypted storage (up to 50 most recent replies).</string>

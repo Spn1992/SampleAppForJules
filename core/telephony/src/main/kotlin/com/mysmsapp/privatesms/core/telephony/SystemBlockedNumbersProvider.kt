@@ -9,6 +9,10 @@ import android.os.RemoteException
 import android.provider.BlockedNumberContract
 import android.provider.BlockedNumberContract.BlockedNumbers
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -186,6 +190,7 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     private val smsRoleController: SmsRoleController,
     private val ops: SystemBlockedNumbersProviderOps,
     private val batchOps: SystemBlockedNumbersProviderBatchOps = SystemBlockedNumbersProviderBatchOps(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : SystemBlockedNumbersProvider {
     @Inject
     constructor(
@@ -196,8 +201,10 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         smsRoleController = smsRoleController,
         ops = SystemBlockedNumbersProviderOps(),
         batchOps = SystemBlockedNumbersProviderBatchOps(),
+        ioDispatcher = Dispatchers.IO,
     )
 
+    @Suppress("LongParameterList")
     internal constructor(
         context: Context,
         smsRoleController: SmsRoleController,
@@ -205,6 +212,7 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         queryEntries: (Context) -> List<SystemBlockedNumberEntry>,
         insertBlockedNumber: (Context, String) -> Unit,
         deleteBlockedNumber: (Context, String) -> Unit,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         context = context,
         smsRoleController = smsRoleController,
@@ -215,6 +223,7 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
                 insertBlockedNumber = insertBlockedNumber,
                 deleteBlockedNumber = deleteBlockedNumber,
             ),
+        ioDispatcher = ioDispatcher,
     )
 
     override fun isAvailable(): Boolean = unavailableReason() == null
@@ -229,6 +238,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
             } else {
                 SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SystemBlocklistUnavailableReason.SECURITY_EXCEPTION
         } catch (_: IllegalArgumentException) {
@@ -240,23 +251,40 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         }
     }
 
-    override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult {
-        unavailableReason()?.let { return SystemBlocklistReadResult.Unavailable(it) }
-        return queryEntriesWithoutPrecheck()
-    }
+    override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult =
+        withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistReadResult.Unavailable(unavailable)
+            } else {
+                queryEntriesWithoutPrecheck()
+            }
+        }
 
     override suspend fun blockNumber(number: String): SystemBlocklistWriteResult {
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return SystemBlocklistWriteResult.Applied
-        unavailableReason()?.let { return SystemBlocklistWriteResult.Unavailable(it) }
-        return insertSingleNumberWithoutPrecheck(cleaned)
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistWriteResult.Unavailable(unavailable)
+            } else {
+                insertSingleNumberWithoutPrecheck(cleaned)
+            }
+        }
     }
 
     override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult {
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return SystemBlocklistWriteResult.Applied
-        unavailableReason()?.let { return SystemBlocklistWriteResult.Unavailable(it) }
-        return deleteSingleNumberWithoutPrecheck(cleaned)
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistWriteResult.Unavailable(unavailable)
+            } else {
+                deleteSingleNumberWithoutPrecheck(cleaned)
+            }
+        }
     }
 
     override suspend fun blockNumbers(
@@ -265,45 +293,63 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     ): SystemBlocklistBatchWriteResult {
         val cleaned = numbers.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = 0)
-        unavailableReason()?.let { reason ->
-            return SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = cleaned.size, firstFailureReason = reason)
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistBatchWriteResult(
+                    appliedCount = 0,
+                    failedCount = cleaned.size,
+                    firstFailureReason = unavailable,
+                )
+            } else {
+                val snapshot =
+                    existingSnapshot
+                        ?: when (val readResult = queryEntriesWithoutPrecheck()) {
+                            is SystemBlocklistReadResult.Success -> readResult.entries
+                            is SystemBlocklistReadResult.Unavailable ->
+                                return@withContext SystemBlocklistBatchWriteResult(
+                                    appliedCount = 0,
+                                    failedCount = cleaned.size,
+                                    firstFailureReason = readResult.reason,
+                                )
+                        }
+                val (numbersToInsert, alreadyPresentCount) = filterMissingNumbersForBulkInsert(cleaned, snapshot)
+                applyBulkInsertChunks(numbersToInsert, alreadyPresentCount)
+            }
         }
-        val snapshot =
-            existingSnapshot
-                ?: when (val readResult = queryEntriesWithoutPrecheck()) {
-                    is SystemBlocklistReadResult.Success -> readResult.entries
-                    is SystemBlocklistReadResult.Unavailable ->
-                        return SystemBlocklistBatchWriteResult(
-                            appliedCount = 0,
-                            failedCount = cleaned.size,
-                            firstFailureReason = readResult.reason,
-                        )
-                }
-        val (numbersToInsert, alreadyPresentCount) = filterMissingNumbersForBulkInsert(cleaned, snapshot)
-        return applyBulkInsertChunks(numbersToInsert, alreadyPresentCount)
     }
 
     override suspend fun unblockNumbers(numbers: List<String>): SystemBlocklistBatchWriteResult {
         val cleaned = numbers.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleaned.isEmpty()) return SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = 0)
-        unavailableReason()?.let { reason ->
-            return SystemBlocklistBatchWriteResult(appliedCount = 0, failedCount = cleaned.size, firstFailureReason = reason)
-        }
-        return when (val rowQuery = queryRowsWithoutPrecheck()) {
-            is RowQueryOutcome.Success -> applyBatchDeleteFromRows(cleaned, rowQuery.rows)
-            RowQueryOutcome.FallbackSingleRow -> runSingleRowUnblockFallback(cleaned)
-            is RowQueryOutcome.Failure ->
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
                 SystemBlocklistBatchWriteResult(
                     appliedCount = 0,
                     failedCount = cleaned.size,
-                    firstFailureReason = rowQuery.reason,
+                    firstFailureReason = unavailable,
                 )
+            } else {
+                when (val rowQuery = queryRowsWithoutPrecheck()) {
+                    is RowQueryOutcome.Success -> applyBatchDeleteFromRows(cleaned, rowQuery.rows)
+                    RowQueryOutcome.FallbackSingleRow -> runSingleRowUnblockFallback(cleaned)
+                    is RowQueryOutcome.Failure ->
+                        SystemBlocklistBatchWriteResult(
+                            appliedCount = 0,
+                            failedCount = cleaned.size,
+                            firstFailureReason = rowQuery.reason,
+                        )
+                }
+            }
         }
     }
 
     private fun queryEntriesWithoutPrecheck(): SystemBlocklistReadResult =
         try {
             SystemBlocklistReadResult.Success(ops.queryEntries(context))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
         } catch (_: IllegalArgumentException) {
@@ -317,6 +363,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     private fun queryRowsWithoutPrecheck(): RowQueryOutcome =
         try {
             RowQueryOutcome.Success(batchOps.queryRows(context))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             RowQueryOutcome.Failure(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
         } catch (_: IllegalArgumentException) {
@@ -331,6 +379,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         try {
             ops.insertBlockedNumber(context, number)
             SystemBlocklistWriteResult.Applied
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
         } catch (_: IllegalArgumentException) {
@@ -345,6 +395,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         try {
             ops.deleteBlockedNumber(context, number)
             SystemBlocklistWriteResult.Applied
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
         } catch (_: IllegalArgumentException) {
@@ -395,6 +447,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         try {
             batchOps.bulkInsertBlockedNumbers(context, chunk)
             BatchChunkOutcome.APPLIED
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: UnsupportedOperationException) {
             BatchChunkOutcome.FALLBACK_SINGLE_ROW
         } catch (_: OperationApplicationException) {
@@ -456,6 +510,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         try {
             batchOps.batchDeleteBlockedRowIds(context, rowIds)
             BatchChunkOutcome.APPLIED
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: UnsupportedOperationException) {
             BatchChunkOutcome.FALLBACK_SINGLE_ROW
         } catch (_: OperationApplicationException) {

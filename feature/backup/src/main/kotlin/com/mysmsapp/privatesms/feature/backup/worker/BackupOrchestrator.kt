@@ -21,6 +21,8 @@ import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
+import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
@@ -37,6 +39,8 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -432,14 +436,19 @@ class BackupOrchestrator
                                         referencedMmsProviderIds = referencedMmsProviderIds,
                                     )
                                 }
-                                if (contentSelection.includeFinance) {
-                                    dataSource.financeTransactions().collect { finance ->
-                                        collectFinanceReferencedProviderIds(
-                                            finance = finance,
-                                            referencedSmsProviderIds = referencedSmsProviderIds,
-                                            referencedMmsProviderIds = referencedMmsProviderIds,
-                                        )
+                                val financeTransactions =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.financeTransactions().toList()
+                                    } else {
+                                        emptyList()
                                     }
+                                for (finance in financeTransactions) {
+                                    currentCoroutineContext().ensureActive()
+                                    collectFinanceReferencedProviderIds(
+                                        finance = finance,
+                                        referencedSmsProviderIds = referencedSmsProviderIds,
+                                        referencedMmsProviderIds = referencedMmsProviderIds,
+                                    )
                                 }
                                 val reminderSourceMessageIds = HashMap<String, Long>()
                                 val reminderLifecycleById =
@@ -652,7 +661,7 @@ class BackupOrchestrator
                                     ) {
                                         continue
                                     }
-                                    val enriched =
+                                    val enrichedWithFingerprint =
                                         if (isCanonicalFingerprint(pinned.messageFingerprint)) {
                                             pinned
                                         } else {
@@ -679,9 +688,18 @@ class BackupOrchestrator
                                                 protocol = resolvedProtocol,
                                             )
                                         }
-                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enriched.messageFingerprint)) {
+                                    if (!scopeFilter.isUnfiltered && !isCanonicalFingerprint(enrichedWithFingerprint.messageFingerprint)) {
                                         continue
                                     }
+                                    val resolvedAddressKey =
+                                        enrichedWithFingerprint.normalizedAddressKey
+                                            ?: dataSource.resolveThreadNormalizedAddressKey(enrichedWithFingerprint.threadId)
+                                    val enriched =
+                                        if (resolvedAddressKey != enrichedWithFingerprint.normalizedAddressKey) {
+                                            enrichedWithFingerprint.copy(normalizedAddressKey = resolvedAddressKey)
+                                        } else {
+                                            enrichedWithFingerprint
+                                        }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PinnedMessage(enriched))
                                 }
                                 for (overrideRecord in singleMessageOverrides) {
@@ -898,7 +916,8 @@ class BackupOrchestrator
                                     }
                                 }
                                 if (contentSelection.includeFinance) {
-                                    dataSource.financeTransactions().collect { finance ->
+                                    for (finance in financeTransactions) {
+                                        currentCoroutineContext().ensureActive()
                                         val enrichedRecord =
                                             enrichFinanceRecord(
                                                 finance = finance,
@@ -913,7 +932,7 @@ class BackupOrchestrator
                                                 exportedMmsProviderIds = exportedMmsProviderIds,
                                             )
                                         ) {
-                                            return@collect
+                                            continue
                                         }
                                         ndjsonWriter.writeRecord(enrichedRecord)
                                         financeRecordCount++
@@ -1509,28 +1528,35 @@ private object PassbookManualRecurringBackupExporter {
         if (scopeFilter.hasThreadFilter) return
         if (scopeFilter.isUnfiltered) {
             dataSource.passbookManualRecurringTemplates().collect { template ->
+                currentCoroutineContext().ensureActive()
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
             }
             dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
+                currentCoroutineContext().ensureActive()
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringOccurrence(occurrence))
             }
             return
         }
         val requiredTemplateIds = HashSet<String>()
+        val matchingOccurrences = ArrayList<PassbookManualRecurringOccurrenceBackupRecord>()
         dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
+            currentCoroutineContext().ensureActive()
             if (scopeFilter.matchesTimestamp(occurrence.processedAtEpochMillis)) {
                 requiredTemplateIds.add(occurrence.templateId)
+                matchingOccurrences.add(occurrence)
             }
         }
         val emittedTemplateIds = HashSet<String>()
         dataSource.passbookManualRecurringTemplates().collect { template ->
+            currentCoroutineContext().ensureActive()
             if (template.id in requiredTemplateIds || scopeFilter.matchesTimestamp(template.updatedAtEpochMillis)) {
                 emittedTemplateIds.add(template.id)
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
             }
         }
-        dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
-            if (occurrence.templateId in emittedTemplateIds && scopeFilter.matchesTimestamp(occurrence.processedAtEpochMillis)) {
+        for (occurrence in matchingOccurrences) {
+            currentCoroutineContext().ensureActive()
+            if (occurrence.templateId in emittedTemplateIds) {
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringOccurrence(occurrence))
             }
         }
@@ -1632,28 +1658,33 @@ private suspend fun writePassbookCsvImportRecords(
 ) {
     if (scopeFilter.isUnfiltered) {
         dataSource.passbookCsvImportBatches().collect { batch ->
+            currentCoroutineContext().ensureActive()
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportBatch(batch))
         }
         dataSource.passbookCsvImportedTransactions().collect { transaction ->
+            currentCoroutineContext().ensureActive()
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportedTransaction(transaction))
         }
         return
     }
     val requiredBatchIds = HashSet<String>()
+    val matchingTransactions = ArrayList<PassbookCsvImportedTransactionBackupRecord>()
     dataSource.passbookCsvImportedTransactions().collect { transaction ->
+        currentCoroutineContext().ensureActive()
         if (scopeFilter.matchesTimestamp(transaction.occurredAtEpochMillis)) {
             requiredBatchIds.add(transaction.batchId)
+            matchingTransactions.add(transaction)
         }
     }
     dataSource.passbookCsvImportBatches().collect { batch ->
+        currentCoroutineContext().ensureActive()
         if (batch.batchId in requiredBatchIds || scopeFilter.matchesTimestamp(batch.importedAtEpochMillis)) {
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportBatch(batch))
         }
     }
-    dataSource.passbookCsvImportedTransactions().collect { transaction ->
-        if (scopeFilter.matchesTimestamp(transaction.occurredAtEpochMillis)) {
-            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportedTransaction(transaction))
-        }
+    for (transaction in matchingTransactions) {
+        currentCoroutineContext().ensureActive()
+        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCsvImportedTransaction(transaction))
     }
 }
 
