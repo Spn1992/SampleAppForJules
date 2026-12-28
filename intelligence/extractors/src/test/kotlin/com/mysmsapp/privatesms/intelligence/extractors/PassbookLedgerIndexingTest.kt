@@ -1,7 +1,13 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -141,6 +147,79 @@ class PassbookLedgerIndexingTest {
         assertEquals(60_000L, unsortedSummary.netSpendPaise)
         assertEquals(4_950_000L, unsortedSummary.accounts.single().reportedBalancePaise)
         assertEquals("P-TIE-2", unsortedSummary.accounts.single().lastSmsId)
+    }
+
+    @Test
+    fun `buildSettledActivityFromPersistedRows matches summary without full summary rebuild`() {
+        val t1 = SamplePassbookCorpus.istEpochMillis(2026, 12, 10, 9, 0)
+        val t2 = SamplePassbookCorpus.istEpochMillis(2026, 12, 11, 10, 0)
+        val t3 = SamplePassbookCorpus.istEpochMillis(2026, 12, 12, 14, 0)
+        val refTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 15, 18, 0)
+
+        val posted = extractor.extract(hdfcDebitSms("SA-POSTED", "500.00", "Swiggy", "636100000001", "50,000.00", t1))!!
+        val mandate = extractor.extract(mandateNoticeSms("SA-MANDATE", "649.00", "Spotify", "UMN2001", t2))!!
+        val cardBill = extractor.extract(bankCardBillSms("SA-BILL", "5,000.00", "636100000002", "45,000.00", "9012", t3))!!
+        val persistedRows = listOf(posted, mandate, cardBill)
+        val overrides =
+            mapOf(
+                posted.id to
+                    UserTransactionOverride(
+                        transactionId = posted.id,
+                        overriddenState = null,
+                        overriddenMerchantName = "Swiggy Instamart",
+                        overriddenAmountPaise = 55_000L,
+                        updatedAtEpochMillis = refTime,
+                    ),
+                mandate.id to
+                    UserTransactionOverride(
+                        transactionId = mandate.id,
+                        overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = refTime,
+                    ),
+            )
+
+        var summaryBuildCalls = 0
+        val spyEngine =
+            object : PassbookLedgerEngine(extractor) {
+                override fun buildSummaryFromPersistedRows(
+                    transactions: List<FinancialTransaction>,
+                    accounts: List<FinancialAccountRef>,
+                    reminders: List<SmartReminderItem>,
+                    userOverrides: Map<String, UserTransactionOverride>,
+                    referenceTimeEpochMillis: Long?,
+                    monthLabelOverride: String?,
+                ): MonthlyPassbookSummary {
+                    summaryBuildCalls++
+                    return super.buildSummaryFromPersistedRows(
+                        transactions = transactions,
+                        accounts = accounts,
+                        reminders = reminders,
+                        userOverrides = userOverrides,
+                        referenceTimeEpochMillis = referenceTimeEpochMillis,
+                        monthLabelOverride = monthLabelOverride,
+                    )
+                }
+            }
+
+        val settledActivity =
+            spyEngine.buildSettledActivityFromPersistedRows(
+                transactions = persistedRows,
+                userOverrides = overrides,
+            )
+        assertEquals(0, summaryBuildCalls)
+
+        val expectedSummary =
+            engine.buildSummaryFromPersistedRows(
+                transactions = persistedRows,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = refTime,
+            )
+        assertEquals(expectedSummary.settledActivity, settledActivity)
+
+        val withoutOverrides = spyEngine.buildSettledActivityFromPersistedRows(persistedRows)
+        assertEquals(0, summaryBuildCalls)
+        assertEquals(listOf("SA-BILL", "SA-POSTED"), withoutOverrides.map { it.sourceSmsId })
     }
 
     @Suppress("LongParameterList")
