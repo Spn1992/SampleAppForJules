@@ -147,6 +147,12 @@ internal fun LazyListScope.settledActivityItems(
     activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedCurrencyCode: String? = null,
+    showMultiCurrencySortNote: Boolean =
+        shouldShowPassbookMultiCurrencySortNote(
+            activitySortOrder = activitySortOrder,
+            selectedCurrencyCode = selectedCurrencyCode,
+            visibleTransactions = combined,
+        ),
     availableTags: List<String> = emptyList(),
     selectedTag: String? = null,
     selectedCategory: PassbookExpenseCategory? = null,
@@ -281,6 +287,7 @@ internal fun LazyListScope.settledActivityItems(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
             activitySortOrder = activitySortOrder,
+            showMultiCurrencySortNote = showMultiCurrencySortNote,
             availableCurrencyCodes = availableCurrencyCodes,
             selectedCurrencyCode = selectedCurrencyCode,
             availableTags = availableTags,
@@ -508,6 +515,8 @@ internal fun PassbookActivityFiltersBar(
     activitySortOrder: PassbookActivitySortOrder,
     availableCurrencyCodes: List<String>,
     selectedCurrencyCode: String?,
+    showMultiCurrencySortNote: Boolean =
+        activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null,
     availableTags: List<String>,
     selectedTag: String?,
     selectedCategoryKey: PassbookCategoryKey?,
@@ -676,7 +685,7 @@ internal fun PassbookActivityFiltersBar(
                 onSelectActivitySortOrder = onSelectActivitySortOrder,
             )
         }
-        if (activitySortOrder.isAmountSort && availableCurrencyCodes.size > 1 && selectedCurrencyCode == null) {
+        if (showMultiCurrencySortNote) {
             Text(
                 text = stringResource(R.string.passbook_sort_multi_currency_note),
                 style = MaterialTheme.typography.bodySmall,

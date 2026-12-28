@@ -204,7 +204,7 @@
     <string name="passbook_sort_merchant_a_to_z">Merchant: A to Z</string>
     <string name="passbook_sort_chip_label">Sort: %1$s</string>
     <string name="passbook_sort_chip_cd">Change activity sort order</string>
-    <string name="passbook_sort_multi_currency_note">Grouped by currency (INR first) while sorting by amount.</string>
+    <string name="passbook_sort_multi_currency_note">Sorted by INR value first (including converted amounts); unconverted foreign currencies follow by code.</string>
     <string name="passbook_category_food_and_dining">Food &amp; Dining</string>
     <string name="passbook_category_bills_and_utilities">Bills &amp; Utilities</string>
     <string name="passbook_category_shopping">Shopping</string>

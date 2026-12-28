@@ -270,6 +270,7 @@ class PassbookDerivedCache {
         val customCategories: List<PassbookCustomCategory>,
         val transactionAnnotations: Map<String, TransactionAnnotation>,
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val offlineFxRatesForAmountFilter: Map<String, OfflineFxRate> = emptyMap(),
     )
 
     private data class FilteredResult(
@@ -563,6 +564,17 @@ class PassbookDerivedCache {
     private class SortedActivityEntry(
         val base: List<FinancialTransaction>,
         val sortOrder: PassbookActivitySortOrder,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val offlineFxRates: Map<String, OfflineFxRate>,
+        val sorted: List<FinancialTransaction>,
+    )
+
+    private class MergedSortedActivityEntry(
+        val settledBase: List<FinancialTransaction>,
+        val mandateCapsBase: List<FinancialTransaction>,
+        val sortOrder: PassbookActivitySortOrder,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val offlineFxRates: Map<String, OfflineFxRate>,
         val sorted: List<FinancialTransaction>,
     )
 
@@ -627,6 +639,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedSortedMandateCaps: SortedActivityEntry? = null
+
+    @Volatile
+    private var cachedSortedVisibleActivity: MergedSortedActivityEntry? = null
 
     @Volatile
     private var cachedCalendarBaseIndex: CalendarBaseIndexResult? = null
@@ -1196,6 +1211,12 @@ class PassbookDerivedCache {
             customCategories = state.customCategories,
             transactionAnnotations = state.transactionAnnotations,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+            offlineFxRatesForAmountFilter =
+                if (state.minAmountPaise != null || state.maxAmountPaise != null) {
+                    state.offlineFxRates
+                } else {
+                    emptyMap()
+                },
         )
 
     @Suppress("LongMethod")
@@ -1236,6 +1257,7 @@ class PassbookDerivedCache {
                 merchantPatternRules = state.merchantPatternRules,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
+                offlineFxRates = key.offlineFxRatesForAmountFilter,
             )
         val settled = filterFor(state.summary.settledActivity)
         val mandateCaps = filterFor(state.summary.mandateRegistrations)
@@ -1288,10 +1310,31 @@ class PassbookDerivedCache {
         if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
             return base
         }
-        cachedSortedSettledActivity?.takeIf { it.base === base && it.sortOrder == sortOrder }?.let { return it.sorted }
+        val annotations = if (sortOrder.isAmountSort) state.transactionAnnotations else emptyMap()
+        val fxRates = if (sortOrder.isAmountSort) state.offlineFxRates else emptyMap()
+        cachedSortedSettledActivity
+            ?.takeIf { entry ->
+                entry.base === base &&
+                    entry.sortOrder == sortOrder &&
+                    entry.transactionAnnotations == annotations &&
+                    entry.offlineFxRates == fxRates
+            }?.let { return it.sorted }
         sortedActivityComputeCount.incrementAndGet()
-        val sorted = sortPassbookTransactions(base, sortOrder)
-        cachedSortedSettledActivity = SortedActivityEntry(base = base, sortOrder = sortOrder, sorted = sorted)
+        val sorted =
+            sortPassbookTransactions(
+                transactions = base,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+            )
+        cachedSortedSettledActivity =
+            SortedActivityEntry(
+                base = base,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+                sorted = sorted,
+            )
         return sorted
     }
 
@@ -1301,10 +1344,76 @@ class PassbookDerivedCache {
         if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
             return base
         }
-        cachedSortedMandateCaps?.takeIf { it.base === base && it.sortOrder == sortOrder }?.let { return it.sorted }
+        val annotations = if (sortOrder.isAmountSort) state.transactionAnnotations else emptyMap()
+        val fxRates = if (sortOrder.isAmountSort) state.offlineFxRates else emptyMap()
+        cachedSortedMandateCaps
+            ?.takeIf { entry ->
+                entry.base === base &&
+                    entry.sortOrder == sortOrder &&
+                    entry.transactionAnnotations == annotations &&
+                    entry.offlineFxRates == fxRates
+            }?.let { return it.sorted }
         sortedActivityComputeCount.incrementAndGet()
-        val sorted = sortPassbookTransactions(base, sortOrder)
-        cachedSortedMandateCaps = SortedActivityEntry(base = base, sortOrder = sortOrder, sorted = sorted)
+        val sorted =
+            sortPassbookTransactions(
+                transactions = base,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+            )
+        cachedSortedMandateCaps =
+            SortedActivityEntry(
+                base = base,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+                sorted = sorted,
+            )
+        return sorted
+    }
+
+    internal fun visibleActivityTransactions(state: PassbookUiState): List<FinancialTransaction> {
+        val settledBase = filteredSettledActivityBase(state)
+        val mandateCapsBase = filteredMandateCapsBase(state)
+        if (mandateCapsBase.isEmpty()) {
+            return filteredSettledActivity(state)
+        }
+        if (settledBase.isEmpty()) {
+            return filteredMandateCaps(state)
+        }
+        val sortOrder = state.activitySortOrder
+        val annotations = if (sortOrder.isAmountSort) state.transactionAnnotations else emptyMap()
+        val fxRates = if (sortOrder.isAmountSort) state.offlineFxRates else emptyMap()
+        cachedSortedVisibleActivity
+            ?.takeIf { entry ->
+                entry.settledBase === settledBase &&
+                    entry.mandateCapsBase === mandateCapsBase &&
+                    entry.sortOrder == sortOrder &&
+                    entry.transactionAnnotations == annotations &&
+                    entry.offlineFxRates == fxRates
+            }?.let { return it.sorted }
+        sortedActivityComputeCount.incrementAndGet()
+        val merged =
+            ArrayList<FinancialTransaction>(settledBase.size + mandateCapsBase.size).apply {
+                addAll(settledBase)
+                addAll(mandateCapsBase)
+            }
+        val sorted =
+            sortPassbookTransactions(
+                transactions = merged,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+            )
+        cachedSortedVisibleActivity =
+            MergedSortedActivityEntry(
+                settledBase = settledBase,
+                mandateCapsBase = mandateCapsBase,
+                sortOrder = sortOrder,
+                transactionAnnotations = annotations,
+                offlineFxRates = fxRates,
+                sorted = sorted,
+            )
         return sorted
     }
 
@@ -2346,10 +2455,12 @@ class PassbookDerivedCache {
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
         customCategories: List<PassbookCustomCategory>,
         transactionAnnotations: Map<String, TransactionAnnotation>,
+        offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     ): List<FinancialTransaction> {
         val customCategoriesById =
             if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
         return source.filter { txn ->
+            val annotation = transactionAnnotations[txn.id]
             if (
                 !matchesCheapTransactionFilters(
                     txn = txn,
@@ -2361,11 +2472,12 @@ class PassbookDerivedCache {
                     selectedRecurringMerchantKey = selectedRecurringMerchantKey,
                     minAmountPaise = minAmountPaise,
                     maxAmountPaise = maxAmountPaise,
+                    annotation = annotation,
+                    offlineFxRates = offlineFxRates,
                 )
             ) {
                 return@filter false
             }
-            val annotation = transactionAnnotations[txn.id]
             if (selectedTag != null) {
                 val hasExactTag =
                     annotation?.tags?.any { tag ->
@@ -2556,6 +2668,8 @@ private fun matchesCheapTransactionFilters(
     selectedRecurringMerchantKey: String?,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
+    annotation: TransactionAnnotation? = null,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): Boolean {
     if (periodBounds != null && txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) {
         return false
@@ -2572,11 +2686,27 @@ private fun matchesCheapTransactionFilters(
     if (selectedRecurringMerchantKey != null && resolvePassbookMerchantKey(txn) != selectedRecurringMerchantKey) {
         return false
     }
-    if (minAmountPaise != null && txn.amountPaise < minAmountPaise) {
-        return false
-    }
-    if (maxAmountPaise != null && txn.amountPaise > maxAmountPaise) {
-        return false
+    if (minAmountPaise != null || maxAmountPaise != null) {
+        val isForeignCurrencySelected =
+            selectedCurrencyCode != null &&
+                !selectedCurrencyCode.trim().equals(FinancialTransaction.DEFAULT_CURRENCY_CODE, ignoreCase = true)
+        val effectiveRawAmountPaise = effectivePassbookTransactionAmountPaise(txn)
+        val comparableAmountPaise =
+            if (isForeignCurrencySelected) {
+                effectiveRawAmountPaise
+            } else {
+                resolveEffectivePassbookInrPaise(
+                    txn = txn,
+                    annotation = annotation,
+                    offlineFxRates = offlineFxRates,
+                ) ?: effectiveRawAmountPaise
+            }
+        if (minAmountPaise != null && comparableAmountPaise < minAmountPaise) {
+            return false
+        }
+        if (maxAmountPaise != null && comparableAmountPaise > maxAmountPaise) {
+            return false
+        }
     }
     return when (directionFilter) {
         PassbookDirectionFilter.ALL -> true
@@ -2900,11 +3030,7 @@ data class PassbookUiState(
             } ?: derivedCache.activityCalendarMonth(this)
 
     val visibleActivityTransactions: List<FinancialTransaction>
-        get() {
-            val settled = filteredSettledActivity
-            val mandateCaps = filteredMandateCaps
-            return if (mandateCaps.isEmpty()) settled else settled + mandateCaps
-        }
+        get() = derivedCache.visibleActivityTransactions(this)
 
     val isActivitySelectionMode: Boolean
         get() = isActivitySelectionModeActive || selectedTransactionIds.isNotEmpty()
