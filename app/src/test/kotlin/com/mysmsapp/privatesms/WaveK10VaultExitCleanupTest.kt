@@ -5,12 +5,15 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -71,6 +74,56 @@ class WaveK10VaultExitCleanupTest {
                 assertEquals(0, spyDao.getDistinctVaultedAddressesCalls.get())
                 assertEquals(0, spyDao.batchDeleteCalls.get())
                 assertEquals(listOf(100L), baseDao.getAllVaultedThreads().map { it.threadId })
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `cleanupOrphanedVaultedThreadRules removes pre-registered contacts only for deleted orphaned rules`() =
+        runTest {
+            val db = buildInMemoryDb()
+            try {
+                val baseDao = db.vaultTrashDao()
+                val preRegisteredStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
+                seedMixedActiveAndOrphanedRules(baseDao)
+
+                assertTrue(preRegisteredStore.registerContact("+1 (555) 999-8888", "Orphaned", 1_000L).isSuccess)
+                assertTrue(preRegisteredStore.registerContact("+1 (555) 111-2222", "Active Vault", 2_000L).isSuccess)
+                assertTrue(preRegisteredStore.registerContact("+1 (555) 333-4444", "Zero-Msg PreReg", 3_000L).isSuccess)
+
+                val cleaned =
+                    cleanupOrphanedVaultedThreadRules(
+                        vaultTrashDao = baseDao,
+                        preRegisteredContactsStore = preRegisteredStore,
+                    )
+                assertEquals(3, cleaned)
+
+                val remainingAddresses = preRegisteredStore.getNormalizedAddresses()
+                assertFalse("+15559998888" in remainingAddresses)
+                assertTrue("+15551112222" in remainingAddresses)
+                assertTrue("+15553334444" in remainingAddresses)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `cleanupOrphanedVaultedThreadRules preserves zero-message pre-registered contacts when no vaulted rules exist`() =
+        runTest {
+            val db = buildInMemoryDb()
+            try {
+                val baseDao = db.vaultTrashDao()
+                val preRegisteredStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
+                assertTrue(preRegisteredStore.registerContact("+91 98765-43210", "Zero-Msg Contact", 1_000L).isSuccess)
+
+                val cleaned =
+                    cleanupOrphanedVaultedThreadRules(
+                        vaultTrashDao = baseDao,
+                        preRegisteredContactsStore = preRegisteredStore,
+                    )
+                assertEquals(0, cleaned)
+                assertEquals(setOf("+919876543210"), preRegisteredStore.getNormalizedAddresses())
             } finally {
                 db.close()
             }

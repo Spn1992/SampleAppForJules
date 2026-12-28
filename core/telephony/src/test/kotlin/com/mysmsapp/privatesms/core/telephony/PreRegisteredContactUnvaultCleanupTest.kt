@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -163,4 +164,99 @@ class PreRegisteredContactUnvaultCleanupTest {
             assertFalse("+919876543210" in remaining)
             assertTrue("+919000011111" in remaining)
         }
+
+    @Test
+    fun restoreHiddenThreadsForOffboarding_removesPreRegisteredRuleBeforeSyncHookAndPreventsRevaulting() =
+        runTest {
+            val addressesSeenBySyncHook = mutableListOf<Set<String>>()
+            val (hookedStateMachine, hookedReconciler) =
+                createHookedHarness("vault_files_offboard", addressesSeenBySyncHook)
+
+            assertTrue(preRegisteredStore.registerContact("+91 98765-43210", "Offboard Contact", clockMillis).isSuccess)
+            assertTrue(preRegisteredStore.registerContact("+91 90000-11111", "Other Contact", clockMillis).isSuccess)
+            provider.seedSms(address = "+919876543210", body = "Offboard secret")
+            assertEquals(1, hookedReconciler.reconcileWithProvider().autoVaultedIncomingMessages)
+
+            val vaultedMeta = dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
+            clockMillis += 5_000L
+            val outcome =
+                hookedStateMachine.restoreHiddenThreadsForOffboarding(
+                    setOf(HiddenThreadSelectionKey(vaultedMeta.threadId, MessageStorageState.VAULT_OWNED)),
+                )
+            assertEquals(1, outcome.restoredMessageCount)
+            assertEquals(1, addressesSeenBySyncHook.size)
+            assertFalse("+919876543210" in addressesSeenBySyncHook.single())
+            assertTrue("+919000011111" in preRegisteredStore.getNormalizedAddresses())
+
+            val restoredMeta = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED).single()
+            val restoredProviderId = requireNotNull(restoredMeta.providerMessageId)
+            val singleRowReport = hookedReconciler.reconcileWithProvider(triggeredUri = "content://sms/$restoredProviderId")
+            val collectionReport = hookedReconciler.reconcileWithProvider()
+            assertEquals(0, singleRowReport.autoVaultedIncomingMessages)
+            assertEquals(0, collectionReport.autoVaultedIncomingMessages)
+            assertTrue(dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
+            assertNotNull(provider.readSmsEnvelope(restoredProviderId))
+        }
+
+    @Test
+    fun unvaultToInbox_removesPreRegisteredRuleBeforeSyncHookAndSurvivesSingleRowAndCollectionSync() =
+        runTest {
+            val addressesSeenBySyncHook = mutableListOf<Set<String>>()
+            val (hookedStateMachine, hookedReconciler) =
+                createHookedHarness("vault_files_unvault", addressesSeenBySyncHook)
+
+            assertTrue(preRegisteredStore.registerContact("+91 98765-43210", "Direct Vault Contact", clockMillis).isSuccess)
+            provider.seedSms(address = "+919876543210", body = "Direct vault secret")
+            assertEquals(1, hookedReconciler.reconcileWithProvider().autoVaultedIncomingMessages)
+
+            val vaultedMeta = dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
+            clockMillis += 5_000L
+            hookedStateMachine.unvaultToInbox(listOf(vaultedMeta.messageMetaId))
+
+            assertEquals(1, addressesSeenBySyncHook.size)
+            assertFalse("+919876543210" in addressesSeenBySyncHook.single())
+
+            val restoredMeta = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED).single()
+            val restoredProviderId = requireNotNull(restoredMeta.providerMessageId)
+            assertEquals(
+                0,
+                hookedReconciler.reconcileWithProvider(triggeredUri = "content://sms/$restoredProviderId").autoVaultedIncomingMessages,
+            )
+            assertEquals(0, hookedReconciler.reconcileWithProvider().autoVaultedIncomingMessages)
+            assertTrue(dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
+            assertNotNull(provider.readSmsEnvelope(restoredProviderId))
+        }
+
+    private fun createHookedHarness(
+        cryptoDirName: String,
+        addressesSeenBySyncHook: MutableList<Set<String>>,
+    ): Pair<VaultTrashStateMachine, TelephonySyncReconciler> {
+        lateinit var hookedReconciler: TelephonySyncReconciler
+        val hookedStateMachine =
+            VaultTrashStateMachine(
+                dao = dao,
+                providerGateway = provider,
+                attachmentCrypto =
+                    TinkStreamingAttachmentCrypto(
+                        tempFolder.newFolder(cryptoDirName),
+                        EphemeralAesGcmKeyWrapper(),
+                    ),
+                clockMillis = { clockMillis },
+                providerRestoreSyncHook =
+                    ProviderRestoreSyncHook { restoredRecords ->
+                        addressesSeenBySyncHook += runBlocking { preRegisteredStore.getNormalizedAddresses() }
+                        hookedReconciler.registerRestoredProviderMessages(restoredRecords)
+                    },
+                preRegisteredContactsStore = preRegisteredStore,
+            )
+        hookedReconciler =
+            TelephonySyncReconciler(
+                dao = dao,
+                providerGateway = provider,
+                stateMachine = hookedStateMachine,
+                clockMillis = { clockMillis },
+                preRegisteredVaultContactsStore = preRegisteredStore,
+            )
+        return hookedStateMachine to hookedReconciler
+    }
 }
