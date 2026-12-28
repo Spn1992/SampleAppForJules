@@ -6,6 +6,7 @@ import java.util.Locale
 internal const val MAX_CUSTOM_CATEGORIES: Int = 50
 internal const val MAX_MERCHANT_CATEGORY_RULES: Int = 500
 internal const val MAX_CUSTOM_CATEGORY_LABEL_LENGTH: Int = 32
+internal const val MAX_MERCHANT_RENAME_LENGTH: Int = 64
 internal const val MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH: Int = 3
 
 /**
@@ -20,6 +21,12 @@ internal const val MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH: Int = 3
 value class PassbookCategoryKey(
     val rawKey: String,
 ) {
+    val isKeepCurrent: Boolean
+        get() = rawKey.isEmpty()
+
+    val targetOrNull: PassbookCategoryKey?
+        get() = takeUnless { isKeepCurrent }
+
     val isCustom: Boolean
         get() = rawKey.startsWith(CUSTOM_PREFIX)
 
@@ -27,10 +34,11 @@ value class PassbookCategoryKey(
         get() = rawKey.removePrefix(CUSTOM_PREFIX).takeIf { isCustom && it.isNotBlank() }
 
     val builtInOrNull: PassbookExpenseCategory?
-        get() = if (isCustom) null else PassbookExpenseCategory.fromPersistedNameOrNull(rawKey)
+        get() = if (isCustom || isKeepCurrent) null else PassbookExpenseCategory.fromPersistedNameOrNull(rawKey)
 
     companion object {
         const val CUSTOM_PREFIX: String = "custom:"
+        val KEEP_CURRENT: PassbookCategoryKey = PassbookCategoryKey("")
 
         fun of(category: PassbookExpenseCategory): PassbookCategoryKey = PassbookCategoryKey(category.name)
 
@@ -116,14 +124,80 @@ enum class PassbookMerchantRuleMatchMode {
 }
 
 /**
- * Pattern-based merchant categorization rule persisted alongside exact merchant rules
+ * Resolved multi-action bundle for a matching merchant rule.
+ *
+ * Any non-empty subset of [categoryKey], [renameMerchantTo], [tagsToAdd], and [excludeFromSpend]
+ * may be configured.
+ */
+data class PassbookMerchantRuleActions(
+    val categoryKey: PassbookCategoryKey? = null,
+    val renameMerchantTo: String? = null,
+    val tagsToAdd: List<String> = emptyList(),
+    val excludeFromSpend: Boolean = false,
+) {
+    val effectiveCategoryKey: PassbookCategoryKey?
+        get() = categoryKey?.targetOrNull
+
+    val normalizedRenameMerchantTo: String?
+        get() = normalizeMerchantRenameTarget(renameMerchantTo)
+
+    val normalizedTagsToAdd: List<String>
+        get() = normalizeMerchantRuleTags(tagsToAdd)
+
+    val hasAnyAction: Boolean
+        get() =
+            effectiveCategoryKey != null ||
+                normalizedRenameMerchantTo != null ||
+                normalizedTagsToAdd.isNotEmpty() ||
+                excludeFromSpend
+
+    val isCategoryOnly: Boolean
+        get() =
+            effectiveCategoryKey != null &&
+                normalizedRenameMerchantTo == null &&
+                normalizedTagsToAdd.isEmpty() &&
+                !excludeFromSpend
+
+    fun normalized(): PassbookMerchantRuleActions =
+        PassbookMerchantRuleActions(
+            categoryKey = effectiveCategoryKey,
+            renameMerchantTo = normalizedRenameMerchantTo,
+            tagsToAdd = normalizedTagsToAdd,
+            excludeFromSpend = excludeFromSpend,
+        )
+
+    companion object {
+        val EMPTY: PassbookMerchantRuleActions = PassbookMerchantRuleActions()
+    }
+}
+
+/**
+ * Pattern-based merchant rule persisted alongside exact merchant rules
  * under `passbook_merchant_category_rules_json`.
  */
 data class PassbookMerchantPatternRule(
     val pattern: String,
-    val categoryKey: PassbookCategoryKey,
+    val categoryKey: PassbookCategoryKey = PassbookCategoryKey.KEEP_CURRENT,
     val matchMode: PassbookMerchantRuleMatchMode = PassbookMerchantRuleMatchMode.CONTAINS,
-)
+    val renameMerchantTo: String? = null,
+    val tagsToAdd: List<String> = emptyList(),
+    val excludeFromSpend: Boolean = false,
+) {
+    val effectiveCategoryKey: PassbookCategoryKey?
+        get() = categoryKey.targetOrNull
+
+    val actions: PassbookMerchantRuleActions
+        get() =
+            PassbookMerchantRuleActions(
+                categoryKey = effectiveCategoryKey,
+                renameMerchantTo = normalizeMerchantRenameTarget(renameMerchantTo),
+                tagsToAdd = normalizeMerchantRuleTags(tagsToAdd),
+                excludeFromSpend = excludeFromSpend,
+            )
+
+    val hasAnyAction: Boolean
+        get() = actions.hasAnyAction
+}
 
 /**
  * Unified representation of either an exact or contains merchant rule for the Rules Manager UI.
@@ -131,9 +205,27 @@ data class PassbookMerchantPatternRule(
 data class PassbookMerchantRuleEntry(
     val pattern: String,
     val matchMode: PassbookMerchantRuleMatchMode,
-    val categoryKey: PassbookCategoryKey,
+    val categoryKey: PassbookCategoryKey = PassbookCategoryKey.KEEP_CURRENT,
     val displayLabel: String = pattern,
-)
+    val renameMerchantTo: String? = null,
+    val tagsToAdd: List<String> = emptyList(),
+    val excludeFromSpend: Boolean = false,
+) {
+    val effectiveCategoryKey: PassbookCategoryKey?
+        get() = categoryKey.targetOrNull
+
+    val actions: PassbookMerchantRuleActions
+        get() =
+            PassbookMerchantRuleActions(
+                categoryKey = effectiveCategoryKey,
+                renameMerchantTo = normalizeMerchantRenameTarget(renameMerchantTo),
+                tagsToAdd = normalizeMerchantRuleTags(tagsToAdd),
+                excludeFromSpend = excludeFromSpend,
+            )
+
+    val hasAnyAction: Boolean
+        get() = actions.hasAnyAction
+}
 
 enum class PassbookMerchantRuleValidationError {
     EMPTY_PATTERN,
@@ -141,6 +233,7 @@ enum class PassbookMerchantRuleValidationError {
     DUPLICATE_RULE,
     LIMIT_REACHED,
     INVALID_CATEGORY,
+    NO_ACTIONS_CONFIGURED,
 }
 
 sealed interface PassbookMerchantRuleSaveResult {
@@ -160,7 +253,21 @@ data class PassbookMerchantRuleMatchPreview(
     val totalMatchedCount: Int = 0,
     val conflictingOverrideCount: Int = 0,
     val conflictingTransactionIds: Set<String> = emptySet(),
-)
+    val conflictingExclusionTransactionIds: Set<String> = emptySet(),
+    val renameAffectedCount: Int = 0,
+    val tagAffectedCount: Int = 0,
+    val exclusionAffectedCount: Int = 0,
+) {
+    val allConflictingTransactionIds: Set<String>
+        get() =
+            if (conflictingExclusionTransactionIds.isEmpty()) {
+                conflictingTransactionIds
+            } else if (conflictingTransactionIds.isEmpty()) {
+                conflictingExclusionTransactionIds
+            } else {
+                conflictingTransactionIds + conflictingExclusionTransactionIds
+            }
+}
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -181,6 +288,27 @@ internal fun normalizeMerchantRuleDisplayLabel(raw: String): String =
     raw
         .trim()
         .replace(WHITESPACE_REGEX, " ")
+
+internal fun normalizeMerchantRenameTarget(raw: String?): String? =
+    raw
+        ?.trim()
+        ?.replace(WHITESPACE_REGEX, " ")
+        ?.take(MAX_MERCHANT_RENAME_LENGTH)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+internal fun normalizeMerchantRuleTags(tags: List<String>): List<String> {
+    if (tags.isEmpty()) return emptyList()
+    val seen = HashSet<String>(tags.size)
+    val result = ArrayList<String>(tags.size)
+    for (raw in tags) {
+        val cleaned = raw.trim().removePrefix("#").trim()
+        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+            result.add(cleaned)
+        }
+    }
+    return result
+}
 
 internal fun normalizeExactMerchantRuleKey(raw: String): String {
     val trimmed = raw.trim()

@@ -4,6 +4,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -198,6 +199,7 @@ data class TransactionAnnotation(
     val personalSharePaise: Long? = null,
     val categorySplits: List<TransactionCategorySplit> = emptyList(),
     val billedInrOverridePaise: Long? = null,
+    val excludeFromSpendOverride: Boolean? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -206,7 +208,8 @@ data class TransactionAnnotation(
                 !excludedFromSpend &&
                 personalSharePaise == null &&
                 categorySplits.isEmpty() &&
-                billedInrOverridePaise == null
+                billedInrOverridePaise == null &&
+                excludeFromSpendOverride == null
 }
 
 fun isManualCashTransaction(txn: FinancialTransaction): Boolean = txn.id.startsWith(MANUAL_CASH_ID_PREFIX)
@@ -250,6 +253,13 @@ internal fun normalizeAccountNickname(raw: String): String = raw.trim().take(MAX
 
 private val EMPTY_OFFLINE_FX_RATES_FLOW: StateFlow<Map<String, OfflineFxRate>> =
     MutableStateFlow(emptyMap<String, OfflineFxRate>()).asStateFlow()
+private val EMPTY_EXACT_MERCHANT_RULE_ACTIONS_FLOW: StateFlow<Map<String, PassbookMerchantRuleActions>> =
+    MutableStateFlow(emptyMap<String, PassbookMerchantRuleActions>()).asStateFlow()
+private val EMPTY_MULTI_ACTION_PATTERN_RULES_FLOW: StateFlow<List<PassbookMerchantPatternRule>> =
+    MutableStateFlow(emptyList<PassbookMerchantPatternRule>()).asStateFlow()
+private val EMPTY_MULTI_ACTION_RULE_LABELS_FLOW: StateFlow<Map<String, String>> =
+    MutableStateFlow(emptyMap<String, String>()).asStateFlow()
+private val FALSE_STATE_FLOW: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
 
 /**
  * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
@@ -265,6 +275,14 @@ interface PassbookLocalMetadataStore {
     val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?>
     val offlineFxRates: StateFlow<Map<String, OfflineFxRate>>
         get() = EMPTY_OFFLINE_FX_RATES_FLOW
+    val exactMerchantRuleActions: StateFlow<Map<String, PassbookMerchantRuleActions>>
+        get() = EMPTY_EXACT_MERCHANT_RULE_ACTIONS_FLOW
+    val multiActionPatternRules: StateFlow<List<PassbookMerchantPatternRule>>
+        get() = EMPTY_MULTI_ACTION_PATTERN_RULES_FLOW
+    val multiActionRuleLabels: StateFlow<Map<String, String>>
+        get() = EMPTY_MULTI_ACTION_RULE_LABELS_FLOW
+    val hasMultiActionMerchantRulesSnapshot: StateFlow<Boolean>
+        get() = FALSE_STATE_FLOW
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -287,6 +305,18 @@ interface PassbookLocalMetadataStore {
     fun setBilledInrOverride(
         transactionId: String,
         billedInrOverridePaise: Long?,
+    ) {}
+
+    fun setExcludeFromSpendOverride(
+        transactionId: String,
+        excludeFromSpendOverride: Boolean?,
+    ) {}
+
+    fun setMultiActionMerchantRules(
+        exactCategoryRules: Map<String, PassbookCategoryKey>,
+        exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+        patternRules: List<PassbookMerchantPatternRule>,
+        ruleLabels: Map<String, String>,
     ) {}
 
     fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
@@ -408,6 +438,23 @@ class InMemoryPassbookLocalMetadataStore(
         MutableStateFlow(normalizeOfflineFxRatesMap(initialOfflineFxRates))
     override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
 
+    private val _exactMerchantRuleActions =
+        MutableStateFlow<Map<String, PassbookMerchantRuleActions>>(emptyMap())
+    override val exactMerchantRuleActions: StateFlow<Map<String, PassbookMerchantRuleActions>> =
+        _exactMerchantRuleActions.asStateFlow()
+
+    private val _multiActionPatternRules =
+        MutableStateFlow<List<PassbookMerchantPatternRule>>(emptyList())
+    override val multiActionPatternRules: StateFlow<List<PassbookMerchantPatternRule>> =
+        _multiActionPatternRules.asStateFlow()
+
+    private val _multiActionRuleLabels = MutableStateFlow<Map<String, String>>(emptyMap())
+    override val multiActionRuleLabels: StateFlow<Map<String, String>> = _multiActionRuleLabels.asStateFlow()
+
+    private val _hasMultiActionMerchantRulesSnapshot = MutableStateFlow(false)
+    override val hasMultiActionMerchantRulesSnapshot: StateFlow<Boolean> =
+        _hasMultiActionMerchantRulesSnapshot.asStateFlow()
+
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
         _manualCashExpenses.update { current ->
@@ -460,6 +507,7 @@ class InMemoryPassbookLocalMetadataStore(
                 personalSharePaise = personalSharePaise,
                 categorySplits = categorySplits,
                 billedInrOverridePaise = currentAnnotations[transactionId]?.billedInrOverridePaise,
+                excludeFromSpendOverride = currentAnnotations[transactionId]?.excludeFromSpendOverride,
                 updatedAtEpochMillis = clockMillis(),
             )
         _annotations.value = nextAnnotations
@@ -485,6 +533,7 @@ class InMemoryPassbookLocalMetadataStore(
                     personalSharePaise = existing?.personalSharePaise,
                     categorySplits = existing?.categorySplits.orEmpty(),
                     billedInrOverridePaise = normalizedOverride,
+                    excludeFromSpendOverride = existing?.excludeFromSpendOverride,
                 )
             if (candidate.isEmpty) {
                 current - transactionId
@@ -492,6 +541,46 @@ class InMemoryPassbookLocalMetadataStore(
                 current + (transactionId to candidate)
             }
         }
+    }
+
+    override fun setExcludeFromSpendOverride(
+        transactionId: String,
+        excludeFromSpendOverride: Boolean?,
+    ) {
+        if (transactionId.isBlank()) return
+        val now = clockMillis()
+        _annotations.update { current ->
+            val existing = current[transactionId]
+            val candidate =
+                TransactionAnnotation(
+                    transactionId = transactionId,
+                    note = existing?.note.orEmpty(),
+                    tags = existing?.tags.orEmpty(),
+                    updatedAtEpochMillis = now,
+                    excludedFromSpend = existing?.excludedFromSpend == true,
+                    personalSharePaise = existing?.personalSharePaise,
+                    categorySplits = existing?.categorySplits.orEmpty(),
+                    billedInrOverridePaise = existing?.billedInrOverridePaise,
+                    excludeFromSpendOverride = excludeFromSpendOverride,
+                )
+            if (candidate.isEmpty) {
+                current - transactionId
+            } else {
+                current + (transactionId to candidate)
+            }
+        }
+    }
+
+    override fun setMultiActionMerchantRules(
+        exactCategoryRules: Map<String, PassbookCategoryKey>,
+        exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+        patternRules: List<PassbookMerchantPatternRule>,
+        ruleLabels: Map<String, String>,
+    ) {
+        _exactMerchantRuleActions.value = exactRuleActions
+        _multiActionPatternRules.value = patternRules
+        _multiActionRuleLabels.value = ruleLabels
+        _hasMultiActionMerchantRulesSnapshot.value = true
     }
 
     override fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
@@ -658,6 +747,10 @@ class InMemoryPassbookLocalMetadataStore(
         _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
         _cashWalletOpeningBalance.value = null
         _offlineFxRates.value = emptyMap()
+        _exactMerchantRuleActions.value = emptyMap()
+        _multiActionPatternRules.value = emptyList()
+        _multiActionRuleLabels.value = emptyMap()
+        _hasMultiActionMerchantRulesSnapshot.value = false
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -719,6 +812,23 @@ class RoomPassbookLocalMetadataStore(
     private val _offlineFxRates = MutableStateFlow<Map<String, OfflineFxRate>>(emptyMap())
     override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
 
+    private val _exactMerchantRuleActions =
+        MutableStateFlow<Map<String, PassbookMerchantRuleActions>>(emptyMap())
+    override val exactMerchantRuleActions: StateFlow<Map<String, PassbookMerchantRuleActions>> =
+        _exactMerchantRuleActions.asStateFlow()
+
+    private val _multiActionPatternRules =
+        MutableStateFlow<List<PassbookMerchantPatternRule>>(emptyList())
+    override val multiActionPatternRules: StateFlow<List<PassbookMerchantPatternRule>> =
+        _multiActionPatternRules.asStateFlow()
+
+    private val _multiActionRuleLabels = MutableStateFlow<Map<String, String>>(emptyMap())
+    override val multiActionRuleLabels: StateFlow<Map<String, String>> = _multiActionRuleLabels.asStateFlow()
+
+    private val _hasMultiActionMerchantRulesSnapshot = MutableStateFlow(false)
+    override val hasMultiActionMerchantRulesSnapshot: StateFlow<Boolean> =
+        _hasMultiActionMerchantRulesSnapshot.asStateFlow()
+
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
@@ -741,6 +851,36 @@ class RoomPassbookLocalMetadataStore(
             applyLocked = { snapshot ->
                 publishSnapshotLocked(snapshot)
                 isHydrated = true
+            },
+            waitForJob = migrationJob,
+        )
+        coordinator.observeStream(
+            flow = appMetadataDao.observeByKeys(MULTI_ACTION_RULE_METADATA_KEYS),
+            fetchSnapshot = { appMetadataDao.getByKeys(MULTI_ACTION_RULE_METADATA_KEYS) },
+            map = { rows ->
+                val raw =
+                    rows
+                        .firstOrNull {
+                            it.metadataKey == PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES
+                        }?.metadataValue
+                if (raw.isNullOrBlank()) {
+                    null
+                } else {
+                    PassbookCustomCategoryCodec.decodeFromValues(
+                        valuesByKey =
+                            mapOf(
+                                PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES to raw,
+                            ),
+                    )
+                }
+            },
+            applyLocked = { decoded ->
+                if (decoded != null) {
+                    _exactMerchantRuleActions.value = decoded.exactMerchantRuleActions
+                    _multiActionPatternRules.value = decoded.merchantPatternRules
+                    _multiActionRuleLabels.value = decoded.merchantRuleLabels
+                    _hasMultiActionMerchantRulesSnapshot.value = true
+                }
             },
             waitForJob = migrationJob,
         )
@@ -788,7 +928,7 @@ class RoomPassbookLocalMetadataStore(
         categorySplits: List<TransactionCategorySplit>,
     ) {
         if (transactionId.isBlank()) return
-        val preservedBilledInrOverride = _annotations.value[transactionId]?.billedInrOverridePaise
+        val existing = _annotations.value[transactionId]
         dispatchMutation(
             MutationCommand.SetAnnotation(
                 transactionId = transactionId,
@@ -797,7 +937,8 @@ class RoomPassbookLocalMetadataStore(
                 excludedFromSpend = excludedFromSpend,
                 personalSharePaise = personalSharePaise,
                 categorySplits = categorySplits,
-                billedInrOverridePaise = preservedBilledInrOverride,
+                billedInrOverridePaise = existing?.billedInrOverridePaise,
+                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -819,9 +960,65 @@ class RoomPassbookLocalMetadataStore(
                 personalSharePaise = existing?.personalSharePaise,
                 categorySplits = existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = normalizedOverride,
+                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
+    }
+
+    override fun setExcludeFromSpendOverride(
+        transactionId: String,
+        excludeFromSpendOverride: Boolean?,
+    ) {
+        if (transactionId.isBlank()) return
+        val existing = _annotations.value[transactionId]
+        dispatchMutation(
+            MutationCommand.SetAnnotation(
+                transactionId = transactionId,
+                note = existing?.note.orEmpty(),
+                tags = existing?.tags.orEmpty(),
+                excludedFromSpend = existing?.excludedFromSpend == true,
+                personalSharePaise = existing?.personalSharePaise,
+                categorySplits = existing?.categorySplits.orEmpty(),
+                billedInrOverridePaise = existing?.billedInrOverridePaise,
+                excludeFromSpendOverride = excludeFromSpendOverride,
+                updatedAtEpochMillis = clockMillis(),
+            ),
+        )
+    }
+
+    override fun setMultiActionMerchantRules(
+        exactCategoryRules: Map<String, PassbookCategoryKey>,
+        exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+        patternRules: List<PassbookMerchantPatternRule>,
+        ruleLabels: Map<String, String>,
+    ) {
+        coordinator.withLock {
+            _exactMerchantRuleActions.value = exactRuleActions
+            _multiActionPatternRules.value = patternRules
+            _multiActionRuleLabels.value = ruleLabels
+            _hasMultiActionMerchantRulesSnapshot.value = true
+            val encoded =
+                PassbookCustomCategoryCodec.encodeMerchantRules(
+                    rules = exactCategoryRules,
+                    patternRules = patternRules,
+                    ruleLabels = ruleLabels,
+                    exactRuleActions = exactRuleActions,
+                )
+            val now = clockMillis()
+            coordinator.enqueuePersistLocked {
+                runCatching {
+                    appMetadataDao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES,
+                            metadataValue = encoded,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     override fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
@@ -962,6 +1159,10 @@ class RoomPassbookLocalMetadataStore(
 
     private fun clearAllLocked() {
         publishSnapshotLocked(PersistedPassbookLocalMetadata.EMPTY)
+        _exactMerchantRuleActions.value = emptyMap()
+        _multiActionPatternRules.value = emptyList()
+        _multiActionRuleLabels.value = emptyMap()
+        _hasMultiActionMerchantRulesSnapshot.value = false
         if (!isHydrated) {
             pendingMutations.clear()
             pendingMutations.addLast(MutationCommand.ClearAll)
@@ -1082,7 +1283,30 @@ class RoomPassbookLocalMetadataStore(
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
         _manualCashExpenses.value = snapshot.expenses
-        _annotations.value = snapshot.annotations
+        val existingOverrides =
+            _annotations.value
+                .mapNotNull { (id, ann) ->
+                    ann.excludeFromSpendOverride?.let { id to it }
+                }.toMap()
+        _annotations.value =
+            if (existingOverrides.isEmpty() || snapshot === PersistedPassbookLocalMetadata.EMPTY) {
+                snapshot.annotations
+            } else {
+                val merged = LinkedHashMap(snapshot.annotations)
+                existingOverrides.forEach { (id, overrideValue) ->
+                    val current = merged[id]
+                    if (current != null && current.excludeFromSpendOverride == null) {
+                        merged[id] = current.copy(excludeFromSpendOverride = overrideValue)
+                    } else if (current == null) {
+                        merged[id] =
+                            TransactionAnnotation(
+                                transactionId = id,
+                                excludeFromSpendOverride = overrideValue,
+                            )
+                    }
+                }
+                merged
+            }
         _hiddenAccountIds.value = snapshot.hiddenAccountIds
         _accountNicknames.value = snapshot.accountNicknames
         _refundLinks.value = snapshot.refundLinks
@@ -1153,6 +1377,7 @@ class RoomPassbookLocalMetadataStore(
             val personalSharePaise: Long?,
             val categorySplits: List<TransactionCategorySplit>,
             val billedInrOverridePaise: Long?,
+            val excludeFromSpendOverride: Boolean?,
             val updatedAtEpochMillis: Long,
         ) : MutationCommand
 
@@ -1314,6 +1539,7 @@ class RoomPassbookLocalMetadataStore(
                 personalSharePaise = command.personalSharePaise,
                 categorySplits = command.categorySplits,
                 billedInrOverridePaise = command.billedInrOverridePaise,
+                excludeFromSpendOverride = command.excludeFromSpendOverride,
                 updatedAtEpochMillis = command.updatedAtEpochMillis,
             )
         return buildAnnotationMutationResult(state, nextAnnotations, nextExpenses)
@@ -1556,6 +1782,9 @@ class RoomPassbookLocalMetadataStore(
                 METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
                 METADATA_KEY_OFFLINE_FX_RATES,
             )
+
+        internal val MULTI_ACTION_RULE_METADATA_KEYS: List<String> =
+            listOf(PassbookCustomCategoryCodec.METADATA_KEY_MERCHANT_CATEGORY_RULES)
     }
 }
 
@@ -1570,6 +1799,7 @@ private fun computeSetAnnotation(
     personalSharePaise: Long?,
     categorySplits: List<TransactionCategorySplit>,
     billedInrOverridePaise: Long?,
+    excludeFromSpendOverride: Boolean?,
     updatedAtEpochMillis: Long,
 ): Pair<Map<String, TransactionAnnotation>, List<ManualCashExpense>> {
     val normalizedNote = note.trim()
@@ -1586,6 +1816,7 @@ private fun computeSetAnnotation(
             personalSharePaise = normalizedPersonalShare,
             categorySplits = normalizedSplits,
             billedInrOverridePaise = billedInrOverridePaise,
+            excludeFromSpendOverride = excludeFromSpendOverride,
         )
     val nextAnnotations =
         if (candidate.isEmpty) {
@@ -1669,6 +1900,7 @@ private fun computeBatchUpdatedAnnotations(
                 personalSharePaise = if (nextExcluded) null else existing?.personalSharePaise?.takeIf { it > 0L },
                 categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = existing?.billedInrOverridePaise?.takeIf { it > 0L },
+                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
             )
         if (candidate.isEmpty) {
             nextAnnotations.remove(txnId)
@@ -1724,6 +1956,7 @@ private fun normalizeAnnotationBatch(
                 personalSharePaise = normalizedPersonalShare,
                 categorySplits = normalizedSplits,
                 billedInrOverridePaise = normalizedBilledInrOverride,
+                excludeFromSpendOverride = raw.excludeFromSpendOverride,
             )
         normalized[txnId] = if (candidate.isEmpty) null else candidate
     }

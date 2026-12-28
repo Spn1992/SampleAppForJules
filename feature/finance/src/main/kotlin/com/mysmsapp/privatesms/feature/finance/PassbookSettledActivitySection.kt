@@ -421,6 +421,26 @@ private fun SettledActivityRowSelectionSlot(
     val isSelected by remember(txn.id, selectedTransactionIdsState) {
         derivedStateOf { txn.id in selectedTransactionIdsState.value }
     }
+    val overlay =
+        remember(txn, annotation, compiledMerchantRuleIndex) {
+            resolveEffectiveTransactionOverlay(
+                transaction = txn,
+                annotation = annotation,
+                compiledRuleIndex = compiledMerchantRuleIndex,
+            )
+        }
+    val displayTxn =
+        remember(txn, overlay.displayMerchantName, overlay.isRenamedByRule) {
+            if (overlay.isRenamedByRule) {
+                txn.copy(merchantDisplayName = overlay.displayMerchantName)
+            } else {
+                txn
+            }
+        }
+    val effectiveAnnotation =
+        remember(txn.id, annotation, overlay) {
+            overlay.toEffectiveAnnotation(txn.id, annotation)
+        }
     val explicitKey =
         remember(
             txn,
@@ -428,11 +448,12 @@ private fun SettledActivityRowSelectionSlot(
             categoryOverrides,
             manualCashCategories,
             compiledMerchantRuleIndex,
+            overlay.ruleCategoryKey,
         ) {
             categoryKeyOverrides[txn.id]
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
-                ?: compiledMerchantRuleIndex.resolveCategoryKey(txn)
+                ?: overlay.ruleCategoryKey
         }
     val customLabel =
         remember(explicitKey, customCategories) {
@@ -452,12 +473,14 @@ private fun SettledActivityRowSelectionSlot(
         remember(
             txn,
             annotation,
+            overlay.effectiveExcludedFromSpend,
+            overlay.isExcludedByRule,
             explicitKey,
             compiledMerchantRuleIndex,
             customCategoriesById,
             refundDisplayInfo,
         ) {
-            if (annotation?.categorySplits.orEmpty().isNotEmpty() && !annotation!!.excludedFromSpend) {
+            if (annotation?.categorySplits.orEmpty().isNotEmpty() && !overlay.effectiveExcludedFromSpend) {
                 val fallbackKey =
                     explicitKey ?: PassbookExpenseCategorizer.categorizeKey(
                         txn = txn,
@@ -470,6 +493,7 @@ private fun SettledActivityRowSelectionSlot(
                     fallbackCategory = resolvePassbookCategory(fallbackKey, customCategoriesById),
                     customCategoriesById = customCategoriesById,
                     linkedRefundPaise = refundDisplayInfo?.cappedRefundedPaise ?: 0L,
+                    ruleExcludedFromSpend = overlay.isExcludedByRule,
                 )
             } else {
                 emptyList()
@@ -490,13 +514,13 @@ private fun SettledActivityRowSelectionSlot(
             onToggleTransactionSelection?.let { toggle -> { toggle(txn.id) } }
         }
     SettledActivityRowSurface(
-        txn = txn,
+        txn = displayTxn,
         index = index,
         totalCount = totalCount,
         hideBalances = hideBalances,
         categoryOverride = builtInOverride,
         customCategoryLabel = customLabel,
-        annotation = annotation,
+        annotation = effectiveAnnotation,
         refundDisplayInfo = refundDisplayInfo,
         splitAllocations = splitAllocations,
         selectedCategoryKey = selectedCategoryKey,
