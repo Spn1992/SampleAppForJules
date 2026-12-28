@@ -388,6 +388,7 @@ class BlockingViewModel(
     private var observeReport1909HistoryJob: Job? = null
     private var observeSystemBlocklistSyncJob: Job? = null
     private var observeSystemSyncIssuesJob: Job? = null
+    private var initialSystemBlocklistAvailabilityJob: Job? = null
     private var previewJob: Job? = null
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
@@ -403,14 +404,12 @@ class BlockingViewModel(
     private var pendingContactUriAfterPermission: Pair<Uri, BlockingContactPickTarget>? = null
 
     init {
-        val systemUnavailableReason = repository.systemBlocklistUnavailableReason()
         _uiState.update {
             it.copy(
                 isContactsPermissionGranted = repository.hasContactsPermission(),
-                isSystemBlocklistAvailable = systemUnavailableReason == null,
-                systemBlocklistUnavailableReason = systemUnavailableReason,
             )
         }
+        refreshInitialSystemBlocklistAvailability()
         startObservingRules()
         startObservingQuarantinedMessages()
         startObservingUnknownSenderPolicy()
@@ -418,6 +417,23 @@ class BlockingViewModel(
         startObservingReport1909History()
         startObservingSystemBlocklistSync()
         startObservingSystemSyncIssues()
+    }
+
+    private fun refreshInitialSystemBlocklistAvailability() {
+        initialSystemBlocklistAvailabilityJob?.cancel()
+        initialSystemBlocklistAvailabilityJob =
+            viewModelScope.launch {
+                val systemUnavailableReason =
+                    withContext(ioDispatcher) {
+                        repository.systemBlocklistUnavailableReason()
+                    }
+                _uiState.update {
+                    it.copy(
+                        isSystemBlocklistAvailable = systemUnavailableReason == null,
+                        systemBlocklistUnavailableReason = systemUnavailableReason,
+                    )
+                }
+            }
     }
 
     private fun startObservingSystemBlocklistSync() {
@@ -448,6 +464,7 @@ class BlockingViewModel(
     }
 
     fun onBlockingScreenLoaded() {
+        initialSystemBlocklistAvailabilityJob?.cancel()
         viewModelScope.launch {
             val (unavailableReason, syncEnabled) =
                 withContext(ioDispatcher) {
@@ -470,6 +487,7 @@ class BlockingViewModel(
     }
 
     fun setSystemBlocklistSyncEnabled(enabled: Boolean) {
+        initialSystemBlocklistAvailabilityJob?.cancel()
         viewModelScope.launch {
             if (enabled) {
                 val unavailableReason =
@@ -690,9 +708,11 @@ class BlockingViewModel(
                 }
 
                 is SystemBlocklistReadResult.Success -> {
-                    openSystemBlocklistImportPreview(
-                        SystemBlocklistSyncHelper.toParsedBlocklistImport(readResult.entries),
-                    )
+                    val parsed =
+                        withContext(computeDispatcher) {
+                            SystemBlocklistSyncHelper.toParsedBlocklistImport(readResult.entries)
+                        }
+                    openSystemBlocklistImportPreview(parsed)
                 }
             }
         }

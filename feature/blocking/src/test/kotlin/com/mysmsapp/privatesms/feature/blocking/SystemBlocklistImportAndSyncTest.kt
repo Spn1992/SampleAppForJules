@@ -1,4 +1,4 @@
-@file:Suppress("TooManyFunctions")
+@file:Suppress("TooManyFunctions", "LargeClass")
 
 package com.mysmsapp.privatesms.feature.blocking
 
@@ -12,8 +12,11 @@ import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumbersProvider
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistWriteResult
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -22,12 +25,19 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -69,6 +79,7 @@ class SystemBlocklistImportAndSyncTest {
             report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
             ioDispatcher = testDispatcher,
             previewDebounceMillis = 0L,
+            computeDispatcher = testDispatcher,
         )
 
     @Test
@@ -709,22 +720,189 @@ class SystemBlocklistImportAndSyncTest {
             assertEquals(setOf("+15550008888", "+15550009999"), systemProvider.unblockedNumbers.toSet())
         }
 
+    @Test
+    fun viewModel_init_checksSystemBlocklistAvailabilityOnIoDispatcher() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val ioExecutor =
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "test-blocking-init-io")
+            }
+        try {
+            val checkStarted = CountDownLatch(1)
+            val allowCheckToFinish = CountDownLatch(1)
+            val observedThread = AtomicReference<String?>()
+            systemProvider.unavailableReason = SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
+            systemProvider.onUnavailableReason = {
+                observedThread.set(Thread.currentThread().name)
+                checkStarted.countDown()
+                allowCheckToFinish.await(5, TimeUnit.SECONDS)
+            }
+
+            val viewModel =
+                BlockingViewModel(
+                    repository = repository,
+                    report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+                    ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                    previewDebounceMillis = 0L,
+                )
+
+            // ViewModel init must return without waiting for the IO check to finish
+            assertFalse(viewModel.uiState.value.isSystemBlocklistAvailable)
+            assertNull(viewModel.uiState.value.systemBlocklistUnavailableReason)
+            assertTrue(checkStarted.await(5, TimeUnit.SECONDS))
+            allowCheckToFinish.countDown()
+
+            awaitCondition {
+                viewModel.uiState.value.systemBlocklistUnavailableReason ==
+                    SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
+            }
+            assertFalse(viewModel.uiState.value.isSystemBlocklistAvailable)
+            assertTrue(
+                "Expected IO dispatcher thread, got ${observedThread.get()}",
+                observedThread.get()?.startsWith("test-blocking-init-io") == true,
+            )
+        } finally {
+            ioExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun viewModel_onBlockingScreenLoadedAndSetSyncEnabled_cancelInFlightStartupAvailabilityCheck() =
+        runTest(testDispatcher) {
+            val unavailableReasonCalls = AtomicInteger(0)
+            systemProvider.unavailableReason = SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
+            systemProvider.onUnavailableReason = { unavailableReasonCalls.incrementAndGet() }
+
+            val viewModelForLoad = createViewModel()
+            systemProvider.unavailableReason = null
+            viewModelForLoad.onBlockingScreenLoaded()
+            advanceUntilIdle()
+
+            assertEquals(1, unavailableReasonCalls.get())
+            assertTrue(viewModelForLoad.uiState.value.isSystemBlocklistAvailable)
+            assertNull(viewModelForLoad.uiState.value.systemBlocklistUnavailableReason)
+
+            unavailableReasonCalls.set(0)
+            systemProvider.unavailableReason = SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
+            val viewModelForDisable = createViewModel()
+            viewModelForDisable.setSystemBlocklistSyncEnabled(false)
+            advanceUntilIdle()
+
+            assertEquals(0, unavailableReasonCalls.get())
+            assertFalse(viewModelForDisable.uiState.value.isSystemBlocklistSyncEnabled)
+        }
+
+    @Test
+    fun viewModel_prepareSystemBlocklistImport_offloadsParsingToComputeDispatcherAndHandlesEmptyImport() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val ioExecutor = Executors.newSingleThreadExecutor { Thread(it, "test-blocking-import-io") }
+        val computeExecutor = Executors.newSingleThreadExecutor { Thread(it, "test-blocking-import-compute") }
+        try {
+            val queryThread = AtomicReference<String?>()
+            val computeDispatches = AtomicInteger(0)
+            val computeThread = AtomicReference<String?>()
+            val trackingComputeDispatcher =
+                trackingDispatcher(computeExecutor.asCoroutineDispatcher(), computeDispatches, computeThread)
+            systemProvider.onQueryBlockedNumbers = { queryThread.set(Thread.currentThread().name) }
+            systemProvider.entries.add(
+                SystemBlockedNumberEntry(originalNumber = "+15551234567", e164Number = "+15551234567"),
+            )
+
+            val viewModel =
+                BlockingViewModel(
+                    repository = repository,
+                    report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+                    ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                    previewDebounceMillis = 0L,
+                    computeDispatcher = trackingComputeDispatcher,
+                )
+
+            viewModel.prepareSystemBlocklistImport()
+            awaitCondition { viewModel.uiState.value.activeOverlay is BlockingOverlayState.BlocklistImportPreview }
+            assertTrue(
+                "Expected IO dispatcher thread for query, got ${queryThread.get()}",
+                queryThread.get()?.startsWith("test-blocking-import-io") == true,
+            )
+            assertTrue(
+                "Expected compute dispatcher thread for parsing, got ${computeThread.get()}",
+                computeThread.get()?.startsWith("test-blocking-import-compute") == true,
+            )
+            assertTrue(computeDispatches.get() >= 1)
+
+            // Verify empty parsed blocklist still resets transfer progress and shows empty-import banner
+            viewModel.dismissBlocklistImportPreview()
+            systemProvider.entries.clear()
+            systemProvider.entries.add(SystemBlockedNumberEntry(originalNumber = "VM-PROMO", e164Number = null))
+            val dispatchesBeforeEmpty = computeDispatches.get()
+            viewModel.prepareSystemBlocklistImport()
+            awaitCondition {
+                !viewModel.uiState.value.isBlocklistTransferInProgress &&
+                    viewModel.uiState.value.statusBannerRes ==
+                    BlockingTextResource.Plain(R.string.blocking_status_system_import_empty)
+            }
+            assertFalse(viewModel.uiState.value.statusBannerIsError)
+            assertTrue(computeDispatches.get() > dispatchesBeforeEmpty)
+        } finally {
+            ioExecutor.shutdownNow()
+            computeExecutor.shutdownNow()
+        }
+    }
+
+    private fun trackingDispatcher(
+        delegate: CoroutineDispatcher,
+        dispatchCount: AtomicInteger,
+        lastThreadName: AtomicReference<String?>,
+    ): CoroutineDispatcher =
+        object : CoroutineDispatcher() {
+            override fun dispatch(
+                context: CoroutineContext,
+                block: Runnable,
+            ) {
+                delegate.dispatch(
+                    context,
+                    Runnable {
+                        dispatchCount.incrementAndGet()
+                        lastThreadName.set(Thread.currentThread().name)
+                        block.run()
+                    },
+                )
+            }
+        }
+
+    private fun awaitCondition(
+        timeoutMs: Long = 5_000L,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+        assertTrue("Condition was not satisfied within ${timeoutMs}ms", condition())
+    }
+
     private class FakeSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
         var unavailableReason: SystemBlocklistUnavailableReason? = null
         var mirrorWritesIntoEntries: Boolean = false
+        var onUnavailableReason: (() -> Unit)? = null
+        var onQueryBlockedNumbers: (() -> Unit)? = null
         val entries: MutableList<SystemBlockedNumberEntry> = mutableListOf()
         val blockedNumbers: MutableList<String> = mutableListOf()
         val unblockedNumbers: MutableList<String> = mutableListOf()
         val blockResultForNumber: MutableMap<String, SystemBlocklistWriteResult> = mutableMapOf()
         val unblockResultForNumber: MutableMap<String, SystemBlocklistWriteResult> = mutableMapOf()
 
-        override fun isAvailable(): Boolean = unavailableReason == null
+        override fun isAvailable(): Boolean = unavailableReason() == null
 
-        override fun unavailableReason(): SystemBlocklistUnavailableReason? = unavailableReason
+        override fun unavailableReason(): SystemBlocklistUnavailableReason? {
+            onUnavailableReason?.invoke()
+            return unavailableReason
+        }
 
-        override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult =
-            unavailableReason?.let { SystemBlocklistReadResult.Unavailable(it) }
+        override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult {
+            onQueryBlockedNumbers?.invoke()
+            return unavailableReason?.let { SystemBlocklistReadResult.Unavailable(it) }
                 ?: SystemBlocklistReadResult.Success(entries.toList())
+        }
 
         override suspend fun blockNumber(number: String): SystemBlocklistWriteResult {
             blockResultForNumber[number]?.let { return it }
