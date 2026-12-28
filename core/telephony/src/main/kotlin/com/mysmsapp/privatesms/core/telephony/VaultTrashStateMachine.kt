@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.RollbackProviderBackedBatchItem
 import com.mysmsapp.privatesms.core.database.SmsHideSnapshotBatchItem
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.TrashLeadItemProjection
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
@@ -171,6 +172,7 @@ class VaultTrashStateMachine(
         VaultTrashTransition.RECYCLE_BIN_RETENTION_MILLIS
     },
     private val providerRestoreSyncHook: ProviderRestoreSyncHook = ProviderRestoreSyncHook.NO_OP,
+    private val preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
 ) {
     private class RefCountedMutex {
         val mutex = Mutex()
@@ -1629,12 +1631,44 @@ class VaultTrashStateMachine(
             items = prepared.map { it.batchItem },
             clearVaultThreadIfEmpty = true,
         )
+        cleanupPreRegisteredContactsIfVaultEmpty(prepared)
         for (item in prepared) {
             deferredCiphertextPathsToDelete.addAll(item.ciphertextPaths)
         }
         val restoredRecords = prepared.map { it.batchItem.restoredMeta.toDomainModel() }
         providerRestoreSyncHook.onMessagesRestoredToProvider(restoredRecords)
         return restoredRecords
+    }
+
+    private suspend fun cleanupPreRegisteredContactsIfVaultEmpty(prepared: List<PreparedRematerialization>) {
+        val store = preRegisteredContactsStore ?: return
+        val unvaultedNormalizedAddresses =
+            prepared
+                .asSequence()
+                .filter { it.transition == VaultTrashTransition.UNVAULT_TO_INBOX }
+                .map {
+                    SenderAddressNormalizer.DEFAULT.normalize(
+                        it.batchItem.restoredMeta.address
+                            .trim(),
+                    )
+                }.filter { it.isNotEmpty() }
+                .toSet()
+        if (unvaultedNormalizedAddresses.isEmpty()) return
+
+        val remainingVaultedNormalized =
+            dao
+                .getDistinctVaultedAddresses()
+                .asSequence()
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        val addressesToClear = unvaultedNormalizedAddresses - remainingVaultedNormalized
+        if (addressesToClear.isEmpty()) return
+
+        val now = clockMillis()
+        for (normalizedAddress in addressesToClear) {
+            store.removeContact(normalizedAddress, nowMillis = now)
+        }
     }
 
     private fun insertAndVerifySingleProviderRow(

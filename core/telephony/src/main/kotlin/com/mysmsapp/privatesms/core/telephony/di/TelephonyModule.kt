@@ -240,6 +240,7 @@ abstract class TelephonyModule {
             radioDispatcher: Lazy<ScheduledSmsRadioDispatcher>,
             retentionPreferencesStore: RetentionPreferencesStore,
             syncReconciler: Lazy<TelephonySyncReconciler>,
+            preRegisteredContactsStore: VaultPreRegisteredContactsStore,
         ): VaultTrashStateMachine =
             VaultTrashStateMachine(
                 dao = dao,
@@ -261,6 +262,7 @@ abstract class TelephonyModule {
                     ProviderRestoreSyncHook { restoredRecords ->
                         syncReconciler.get().registerRestoredProviderMessages(restoredRecords)
                     },
+                preRegisteredContactsStore = preRegisteredContactsStore,
             )
 
         @Provides

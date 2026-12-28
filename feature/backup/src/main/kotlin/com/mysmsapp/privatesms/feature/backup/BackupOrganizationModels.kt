@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
+import com.mysmsapp.privatesms.core.database.validateAndCanonicalizeVaultContactAddress
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
@@ -16,9 +19,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -45,6 +50,8 @@ object BackupSettingsAllowlist {
     const val COMPOSE_SAVED_RECIPIENT_LISTS_KEY: String = "compose_saved_recipient_lists_v1"
     const val AUTO_REMIND_BOOKMARKED_OFFERS_KEY: String = "auto_remind_bookmarked_offers"
     const val VAULT_DISCREET_NOTIFICATION_LABEL_KEY: String = "vault_discreet_notification_label"
+    const val VAULT_PRE_REGISTERED_CONTACTS_KEY: String =
+        VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS
     const val NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY: String = "notification_repeat_unread_interval_minutes"
     const val NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY: String = "notification_repeat_unread_max_count"
     const val NOTIFICATION_QUIET_HOURS_START_MINUTES_KEY: String = "notification_quiet_hours_start_minutes"
@@ -114,6 +121,7 @@ object BackupSettingsAllowlist {
             "notification_hide_sensitive_previews",
             "vault_discreet_notifications_enabled",
             VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
+            VAULT_PRE_REGISTERED_CONTACTS_KEY,
             NOTIFICATION_REPEAT_UNREAD_INTERVAL_MINUTES_KEY,
             NOTIFICATION_REPEAT_UNREAD_MAX_COUNT_KEY,
             "notification_per_sim_channels_enabled",
@@ -211,6 +219,8 @@ object BackupSettingsAllowlist {
                     ?.name
             RETENTION_RECYCLE_BIN_WINDOW_KEY -> normalizeRecycleBinRetentionWindow(value)
             INBOX_SORT_MODE_KEY -> InboxSortMode.fromStorageValue(value).storageValue
+            VAULT_PRE_REGISTERED_CONTACTS_KEY ->
+                VaultPreRegisteredContactsBackupCodec.normalize(value)
             VAULT_DISCREET_NOTIFICATION_LABEL_KEY,
             NOTIFICATION_ACTION_SLOT_1_KEY,
             NOTIFICATION_ACTION_SLOT_2_KEY,
@@ -444,6 +454,107 @@ private fun parsePromoOptOutTimestamp(obj: JsonObject): Long? {
     if (primitive.isString) return null
     val timestamp = primitive.longOrNull ?: return null
     return timestamp.takeIf { it >= 0L }
+}
+
+internal object VaultPreRegisteredContactsBackupCodec {
+    private const val FIELD_NORMALIZED_ADDRESS = "normalizedAddress"
+    private const val FIELD_DISPLAY_ADDRESS = "displayAddress"
+    private const val FIELD_DISPLAY_NAME = "displayName"
+    private const val FIELD_CREATED_AT_MILLIS = "createdAtMillis"
+
+    fun normalize(rawJson: String): String? {
+        val parsed = parse(rawJson)
+        return if (parsed.isEmpty()) null else encode(parsed)
+    }
+
+    fun merge(
+        existingJson: String?,
+        restoredJson: String,
+    ): String? {
+        val existing = parse(existingJson)
+        val restored = parse(restoredJson)
+        if (existing.isEmpty() && restored.isEmpty()) return null
+        val merged = LinkedHashMap<String, VaultPreRegisteredContact>(existing.size + restored.size)
+        for (contact in existing) {
+            merged[contact.normalizedAddress] = contact
+        }
+        for (contact in restored) {
+            if (contact.normalizedAddress !in merged) {
+                merged[contact.normalizedAddress] = contact
+            }
+        }
+        return encode(merged.values.sortedByDescending { it.createdAtMillis })
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    fun parse(rawJson: String?): List<VaultPreRegisteredContact> {
+        val trimmed = rawJson?.trim().orEmpty()
+        if (trimmed.isEmpty()) return emptyList()
+        val array =
+            try {
+                Json.parseToJsonElement(trimmed) as? JsonArray
+            } catch (_: Exception) {
+                null
+            } ?: return emptyList()
+        val byNormalized = LinkedHashMap<String, VaultPreRegisteredContact>(array.size)
+        for (element in array) {
+            val contact = parseEntry(element as? JsonObject ?: continue) ?: continue
+            if (contact.normalizedAddress !in byNormalized) {
+                byNormalized[contact.normalizedAddress] = contact
+            }
+        }
+        return byNormalized.values.sortedByDescending { it.createdAtMillis }
+    }
+
+    fun encode(contacts: List<VaultPreRegisteredContact>): String =
+        buildJsonArray {
+            for (contact in contacts) {
+                add(
+                    buildJsonObject {
+                        put(FIELD_NORMALIZED_ADDRESS, contact.normalizedAddress)
+                        put(FIELD_DISPLAY_ADDRESS, contact.displayAddress)
+                        contact.displayName?.let { put(FIELD_DISPLAY_NAME, it) }
+                        put(FIELD_CREATED_AT_MILLIS, contact.createdAtMillis)
+                    },
+                )
+            }
+        }.toString()
+
+    private fun parseEntry(obj: JsonObject): VaultPreRegisteredContact? {
+        val rawNormalized =
+            (obj[FIELD_NORMALIZED_ADDRESS] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.trim()
+                .orEmpty()
+        val (canonical, validationError) = validateAndCanonicalizeVaultContactAddress(rawNormalized)
+        if (validationError != null || canonical == null) return null
+        val displayAddress =
+            (obj[FIELD_DISPLAY_ADDRESS] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it.none { ch -> ch.isISOControl() } }
+                ?: canonical
+        val displayName =
+            (obj[FIELD_DISPLAY_NAME] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && it.none { ch -> ch.isISOControl() } }
+        val createdAtMillis =
+            (obj[FIELD_CREATED_AT_MILLIS] as? JsonPrimitive)
+                ?.takeIf { !it.isString }
+                ?.longOrNull
+                ?.coerceAtLeast(0L)
+                ?: 0L
+        return VaultPreRegisteredContact(
+            normalizedAddress = canonical,
+            displayAddress = displayAddress,
+            displayName = displayName,
+            createdAtMillis = createdAtMillis,
+        )
+    }
 }
 
 @Serializable
