@@ -398,6 +398,72 @@ private fun RecurringGroupedList(
     }
 }
 
+private data class RecurringCommitmentBadgeLabels(
+    val statusLabel: String,
+    val cadenceLabel: String,
+    val manualBadgeLabel: String?,
+    val priceChangeLabel: String?,
+    val remainingEmiLabel: String?,
+) {
+    val spokenSummary: String
+        get() =
+            buildList {
+                add(statusLabel)
+                add(cadenceLabel)
+                if (manualBadgeLabel != null) add(manualBadgeLabel)
+                if (priceChangeLabel != null) add(priceChangeLabel)
+                if (remainingEmiLabel != null) add(remainingEmiLabel)
+            }.joinToString(", ")
+}
+
+@Composable
+private fun resolveCommitmentBadgeLabels(
+    item: PassbookRecurringBillItem,
+    hideBalances: Boolean,
+): RecurringCommitmentBadgeLabels {
+    val statusLabel = resolveStatusBadgeText(item)
+    val cadenceLabel = stringResource(item.cadence.labelResId)
+    val manualBadgeLabel =
+        if (item.manualTemplateId != null) {
+            stringResource(R.string.passbook_manual_recurring_badge)
+        } else {
+            null
+        }
+    val priceChangeLabel =
+        item.priceChange?.let { change ->
+            if (hideBalances) {
+                if (change.isIncrease) {
+                    stringResource(R.string.passbook_recurring_price_up_masked)
+                } else {
+                    stringResource(R.string.passbook_recurring_price_down_masked)
+                }
+            } else {
+                val formattedDelta = InrCurrencyFormatter.formatAmount(abs(change.deltaPaise))
+                val pct = abs(change.deltaPercent)
+                if (change.isIncrease) {
+                    stringResource(R.string.passbook_recurring_price_up, formattedDelta, pct)
+                } else {
+                    stringResource(R.string.passbook_recurring_price_down, formattedDelta, pct)
+                }
+            }
+        }
+    val remainingEmiLabel =
+        item.remainingInstallments?.let { remaining ->
+            if (remaining <= 0) {
+                stringResource(R.string.passbook_recurring_emi_completed)
+            } else {
+                pluralStringResource(R.plurals.passbook_recurring_emi_remaining, remaining, remaining)
+            }
+        }
+    return RecurringCommitmentBadgeLabels(
+        statusLabel = statusLabel,
+        cadenceLabel = cadenceLabel,
+        manualBadgeLabel = manualBadgeLabel,
+        priceChangeLabel = priceChangeLabel,
+        remainingEmiLabel = remainingEmiLabel,
+    )
+}
+
 @Composable
 private fun RecurringCommitmentRow(
     index: Int,
@@ -408,7 +474,7 @@ private fun RecurringCommitmentRow(
     onManage: (() -> Unit)?,
 ) {
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
-    val statusLabel = resolveStatusBadgeText(item)
+    val badgeLabels = resolveCommitmentBadgeLabels(item = item, hideBalances = hideBalances)
     val detailText = buildCommitmentDetailText(item)
     val merchantName =
         item.merchantDisplayName.ifBlank {
@@ -419,7 +485,7 @@ private fun RecurringCommitmentRow(
             R.string.passbook_insights_recurring_row_cd,
             merchantName,
             amountDisplay.spokenText,
-            statusLabel,
+            badgeLabels.spokenSummary,
             detailText,
         )
     val rowContainerColor =
@@ -510,8 +576,7 @@ private fun RecurringCommitmentRow(
             }
             RecurringCommitmentBadgesRow(
                 item = item,
-                statusLabel = statusLabel,
-                hideBalances = hideBalances,
+                badgeLabels = badgeLabels,
             )
             Text(
                 text = detailText,
@@ -526,8 +591,7 @@ private fun RecurringCommitmentRow(
 @Composable
 private fun RecurringCommitmentBadgesRow(
     item: PassbookRecurringBillItem,
-    statusLabel: String,
-    hideBalances: Boolean,
+    badgeLabels: RecurringCommitmentBadgeLabels,
 ) {
     val isInactive = item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE
     val isUpcoming = item.status == PassbookRecurringBillStatus.UPCOMING && !isInactive
@@ -549,38 +613,47 @@ private fun RecurringCommitmentBadgesRow(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         StateBadgePill(
-            text = statusLabel,
+            text = badgeLabels.statusLabel,
             backgroundColor = statusBg,
             textColor = statusFg,
         )
         StateBadgePill(
-            text = stringResource(item.cadence.labelResId),
+            text = badgeLabels.cadenceLabel,
             backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             textColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (item.manualTemplateId != null) {
+        if (badgeLabels.manualBadgeLabel != null) {
             StateBadgePill(
-                text = stringResource(R.string.passbook_manual_recurring_badge),
+                text = badgeLabels.manualBadgeLabel,
                 backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                 textColor = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
-        item.priceChange?.let { change ->
-            RecurringPriceChangePill(
-                merchantKey = item.merchantKey,
-                priceChange = change,
-                hideBalances = hideBalances,
+        val priceChange = item.priceChange
+        if (priceChange != null && badgeLabels.priceChangeLabel != null) {
+            StateBadgePill(
+                text = badgeLabels.priceChangeLabel,
+                backgroundColor =
+                    if (priceChange.isIncrease) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                textColor =
+                    if (priceChange.isIncrease) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag(PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge(item.merchantKey)),
             )
         }
-        item.remainingInstallments?.let { remaining ->
-            val emiText =
-                if (remaining <= 0) {
-                    stringResource(R.string.passbook_recurring_emi_completed)
-                } else {
-                    pluralStringResource(R.plurals.passbook_recurring_emi_remaining, remaining, remaining)
-                }
+        if (badgeLabels.remainingEmiLabel != null) {
             StateBadgePill(
-                text = emiText,
+                text = badgeLabels.remainingEmiLabel,
                 backgroundColor = MaterialTheme.colorScheme.primaryContainer,
                 textColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier =
@@ -590,51 +663,6 @@ private fun RecurringCommitmentBadgesRow(
             )
         }
     }
-}
-
-@Composable
-private fun RecurringPriceChangePill(
-    merchantKey: String,
-    priceChange: PassbookRecurringPriceChange,
-    hideBalances: Boolean,
-) {
-    val label =
-        if (hideBalances) {
-            if (priceChange.isIncrease) {
-                stringResource(R.string.passbook_recurring_price_up_masked)
-            } else {
-                stringResource(R.string.passbook_recurring_price_down_masked)
-            }
-        } else {
-            val formattedDelta = InrCurrencyFormatter.formatAmount(abs(priceChange.deltaPaise))
-            val pct = abs(priceChange.deltaPercent)
-            if (priceChange.isIncrease) {
-                stringResource(R.string.passbook_recurring_price_up, formattedDelta, pct)
-            } else {
-                stringResource(R.string.passbook_recurring_price_down, formattedDelta, pct)
-            }
-        }
-    val bg =
-        if (priceChange.isIncrease) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer
-        }
-    val fg =
-        if (priceChange.isIncrease) {
-            MaterialTheme.colorScheme.onErrorContainer
-        } else {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        }
-    StateBadgePill(
-        text = label,
-        backgroundColor = bg,
-        textColor = fg,
-        modifier =
-            Modifier
-                .semantics(mergeDescendants = true) {}
-                .testTag(PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge(merchantKey)),
-    )
 }
 
 @Composable

@@ -34,7 +34,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -186,16 +185,22 @@ private fun PassbookTabSegment(
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(cornerRadius))
                 .background(containerColor)
+                .testTag(tab.testTag)
                 .selectable(
                     selected = isSelected,
                     onClick = onClick,
                     role = Role.Tab,
-                ).semantics(mergeDescendants = true) {
+                ).then(
                     if (customContentDescription != null) {
-                        contentDescription = customContentDescription
-                    }
-                }.padding(horizontal = 6.dp, vertical = 6.dp)
-                .testTag(tab.testTag),
+                        Modifier.passbookMaskedContainerSemantics(
+                            contentDescription = customContentDescription,
+                            role = Role.Tab,
+                            selected = isSelected,
+                        )
+                    } else {
+                        Modifier.semantics(mergeDescendants = true) {}
+                    },
+                ).padding(horizontal = 6.dp, vertical = 6.dp),
     ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -210,7 +215,7 @@ private fun PassbookTabSegment(
                     ),
                 color = contentColor,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = Int.MAX_VALUE,
                 softWrap = true,
             )
             if (badgeCount > 0) {

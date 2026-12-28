@@ -6,9 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -168,6 +170,7 @@ internal fun Modifier.passbookMaskedContainerSemantics(
     contentDescription: String,
     role: Role? = null,
     selected: Boolean? = null,
+    liveRegion: LiveRegionMode? = null,
 ): Modifier =
     clearAndSetSemantics {
         this.contentDescription = contentDescription
@@ -176,6 +179,9 @@ internal fun Modifier.passbookMaskedContainerSemantics(
         }
         if (selected != null) {
             this.selected = selected
+        }
+        if (liveRegion != null) {
+            this.liveRegion = liveRegion
         }
     }
 

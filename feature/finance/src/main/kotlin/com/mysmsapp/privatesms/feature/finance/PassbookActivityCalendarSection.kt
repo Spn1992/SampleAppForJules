@@ -49,7 +49,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -536,11 +535,13 @@ private fun CalendarDayCell(
             modifier
                 .heightIn(min = 52.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .testTag(PassbookActivityCalendarTestTags.dayCellTag(day.date))
                 .clickable(role = Role.Button, onClick = onClick)
-                .semantics(mergeDescendants = true) {
-                    selected = day.isSelected
-                    contentDescription = cellCd
-                }.testTag(PassbookActivityCalendarTestTags.dayCellTag(day.date)),
+                .passbookMaskedContainerSemantics(
+                    contentDescription = cellCd,
+                    role = Role.Button,
+                    selected = day.isSelected,
+                ),
     ) {
         Column(
             modifier =
@@ -867,8 +868,6 @@ private fun CalendarBillStripRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         val amountPaise = bill.amountPaise
