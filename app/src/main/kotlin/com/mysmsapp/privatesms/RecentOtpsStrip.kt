@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -186,7 +187,7 @@ internal fun RecentOtpsSection(
 ) {
     val normalizedExpiryMinutes = remember(expiryMinutes) { normalizeOtpExpiryMinutes(expiryMinutes) }
     val expiryWindowMillis = normalizedExpiryMinutes.toLong() * 60_000L
-    var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+    var nowEpochMs by remember(threads, nowEpochMsProvider) { mutableLongStateOf(nowEpochMsProvider()) }
     val items =
         remember(threads, nowEpochMs, expiryWindowMillis, expiredGraceMillis) {
             deriveRecentOtpItems(

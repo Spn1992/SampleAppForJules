@@ -4140,7 +4140,7 @@ private fun PassbookFinancialMonthStartDayDialog(
     onApply: (Int) -> Unit,
 ) {
     var selectedDay by remember(initialStartDay) {
-        mutableStateOf(SmsDateFormatter.normalizeFinancialMonthStartDay(initialStartDay))
+        mutableIntStateOf(SmsDateFormatter.normalizeFinancialMonthStartDay(initialStartDay))
     }
     val previewRange =
         if (selectedDay == SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY) {
