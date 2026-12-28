@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
@@ -2126,14 +2127,18 @@ private fun ThreadGalleryStarredTab(
                                 )
                             }
                         }
+                        val showInChatLabel = stringResource(R.string.inbox_gallery_show_in_chat)
                         TextButton(
                             onClick = { onShowInChat(item.messageId) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("thread_gallery_starred_show_in_chat_$index"),
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = showInChatLabel,
+                                        supplementalContext = senderDisplayName,
+                                    ).testTag("thread_gallery_starred_show_in_chat_$index"),
                         ) {
-                            Text(stringResource(R.string.inbox_gallery_show_in_chat))
+                            Text(showInChatLabel)
                         }
                     }
                 },

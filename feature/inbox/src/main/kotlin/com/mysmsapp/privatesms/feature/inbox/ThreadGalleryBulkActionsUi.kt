@@ -47,6 +47,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -230,58 +232,65 @@ internal fun ThreadGallerySelectionTopBar(
         color = colors.secondaryContainer,
         modifier = Modifier.fillMaxWidth().testTag("thread_gallery_selection_top_bar"),
     ) {
-        Row(
+        AdaptiveHeaderRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onExitSelection,
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("thread_gallery_exit_selection"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = stringResource(R.string.inbox_gallery_close_selection_cd),
-                    tint = colors.onSecondaryContainer,
-                )
-            }
-            Text(
-                text = stringResource(R.string.inbox_gallery_selected_summary_format, selectedCount, formattedBytes),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSecondaryContainer,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag("thread_gallery_selection_summary"),
-            )
-            TextButton(
-                onClick = onToggleSelectAll,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("thread_gallery_select_all"),
-            ) {
-                Text(
-                    text =
-                        stringResource(
-                            if (allVisibleSelected) {
-                                R.string.inbox_gallery_deselect_all
-                            } else {
-                                R.string.inbox_gallery_select_all
-                            },
-                        ),
-                    color = colors.onSecondaryContainer,
-                )
-            }
-        }
+            titleContent = { titleModifier ->
+                Row(
+                    modifier = titleModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onExitSelection,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("thread_gallery_exit_selection"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.inbox_gallery_close_selection_cd),
+                            tint = colors.onSecondaryContainer,
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.inbox_gallery_selected_summary_format, selectedCount, formattedBytes),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSecondaryContainer,
+                        modifier =
+                            Modifier
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 8.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("thread_gallery_selection_summary"),
+                    )
+                }
+            },
+            trailingContent = {
+                TextButton(
+                    onClick = onToggleSelectAll,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("thread_gallery_select_all"),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (allVisibleSelected) {
+                                    R.string.inbox_gallery_deselect_all
+                                } else {
+                                    R.string.inbox_gallery_select_all
+                                },
+                            ),
+                        color = colors.onSecondaryContainer,
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -314,57 +323,57 @@ internal fun ThreadGalleryBulkActionBar(
                             .testTag("thread_gallery_readonly_notice"),
                 )
             }
-            Row(
+            AdaptiveEqualButtonRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = onExportSelected,
-                    enabled = selectedCount > 0 && !isBusy,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("thread_gallery_bulk_export"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.inbox_gallery_bulk_export_cta),
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDeleteSelected,
-                    enabled = selectedCount > 0 && !isBusy && isSmsRoleHeld && canDelete,
-                    colors =
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = colors.error,
-                        ),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("thread_gallery_bulk_delete"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.inbox_gallery_bulk_delete_cta),
-                        modifier = Modifier.padding(start = 6.dp),
-                    )
-                }
-            }
+                horizontalSpacing = 10.dp,
+                firstButton = { buttonModifier, _ ->
+                    OutlinedButton(
+                        onClick = onExportSelected,
+                        enabled = selectedCount > 0 && !isBusy,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("thread_gallery_bulk_export"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.inbox_gallery_bulk_export_cta),
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                },
+                secondButton = { buttonModifier, _ ->
+                    OutlinedButton(
+                        onClick = onDeleteSelected,
+                        enabled = selectedCount > 0 && !isBusy && isSmsRoleHeld && canDelete,
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = colors.error,
+                            ),
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("thread_gallery_bulk_delete"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.inbox_gallery_bulk_delete_cta),
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                },
+            )
         }
     }
 }
