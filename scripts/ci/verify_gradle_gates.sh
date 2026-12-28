@@ -453,18 +453,25 @@ run_test_stage() {
 }
 
 run_static_stage() {
-  local -a code_quality_tasks=(
-    lintRelease
-    lintStandardRelease
-  )
-  if [[ "$PR_MODE" != "true" ]]; then
-    code_quality_tasks+=(lintOfflineRelease)
+  local -a code_quality_tasks
+  if [[ "$PR_MODE" == "true" ]]; then
+    code_quality_tasks=(
+      lintRelease
+      lintStandardRelease
+      detekt
+      verifyDetektBaseline
+      spotlessCheck
+    )
+  else
+    code_quality_tasks=(
+      lintRelease
+      lintStandardRelease
+      lintOfflineRelease
+      detekt
+      verifyDetektBaseline
+      spotlessCheck
+    )
   fi
-  code_quality_tasks+=(
-    detekt
-    verifyDetektBaseline
-    spotlessCheck
-  )
 
   local -a supply_chain_tasks=(
     :app:licensee
