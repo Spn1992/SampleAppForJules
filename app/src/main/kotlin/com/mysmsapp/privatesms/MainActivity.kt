@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.Button
@@ -155,8 +156,12 @@ import androidx.navigation.toRoute
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.launchGuarded
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
@@ -167,6 +172,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
@@ -212,6 +218,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.model.sortedForInbox
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -266,6 +273,8 @@ import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesDeleteResult
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
+import com.mysmsapp.privatesms.feature.inbox.ChatSnoozeBottomSheet
+import com.mysmsapp.privatesms.feature.inbox.ChatSnoozePreset
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxConfirmationDialog
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
@@ -276,6 +285,7 @@ import com.mysmsapp.privatesms.feature.inbox.InboxUnreadCountBadge
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeBadge
 import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeResult
+import com.mysmsapp.privatesms.feature.inbox.computeChatSnoozeUntilEpochMillis
 import com.mysmsapp.privatesms.feature.offers.OffersDestination
 import com.mysmsapp.privatesms.feature.offers.OffersRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
@@ -437,6 +447,7 @@ object InboxTestTags {
     const val SELECTION_PIN_BUTTON = "inbox_action_pin"
     const val SELECTION_STAR_BUTTON = "inbox_action_star"
     const val SELECTION_MUTE_BUTTON = "inbox_action_mute"
+    const val SELECTION_SNOOZE_BUTTON = "inbox_action_snooze"
     const val SELECTION_ARCHIVE_BUTTON = "inbox_action_archive"
     const val SELECTION_MARK_READ_BUTTON = "inbox_action_mark_read"
     const val SELECTION_MOVE_TO_BUTTON = "inbox_action_move_to"
@@ -2763,12 +2774,33 @@ class MainActivity : FragmentActivity() {
                                                         R.plurals.inbox_feedback_unmuted_conversations
                                                     },
                                             ) {
-                                                updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                    existing.copy(
-                                                        isMuted = muted,
-                                                        updatedAtMillis = now,
-                                                    )
+                                                val previous =
+                                                    updateThreadTriageFlags(targetThreads) { existing, now ->
+                                                        existing.copy(
+                                                            isMuted = muted,
+                                                            updatedAtMillis = now,
+                                                        )
+                                                    }
+                                                if (!muted) {
+                                                    clearStaleSnoozeOnUnmute(targetThreads)
                                                 }
+                                                previous
+                                            }
+                                        },
+                                        onSnoozeThreads = { targetThreads, preset ->
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes = R.plurals.inbox_feedback_snoozed_conversations,
+                                            ) {
+                                                snoozeThreads(targetThreads, preset)
+                                            }
+                                        },
+                                        onClearSnoozeThreads = { targetThreads ->
+                                            runThreadTriageAction(
+                                                targetThreads = targetThreads,
+                                                feedbackPluralsRes = R.plurals.inbox_feedback_unsnoozed_conversations,
+                                            ) {
+                                                clearSnoozeThreads(targetThreads)
                                             }
                                         },
                                         onToggleReadThreads = { targetThreads, markRead ->
@@ -3704,6 +3736,48 @@ class MainActivity : FragmentActivity() {
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
+    private suspend fun snoozeThreads(
+        threads: List<InboxThreadSummary>,
+        preset: ChatSnoozePreset,
+    ): List<Pair<String, ThreadTriageStateEntity?>> {
+        if (threads.isEmpty()) return emptyList()
+        val db = privateSmsDatabase.get()
+        val previous =
+            snoozeThreadsInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+                preset = preset,
+            )
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return previous
+    }
+
+    private suspend fun clearSnoozeThreads(threads: List<InboxThreadSummary>): List<Pair<String, ThreadTriageStateEntity?>> {
+        if (threads.isEmpty()) return emptyList()
+        val db = privateSmsDatabase.get()
+        val previous =
+            clearThreadsSnoozeInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+            )
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return previous
+    }
+
+    private suspend fun clearStaleSnoozeOnUnmute(threads: List<InboxThreadSummary>) {
+        if (threads.isEmpty()) return
+        val db = privateSmsDatabase.get()
+        clearStaleSnoozeOnUnmuteInDaos(
+            appMetadataDao = db.appMetadataDao(),
+            conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+            threads = threads,
+        )
+    }
+
     private suspend fun toggleThreadsReadState(
         threads: List<InboxThreadSummary>,
         markRead: Boolean,
@@ -4412,6 +4486,8 @@ internal fun MainWorkspaceShell(
     onToggleStarThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleArchiveThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
+    onSnoozeThreads: (List<InboxThreadSummary>, ChatSnoozePreset) -> Unit = { _, _ -> },
+    onClearSnoozeThreads: (List<InboxThreadSummary>) -> Unit = {},
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
@@ -4514,6 +4590,8 @@ internal fun MainWorkspaceShell(
                                 onToggleStarThreads = onToggleStarThreads,
                                 onToggleArchiveThreads = onToggleArchiveThreads,
                                 onToggleMuteThreads = onToggleMuteThreads,
+                                onSnoozeThreads = onSnoozeThreads,
+                                onClearSnoozeThreads = onClearSnoozeThreads,
                                 onToggleReadThreads = onToggleReadThreads,
                                 onMarkAllRead = onMarkAllRead,
                                 onMoveThreadsToCategory = onMoveThreadsToCategory,
@@ -4650,6 +4728,8 @@ fun InboxHomeScreen(
     onToggleStarThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleArchiveThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
+    onSnoozeThreads: (List<InboxThreadSummary>, ChatSnoozePreset) -> Unit = { _, _ -> },
+    onClearSnoozeThreads: (List<InboxThreadSummary>) -> Unit = {},
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
@@ -4720,6 +4800,7 @@ fun InboxHomeScreen(
             derivedStateOf { selectedThreadKeysState.value.isNotEmpty() }
         }
     var moveToSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var snoozeSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var pendingVaultLockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var clearSelectionOnVaultLockConfirm by remember { mutableStateOf(false) }
     var pendingBlockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
@@ -4969,6 +5050,7 @@ fun InboxHomeScreen(
             onToggleReadThreads,
             onToggleArchiveThreads,
             onToggleStarThreads,
+            onToggleMuteThreads,
             onMoveThreadsToTrash,
         ) {
             { thread, action ->
@@ -4983,6 +5065,8 @@ fun InboxHomeScreen(
                     InboxSwipeAction.ARCHIVE -> onToggleArchiveThreads(listOf(thread), !thread.isArchived)
                     InboxSwipeAction.MOVE_TO -> moveToSheetThreads = listOf(thread)
                     InboxSwipeAction.STAR -> onToggleStarThreads(listOf(thread), !thread.isStarred)
+                    InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isMuted)
+                    InboxSwipeAction.SNOOZE -> snoozeSheetThreads = listOf(thread)
                     InboxSwipeAction.MOVE_TO_TRASH -> {
                         if (isSmsRoleHeld) {
                             onMoveThreadsToTrash(listOf(thread))
@@ -5220,6 +5304,30 @@ fun InboxHomeScreen(
                                         stringResource(
                                             if (allMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
                                         ),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    modifier = Modifier.padding(start = 4.dp),
+                                )
+                            }
+
+                            TextButton(
+                                onClick = {
+                                    val targets = selectedThreads
+                                    selectedThreadKeysState.value = emptySet()
+                                    snoozeSheetThreads = targets
+                                },
+                                colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(InboxTestTags.SELECTION_SNOOZE_BUTTON),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Snooze,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.inbox_action_snooze),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     modifier = Modifier.padding(start = 4.dp),
                                 )
@@ -5789,6 +5897,7 @@ fun InboxHomeScreen(
                                             onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
                                             onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
                                             onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
+                                            onSnooze = { snoozeSheetThreads = listOf(thread) },
                                             onMoveTo = { moveToSheetThreads = listOf(thread) },
                                             onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
                                             onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
@@ -5890,6 +5999,23 @@ fun InboxHomeScreen(
                 moveToSheetThreads = emptyList()
                 onMoveThreadsToCustomFolder(targets, destination, scope, customFolderName)
             },
+        )
+    }
+
+    if (snoozeSheetThreads.isNotEmpty()) {
+        ChatSnoozeBottomSheet(
+            isCurrentlySnoozed = snoozeSheetThreads.any { it.isMuted },
+            onSelectPreset = { preset ->
+                val targets = snoozeSheetThreads
+                snoozeSheetThreads = emptyList()
+                onSnoozeThreads(targets, preset)
+            },
+            onClearSnooze = {
+                val targets = snoozeSheetThreads
+                snoozeSheetThreads = emptyList()
+                onClearSnoozeThreads(targets)
+            },
+            onDismiss = { snoozeSheetThreads = emptyList() },
         )
     }
 
@@ -7198,3 +7324,135 @@ internal fun ConsumeConversationMarkedUnreadExitEffect(
         }
     }
 }
+
+internal fun resolveInboxSnoozeMetadataKey(thread: InboxThreadSummary): String {
+    val snoozeKey =
+        if (thread.threadId > 0L) {
+            "thread_${thread.threadId}"
+        } else {
+            SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress).ifEmpty { "thread_unknown" }
+        }
+    return "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}$snoozeKey"
+}
+
+@Suppress("LongParameterList")
+internal suspend fun snoozeThreadsInDaos(
+    appMetadataDao: AppMetadataDao,
+    threadTriageStateDao: ThreadTriageStateDao,
+    conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+    threads: List<InboxThreadSummary>,
+    preset: ChatSnoozePreset,
+    nowMillis: Long = System.currentTimeMillis(),
+): List<Pair<String, ThreadTriageStateEntity?>> {
+    if (threads.isEmpty()) return emptyList()
+    val untilMillis = computeChatSnoozeUntilEpochMillis(preset = preset, nowMillis = nowMillis)
+    val previous =
+        updateThreadTriageFlagsInDao(
+            dao = threadTriageStateDao,
+            threads = threads,
+            now = nowMillis,
+        ) { existing, now ->
+            existing.copy(
+                isMuted = true,
+                updatedAtMillis = now,
+            )
+        }
+    for (thread in threads) {
+        val threadIdOpt = thread.threadId.takeIf { it > 0L }
+        val sender = thread.senderAddress
+        appMetadataDao.upsertValue(
+            key = resolveInboxSnoozeMetadataKey(thread),
+            value = untilMillis.toString(),
+            nowMillis = nowMillis,
+        )
+        val canonicalPrefKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: thread.threadKey
+        val existingPref =
+            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                dao = conversationNotificationPreferenceDao,
+                threadId = threadIdOpt,
+                sender = sender,
+            )
+        conversationNotificationPreferenceDao.upsert(
+            (existingPref ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
+                alertLevel = ConversationAlertLevel.MUTED.name,
+                isMuted = true,
+                mutedUntilEpochMillis = untilMillis,
+                updatedAtEpochMillis = nowMillis,
+            ),
+        )
+    }
+    return previous
+}
+
+@Suppress("LongParameterList")
+internal suspend fun clearThreadsSnoozeInDaos(
+    appMetadataDao: AppMetadataDao,
+    threadTriageStateDao: ThreadTriageStateDao,
+    conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+    threads: List<InboxThreadSummary>,
+    nowMillis: Long = System.currentTimeMillis(),
+): List<Pair<String, ThreadTriageStateEntity?>> {
+    if (threads.isEmpty()) return emptyList()
+    val previous =
+        updateThreadTriageFlagsInDao(
+            dao = threadTriageStateDao,
+            threads = threads,
+            now = nowMillis,
+        ) { existing, now ->
+            existing.copy(
+                isMuted = false,
+                updatedAtMillis = now,
+            )
+        }
+    clearStaleSnoozeOnUnmuteInDaos(
+        appMetadataDao = appMetadataDao,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        threads = threads,
+        nowMillis = nowMillis,
+    )
+    return previous
+}
+
+internal suspend fun clearStaleSnoozeOnUnmuteInDaos(
+    appMetadataDao: AppMetadataDao,
+    conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+    threads: List<InboxThreadSummary>,
+    nowMillis: Long = System.currentTimeMillis(),
+) {
+    if (threads.isEmpty()) return
+    for (thread in threads) {
+        val threadIdOpt = thread.threadId.takeIf { it > 0L }
+        val sender = thread.senderAddress
+        val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadIdOpt, sender)
+        snoozeKeys.forEach { key -> appMetadataDao.deleteByKey(key) }
+        val existingPref =
+            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                dao = conversationNotificationPreferenceDao,
+                threadId = threadIdOpt,
+                sender = sender,
+            )
+        if (existingPref != null && existingPref.hasMutedOrTimedSnoozeState()) {
+            val updatedAlertLevel =
+                if (existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true)) {
+                    ConversationAlertLevel.DEFAULT.name
+                } else {
+                    existingPref.alertLevel
+                }
+            conversationNotificationPreferenceDao.upsert(
+                existingPref.copy(
+                    alertLevel = updatedAlertLevel,
+                    isMuted = false,
+                    mutedUntilEpochMillis = null,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+        }
+    }
+}
+
+private fun ConversationNotificationPreferenceEntity.hasMutedOrTimedSnoozeState(): Boolean =
+    isMuted ||
+        alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true) ||
+        mutedUntilEpochMillis != null

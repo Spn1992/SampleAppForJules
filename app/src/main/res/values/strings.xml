@@ -30,6 +30,7 @@
     <string name="inbox_action_move_to">Move to</string>
     <string name="inbox_action_mute">Mute</string>
     <string name="inbox_action_unmute">Unmute</string>
+    <string name="inbox_action_snooze">Snooze</string>
     <string name="inbox_action_lock_to_vault">Lock to Vault</string>
     <string name="inbox_action_move_to_trash">Move to Trash</string>
     <string name="inbox_action_block">Block</string>
@@ -234,6 +235,14 @@
     <plurals name="inbox_feedback_unmuted_conversations">
         <item quantity="one">Unmuted 1 conversation.</item>
         <item quantity="other">Unmuted %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_snoozed_conversations">
+        <item quantity="one">Snoozed 1 conversation.</item>
+        <item quantity="other">Snoozed %1$d conversations.</item>
+    </plurals>
+    <plurals name="inbox_feedback_unsnoozed_conversations">
+        <item quantity="one">Cleared snooze for 1 conversation.</item>
+        <item quantity="other">Cleared snooze for %1$d conversations.</item>
     </plurals>
     <plurals name="inbox_feedback_marked_read">
         <item quantity="one">Marked 1 conversation as read.</item>

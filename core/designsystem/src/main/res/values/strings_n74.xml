@@ -16,6 +16,8 @@
     <string name="inbox_swipe_action_archive">Archive</string>
     <string name="inbox_swipe_action_move_to">Move to</string>
     <string name="inbox_swipe_action_star">Star</string>
+    <string name="inbox_swipe_action_mute">Mute / Unmute</string>
+    <string name="inbox_swipe_action_snooze">Snooze</string>
     <string name="inbox_swipe_action_move_to_trash">Move to Trash</string>
 
     <!-- OtpRetentionWindow & FolderRetentionWindow -->

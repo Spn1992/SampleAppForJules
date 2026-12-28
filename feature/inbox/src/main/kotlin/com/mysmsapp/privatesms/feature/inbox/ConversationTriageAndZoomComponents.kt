@@ -93,7 +93,7 @@ internal fun stepChatFontScale(
 
 internal fun formatChatFontScalePercent(scale: Float): Int = (sanitizeChatFontScale(scale) * 100f).roundToInt()
 
-internal fun computeChatSnoozeUntilEpochMillis(
+fun computeChatSnoozeUntilEpochMillis(
     preset: ChatSnoozePreset,
     nowMillis: Long = System.currentTimeMillis(),
     zoneId: ZoneId = ZoneId.systemDefault(),
@@ -301,7 +301,7 @@ internal fun ConversationSnoozeBanner(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ChatSnoozeBottomSheet(
+fun ChatSnoozeBottomSheet(
     isCurrentlySnoozed: Boolean,
     onSelectPreset: (ChatSnoozePreset) -> Unit,
     onClearSnooze: () -> Unit,

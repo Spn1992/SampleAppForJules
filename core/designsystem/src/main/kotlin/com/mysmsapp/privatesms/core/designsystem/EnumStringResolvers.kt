@@ -32,6 +32,8 @@ fun InboxSwipeAction.labelRes(): Int =
         InboxSwipeAction.ARCHIVE -> R.string.inbox_swipe_action_archive
         InboxSwipeAction.MOVE_TO -> R.string.inbox_swipe_action_move_to
         InboxSwipeAction.STAR -> R.string.inbox_swipe_action_star
+        InboxSwipeAction.MUTE -> R.string.inbox_swipe_action_mute
+        InboxSwipeAction.SNOOZE -> R.string.inbox_swipe_action_snooze
         InboxSwipeAction.MOVE_TO_TRASH -> R.string.inbox_swipe_action_move_to_trash
     }
 
