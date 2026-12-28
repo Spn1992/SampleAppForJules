@@ -176,7 +176,7 @@ internal fun formatNetWorthMonthLabel(monthKey: String): String =
 internal fun netWorthSnapshotIdForMonth(monthKey: String): String = "nw_snapshot_$monthKey"
 
 internal fun computeNetWorthSummary(
-    liquidPositionSummary: PassbookLiquidPositionSummary,
+    liquidBalanceSummary: PassbookLiquidBalanceSummary,
     manualAccounts: List<PassbookManualAccount>,
 ): PassbookNetWorthSummary {
     val visibleManual = manualAccounts.filterNot { it.isHidden }
@@ -184,29 +184,48 @@ internal fun computeNetWorthSummary(
     val visibleAssets = visibleManual.filter { it.side == PassbookManualAccountSide.ASSET }
     val visibleLiabilities = visibleManual.filter { it.side == PassbookManualAccountSide.LIABILITY }
 
-    val liquidAssetsPaise = liquidPositionSummary.totalLiquidBalancePaise ?: 0L
+    val liquidAssetsPaise = liquidBalanceSummary.totalLiquidBalancePaise ?: 0L
     val manualAssetsPaise = visibleAssets.sumOf { it.currentBalancePaise }
     val totalAssetsPaise = liquidAssetsPaise + manualAssetsPaise
 
-    val cardDuesPaise = liquidPositionSummary.totalCardDuesPaise
+    val cardDuesPaise = liquidBalanceSummary.totalCardDuesPaise
     val manualLiabilitiesPaise = visibleLiabilities.sumOf { it.currentBalancePaise }
     val totalLiabilitiesPaise = cardDuesPaise + manualLiabilitiesPaise
 
     return PassbookNetWorthSummary(
         liquidAssetsPaise = liquidAssetsPaise,
-        hasLiquidBalance = liquidPositionSummary.hasLiquidBalance,
+        hasLiquidBalance = liquidBalanceSummary.hasLiquidBalance,
         manualAssetsPaise = manualAssetsPaise,
         totalAssetsPaise = totalAssetsPaise,
         cardDuesPaise = cardDuesPaise,
         manualLiabilitiesPaise = manualLiabilitiesPaise,
         totalLiabilitiesPaise = totalLiabilitiesPaise,
-        netLiquidPositionPaise = liquidPositionSummary.netLiquidPositionPaise,
+        netLiquidPositionPaise = liquidBalanceSummary.netLiquidPositionPaise,
         totalNetWorthPaise = totalAssetsPaise - totalLiabilitiesPaise,
         visibleManualAssetCount = visibleAssets.size,
         visibleManualLiabilityCount = visibleLiabilities.size,
         hiddenManualAccountCount = hiddenCount,
     )
 }
+
+internal fun computeNetWorthSummary(
+    liquidPositionSummary: PassbookLiquidPositionSummary,
+    manualAccounts: List<PassbookManualAccount>,
+): PassbookNetWorthSummary =
+    computeNetWorthSummary(
+        liquidBalanceSummary =
+            PassbookLiquidBalanceSummary(
+                totalLiquidBalancePaise = liquidPositionSummary.totalLiquidBalancePaise,
+                totalCardDuesPaise = liquidPositionSummary.totalCardDuesPaise,
+                netLiquidPositionPaise = liquidPositionSummary.netLiquidPositionPaise,
+                reportingLiquidAccountCount = liquidPositionSummary.reportingLiquidAccountCount,
+                totalLiquidAccountCount = liquidPositionSummary.totalLiquidAccountCount,
+                reportingCardDueCount = liquidPositionSummary.reportingCardDueCount,
+                oldestBalanceSmsTimestampMillis = liquidPositionSummary.oldestBalanceSmsTimestampMillis,
+                includesManualCash = liquidPositionSummary.includesManualCash,
+            ),
+        manualAccounts = manualAccounts,
+    )
 
 internal fun computeNetWorthTrendSummary(
     snapshots: List<PassbookNetWorthSnapshot>,

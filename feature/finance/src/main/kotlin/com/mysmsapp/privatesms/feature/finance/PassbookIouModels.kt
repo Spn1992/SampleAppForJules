@@ -39,6 +39,25 @@ enum class PassbookIouFilter {
     ALL,
 }
 
+enum class PassbookSplitMode {
+    EQUAL,
+    EXACT,
+    PERCENTAGE,
+    SHARES,
+    ;
+
+    companion object {
+        fun fromStoredValue(raw: String?): PassbookSplitMode? =
+            when (raw?.trim()?.uppercase(Locale.ROOT)) {
+                "EQUAL" -> EQUAL
+                "EXACT" -> EXACT
+                "PERCENTAGE" -> PERCENTAGE
+                "SHARES" -> SHARES
+                else -> null
+            }
+    }
+}
+
 data class PassbookIouEntry(
     val iouId: String,
     val counterpartyName: String,
@@ -52,6 +71,8 @@ data class PassbookIouEntry(
     val settlementStatus: PassbookIouStatus = PassbookIouStatus.OPEN,
     val createdAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = 0L,
+    val splitGroupId: String? = null,
+    val splitMode: PassbookSplitMode? = null,
 )
 
 data class PassbookIouSettlementLink(
@@ -98,7 +119,7 @@ data class PassbookIouLedgerSummary(
     val totalUserOwesPaise: Long = 0L,
     val netBalancePaise: Long = 0L,
     val counterparties: List<PassbookIouCounterpartyBalance> = emptyList(),
-    val entriesBySourceTransactionId: Map<String, PassbookIouEntrySummary> = emptyMap(),
+    val entriesBySourceTransactionId: Map<String, List<PassbookIouEntrySummary>> = emptyMap(),
     /**
      * Primary display currency code derived from ledger entries (falls back to "INR" when empty).
      * Scalar totals mirror the primary currency only and never sum across distinct currencies.
@@ -253,7 +274,10 @@ object PassbookIouCalculator {
                             ?.trim()
                             ?.takeIf { it.isNotEmpty() }
                     sourceId?.let { it to summary }
-                }.toMap()
+                }.groupBy(
+                    keySelector = { it.first },
+                    valueTransform = { it.second },
+                )
 
         val counterparties = buildCounterpartyBalances(entrySummaries)
         val currencyTotals = buildCurrencyTotals(counterparties)

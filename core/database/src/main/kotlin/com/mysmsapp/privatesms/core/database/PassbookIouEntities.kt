@@ -7,6 +7,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
         Index(value = ["normalized_counterparty_key", "updated_at_epoch_millis"]),
         Index(value = ["settlement_status", "updated_at_epoch_millis"]),
         Index(value = ["source_transaction_id"]),
+        Index(value = ["split_group_id"]),
     ],
 )
 data class PassbookIouEntryEntity(
@@ -50,6 +52,10 @@ data class PassbookIouEntryEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "split_group_id")
+    val splitGroupId: String? = null,
+    @ColumnInfo(name = "split_mode")
+    val splitMode: String? = null,
 )
 
 /**
@@ -120,6 +126,19 @@ interface PassbookIouDao {
 
     @Query("DELETE FROM passbook_iou_entries WHERE iou_id = :iouId")
     suspend fun deleteEntryById(iouId: String)
+
+    @Transaction
+    suspend fun applySplitBatch(
+        entriesToUpsert: List<PassbookIouEntryEntity>,
+        entryIdsToDelete: List<String>,
+    ) {
+        entryIdsToDelete.forEach { iouId ->
+            deleteEntryById(iouId)
+        }
+        if (entriesToUpsert.isNotEmpty()) {
+            upsertEntries(entriesToUpsert)
+        }
+    }
 
     @Query(
         "SELECT * FROM passbook_iou_settlement_links " +

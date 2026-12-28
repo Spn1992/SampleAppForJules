@@ -86,17 +86,43 @@ internal object PassbookLiquidPositionTestTags {
     const val SAFE_TO_SPEND_SHORTFALL_BADGE = "liquid_position_safe_to_spend_shortfall_badge"
 }
 
-@Suppress("LongParameterList")
-internal fun computeLiquidPositionSummary(
+/**
+ * Obligations-free aggregate summary of visible liquid balances (bank accounts + wallets),
+ * visible credit card bill dues, and derived net liquid position.
+ */
+data class PassbookLiquidBalanceSummary(
+    val totalLiquidBalancePaise: Long?,
+    val totalCardDuesPaise: Long,
+    val netLiquidPositionPaise: Long?,
+    val reportingLiquidAccountCount: Int,
+    val totalLiquidAccountCount: Int,
+    val reportingCardDueCount: Int,
+    val oldestBalanceSmsTimestampMillis: Long?,
+    val includesManualCash: Boolean = false,
+) {
+    val hasLiquidBalance: Boolean
+        get() = reportingLiquidAccountCount > 0 && totalLiquidBalancePaise != null
+
+    companion object {
+        val EMPTY =
+            PassbookLiquidBalanceSummary(
+                totalLiquidBalancePaise = null,
+                totalCardDuesPaise = 0L,
+                netLiquidPositionPaise = null,
+                reportingLiquidAccountCount = 0,
+                totalLiquidAccountCount = 0,
+                reportingCardDueCount = 0,
+                oldestBalanceSmsTimestampMillis = null,
+            )
+    }
+}
+
+internal fun computeLiquidBalanceSummary(
     accounts: List<FinancialAccountRef>,
     hiddenAccountIds: Set<String>,
     cardBillDueByAccountId: Map<String, CardBillDueSummary>,
     selectedAccountId: String? = null,
-    upcoming30dObligationsPaise: Long = 0L,
-    upcoming30dObligationCount: Int = 0,
-    overdueBillsPaise: Long = 0L,
-    overdueBillCount: Int = 0,
-): PassbookLiquidPositionSummary {
+): PassbookLiquidBalanceSummary {
     val visibleAccounts =
         accounts
             .filterNot { it.accountId in hiddenAccountIds }
@@ -126,12 +152,9 @@ internal fun computeLiquidPositionSummary(
             .mapNotNull { cardBillDueByAccountId[it.accountId]?.totalDuePaise }
             .toList()
     val totalCardDues = cardDues.sum()
-    val effective30dObligationsPaise = maxOf(upcoming30dObligationsPaise, overdueBillsPaise)
-    val effective30dObligationCount = maxOf(upcoming30dObligationCount, overdueBillCount)
     val netPositionOrNull = totalLiquidBalance?.let { it - totalCardDues }
-    val safeToSpendOrNull = totalLiquidBalance?.let { it - effective30dObligationsPaise }
 
-    return PassbookLiquidPositionSummary(
+    return PassbookLiquidBalanceSummary(
         totalLiquidBalancePaise = totalLiquidBalance,
         totalCardDuesPaise = totalCardDues,
         netLiquidPositionPaise = netPositionOrNull,
@@ -140,6 +163,40 @@ internal fun computeLiquidPositionSummary(
         reportingCardDueCount = cardDues.size,
         oldestBalanceSmsTimestampMillis = oldestBalanceTimestamp,
         includesManualCash = includesManualCash,
+    )
+}
+
+@Suppress("LongParameterList")
+internal fun computeLiquidPositionSummary(
+    accounts: List<FinancialAccountRef>,
+    hiddenAccountIds: Set<String>,
+    cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+    selectedAccountId: String? = null,
+    upcoming30dObligationsPaise: Long = 0L,
+    upcoming30dObligationCount: Int = 0,
+    overdueBillsPaise: Long = 0L,
+    overdueBillCount: Int = 0,
+): PassbookLiquidPositionSummary {
+    val balanceSummary =
+        computeLiquidBalanceSummary(
+            accounts = accounts,
+            hiddenAccountIds = hiddenAccountIds,
+            cardBillDueByAccountId = cardBillDueByAccountId,
+            selectedAccountId = selectedAccountId,
+        )
+    val effective30dObligationsPaise = maxOf(upcoming30dObligationsPaise, overdueBillsPaise)
+    val effective30dObligationCount = maxOf(upcoming30dObligationCount, overdueBillCount)
+    val safeToSpendOrNull = balanceSummary.totalLiquidBalancePaise?.let { it - effective30dObligationsPaise }
+
+    return PassbookLiquidPositionSummary(
+        totalLiquidBalancePaise = balanceSummary.totalLiquidBalancePaise,
+        totalCardDuesPaise = balanceSummary.totalCardDuesPaise,
+        netLiquidPositionPaise = balanceSummary.netLiquidPositionPaise,
+        reportingLiquidAccountCount = balanceSummary.reportingLiquidAccountCount,
+        totalLiquidAccountCount = balanceSummary.totalLiquidAccountCount,
+        reportingCardDueCount = balanceSummary.reportingCardDueCount,
+        oldestBalanceSmsTimestampMillis = balanceSummary.oldestBalanceSmsTimestampMillis,
+        includesManualCash = balanceSummary.includesManualCash,
         upcoming30dObligationsPaise = effective30dObligationsPaise,
         upcoming30dObligationCount = effective30dObligationCount,
         overdueBillsPaise = overdueBillsPaise,

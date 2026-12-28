@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
@@ -720,33 +721,13 @@ fun PrivateVaultManagementScreen(
                     }
                 }
             val smsEnvelopesState by
-                produceState<List<ArchivedSmsEnvelopeEntity>?>(
+                smsEnvelopesFlow.collectAsStateWithLifecycle<List<ArchivedSmsEnvelopeEntity>?>(
                     initialValue = if (hasEnvelopeObserver) null else emptyList(),
-                    smsEnvelopesFlow,
-                    hasEnvelopeObserver,
-                ) {
-                    if (!hasEnvelopeObserver) {
-                        value = emptyList()
-                    } else {
-                        smsEnvelopesFlow.collect { emitted ->
-                            value = emitted
-                        }
-                    }
-                }
+                )
             val mmsPdusState by
-                produceState<List<ArchivedMmsPduEntity>>(
+                mmsPdusFlow.collectAsStateWithLifecycle<List<ArchivedMmsPduEntity>>(
                     initialValue = emptyList(),
-                    mmsPdusFlow,
-                    hasMmsPduObserver,
-                ) {
-                    if (!hasMmsPduObserver) {
-                        value = emptyList()
-                    } else {
-                        mmsPdusFlow.collect { emitted ->
-                            value = emitted
-                        }
-                    }
-                }
+                )
             val hasObservedEnvelopes = smsEnvelopesState != null
             val smsEnvelopes = smsEnvelopesState.orEmpty()
             val envelopesByMetaId =
