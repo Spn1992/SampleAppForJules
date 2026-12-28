@@ -1,0 +1,177 @@
+package com.mysmsapp.privatesms.feature.backup.export
+
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
+import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.MmsPartRecord
+import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
+import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
+import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.IOException
+import java.util.Base64
+
+class BackupImportSupportTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    fun normalizeBackupMmsTimestamp_convertsSecondsAndPreservesMillis() {
+        assertEquals(1_765_000_000_000L, normalizeBackupMmsTimestamp(1_765_000_000L))
+        assertEquals(1_765_000_000_123L, normalizeBackupMmsTimestamp(1_765_000_000_123L))
+        assertEquals(0L, normalizeBackupMmsTimestamp(0L))
+        assertEquals(-5L, normalizeBackupMmsTimestamp(-5L))
+    }
+
+    @Test
+    fun base64PartDecoder_spillsWithExpectedPrefixAndDeletesOnClose() {
+        val payload = ByteArray(12 * 1024) { idx -> ((idx * 7 + 3) and 0xFF).toByte() }
+        val encoded = Base64.getEncoder().encodeToString(payload)
+        val expectedSha = PartPayloadHasher.sha256Hex(payload)
+
+        for (prefix in listOf("json-mms-part-", "xml-mms-part-")) {
+            val stagingDir = tempFolder.newFolder("staging-$prefix")
+            val decoder =
+                BackupBase64PartDecoder(
+                    stagingDirectory = stagingDir,
+                    spillThresholdBytes = 4 * 1024,
+                    tempFilePrefix = prefix,
+                )
+            val decoded = decoder.decodeOrNull(encoded)
+            assertNotNull(decoded)
+            assertEquals(expectedSha, decoded!!.sha256Hex)
+            assertEquals(payload.size.toLong(), decoded.byteSize)
+
+            val spilledFiles = stagingDir.listFiles().orEmpty()
+            assertEquals(1, spilledFiles.size)
+            assertTrue(
+                "Expected spilled file name to start with '$prefix', got '${spilledFiles[0].name}'",
+                spilledFiles[0].name.startsWith(prefix),
+            )
+            assertTrue(spilledFiles[0].name.endsWith(".bin"))
+
+            val readBack = decoded.staged.openInputStream().use { it.readBytes() }
+            assertArrayEquals(payload, readBack)
+
+            decoded.staged.close()
+            assertEquals(0, stagingDir.listFiles().orEmpty().size)
+        }
+    }
+
+    @Test
+    fun base64PartDecoder_cleansUpSpilledTempFileOnMalformedTail() {
+        val stagingDir = tempFolder.newFolder("staging-malformed-tail")
+        val decoder =
+            BackupBase64PartDecoder(
+                stagingDirectory = stagingDir,
+                spillThresholdBytes = 256,
+                tempFilePrefix = "json-mms-part-",
+            )
+        val validPrefix = Base64.getEncoder().encodeToString(ByteArray(1026) { 0x2A })
+        val malformed = validPrefix + "@@@invalid@@@"
+
+        assertNull(decoder.decodeOrNull(malformed))
+        assertEquals(0, stagingDir.listFiles().orEmpty().size)
+    }
+
+    @Test
+    fun stagedAttachmentSource_preservesFormatLabelInMissingDigestException() {
+        val digest = "a".repeat(64)
+        for (formatLabel in listOf("JSON", "XML")) {
+            val source = StagedBackupAttachmentSource(emptyMap(), formatLabel = formatLabel)
+            assertFalse(source.attachmentExists(digest))
+            var caught: IOException? = null
+            try {
+                source.openAttachmentInputStream(digest)
+            } catch (e: IOException) {
+                caught = e
+            }
+            assertNotNull(caught)
+            assertEquals("Missing staged $formatLabel attachment for digest $digest", caught!!.message)
+        }
+    }
+
+    @Test
+    fun backupImportSession_recordMalformedCapsWarningsAndSupportsWarningFreeCounting() =
+        runBlocking {
+            val fingerprinter = RestoreFingerprinter()
+            val store = InMemorySmsRestoreStore()
+
+            val jsonSession =
+                BackupImportSession.create(
+                    fingerprinter = fingerprinter,
+                    restoreStore = store,
+                    overwriteExisting = false,
+                    contentSelection = RestoreContentSelection(),
+                    onProgress = null,
+                )
+            repeat(40) { idx ->
+                jsonSession.recordMalformed("Malformed entry #$idx")
+            }
+            val jsonReport = jsonSession.toReport()
+            assertEquals(40, jsonReport.skippedMalformed)
+            assertEquals(32, jsonReport.warnings.size)
+
+            val xmlSession =
+                BackupImportSession.create(
+                    fingerprinter = fingerprinter,
+                    restoreStore = store,
+                    overwriteExisting = false,
+                    contentSelection = RestoreContentSelection(),
+                    onProgress = null,
+                )
+            repeat(5) {
+                xmlSession.recordMalformed()
+            }
+            val xmlReport = xmlSession.toReport()
+            assertEquals(5, xmlReport.skippedMalformed)
+            assertTrue(xmlReport.warnings.isEmpty())
+        }
+
+    @Test
+    fun fingerprintBackupMmsRecord_isDeterministicForBinaryAndTextParts() {
+        val fingerprinter = RestoreFingerprinter()
+        val sha = PartPayloadHasher.sha256Hex(byteArrayOf(1, 2, 3, 4))
+        val record =
+            MmsMessageRecord(
+                timestampEpochMs = 1_765_000_000_000L,
+                messageBox = 1,
+                messageId = "mms-shared-fp-1",
+                subject = "Test",
+                addresses = listOf(MmsAddressRecord(type = MmsAddressRole.TYPE_FROM, address = "+15550001234")),
+                parts =
+                    listOf(
+                        MmsPartRecord(
+                            seq = 0,
+                            contentType = "text/plain",
+                            fileName = "",
+                            inlineText = "Hello",
+                            blobSha256 = null,
+                            byteSize = 5L,
+                        ),
+                        MmsPartRecord(
+                            seq = 1,
+                            contentType = "image/jpeg",
+                            fileName = "photo.jpg",
+                            inlineText = null,
+                            blobSha256 = sha.uppercase(),
+                            byteSize = 4L,
+                        ),
+                    ),
+            )
+        val fp1 = fingerprintBackupMmsRecord(fingerprinter, record)
+        val fp2 = fingerprintBackupMmsRecord(fingerprinter, record.copy())
+        assertEquals(fp1, fp2)
+        assertTrue(fp1.isNotBlank())
+    }
+}

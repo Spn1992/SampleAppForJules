@@ -3,12 +3,10 @@ package com.mysmsapp.privatesms.feature.backup.export
 import android.provider.Telephony
 import android.util.JsonReader
 import android.util.JsonToken
-import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
-import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
@@ -40,7 +38,12 @@ class JsonMessageBackupImporter(
     private val stagingDirectory: File? = null,
     private val spillThresholdBytes: Int = DEFAULT_SPILL_THRESHOLD_BYTES,
 ) {
-    private val partDecoder = JsonBase64PartDecoder(stagingDirectory, spillThresholdBytes)
+    private val partDecoder =
+        BackupBase64PartDecoder(
+            stagingDirectory = stagingDirectory,
+            spillThresholdBytes = spillThresholdBytes,
+            tempFilePrefix = TEMP_PART_PREFIX,
+        )
 
     suspend fun scanPreview(inputStream: InputStream): RestoreArchivePreview = JsonMessageBackupPreviewScanner.scanPreview(inputStream)
 
@@ -55,20 +58,12 @@ class JsonMessageBackupImporter(
             return XmlImportReport()
         }
         val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
-        val conflictPolicy =
-            if (overwriteExisting) {
-                ConflictResolutionPolicy.OVERWRITE_CONFIRMED
-            } else {
-                ConflictResolutionPolicy.KEEP_EXISTING
-            }
-        val existingMmsRecords =
-            if (restoreStore.supportsStreamingMmsPersistence()) null else restoreStore.currentMmsMessages()
         val state =
-            ImportSessionState(
+            BackupImportSession.create(
+                fingerprinter = fingerprinter,
                 restoreStore = restoreStore,
-                conflictPolicy = conflictPolicy,
+                overwriteExisting = overwriteExisting,
                 contentSelection = contentSelection,
-                existingMmsRecords = existingMmsRecords,
                 onProgress = onProgress,
             )
 
@@ -81,10 +76,7 @@ class JsonMessageBackupImporter(
             state.flushSmsBatch(smsSession)
         }
 
-        if (existingMmsRecords != null && state.newMmsRecords.isNotEmpty()) {
-            restoreStore.replaceAllMmsMessages(existingMmsRecords + state.newMmsRecords)
-        }
-
+        state.flushPendingMms()
         state.emitProgress(force = true)
         return state.toReport()
     }
@@ -92,7 +84,7 @@ class JsonMessageBackupImporter(
     private suspend fun importFossifyArray(
         reader: JsonReader,
         smsSession: SmsRestoreSession,
-        state: ImportSessionState,
+        state: BackupImportSession,
     ) {
         reader.beginArray()
         while (reader.hasNext()) {
@@ -122,7 +114,7 @@ class JsonMessageBackupImporter(
     private suspend fun importPlaintextObject(
         reader: JsonReader,
         smsSession: SmsRestoreSession,
-        state: ImportSessionState,
+        state: BackupImportSession,
     ) {
         var sawMessages = false
         reader.beginObject()
@@ -153,7 +145,7 @@ class JsonMessageBackupImporter(
     private suspend fun importPlaintextMessagesArray(
         reader: JsonReader,
         smsSession: SmsRestoreSession,
-        state: ImportSessionState,
+        state: BackupImportSession,
     ) {
         reader.beginArray()
         while (reader.hasNext()) {
@@ -208,7 +200,7 @@ class JsonMessageBackupImporter(
                     }
                     "parts" -> {
                         builder.hasMmsFields = true
-                        val knownDateMs = builder.rawDate?.let(::normalizeJsonMmsTimestamp)
+                        val knownDateMs = builder.rawDate?.let(::normalizeBackupMmsTimestamp)
                         val skipMedia =
                             !contentSelection.includeMmsAttachments ||
                                 (knownDateMs != null && !contentSelection.matchesTimestamp(knownDateMs))
@@ -371,7 +363,7 @@ class JsonMessageBackupImporter(
         ) : ParsedFossifyRecord
 
         data class Mms(
-            val mms: ParsedJsonMms,
+            val mms: ParsedBackupMms,
         ) : ParsedFossifyRecord
 
         data class Malformed(
@@ -394,7 +386,7 @@ class JsonMessageBackupImporter(
         var subject: String? = null
         val addresses = mutableListOf<MmsAddressRecord>()
         val parts = mutableListOf<MmsPartRecord>()
-        val stagedAttachments = HashMap<String, StagedJsonAttachment>()
+        val stagedAttachments = HashMap<String, StagedBackupAttachment>()
         val warnings = mutableListOf<String>()
         var missingAttachments: Int = 0
         var seqCounter: Int = 0
@@ -427,7 +419,7 @@ class JsonMessageBackupImporter(
         }
 
         private fun buildMms(contentSelection: RestoreContentSelection): ParsedFossifyRecord {
-            val timestampMs = rawDate?.let(::normalizeJsonMmsTimestamp)?.takeIf { it > 0L }
+            val timestampMs = rawDate?.let(::normalizeBackupMmsTimestamp)?.takeIf { it > 0L }
             val hasContent = addresses.isNotEmpty() || parts.isNotEmpty()
             if (timestampMs == null || !hasContent) {
                 return ParsedFossifyRecord.Malformed("Skipped malformed MMS record in JSON backup.")
@@ -451,9 +443,13 @@ class JsonMessageBackupImporter(
                 return ParsedFossifyRecord.FilteredOut
             }
             val attachmentSource =
-                if (stagedAttachments.isEmpty()) null else StagedJsonAttachmentSource(stagedAttachments)
+                if (stagedAttachments.isEmpty()) {
+                    null
+                } else {
+                    StagedBackupAttachmentSource(stagedAttachments, formatLabel = FORMAT_LABEL)
+                }
             return ParsedFossifyRecord.Mms(
-                ParsedJsonMms(
+                ParsedBackupMms(
                     record = record,
                     attachmentSource = attachmentSource,
                     missingAttachments = missingAttachments,
@@ -468,142 +464,9 @@ class JsonMessageBackupImporter(
         }
     }
 
-    private inner class ImportSessionState(
-        private val restoreStore: SmsRestoreStore,
-        private val conflictPolicy: ConflictResolutionPolicy,
-        val contentSelection: RestoreContentSelection,
-        existingMmsRecords: List<MmsMessageRecord>?,
-        private val onProgress: ((XmlImportProgress) -> Unit)?,
-    ) {
-        private val useStreamingMms: Boolean = existingMmsRecords == null
-        val seenSmsFingerprints = HashSet<String>()
-        val seenMmsFingerprints =
-            HashSet<String>(existingMmsRecords?.size ?: 0).apply {
-                existingMmsRecords?.forEach { add(fingerprintJsonMmsRecord(fingerprinter, it)) }
-            }
-        val newMmsRecords = mutableListOf<MmsMessageRecord>()
-        private val smsBatch = ArrayList<SmsMessageRecord>(SMS_BATCH_SIZE)
-
-        var processed: Int = 0
-        var importedSms: Int = 0
-        var importedMms: Int = 0
-        var skippedDuplicates: Int = 0
-        var skippedMalformed: Int = 0
-        var attachmentsRestored: Int = 0
-        var missingAttachments: Int = 0
-        val warnings = LinkedHashSet<String>()
-
-        fun recordMalformed(warning: String) {
-            skippedMalformed++
-            if (warnings.size < MAX_WARNINGS) {
-                warnings.add(warning)
-            }
-        }
-
-        suspend fun enqueueSms(
-            record: SmsMessageRecord,
-            smsSession: SmsRestoreSession,
-        ) {
-            if (
-                !contentSelection.matchesMessage(
-                    conversationKey = RestoreConversationKeyNormalizer.smsKey(record.address),
-                    timestampEpochMs = record.timestampEpochMs,
-                )
-            ) {
-                return
-            }
-            val fp =
-                fingerprinter
-                    .fingerprintSms(
-                        address = record.address,
-                        timestamp = EpochMillis(record.timestampEpochMs),
-                        body = record.body,
-                        messageType = record.smsType ?: if (record.isIncoming) 1 else 2,
-                    ).value
-            if (!seenSmsFingerprints.add(fp)) {
-                skippedDuplicates++
-                return
-            }
-            smsBatch.add(record)
-            if (smsBatch.size >= SMS_BATCH_SIZE) {
-                flushSmsBatch(smsSession)
-                emitProgress(force = true)
-            }
-        }
-
-        suspend fun flushSmsBatch(smsSession: SmsRestoreSession) {
-            if (smsBatch.isEmpty()) return
-            val stats = smsSession.mergeSmsBatch(smsBatch, conflictPolicy)
-            importedSms += stats.inserted + stats.conflictsOverwritten
-            skippedDuplicates += stats.duplicatesSkipped + stats.conflictsPreserved
-            smsBatch.clear()
-        }
-
-        suspend fun persistMms(staged: ParsedJsonMms) {
-            val mmsRecord = staged.record
-            val fp = fingerprintJsonMmsRecord(fingerprinter, mmsRecord)
-            if (!seenMmsFingerprints.add(fp)) {
-                skippedDuplicates++
-                return
-            }
-            if (useStreamingMms) {
-                val result =
-                    restoreStore.insertRestoredMms(
-                        record = mmsRecord,
-                        blobTable = emptyMap(),
-                        blobSource = null,
-                        plaintextAttachmentSource = staged.attachmentSource,
-                    )
-                if (result.inserted) {
-                    importedMms++
-                    attachmentsRestored += result.attachmentsRestored
-                    missingAttachments += staged.missingAttachments + result.missingAttachments
-                    warnings.addAll(staged.warnings)
-                    warnings.addAll(result.warnings)
-                } else if (result.duplicateSkipped) {
-                    skippedDuplicates++
-                } else {
-                    missingAttachments += staged.missingAttachments + result.missingAttachments
-                    warnings.addAll(staged.warnings)
-                    warnings.addAll(result.warnings)
-                }
-            } else {
-                newMmsRecords += mmsRecord
-                importedMms++
-                missingAttachments += staged.missingAttachments
-                warnings.addAll(staged.warnings)
-            }
-        }
-
-        fun emitProgress(force: Boolean) {
-            if (force || (processed > 0 && processed % PROGRESS_INTERVAL == 0)) {
-                onProgress?.invoke(
-                    XmlImportProgress(
-                        processedElements = processed,
-                        importedSms = importedSms,
-                        importedMms = importedMms,
-                        skippedDuplicates = skippedDuplicates,
-                    ),
-                )
-            }
-        }
-
-        fun toReport(): XmlImportReport =
-            XmlImportReport(
-                importedSms = importedSms,
-                importedMms = importedMms,
-                skippedDuplicates = skippedDuplicates,
-                skippedMalformed = skippedMalformed,
-                attachmentsRestored = attachmentsRestored,
-                missingAttachments = missingAttachments,
-                warnings = warnings.toList(),
-            )
-    }
-
     companion object {
-        private const val SMS_BATCH_SIZE = 200
-        private const val PROGRESS_INTERVAL = 50
-        private const val MAX_WARNINGS = 32
+        private const val FORMAT_LABEL = "JSON"
+        private const val TEMP_PART_PREFIX = "json-mms-part-"
         const val DEFAULT_SPILL_THRESHOLD_BYTES: Int = SmsBackupRestoreXmlImporter.DEFAULT_SPILL_THRESHOLD_BYTES
     }
 }
