@@ -279,10 +279,23 @@ internal fun FinancePassbookSection(
     onOpenOffersClick: () -> Unit = {},
     onOpenBillReminder: (String) -> Unit = {},
     passbookViewModel: PassbookViewModel = hiltViewModel(),
-    passbookReceiptViewModel: PassbookReceiptAttachmentViewModel = hiltViewModel(),
+    passbookReceiptViewModel: PassbookReceiptAttachmentViewModel? = null,
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
-    val receiptUiState by passbookReceiptViewModel.uiState.collectAsStateWithLifecycle()
+    val receiptHostCallbacks =
+        passbookReceiptViewModel?.let { receiptViewModel ->
+            val receiptUiState by receiptViewModel.uiState.collectAsStateWithLifecycle()
+            PassbookReceiptHostCallbacks(
+                attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
+                isAttaching = receiptUiState.isAttaching,
+                feedbackMessage = receiptUiState.feedbackMessage,
+                isFinanceLocked = passbookState.isFinanceLocked,
+                onAttachReceipt = receiptViewModel::attachReceipt,
+                onDeleteReceipt = receiptViewModel::deleteReceipt,
+                onLoadReceiptBytes = receiptViewModel::loadDecryptedReceiptBytes,
+                onDismissFeedback = receiptViewModel::dismissFeedback,
+            )
+        }
     val isFinanceUnlocked by financeAuthSessionManager.isFinanceUnlocked.collectAsStateWithLifecycle()
     val isFinancePinConfigured by financeAuthSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasFinancePinStorageReadError by financeAuthSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
@@ -349,17 +362,7 @@ internal fun FinancePassbookSection(
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
-            LocalPassbookReceiptHostCallbacks provides
-                PassbookReceiptHostCallbacks(
-                    attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
-                    isAttaching = receiptUiState.isAttaching,
-                    feedbackMessage = receiptUiState.feedbackMessage,
-                    isFinanceLocked = passbookState.isFinanceLocked,
-                    onAttachReceipt = passbookReceiptViewModel::attachReceipt,
-                    onDeleteReceipt = passbookReceiptViewModel::deleteReceipt,
-                    onLoadReceiptBytes = passbookReceiptViewModel::loadDecryptedReceiptBytes,
-                    onDismissFeedback = passbookReceiptViewModel::dismissFeedback,
-                ),
+            LocalPassbookReceiptHostCallbacks provides receiptHostCallbacks,
         ) {
             PassbookScreen(
                 state = passbookState,
