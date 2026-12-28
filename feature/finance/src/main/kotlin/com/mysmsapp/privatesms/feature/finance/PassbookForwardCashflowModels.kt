@@ -200,6 +200,7 @@ data class PassbookForwardCashflowInput(
  */
 object PassbookForwardCashflowCalculator {
     private const val MAX_INCOME_BASELINE_MONTHS = 3
+    private const val MAX_RECURRING_EXPANSION_STEPS = 4_000
 
     fun computeForecast(input: PassbookForwardCashflowInput): PassbookForwardCashflowSummary {
         val today = forecastLocalDateOf(input.referenceTimeMillis, input.zoneId)
@@ -429,15 +430,17 @@ object PassbookForwardCashflowCalculator {
             }
         }
         val dates = mutableListOf<LocalDate>()
-        var cursor = firstDueDate
-        var installmentIndex = 0
+        var stepIndex = 0
+        var upcomingCount = 0
         val maxInstallments = remainingInstallments ?: Int.MAX_VALUE
-        while (!cursor.isAfter(windowEnd) && installmentIndex < maxInstallments) {
+        while (stepIndex < MAX_RECURRING_EXPANSION_STEPS && upcomingCount < maxInstallments) {
+            val cursor = PassbookManualRecurringScheduleEngine.advanceDueDate(firstDueDate, stepIndex, cadence)
+            if (cursor.isAfter(windowEnd)) break
             if (!cursor.isBefore(today)) {
                 dates.add(cursor)
+                upcomingCount += 1
             }
-            installmentIndex += 1
-            cursor = advanceDateByCadence(cursor, cadence)
+            stepIndex += 1
         }
         return dates
     }
@@ -648,19 +651,6 @@ private fun isEligibleIncomeCredit(
     return withinScope &&
         countsTowardPassbookIncome(txn, input.excludedIncomeSmsIds, input.linkedRefundTransactionIds)
 }
-
-private fun advanceDateByCadence(
-    date: LocalDate,
-    cadence: PassbookRecurringCadence,
-): LocalDate =
-    when (cadence) {
-        PassbookRecurringCadence.DAILY -> date.plusDays(1)
-        PassbookRecurringCadence.WEEKLY -> date.plusWeeks(1)
-        PassbookRecurringCadence.MONTHLY -> date.plusMonths(1)
-        PassbookRecurringCadence.QUARTERLY -> date.plusMonths(3)
-        PassbookRecurringCadence.ANNUAL -> date.plusYears(1)
-        PassbookRecurringCadence.IRREGULAR -> date.plusYears(100)
-    }
 
 private fun computeConservativeMonthlyBaseline(recentAmounts: List<Long>): Long {
     if (recentAmounts.isEmpty()) return 0L
