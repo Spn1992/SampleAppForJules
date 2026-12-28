@@ -50,11 +50,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,14 @@ import kotlinx.coroutines.launch
 
 private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
 
+internal var onPrivateVaultConversationBubbleComposedForTest: ((Long) -> Unit)? = null
+
+private enum class PrivateVaultConversationItemType {
+    INBOUND,
+    OUTBOUND,
+    OUTBOUND_FAILED,
+}
+
 /**
  * Dedicated full-screen `FLAG_SECURE` Private Vault conversation view displaying chronological
  * inbound and outbound vaulted messages, timestamps, send/delivery status, encrypted MMS
@@ -108,7 +118,7 @@ fun PrivateVaultConversationScreen(
     thread: PrivateVaultThreadSummary,
     messages: List<PrivateVaultConversationItem>,
     isLoading: Boolean,
-    draftText: String,
+    draftText: String = "",
     onDraftChange: (String) -> Unit,
     isDefaultSmsApp: Boolean,
     activeSims: List<ActiveSimSlot>,
@@ -132,10 +142,16 @@ fun PrivateVaultConversationScreen(
     onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    draftTextState: State<String>? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    val fallbackDraftTextState = rememberUpdatedState(draftText)
+    val effectiveDraftTextState = draftTextState ?: fallbackDraftTextState
+    val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val latestOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
+    val latestOnOpenMessageDetails by rememberUpdatedState(onOpenMessageDetails)
     val reversedMessages = remember(messages) { messages.asReversed() }
     val latestMessage = reversedMessages.firstOrNull()
     val latestMessageId = latestMessage?.meta?.messageMetaId
@@ -190,9 +206,9 @@ fun PrivateVaultConversationScreen(
         },
         bottomBar = {
             PrivateVaultReplyComposerBar(
-                draftText = draftText,
+                draftTextState = effectiveDraftTextState,
                 onDraftChange = { updated ->
-                    onUserInteraction()
+                    latestOnUserInteraction()
                     onDraftChange(updated)
                 },
                 isDefaultSmsApp = isDefaultSmsApp,
@@ -285,19 +301,37 @@ fun PrivateVaultConversationScreen(
                         items(
                             items = reversedMessages,
                             key = { it.meta.messageMetaId },
+                            contentType = { item ->
+                                when {
+                                    item.sendStatus == VaultMessageSendStatus.FAILED ->
+                                        PrivateVaultConversationItemType.OUTBOUND_FAILED
+                                    item.isOutbound -> PrivateVaultConversationItemType.OUTBOUND
+                                    else -> PrivateVaultConversationItemType.INBOUND
+                                }
+                            },
                         ) { item ->
+                            val messageMetaId = item.meta.messageMetaId
+                            val latestItemMeta by rememberUpdatedState(item.meta)
+                            val onRetryItem =
+                                remember(messageMetaId) {
+                                    {
+                                        latestOnUserInteraction()
+                                        latestOnRetryFailedMessage(messageMetaId)
+                                    }
+                                }
+                            val onOpenItemDetails =
+                                remember(messageMetaId) {
+                                    {
+                                        latestOnUserInteraction()
+                                        latestOnOpenMessageDetails(latestItemMeta)
+                                    }
+                                }
                             PrivateVaultConversationBubble(
                                 item = item,
                                 isDefaultSmsApp = isDefaultSmsApp,
-                                isRetrying = item.meta.messageMetaId in retryingMessageIds,
-                                onRetryFailedMessage = {
-                                    onUserInteraction()
-                                    onRetryFailedMessage(item.meta.messageMetaId)
-                                },
-                                onOpenMessageDetails = {
-                                    onUserInteraction()
-                                    onOpenMessageDetails(item.meta)
-                                },
+                                isRetrying = messageMetaId in retryingMessageIds,
+                                onRetryFailedMessage = onRetryItem,
+                                onOpenMessageDetails = onOpenItemDetails,
                                 onOpenPhotoPreview = onOpenPhotoPreview,
                             )
                         }
@@ -396,6 +430,7 @@ private fun PrivateVaultConversationBubble(
     onOpenMessageDetails: () -> Unit,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
 ) {
+    onPrivateVaultConversationBubbleComposedForTest?.invoke(item.meta.messageMetaId)
     val context = LocalContext.current
     val extended = LocalPrivateSmsExtendedColors.current
     val isOutbound = item.isOutbound
@@ -719,7 +754,7 @@ private fun PrivateVaultConversationBubble(
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun PrivateVaultReplyComposerBar(
-    draftText: String,
+    draftTextState: State<String>,
     onDraftChange: (String) -> Unit,
     isDefaultSmsApp: Boolean,
     hasReplyAddress: Boolean,
@@ -737,6 +772,7 @@ private fun PrivateVaultReplyComposerBar(
     onRemoveAttachment: (String) -> Unit = {},
     onSendReply: () -> Unit,
 ) {
+    val draftText = draftTextState.value
     val segmentMetrics = remember(draftText) { SmsSegmentCounter.calculate(draftText) }
     val effectiveSelectedSubId =
         if (selectedSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
