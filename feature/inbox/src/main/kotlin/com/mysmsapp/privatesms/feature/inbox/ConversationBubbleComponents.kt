@@ -61,10 +61,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveReflowChip
 import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBubbleActionChipDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
@@ -1008,37 +1008,29 @@ private fun BubbleEntityActionChip(
                 supplementalContext = supplementalContext,
             )
         }
-    Surface(
-        color = containerColor,
-        shape = CircleShape,
+    AdaptiveReflowChip(
+        label = label,
+        containerColor = containerColor,
+        contentColor = contentColor,
         border = border,
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
+        labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        horizontalSpacing = 6.dp,
+        modifier = modifier,
+        interactionModifier =
+            Modifier
                 .clickable(role = Role.Button, onClick = onClick)
                 .then(labelSemanticsModifier)
                 .testTag(testTagValue),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        leadingContent = {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(16.dp),
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable

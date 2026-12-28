@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveReflowChip
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderOptionChip
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -216,58 +218,53 @@ internal fun InboxSortFilterChip(
         }
 
     Box {
-        Surface(
-            modifier =
-                modifier
-                    .heightIn(min = 48.dp)
-                    .clip(CircleShape)
-                    .clickable(
-                        role = Role.DropdownList,
-                        onClick = { expanded = true },
-                    ).semantics(mergeDescendants = true) {
-                        onClick(label = openActionLabel, action = null)
-                    },
-            shape = CircleShape,
-            color =
+        AdaptiveReflowChip(
+            label = chipLabel,
+            containerColor =
                 if (isCustomSort) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
                     MaterialTheme.colorScheme.surface
                 },
+            contentColor = contentColor,
             border =
                 if (isCustomSort) {
                     null
                 } else {
                     BorderStroke(1.dp, extended.controlBorder)
                 },
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            labelStyle =
+                MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalSpacing = 4.dp,
+            modifier = modifier,
+            interactionModifier =
+                Modifier
+                    .clickable(
+                        role = Role.DropdownList,
+                        onClick = { expanded = true },
+                    ).semantics(mergeDescendants = true) {
+                        onClick(label = openActionLabel, action = null)
+                    },
+            leadingContent = {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Sort,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = contentColor,
                 )
-                Text(
-                    text = chipLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium,
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            },
+            trailingContent = {
                 Icon(
                     imageVector = Icons.Filled.ArrowDropDown,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                     tint = contentColor,
                 )
-            }
-        }
+            },
+        )
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },

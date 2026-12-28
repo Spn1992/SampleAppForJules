@@ -57,6 +57,8 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalDate
@@ -235,6 +237,8 @@ internal fun ConversationPinnedMessageBanner(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                    val textMaxLines = adaptiveMaxLines()
+                    val textOverflow = adaptiveTextOverflow()
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -243,16 +247,16 @@ internal fun ConversationPinnedMessageBanner(
                             text = bannerLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = textMaxLines,
+                            overflow = textOverflow,
                             modifier = Modifier.testTag("conversation_pinned_banner_label"),
                         )
                         Text(
                             text = activePin.previewText,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = textMaxLines,
+                            overflow = textOverflow,
                             modifier = Modifier.testTag("conversation_pinned_banner_preview"),
                         )
                     }
@@ -506,8 +510,8 @@ private fun PinnedMessageSheetRow(
                         text = formattedTimestamp,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = adaptiveMaxLines(),
+                        overflow = adaptiveTextOverflow(),
                     )
                 }
             }
