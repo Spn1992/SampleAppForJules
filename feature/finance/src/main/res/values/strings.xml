@@ -461,11 +461,13 @@
     <string name="passbook_amount_filter_chip_max">≤ %1$s</string>
     <string name="passbook_amount_filter_chip_cd">Filter transactions by amount range</string>
     <string name="passbook_amount_filter_dialog_title">Filter by amount</string>
-    <string name="passbook_amount_filter_min_label">Minimum amount (₹)</string>
-    <string name="passbook_amount_filter_max_label">Maximum amount (₹)</string>
+    <string name="passbook_amount_filter_currency_label">Currency</string>
+    <string name="passbook_amount_filter_currency_option_cd">Filter amount in %1$s</string>
+    <string name="passbook_amount_filter_min_label">Minimum amount (%1$s)</string>
+    <string name="passbook_amount_filter_max_label">Maximum amount (%1$s)</string>
     <string name="passbook_amount_filter_min_placeholder">e.g. 500</string>
     <string name="passbook_amount_filter_max_placeholder">e.g. 5000</string>
-    <string name="passbook_amount_filter_error_invalid">Enter a valid amount in rupees.</string>
+    <string name="passbook_amount_filter_error_invalid">Enter a valid amount in %1$s.</string>
     <string name="passbook_amount_filter_error_order">Minimum amount cannot exceed maximum amount.</string>
     <string name="passbook_amount_filter_apply">Apply</string>
     <string name="passbook_amount_filter_clear">Clear</string>

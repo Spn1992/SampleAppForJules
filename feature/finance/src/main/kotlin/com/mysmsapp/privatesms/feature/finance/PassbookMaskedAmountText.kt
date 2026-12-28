@@ -32,6 +32,19 @@ internal fun passbookMaskedAmountDisplay(
         currencyCode = currencyCode,
     )
 
+internal fun resolvePassbookAmountFilterCurrencyCode(
+    selectedCurrencyCode: String?,
+    availableCurrencyCodes: List<String>,
+): String {
+    val explicit = selectedCurrencyCode?.trim()?.takeIf { it.isNotEmpty() }
+    val soleAvailable =
+        availableCurrencyCodes
+            .singleOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    return InrCurrencyFormatter.normalizeCurrencyCode(explicit ?: soleAvailable)
+}
+
 internal data class PassbookAmountFilterChipLabels(
     val visualLabel: String,
     val spokenLabel: String,
@@ -42,9 +55,25 @@ internal fun passbookAmountFilterChipLabels(
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     hideBalances: Boolean,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ): PassbookAmountFilterChipLabels {
-    val minDisplay = minAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
-    val maxDisplay = maxAmountPaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val normalizedCurrencyCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+    val minDisplay =
+        minAmountPaise?.let {
+            passbookMaskedAmountDisplay(
+                paise = it,
+                hideBalances = hideBalances,
+                currencyCode = normalizedCurrencyCode,
+            )
+        }
+    val maxDisplay =
+        maxAmountPaise?.let {
+            passbookMaskedAmountDisplay(
+                paise = it,
+                hideBalances = hideBalances,
+                currencyCode = normalizedCurrencyCode,
+            )
+        }
     return when {
         minDisplay != null && maxDisplay != null ->
             PassbookAmountFilterChipLabels(
