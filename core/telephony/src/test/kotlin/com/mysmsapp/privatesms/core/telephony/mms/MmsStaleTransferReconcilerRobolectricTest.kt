@@ -313,8 +313,6 @@ class MmsStaleTransferReconcilerRobolectricTest {
                     MutableStateFlow(OnboardingCompletionState.Completed)
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         val role =
             object : SmsRoleController {

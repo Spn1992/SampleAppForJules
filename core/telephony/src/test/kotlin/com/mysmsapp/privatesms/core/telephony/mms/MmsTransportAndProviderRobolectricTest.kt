@@ -945,10 +945,6 @@ class MmsTransportAndProviderRobolectricTest {
         override suspend fun markOnboardingCompleted() {
             flow.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() {
-            flow.value = OnboardingCompletionState.Incomplete
-        }
     }
 
     private class CountingPruneScheduler : MmsStagedFilePruneScheduler {

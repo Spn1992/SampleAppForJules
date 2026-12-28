@@ -372,8 +372,6 @@ class ScheduledSmsDeliveryReportToggleTest {
                         MutableStateFlow(OnboardingCompletionState.Completed)
 
                     override suspend fun markOnboardingCompleted() = Unit
-
-                    override suspend fun resetOnboarding() = Unit
                 },
             smsRoleController = smsRoleController,
         )

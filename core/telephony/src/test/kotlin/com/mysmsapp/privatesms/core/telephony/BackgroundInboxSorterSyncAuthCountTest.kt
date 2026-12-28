@@ -176,10 +176,6 @@ class BackgroundInboxSorterSyncAuthCountTest {
             state.value = OnboardingCompletionState.Completed
         }
 
-        override suspend fun resetOnboarding() {
-            state.value = OnboardingCompletionState.Incomplete
-        }
-
         fun totalSyncChecks(): Int = completionStateSyncCalls.get() + isOnboardingCompletedSyncCalls.get()
 
         fun resetCounts() {

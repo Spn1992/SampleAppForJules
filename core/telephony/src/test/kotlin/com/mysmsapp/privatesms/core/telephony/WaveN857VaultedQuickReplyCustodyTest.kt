@@ -893,8 +893,6 @@ class WaveN857VaultedQuickReplyCustodyTest {
         override val completionState: StateFlow<OnboardingCompletionState> = state
 
         override suspend fun markOnboardingCompleted() = Unit
-
-        override suspend fun resetOnboarding() = Unit
     }
 
     private class RoleStub(

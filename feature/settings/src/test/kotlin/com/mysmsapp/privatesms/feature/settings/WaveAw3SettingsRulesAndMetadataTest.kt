@@ -332,7 +332,5 @@ class WaveAw3SettingsRulesAndMetadataTest {
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() = Unit
     }
 }

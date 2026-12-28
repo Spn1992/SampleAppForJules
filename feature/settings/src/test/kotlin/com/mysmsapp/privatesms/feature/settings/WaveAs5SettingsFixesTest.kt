@@ -386,7 +386,5 @@ class WaveAs5SettingsFixesTest {
         override fun completionStateSync(): OnboardingCompletionState = state.value
 
         override suspend fun markOnboardingCompleted() = Unit
-
-        override suspend fun resetOnboarding() = Unit
     }
 }

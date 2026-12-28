@@ -270,8 +270,6 @@ private class AuditFakeOnboardingStore : OnboardingStateStore {
     override fun completionStateSync(): OnboardingCompletionState = state.value
 
     override suspend fun markOnboardingCompleted() = Unit
-
-    override suspend fun resetOnboarding() = Unit
 }
 
 private class AuditFakeBiometricAuthenticator(

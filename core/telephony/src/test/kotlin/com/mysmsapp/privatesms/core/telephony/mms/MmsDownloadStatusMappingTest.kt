@@ -80,8 +80,6 @@ class MmsDownloadStatusMappingTest {
                     MutableStateFlow(OnboardingCompletionState.Completed)
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         roleController = MutableRoleController(context.packageName, holdsRole = true)
         accessGuard = TelephonyAccessGuard(onboardingStore, roleController)
@@ -233,7 +231,7 @@ class MmsDownloadStatusMappingTest {
     @Test
     fun `MmsDownloadStateResolver maps all status codes consistently`() {
         val notif = TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
-        val retrieve = TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF
+        val retrieve = MMS_MESSAGE_TYPE_RETRIEVE_CONF
 
         assertEquals(
             MmsDownloadState.DOWNLOADING,
@@ -317,7 +315,7 @@ class MmsDownloadStatusMappingTest {
             ParityStatusCase(
                 threadId = 106L,
                 sender = "+919800000106",
-                messageType = TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+                messageType = MMS_MESSAGE_TYPE_RETRIEVE_CONF,
                 status = 0,
                 expectedState = MmsDownloadState.DOWNLOADED,
             ),
@@ -672,5 +670,9 @@ class MmsDownloadStatusMappingTest {
         override fun syncAuthorizationState() = Unit
 
         override fun startInitialSortIfAuthorized() = Unit
+    }
+
+    private companion object {
+        const val MMS_MESSAGE_TYPE_RETRIEVE_CONF = 132
     }
 }

@@ -701,8 +701,6 @@ private class WaveAm1FakeOnboardingStore : OnboardingStateStore {
     override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
     override suspend fun markOnboardingCompleted() = Unit
-
-    override suspend fun resetOnboarding() = Unit
 }
 
 private class WaveAm1FakeRoleController : SmsRoleController {

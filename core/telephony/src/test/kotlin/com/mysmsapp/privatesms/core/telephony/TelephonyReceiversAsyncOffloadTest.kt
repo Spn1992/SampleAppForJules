@@ -202,7 +202,7 @@ class TelephonyReceiversAsyncOffloadTest {
             receiver.lastAsyncJob!!.join()
             assertOffMainThread(mmsProvider.lastUpdateThread.get())
             assertEquals(
-                TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+                MMS_MESSAGE_TYPE_RETRIEVE_CONF,
                 mmsProvider.lastUpdatedValues.get()?.getAsInteger(Telephony.Mms.MESSAGE_TYPE),
             )
             assertTrue(isPendingResultFinished(okPending))
@@ -336,8 +336,6 @@ class TelephonyReceiversAsyncOffloadTest {
                     MutableStateFlow(OnboardingCompletionState.Completed)
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         val roleController =
             object : SmsRoleController {
@@ -559,5 +557,6 @@ class TelephonyReceiversAsyncOffloadTest {
     companion object {
         private const val SIMULATED_IO_DELAY_MS = 150L
         private const val MAX_MAIN_THREAD_MS = 100L
+        private const val MMS_MESSAGE_TYPE_RETRIEVE_CONF = 132
     }
 }

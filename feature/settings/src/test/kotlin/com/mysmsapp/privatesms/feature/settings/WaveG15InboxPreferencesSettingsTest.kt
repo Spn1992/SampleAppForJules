@@ -403,8 +403,6 @@ class WaveG15InboxPreferencesSettingsTest {
                 override suspend fun markOnboardingCompleted() {
                     state.value = OnboardingCompletionState.Completed
                 }
-
-                override suspend fun resetOnboarding() = Unit
             }
         val sorter =
             DefaultBackgroundInboxSorter(
