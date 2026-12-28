@@ -842,6 +842,7 @@
     <string name="private_vault_reader_date_time_format">%1$s • %2$s</string>
     <string name="private_vault_reader_metadata_format">%1$s • %2$s • %3$s</string>
     <string name="private_vault_reader_loading">Loading encrypted message…</string>
+    <string name="private_vault_jump_to_latest_cd">Jump to latest messages</string>
     <string name="private_vault_reader_subject_format">Subject: %1$s</string>
     <string name="private_vault_reader_no_text">No text content in this message.</string>
     <string name="private_vault_reader_attachments_header">Attachments (Encrypted)</string>
