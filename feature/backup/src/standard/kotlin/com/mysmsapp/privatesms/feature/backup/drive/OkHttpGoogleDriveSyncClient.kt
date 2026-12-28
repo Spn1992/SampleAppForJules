@@ -338,7 +338,6 @@ class OkHttpGoogleDriveSyncClient(
                     name = item.name,
                     sizeBytes = item.size?.toLongOrNull(),
                     createdTimeEpochMs = parseDriveTimestampEpochMs(item.createdTime),
-                    createdTimeIso = item.createdTime,
                     scopeMode = scopeMode,
                 )
             }.sortedWith(

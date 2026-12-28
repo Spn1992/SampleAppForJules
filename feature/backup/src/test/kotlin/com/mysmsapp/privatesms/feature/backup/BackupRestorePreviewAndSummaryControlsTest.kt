@@ -107,7 +107,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             RestoreSimRemappingReport(
                 state = RestoreSimRemappingState.REMAPPED,
                 backupSimCount = 2,
-                activeSimCount = 2,
                 matchedSimCount = 2,
                 remappedSimCount = 2,
                 unmatchedSimCount = 0,
@@ -150,7 +149,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             RestoreSimRemappingReport(
                 state = RestoreSimRemappingState.SKIPPED_MISSING_PERMISSION,
                 backupSimCount = 2,
-                activeSimCount = 0,
                 unmatchedSimCount = 2,
                 hasPhoneStatePermission = false,
             )
@@ -186,7 +184,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             RestoreSimRemappingReport(
                 state = RestoreSimRemappingState.FALLBACK_NO_ACTIVE_SIMS,
                 backupSimCount = 2,
-                activeSimCount = 0,
                 unmatchedSimCount = 2,
             )
         val pending =
@@ -256,7 +253,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             RestoreSimRemappingReport(
                 state = RestoreSimRemappingState.REMAPPED,
                 backupSimCount = 2,
-                activeSimCount = 2,
                 matchedSimCount = 2,
                 remappedSimCount = 2,
             )
@@ -307,7 +303,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             RestoreSimRemappingReport(
                 state = RestoreSimRemappingState.SKIPPED_MISSING_PERMISSION,
                 backupSimCount = 2,
-                activeSimCount = 0,
                 unmatchedSimCount = 2,
                 hasPhoneStatePermission = false,
             )

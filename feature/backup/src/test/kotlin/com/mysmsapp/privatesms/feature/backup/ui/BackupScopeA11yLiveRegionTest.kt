@@ -120,7 +120,6 @@ class BackupScopeA11yLiveRegionTest {
                             estimatedAttachmentBytes = 12L * 1024L * 1024L,
                             estimatedTotalArchiveBytes = 13L * 1024L * 1024L,
                             availableStorageBytes = 8L * 1024L * 1024L,
-                            lowStorageThresholdBytes = 23L * 1024L * 1024L,
                             isLowStorageWarning = true,
                             isScopeFiltered = true,
                         ),

@@ -537,7 +537,6 @@ class BackupPreEstimateAndScopeFiltersTest {
                                 estimatedAttachmentBytes = attachBytes,
                                 estimatedTotalArchiveBytes = attachBytes + 64_000L,
                                 availableStorageBytes = 5_000_000L,
-                                lowStorageThresholdBytes = attachBytes + 10_000_000L,
                                 isLowStorageWarning = selection.includeMmsAttachments,
                             )
                         }

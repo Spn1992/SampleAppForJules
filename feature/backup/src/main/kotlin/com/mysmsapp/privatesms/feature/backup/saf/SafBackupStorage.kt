@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupVerificationResult
-import com.mysmsapp.privatesms.feature.backup.CompletedBackupSummary
 import com.mysmsapp.privatesms.feature.backup.ExtractedManifestBlobs
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.R
@@ -420,7 +419,6 @@ data class SafWriteAndVerifyResult(
     val retainedArchiveCount: Int,
     val prunedBlobCount: Int = 0,
     val confirmedReferencedBlobShas: Set<String>? = null,
-    val streamingSummary: CompletedBackupSummary? = null,
 )
 
 data class SafArchiveVerificationResult(
@@ -782,7 +780,6 @@ class SafBackupStorage(
             retainedArchiveCount = retainedArchives.size,
             prunedBlobCount = prunedBlobCount,
             confirmedReferencedBlobShas = confirmedReferencedShas,
-            streamingSummary = summary,
         )
     }
 
