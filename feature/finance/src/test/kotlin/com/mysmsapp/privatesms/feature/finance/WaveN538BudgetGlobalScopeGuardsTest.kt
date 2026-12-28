@@ -488,7 +488,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
             composeRule
                 .onNodeWithTag(PassbookBudgetTestTags.alertScopeNote(PassbookMonthlyBudgetEntity.SCOPE_OVERALL))
                 .assertIsDisplayed()
-            composeRule.onNodeWithText("₹1,800 of ₹2,000 · ₹200 left").assertIsDisplayed()
+            composeRule.onNodeWithText("₹1,800 of ₹2,000 · ₹200 left", useUnmergedTree = true).assertIsDisplayed()
 
             val outerAlertNode =
                 composeRule

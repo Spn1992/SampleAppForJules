@@ -44,6 +44,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class PassbookMaskedContainerSemanticsTest {
@@ -569,6 +570,274 @@ class PassbookMaskedContainerSemanticsTest {
         }
     }
 
+    @Test
+    fun overallBudgetProgressContent_hiddenMode_clearsChildMaskGlyphsAndDuplicateProgressDescription() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetHeroStrip(
+                    overallProgress = sampleOverallBudgetProgress(),
+                    hasAnyBudget = true,
+                    monthLabel = "Nov 2026",
+                    hideBalances = true,
+                    onOpenBudgetEditor = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = assertClearedSummaryContainer(tag = PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS, expectHidden = true)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected Monthly budget in hidden overall progress CD: $cd", cd.contains("Monthly budget"))
+        composeRule.onNodeWithText("Utilization hidden", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun overallBudgetProgressContent_visibleMode_exposesSingleContentDescriptionWithoutMergedChildText() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookMonthlyBudgetSummaryCard(
+                    isMonthlyBudgetScope = true,
+                    overallProgress = sampleOverallBudgetProgress(),
+                    hasAnyBudget = true,
+                    monthLabel = "Nov 2026",
+                    hideBalances = false,
+                    onOpenBudgetEditor = {},
+                    onSwitchToMonth = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = assertClearedSummaryContainer(tag = PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS, expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected percentage in visible overall progress CD: $cd", cd.contains("80 percent used"))
+        composeRule.onNodeWithText("80%", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun budgetProgressCardClickableRow_hiddenMode_clearsMaskGlyphsAndPreservesButtonRoleAndClick() {
+        var editedCategory: PassbookExpenseCategory? = null
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCategoryBudgetsCard(
+                    categoryProgresses = listOf(sampleCategoryBudgetProgress()),
+                    hideBalances = true,
+                    onEditCategoryBudget = { editedCategory = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowTag = PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)
+        val node = assertClearedClickableButtonRow(tag = rowTag, expectHidden = true)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected category label in hidden budget row CD: $cd", cd.contains("Food & Dining"))
+        composeRule.onNodeWithText("Utilization hidden", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(rowTag).performClick()
+        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, editedCategory)
+    }
+
+    @Test
+    fun budgetProgressCardClickableRow_visibleMode_exposesSingleDescriptionAndPreservesButtonRoleAndClick() {
+        var editedCategory: PassbookExpenseCategory? = null
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCategoryBudgetsCard(
+                    categoryProgresses = listOf(sampleCategoryBudgetProgress()),
+                    hideBalances = false,
+                    onEditCategoryBudget = { editedCategory = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowTag = PassbookBudgetTestTags.categoryRow(PassbookExpenseCategory.FOOD_AND_DINING)
+        val node = assertClearedClickableButtonRow(tag = rowTag, expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected category label in visible budget row CD: $cd", cd.contains("Food & Dining"))
+        assertTrue("Expected percentage in visible budget row CD: $cd", cd.contains("75 percent used"))
+        composeRule.onNodeWithText("75%", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(rowTag).performClick()
+        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, editedCategory)
+    }
+
+    @Test
+    fun netWorthTrendMonthRow_hiddenMode_clearsMaskGlyphsAndExposesSingleContentDescription() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookNetWorthTrendCard(
+                    trend = sampleNetWorthTrendSummary(),
+                    hideBalances = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowTag = PassbookNetWorthTestTags.trendMonthRow("2026-12")
+        val node = assertClearedSummaryContainer(tag = rowTag, expectHidden = true)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected month label in hidden net worth trend CD: $cd", cd.contains("Dec 2026"))
+        composeRule.onNodeWithText("Dec 2026", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun netWorthTrendMonthRow_visibleMode_exposesSingleContentDescriptionWithoutDuplicateProgressText() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookNetWorthTrendCard(
+                    trend = sampleNetWorthTrendSummary(),
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowTag = PassbookNetWorthTestTags.trendMonthRow("2026-12")
+        val node = assertClearedSummaryContainer(tag = rowTag, expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected month label in visible net worth trend CD: $cd", cd.contains("Dec 2026"))
+        composeRule.onNodeWithText("Dec 2026", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun cashflowSummaryRow_hiddenMode_clearsMaskGlyphsAndExposesSingleContentDescription() {
+        composeRule.setContent {
+            MySmsTheme {
+                CashflowSummaryRow(
+                    totalIncomePaise = 500_000L,
+                    totalSpendPaise = 200_000L,
+                    netCashflowPaise = 300_000L,
+                    hideBalances = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertClearedSummaryContainer(tag = "passbook_cashflow_summary_row", expectHidden = true)
+        composeRule.onNodeWithTag("passbook_cashflow_income_value", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_cashflow_spend_value", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_cashflow_net_value", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun cashflowSummaryRow_visibleMode_exposesSingleContentDescriptionWithoutMergedChildText() {
+        composeRule.setContent {
+            MySmsTheme {
+                CashflowSummaryRow(
+                    totalIncomePaise = 500_000L,
+                    totalSpendPaise = 200_000L,
+                    netCashflowPaise = 300_000L,
+                    hideBalances = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = assertClearedSummaryContainer(tag = "passbook_cashflow_summary_row", expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertTrue("Expected Income in visible cashflow CD: $cd", cd.contains("Income"))
+        composeRule.onNodeWithTag("passbook_cashflow_income_value", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_cashflow_spend_value", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_cashflow_net_value", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun trackersScopeCaption_exposesSingleContentDescriptionWithoutDuplicateMergedText() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookTrackersScopeCaption()
+            }
+        }
+        composeRule.waitForIdle()
+
+        val node = assertClearedSummaryContainer(tag = PassbookTabTestTags.TRACKERS_SCOPE_CAPTION, expectHidden = false)
+        val cd =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .first()
+        assertEquals("Trackers show current and all-time balances across all accounts", cd)
+        composeRule
+            .onNodeWithText("All accounts · Current & all-time balances", useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    private fun assertClearedSummaryContainer(
+        tag: String,
+        expectHidden: Boolean,
+    ): SemanticsNode {
+        val node = composeRule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+        assertNull(
+            "Cleared container $tag must not duplicate visual Text alongside ContentDescription",
+            node.config.getOrNull(SemanticsProperties.Text),
+        )
+        val cdList = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on $tag: $cdList", 1, cdList.size)
+        val cd = cdList.first()
+        assertFalse("ContentDescription on $tag must not leak mask glyphs: $cd", cd.contains('•'))
+        if (expectHidden) {
+            assertTrue("Expected hidden amount copy in $tag CD: $cd", cd.contains("Amount hidden"))
+        }
+        assertEquals("Cleared container $tag should have no merged children", 0, node.children.size)
+        return node
+    }
+
+    private fun assertClearedClickableButtonRow(
+        tag: String,
+        expectHidden: Boolean,
+    ): SemanticsNode {
+        val node =
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .fetchSemanticsNode()
+        assertNotNull("Expected OnClick semantics action on $tag", node.config.getOrNull(SemanticsActions.OnClick))
+        assertNull(
+            "Cleared clickable row $tag must not duplicate visual Text alongside ContentDescription",
+            node.config.getOrNull(SemanticsProperties.Text),
+        )
+        val cdList = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        assertEquals("Expected single ContentDescription on $tag: $cdList", 1, cdList.size)
+        val cd = cdList.first()
+        assertFalse("ContentDescription on $tag must not leak mask glyphs: $cd", cd.contains('•'))
+        if (expectHidden) {
+            assertTrue("Expected hidden amount copy in $tag CD: $cd", cd.contains("Amount hidden"))
+        }
+        assertEquals("Cleared clickable row $tag should have no merged children", 0, node.children.size)
+        return node
+    }
+
     private fun assertClearedSelectableButtonCard(
         tag: String,
         expectedSelected: Boolean,
@@ -845,3 +1114,53 @@ private fun sampleCalendarMonth(
         selectedDateBills = listOf(bill),
     )
 }
+
+private fun sampleOverallBudgetProgress(): PassbookBudgetProgress =
+    PassbookBudgetProgress(
+        scopeKey = "OVERALL",
+        yearMonth = "2026-11",
+        isMonthOverride = false,
+        category = null,
+        limitPaise = 100_000L,
+        spentPaise = 80_000L,
+        remainingPaise = 20_000L,
+        overspentPaise = 0L,
+        utilizationRatio = 0.8f,
+        utilizationPercent = 80,
+        alertLevel = BudgetAlertLevel.WARNING_80,
+        isAlertDismissed = false,
+    )
+
+private fun sampleCategoryBudgetProgress(): PassbookBudgetProgress =
+    PassbookBudgetProgress(
+        scopeKey = PassbookExpenseCategory.FOOD_AND_DINING.name,
+        yearMonth = "2026-11",
+        isMonthOverride = false,
+        category = PassbookExpenseCategory.FOOD_AND_DINING,
+        limitPaise = 40_000L,
+        spentPaise = 30_000L,
+        remainingPaise = 10_000L,
+        overspentPaise = 0L,
+        utilizationRatio = 0.75f,
+        utilizationPercent = 75,
+        alertLevel = BudgetAlertLevel.NORMAL,
+        isAlertDismissed = false,
+    )
+
+private fun sampleNetWorthTrendSummary(): PassbookNetWorthTrendSummary =
+    PassbookNetWorthTrendSummary(
+        points =
+            listOf(
+                PassbookNetWorthTrendPoint(
+                    monthKey = "2026-12",
+                    monthLabel = "Dec 2026",
+                    netWorthPaise = 500_000L,
+                    totalAssetsPaise = 650_000L,
+                    totalLiabilitiesPaise = 150_000L,
+                    deltaFromPreviousPaise = 50_000L,
+                    isCurrentMonth = true,
+                ),
+            ),
+        maxAbsNetWorthPaise = 500_000L,
+        latestDeltaPaise = 50_000L,
+    )

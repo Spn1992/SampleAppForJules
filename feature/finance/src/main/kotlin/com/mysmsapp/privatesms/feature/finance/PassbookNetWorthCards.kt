@@ -18,8 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -305,9 +303,7 @@ private fun NetWorthTrendMonthRow(
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
                 .testTag(PassbookNetWorthTestTags.trendMonthRow(point.monthKey))
-                .semantics(mergeDescendants = true) {
-                    contentDescription = rowCd
-                },
+                .passbookMaskedContainerSemantics(contentDescription = rowCd),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         FlowRow(

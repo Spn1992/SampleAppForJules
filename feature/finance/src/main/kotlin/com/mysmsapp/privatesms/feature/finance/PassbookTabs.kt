@@ -291,9 +291,8 @@ internal fun PassbookTrackersScopeCaption(modifier: Modifier = Modifier) {
         modifier =
             modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    contentDescription = captionCd
-                }.testTag(PassbookTabTestTags.TRACKERS_SCOPE_CAPTION),
+                .testTag(PassbookTabTestTags.TRACKERS_SCOPE_CAPTION)
+                .passbookMaskedContainerSemantics(contentDescription = captionCd),
     ) {
         Text(
             text = caption,

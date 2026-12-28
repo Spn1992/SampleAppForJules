@@ -150,7 +150,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
         assertEquals(220_000L, unfiltered.overallProgress?.spentPaise)
         assertEquals(BudgetAlertLevel.EXCEEDED_100, unfiltered.overallProgress?.alertLevel)
         assertEquals(160_000L, unfiltered.categoryProgresses.first { it.categoryKey == diningKey }.spentPaise)
-        composeRule.onNodeWithText("₹2,200 of ₹2,000 · Over by ₹200").assertIsDisplayed()
+        composeRule.onNodeWithText("₹2,200 of ₹2,000 · Over by ₹200", useUnmergedTree = true).assertIsDisplayed()
 
         vm.toggleAccountFilter(hdfcId)
         composeRule.waitForIdle()
@@ -159,7 +159,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
         assertEquals(BudgetAlertLevel.WARNING_80, hdfcBudget.overallProgress?.alertLevel)
         assertEquals(120_000L, hdfcBudget.categoryProgresses.first { it.categoryKey == diningKey }.spentPaise)
         assertEquals(220_000L, vm.uiState.value.activePeriodNetSpendPaise)
-        composeRule.onNodeWithText("₹1,800 of ₹2,000 · ₹200 left").assertIsDisplayed()
+        composeRule.onNodeWithText("₹1,800 of ₹2,000 · ₹200 left", useUnmergedTree = true).assertIsDisplayed()
 
         vm.toggleAccountFilter(iciciId)
         composeRule.waitForIdle()
@@ -167,7 +167,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
         assertEquals(40_000L, iciciBudget.overallProgress?.spentPaise)
         assertEquals(BudgetAlertLevel.NORMAL, iciciBudget.overallProgress?.alertLevel)
         assertEquals(40_000L, iciciBudget.categoryProgresses.first { it.categoryKey == diningKey }.spentPaise)
-        composeRule.onNodeWithText("₹400 of ₹2,000 · ₹1,600 left").assertIsDisplayed()
+        composeRule.onNodeWithText("₹400 of ₹2,000 · ₹1,600 left", useUnmergedTree = true).assertIsDisplayed()
 
         vm.toggleAccountFilter(iciciId)
         composeRule.waitForIdle()
@@ -182,7 +182,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
             vm.uiState.value.budgetSummary.overallProgress
                 ?.alertLevel,
         )
-        composeRule.onNodeWithText("₹2,200 of ₹2,000 · Over by ₹200").assertIsDisplayed()
+        composeRule.onNodeWithText("₹2,200 of ₹2,000 · Over by ₹200", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

@@ -387,9 +387,7 @@ private fun OverallBudgetProgressContent(
             Modifier
                 .fillMaxWidth()
                 .testTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = progressCd
-                },
+                .passbookMaskedContainerSemantics(contentDescription = progressCd),
         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
     ) {
         FlowRow(
@@ -705,9 +703,10 @@ private fun PassbookBudgetProgressCard(
                                 onClick = row.onClick,
                             ).padding(vertical = 4.dp)
                             .testTag(row.rowTestTag)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = rowCd
-                            },
+                            .passbookMaskedContainerSemantics(
+                                contentDescription = rowCd,
+                                role = Role.Button,
+                            ),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FlowRow(

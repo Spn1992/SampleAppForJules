@@ -7398,7 +7398,7 @@ private fun PassbookLockHeaderButton(
 }
 
 @Composable
-private fun CashflowSummaryRow(
+internal fun CashflowSummaryRow(
     totalIncomePaise: Long,
     totalSpendPaise: Long,
     netCashflowPaise: Long,
@@ -7429,9 +7429,8 @@ private fun CashflowSummaryRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    contentDescription = heroCd
-                }.testTag("passbook_cashflow_summary_row"),
+                .testTag("passbook_cashflow_summary_row")
+                .passbookMaskedContainerSemantics(contentDescription = heroCd),
     ) {
         FlowRow(
             modifier =
