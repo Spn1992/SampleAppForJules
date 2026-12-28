@@ -4943,7 +4943,7 @@ private fun normalizeManualRecurringOccurrenceStatus(raw: String): String? {
 
 private fun normalizeManualRecurringTagsJson(raw: String): String = raw.trim().takeIf { it.startsWith("[") && it.endsWith("]") } ?: "[]"
 
-private object ManualRecurringRestoreReconciler {
+internal object ManualRecurringRestoreReconciler {
     private val INDIA_ZONE: java.time.ZoneId = java.time.ZoneId.of("Asia/Kolkata")
     private const val MAX_RECONCILE_STEPS = 4_000
 
@@ -4966,19 +4966,18 @@ private object ManualRecurringRestoreReconciler {
         windowStartEpochMs: Long,
         existingOccurrences: List<PassbookManualRecurringOccurrenceEntity>,
     ): List<PassbookManualRecurringOccurrenceEntity> {
-        val preWindowEndDate =
+        val windowStartDate =
             java.time.Instant
                 .ofEpochMilli(windowStartEpochMs)
                 .atZone(INDIA_ZONE)
                 .toLocalDate()
-                .minusDays(1L)
         val existingKeys = existingOccurrences.mapTo(HashSet()) { it.occurrenceKey }
         val existingComposites = existingOccurrences.mapTo(HashSet()) { it.templateId to it.dueLocalDateIso }
         val synthesized = ArrayList<PassbookManualRecurringOccurrenceEntity>()
         for (template in templates) {
             appendMissingForTemplate(
                 template = template,
-                preWindowEndDate = preWindowEndDate,
+                windowStartDate = windowStartDate,
                 existingKeys = existingKeys,
                 existingComposites = existingComposites,
                 out = synthesized,
@@ -4989,7 +4988,7 @@ private object ManualRecurringRestoreReconciler {
 
     private fun appendMissingForTemplate(
         template: PassbookManualRecurringTemplateEntity,
-        preWindowEndDate: java.time.LocalDate,
+        windowStartDate: java.time.LocalDate,
         existingKeys: Set<String>,
         existingComposites: Set<Pair<String, String>>,
         out: MutableList<PassbookManualRecurringOccurrenceEntity>,
@@ -4997,7 +4996,7 @@ private object ManualRecurringRestoreReconciler {
         val startDate = parseIsoLocalDateOrNull(template.startDateIso) ?: return
         val lastProcessed = parseIsoLocalDateOrNull(template.lastProcessedDueDateIso) ?: return
         val endDate = parseIsoLocalDateOrNull(template.endDateIso)
-        val reconcileEnd = resolveReconcileEnd(lastProcessed, preWindowEndDate, endDate)
+        val reconcileEnd = resolveReconcileEnd(lastProcessed, windowStartDate, endDate)
         if (reconcileEnd.isBefore(startDate)) return
         var stepIndex = 0
         while (stepIndex < MAX_RECONCILE_STEPS) {
@@ -5023,10 +5022,10 @@ private object ManualRecurringRestoreReconciler {
 
     private fun resolveReconcileEnd(
         lastProcessed: java.time.LocalDate,
-        preWindowEndDate: java.time.LocalDate,
+        windowStartDate: java.time.LocalDate,
         endDate: java.time.LocalDate?,
     ): java.time.LocalDate {
-        val boundedByWindow = if (lastProcessed.isBefore(preWindowEndDate)) lastProcessed else preWindowEndDate
+        val boundedByWindow = if (lastProcessed.isBefore(windowStartDate)) lastProcessed else windowStartDate
         return if (endDate != null && endDate.isBefore(boundedByWindow)) endDate else boundedByWindow
     }
 
