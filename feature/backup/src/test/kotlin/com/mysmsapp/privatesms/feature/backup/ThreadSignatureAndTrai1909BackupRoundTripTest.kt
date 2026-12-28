@@ -183,7 +183,7 @@ class ThreadSignatureAndTrai1909BackupRoundTripTest {
             assertNotNull(orchestrator.runBackupNow(nowEpochMs = 1_730_000_050_000L).safResult)
             val latestBackup = safStorage.listBackups(treeUri).first()
 
-            database.trai1909ReportDao().deleteAll()
+            seededReports.forEach { database.trai1909ReportDao().deleteById(it.reportId) }
             val restoreManager = buildRestoreManager(attachmentCrypto, dispatcherProvider, logger)
 
             val preview =

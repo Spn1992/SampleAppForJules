@@ -493,8 +493,6 @@ private class FlakyRecentSearchDao(
 
     override fun observeRecentQueries(limit: Int): Flow<List<RecentSearchQueryEntity>> = entries
 
-    override suspend fun getRecentQueries(limit: Int): List<RecentSearchQueryEntity> = entries.value.take(limit)
-
     override suspend fun upsertQuery(entity: RecentSearchQueryEntity) {
         if (failNextUpsert) {
             failNextUpsert = false

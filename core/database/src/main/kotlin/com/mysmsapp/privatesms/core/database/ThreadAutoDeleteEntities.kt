@@ -55,9 +55,6 @@ interface ThreadAutoDeleteDao {
     @Query("SELECT * FROM thread_auto_delete_timers ORDER BY updated_at_epoch_millis DESC")
     suspend fun getAll(): List<ThreadAutoDeleteEntity>
 
-    @Query("SELECT COUNT(*) FROM thread_auto_delete_timers WHERE retention_days > 0")
-    suspend fun countActive(): Int
-
     @Upsert
     suspend fun upsert(entity: ThreadAutoDeleteEntity)
 

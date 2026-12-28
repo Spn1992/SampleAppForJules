@@ -63,8 +63,6 @@ class WaveAk3OfflineSearchTest {
 
         override fun observeRecentQueries(limit: Int): Flow<List<RecentSearchQueryEntity>> = state
 
-        override suspend fun getRecentQueries(limit: Int): List<RecentSearchQueryEntity> = state.value.take(limit)
-
         override suspend fun upsertQuery(entity: RecentSearchQueryEntity) {
             val filtered = state.value.filterNot { it.normalizedQuery == entity.normalizedQuery }
             state.value = listOf(entity) + filtered

@@ -601,11 +601,5 @@ class WaveN641Report1909HistoryTest {
             entries.value = updated
             return previous.size - updated.size
         }
-
-        override suspend fun deleteAll(): Int {
-            val count = entries.value.size
-            entries.value = emptyList()
-            return count
-        }
     }
 }

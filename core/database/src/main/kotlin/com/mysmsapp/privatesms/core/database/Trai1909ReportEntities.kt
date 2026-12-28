@@ -129,9 +129,6 @@ interface Trai1909ReportDao {
     @Query("DELETE FROM trai_1909_reports WHERE report_id = :reportId")
     suspend fun deleteById(reportId: String): Int
 
-    @Query("DELETE FROM trai_1909_reports")
-    suspend fun deleteAll(): Int
-
     companion object {
         const val DEFAULT_RECENT_QUEUED_LIMIT = 50
         internal const val RESTORE_LOOKUP_CHUNK_SIZE = 200
