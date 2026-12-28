@@ -3,19 +3,24 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -31,13 +36,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -514,5 +523,76 @@ class PrivateSmsInputFieldsTest {
         assertNull(clearedSemantics.getOrElseNullable(SemanticsProperties.Error) { null })
         composeRule.onNodeWithTag("custom_error_slot", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Privacy hint when valid").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PrivateSmsSearchField keeps singleLineLabelAndPlaceholder at 1_0x and wraps at 1_5x and 2_0x`() {
+        val longLabel = "Search quarantined messages by sender address, header, or keyword"
+        val longPlaceholder = "Filter quarantined messages by sender number, header, or body text"
+        var activeFontScale by mutableStateOf(1.0f)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = activeFontScale)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        PrivateSmsSearchField(
+                            value = "",
+                            onValueChange = {},
+                            label = longLabel,
+                            placeholder = longPlaceholder,
+                            singleLineLabelAndPlaceholder = true,
+                            modifier = Modifier.fillMaxWidth().testTag("font_scale_search_field"),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun extractLayout(targetText: String): TextLayoutResult {
+            composeRule.onNodeWithTag("font_scale_search_field").assertIsDisplayed().assertHeightIsAtLeast(56.dp)
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule
+                .onNodeWithText(targetText, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(layouts)
+            assertTrue("Expected TextLayoutResult for '$targetText' at fontScale=$activeFontScale", layouts.isNotEmpty())
+            return layouts.first()
+        }
+
+        // At 1.0f, label stays single-line; focus field to verify placeholder stays single-line as well
+        assertEquals("Expected single-line label at 1.0f", 1, extractLayout(longLabel).lineCount)
+        composeRule.onNodeWithTag("font_scale_search_field").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Expected single-line placeholder at 1.0f", 1, extractLayout(longPlaceholder).lineCount)
+
+        for (scale in listOf(AdaptiveLayoutDefaults.REFLOW_FONT_SCALE, 2.0f)) {
+            activeFontScale = scale
+            composeRule.waitForIdle()
+
+            val labelLayout = extractLayout(longLabel)
+            assertTrue("Expected wrapped label at ${scale}x, got ${labelLayout.lineCount}", labelLayout.lineCount > 1)
+            assertFalse("Expected label not to overflow at ${scale}x", labelLayout.hasVisualOverflow)
+            for (line in 0 until labelLayout.lineCount) {
+                assertFalse("Label line $line should not be ellipsized at ${scale}x", labelLayout.isLineEllipsized(line))
+            }
+
+            val placeholderLayout = extractLayout(longPlaceholder)
+            assertTrue(
+                "Expected wrapped placeholder at ${scale}x, got ${placeholderLayout.lineCount}",
+                placeholderLayout.lineCount > 1,
+            )
+            assertFalse("Expected placeholder not to overflow at ${scale}x", placeholderLayout.hasVisualOverflow)
+            for (line in 0 until placeholderLayout.lineCount) {
+                assertFalse(
+                    "Placeholder line $line should not be ellipsized at ${scale}x",
+                    placeholderLayout.isLineEllipsized(line),
+                )
+            }
+        }
     }
 }

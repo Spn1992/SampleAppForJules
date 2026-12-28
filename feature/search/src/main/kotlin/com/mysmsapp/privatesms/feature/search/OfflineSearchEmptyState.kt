@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -363,6 +365,7 @@ private fun SavedSearchPresetRow(
                     tint = colors.primary,
                     modifier = Modifier.size(18.dp),
                 )
+                val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -371,7 +374,7 @@ private fun SavedSearchPresetRow(
                         text = preset.name,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = colors.onSurface,
-                        maxLines = 1,
+                        maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (subtitle.isNotBlank() && !subtitle.equals(preset.name, ignoreCase = true)) {
@@ -379,7 +382,7 @@ private fun SavedSearchPresetRow(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -530,11 +533,12 @@ private fun RecentSearchQueryRow(
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
+                val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
                 Text(
                     text = recent,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurface,
-                    maxLines = 1,
+                    maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )

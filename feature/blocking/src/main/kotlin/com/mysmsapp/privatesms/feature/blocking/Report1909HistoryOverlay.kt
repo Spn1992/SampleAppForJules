@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -52,6 +53,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -375,6 +377,7 @@ private fun Report1909HistoryCard(
     val locale = LocalLocale.current.platformLocale
     val formattedTime = formatQuarantineTimestamp(item.createdAtEpochMillis, locale = locale)
     val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+    val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
 
     Surface(
         color = colors.surfaceContainerLow,
@@ -399,7 +402,7 @@ private fun Report1909HistoryCard(
                             text = senderDisplay,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.onSurface,
-                            maxLines = 1,
+                            maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
