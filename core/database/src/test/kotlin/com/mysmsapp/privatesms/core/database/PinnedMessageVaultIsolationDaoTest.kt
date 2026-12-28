@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -8,8 +9,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -258,6 +261,81 @@ class PinnedMessageVaultIsolationDaoTest {
             assertEquals(emptyList<PinnedMessageEntity>(), pinnedDao.getPinnedMessages(threadId))
             assertEquals(emptyList<PinnedMessageEntity>(), pinnedDao.getAllPinnedMessages().filter { it.threadId == threadId })
         }
+
+    @Test
+    fun visiblePinnedMessageQuery_explainQueryPlanUsesCompositeTombstoneIndexWithoutListSubquery() {
+        val sqliteDb = db.openHelper.readableDatabase
+        val plan =
+            queryPlanLines(
+                sqliteDb = sqliteDb,
+                sql = VISIBLE_PINNED_MESSAGE_SQL.replace(":threadId", "?"),
+                bindArgs = arrayOf(42L),
+            )
+        val formattedPlan = plan.joinToString("\n")
+
+        assertTrue(
+            "Expected indexed SEARCH on suppression_tombstone composite index, got:\n$formattedPlan",
+            plan.any { line ->
+                line.contains("SEARCH", ignoreCase = true) &&
+                    line.contains("index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id") &&
+                    line.contains("ownership_state=? AND protocol=? AND suppressed_provider_id=?")
+            },
+        )
+        assertFalse(
+            "Expected no ephemeral LIST SUBQUERY in query plan, got:\n$formattedPlan",
+            plan.any { it.contains("LIST SUBQUERY", ignoreCase = true) },
+        )
+    }
+
+    @Test
+    fun pinnedDaoQueries_hideCanonicalTombstonedIdsWhilePreservingNonCanonicalIds() =
+        runTest {
+            val now = 1_766_000_000_000L
+            val threadId = 888L
+            pinnedDao.pinMessages(
+                listOf(
+                    samplePin(threadId = threadId, messageId = "sms:500", now = now + 6_000L, preview = "Canonical SMS"),
+                    samplePin(threadId = threadId, messageId = "mms:500", now = now + 5_000L, preview = "Canonical MMS"),
+                    samplePin(threadId = threadId, messageId = "sms:0500", now = now + 4_000L, preview = "Leading zero"),
+                    samplePin(threadId = threadId, messageId = "sms:500abc", now = now + 3_000L, preview = "Trailing text"),
+                    samplePin(threadId = threadId, messageId = "SMS:500", now = now + 2_000L, preview = "Uppercase prefix"),
+                    samplePin(threadId = threadId, messageId = "invalid-id", now = now + 1_000L, preview = "Malformed ID"),
+                    samplePin(threadId = threadId, messageId = "mms:600", now = now, preview = "Cross-protocol MMS"),
+                ),
+            )
+
+            val smsMeta500 = insertProviderBackedMeta(threadId = threadId, providerId = 500L, protocol = MessageProtocol.SMS, now = now)
+            vaultTrashDao.upsertSuppressionTombstone(
+                sampleTombstone(smsMeta500.messageMetaId, MessageProtocol.SMS, 500L, MessageStorageState.VAULT_OWNED, now),
+            )
+            val mmsMeta500 = insertProviderBackedMeta(threadId = threadId, providerId = 500L, protocol = MessageProtocol.MMS, now = now)
+            vaultTrashDao.upsertSuppressionTombstone(
+                sampleTombstone(mmsMeta500.messageMetaId, MessageProtocol.MMS, 500L, MessageStorageState.TRASH_OWNED, now),
+            )
+            val smsMeta600 = insertProviderBackedMeta(threadId = threadId, providerId = 600L, protocol = MessageProtocol.SMS, now = now)
+            vaultTrashDao.upsertSuppressionTombstone(
+                sampleTombstone(smsMeta600.messageMetaId, MessageProtocol.SMS, 600L, MessageStorageState.VAULT_OWNED, now),
+            )
+
+            val expectedVisibleIds = listOf("sms:0500", "sms:500abc", "SMS:500", "invalid-id", "mms:600")
+            assertEquals(expectedVisibleIds, pinnedDao.getPinnedMessages(threadId).map { it.messageId })
+            assertEquals(expectedVisibleIds, pinnedDao.observePinnedMessages(threadId).first().map { it.messageId })
+        }
+
+    private fun queryPlanLines(
+        sqliteDb: SupportSQLiteDatabase,
+        sql: String,
+        bindArgs: Array<Any>,
+    ): List<String> {
+        val lines = mutableListOf<String>()
+        sqliteDb.query("EXPLAIN QUERY PLAN $sql", bindArgs).use { cursor ->
+            val detailColumnIndex = cursor.getColumnIndex("detail").takeIf { it >= 0 } ?: (cursor.columnCount - 1)
+            while (cursor.moveToNext()) {
+                lines += cursor.getString(detailColumnIndex)
+            }
+        }
+        return lines
+    }
 
     private suspend fun assertSmsTransitionClearsPin(
         threadId: Long,
