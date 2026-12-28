@@ -124,6 +124,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -2418,6 +2419,7 @@ private fun ReminderActionFooterButtons(
     val overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
 
     if (primarySmartAssist != null) {
+        val smartAssistLabel = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label
         OutlinedButton(
             onClick = { onSmartAssistClick(primarySmartAssist) },
             shape = CircleShape,
@@ -2427,16 +2429,21 @@ private fun ReminderActionFooterButtons(
                 Modifier
                     .buttonModifier()
                     .heightIn(min = 48.dp)
-                    .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
+                    .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}")
+                    .accessibleLabelWithContext(
+                        visibleLabel = smartAssistLabel,
+                        supplementalContext = item.title,
+                    ),
         ) {
             Text(
-                text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
+                text = smartAssistLabel,
                 style = buttonTextStyle,
                 maxLines = maxLines,
                 overflow = overflow,
             )
         }
     }
+    val snoozeLabel = stringResource(R.string.reminders_snooze_action)
     OutlinedButton(
         onClick = onSnoozeClick,
         shape = CircleShape,
@@ -2446,10 +2453,14 @@ private fun ReminderActionFooterButtons(
             Modifier
                 .buttonModifier()
                 .heightIn(min = 48.dp)
-                .testTag("reminder_snooze_${item.reminderId}"),
+                .testTag("reminder_snooze_${item.reminderId}")
+                .accessibleLabelWithContext(
+                    visibleLabel = snoozeLabel,
+                    supplementalContext = item.title,
+                ),
     ) {
         Text(
-            text = stringResource(R.string.reminders_snooze_action),
+            text = snoozeLabel,
             style = buttonTextStyle,
             maxLines = maxLines,
             overflow = overflow,

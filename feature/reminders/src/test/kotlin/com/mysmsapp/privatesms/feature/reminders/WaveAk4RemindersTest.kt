@@ -5,6 +5,11 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -14,12 +19,15 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
@@ -315,60 +323,122 @@ class WaveAk4RemindersTest {
         assertTrue(dismissed)
     }
 
+    private val wcag253ActiveReminders =
+        listOf(
+            ReminderCardUiModel(
+                reminderId = "bill-253",
+                reminderType = ReminderType.BILL,
+                title = "BESCOM Electricity Bill",
+                subtitle = "Due tomorrow",
+                scheduleSummary = "Tomorrow, 9:00 AM",
+                smartAssistActions =
+                    listOf(
+                        SmartAssistAction(
+                            id = "pay_bill",
+                            label = "Pay Bill",
+                            url = SmartAssistActionHelper.URL_UPI_PAY,
+                            labelRes = R.string.reminders_smart_assist_pay_bill,
+                        ),
+                    ),
+            ),
+            ReminderCardUiModel(
+                reminderId = "travel-253",
+                reminderType = ReminderType.TRAVEL,
+                title = "Shatabdi Express 12009",
+                subtitle = "IRCTC",
+                scheduleSummary = "Today, 5:45 AM",
+                smartAssistActions =
+                    listOf(
+                        SmartAssistAction(
+                            id = "pnr_status",
+                            label = "PNR Status",
+                            url = SmartAssistActionHelper.URL_IRCTC_PNR_STATUS,
+                        ),
+                    ),
+            ),
+            ReminderCardUiModel(
+                reminderId = "blank-253",
+                reminderType = ReminderType.BILL,
+                title = "   ",
+                subtitle = "Due soon",
+                scheduleSummary = "Tomorrow",
+                smartAssistActions =
+                    listOf(
+                        SmartAssistAction(
+                            id = "pay_bill",
+                            label = "Pay Bill",
+                            url = SmartAssistActionHelper.URL_UPI_PAY,
+                            labelRes = R.string.reminders_smart_assist_pay_bill,
+                        ),
+                    ),
+            ),
+        )
+
     @Test
     fun remindersScreen_interactiveLabeledControlsComplyWithWcag253LabelInName() {
-        val activeReminders =
-            listOf(
-                ReminderCardUiModel(
-                    reminderId = "bill-253",
-                    reminderType = ReminderType.BILL,
-                    title = "BESCOM Electricity Bill",
-                    subtitle = "Due tomorrow",
-                    scheduleSummary = "Tomorrow, 9:00 AM",
-                ),
-                ReminderCardUiModel(
-                    reminderId = "travel-253",
-                    reminderType = ReminderType.TRAVEL,
-                    title = "Shatabdi Express 12009",
-                    subtitle = "IRCTC",
-                    scheduleSummary = "Today, 5:45 AM",
-                ),
-            )
+        var currentFontScale by mutableFloatStateOf(1.0f)
 
         composeRule.setContent {
-            MySmsTheme { RemindersScreen(state = RemindersUiState(activeReminders = activeReminders)) }
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, currentFontScale)) {
+                MySmsTheme { RemindersScreen(state = RemindersUiState(activeReminders = wcag253ActiveReminders)) }
+            }
         }
-        composeRule.waitForIdle()
 
         val expectedControls =
             listOf(
-                Triple("reminders_open_scheduler_button", false, "Scheduled SMS" to "Scheduled SMS, open queue"),
-                Triple("reminder_mark_done_bill-253", true, "Mark Paid" to "Mark Paid, BESCOM Electricity Bill"),
-                Triple("reminder_mark_done_travel-253", true, "Mark Done" to "Mark Done, Shatabdi Express 12009"),
+                Triple("reminders_open_scheduler_button", null, "Scheduled SMS" to "Scheduled SMS, open queue"),
+                Triple("smart_assist_pay_bill_bill-253", "reminder_card_bill-253", "Pay Bill" to "Pay Bill, BESCOM Electricity Bill"),
+                Triple("reminder_snooze_bill-253", "reminder_card_bill-253", "Snooze" to "Snooze, BESCOM Electricity Bill"),
+                Triple("reminder_mark_done_bill-253", "reminder_card_bill-253", "Mark Paid" to "Mark Paid, BESCOM Electricity Bill"),
+                Triple(
+                    "smart_assist_pnr_status_travel-253",
+                    "reminder_card_travel-253",
+                    "PNR Status" to "PNR Status, Shatabdi Express 12009",
+                ),
+                Triple("reminder_snooze_travel-253", "reminder_card_travel-253", "Snooze" to "Snooze, Shatabdi Express 12009"),
+                Triple("reminder_mark_done_travel-253", "reminder_card_travel-253", "Mark Done" to "Mark Done, Shatabdi Express 12009"),
+                Triple("smart_assist_pay_bill_blank-253", "reminder_card_blank-253", "Pay Bill" to ""),
+                Triple("reminder_snooze_blank-253", "reminder_card_blank-253", "Snooze" to ""),
             )
-        expectedControls.forEach { (tag, needsScroll, expected) ->
-            val matcher = composeRule.onNodeWithTag(tag)
-            val node = (if (needsScroll) matcher.performScrollTo() else matcher).fetchSemanticsNode()
-            val visibleLabel =
-                node.config
-                    .getOrNull(SemanticsProperties.Text)
-                    ?.joinToString(" ") { it.text }
-                    .orEmpty()
-            val accessibleName =
-                node.config
-                    .getOrNull(SemanticsProperties.ContentDescription)
-                    ?.joinToString(" ")
-                    .orEmpty()
-            assertEquals("Visible label mismatch for $tag", expected.first, visibleLabel)
-            assertEquals("Accessible name mismatch for $tag", expected.second, accessibleName)
-        }
 
-        val interactiveNodes =
-            composeRule
-                .onAllNodes(SemanticsMatcher("clickable") { SemanticsActions.OnClick in it.config })
-                .fetchSemanticsNodes()
-        assertTrue("Expected interactive nodes in RemindersScreen", interactiveNodes.isNotEmpty())
-        interactiveNodes.forEach(::assertNodeCompliesWithLabelInName)
+        listOf(1.0f, 1.5f).forEach { scale ->
+            currentFontScale = scale
+            composeRule.waitForIdle()
+            expectedControls.forEach { (tag, cardTag, expected) ->
+                assertLabeledControl(tag, cardTag, expected.first, expected.second)
+            }
+            val interactiveNodes =
+                composeRule
+                    .onAllNodes(SemanticsMatcher("clickable") { SemanticsActions.OnClick in it.config })
+                    .fetchSemanticsNodes()
+            assertTrue("Expected interactive nodes in RemindersScreen", interactiveNodes.isNotEmpty())
+            interactiveNodes.forEach(::assertNodeCompliesWithLabelInName)
+        }
+    }
+
+    private fun assertLabeledControl(
+        tag: String,
+        cardTag: String?,
+        expectedVisibleLabel: String,
+        expectedAccessibleName: String,
+    ) {
+        if (cardTag != null) {
+            composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(cardTag))
+        }
+        val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+        val visibleLabel =
+            node.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString(" ") { it.text }
+                .orEmpty()
+        val accessibleName =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertEquals("Visible label mismatch for $tag", expectedVisibleLabel, visibleLabel)
+        assertEquals("Accessible name mismatch for $tag", expectedAccessibleName, accessibleName)
     }
 
     private fun assertNodeCompliesWithLabelInName(node: SemanticsNode) {
