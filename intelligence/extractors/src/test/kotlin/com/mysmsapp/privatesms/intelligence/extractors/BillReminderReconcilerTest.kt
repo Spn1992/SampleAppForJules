@@ -628,6 +628,340 @@ class BillReminderReconcilerTest {
     }
 }
 
+@Suppress("TooManyFunctions")
+class IndexedBillReminderReconcilerTest {
+    private val reconciler = BillReminderReconciler()
+    private val dayMs = 24L * 60L * 60L * 1000L
+    private val billSmsTs = 1_795_000_000_000L
+    private val dueDateTs = billSmsTs + 10L * dayMs
+
+    @Test
+    fun `skips ambiguous multi-bill tie when two open bills match the same card last4`() {
+        val billOne =
+            OpenBillReminderCandidate(
+                reminderId = "card-tie-1",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Card Bill 1",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 250_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val billTwo =
+            billOne.copy(
+                reminderId = "card-tie-2",
+                title = "HDFC Card Bill 2",
+                providerName = "Other Issuer",
+                eventEpochMillis = dueDateTs + dayMs,
+            )
+        val payment =
+            settledPayment(
+                id = "txn-card-tie",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                counterpartyLast4 = "4821",
+                merchantRaw = "Card Bill Settlement",
+                merchantNormalized = "cardbillsettlement",
+                merchantDisplayName = "Card Bill Settlement",
+                amountPaise = 250_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(billOne, billTwo), listOf(payment))
+
+        assertTrue(matches.isEmpty())
+    }
+
+    @Test
+    fun `skips ambiguous cross-index tie when one bill matches card last4 and another matches provider`() {
+        val cardMatchedBill =
+            OpenBillReminderCandidate(
+                reminderId = "cross-tie-card",
+                status = ReminderStatus.ACTIVE,
+                title = "Axis Credit Card Bill",
+                providerName = "Axis Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 250_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val providerMatchedBill =
+            OpenBillReminderCandidate(
+                reminderId = "cross-tie-provider",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Credit Card Bill",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX9999",
+                amountPaise = 250_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val payment =
+            settledPayment(
+                id = "txn-cross-tie",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                counterpartyLast4 = "4821",
+                merchantRaw = "HDFC Bank Card Settlement",
+                merchantNormalized = "hdfc",
+                merchantDisplayName = "HDFC Bank",
+                amountPaise = 250_000L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(cardMatchedBill, providerMatchedBill), listOf(payment))
+
+        assertTrue(matches.isEmpty())
+    }
+
+    @Test
+    fun `deduplicates single bill matching both card last4 and multiple provider keys without false tie`() {
+        val bill =
+            OpenBillReminderCandidate(
+                reminderId = "dedup-card-provider",
+                status = ReminderStatus.ACTIVE,
+                title = "HDFC Bank Credit Card Bill",
+                providerName = "HDFC Bank",
+                referenceCode = "Card XX4821",
+                amountPaise = 310_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val payment =
+            settledPayment(
+                id = "txn-dedup-both",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                accountKind = AccountKind.CREDIT_CARD,
+                last4 = "4821",
+                counterpartyLast4 = "4821",
+                institution = "HDFC Bank",
+                merchantRaw = "HDFC Bank Card Settlement",
+                merchantNormalized = "hdfcbank",
+                merchantDisplayName = "HDFC",
+                amountPaise = 310_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(bill), listOf(payment))
+
+        assertEquals(1, matches.size)
+        assertEquals("dedup-card-provider", matches.single().reminderId)
+        assertEquals(BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT, matches.single().matchReason)
+    }
+
+    @Test
+    fun `reconciles partial payments across indexed card and provider bills`() {
+        val cardBill =
+            openBill(
+                reminderId = "partial-card-bill",
+                title = "Axis Card Bill",
+                providerName = "Axis Bank",
+                referenceCode = "Card XX3344",
+                amountPaise = 500_000L,
+            )
+        val providerBill =
+            openBill(reminderId = "partial-provider-bill", title = "BESCOM Bill", providerName = "BESCOM", amountPaise = 200_000L)
+        val cardFirst =
+            settledPayment(
+                id = "txn-p-card-1",
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                counterpartyLast4 = "3344",
+                merchantRaw = "Card Settlement",
+                merchantNormalized = "cardsettlement",
+                merchantDisplayName = "Card Settlement",
+                amountPaise = 200_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+        val providerFirst =
+            settledPayment(
+                id = "txn-p-prov-1",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = "BESCOM Electricity",
+                merchantNormalized = "bescom",
+                merchantDisplayName = "BESCOM",
+                amountPaise = 80_000L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs,
+            )
+        val cardSecond = cardFirst.copy(id = "txn-p-card-2", amountPaise = 300_000L, occurredAtEpochMillis = billSmsTs + 3L * dayMs)
+        val providerSecond =
+            providerFirst.copy(id = "txn-p-prov-2", amountPaise = 120_000L, occurredAtEpochMillis = billSmsTs + 4L * dayMs)
+
+        val matches = reconciler.reconcile(listOf(cardBill, providerBill), listOf(cardFirst, providerFirst, cardSecond, providerSecond))
+
+        assertEquals(4, matches.size)
+        assertEquals(listOf(true, true, false, false), matches.map { it.isPartialPayment })
+        assertEquals(
+            listOf(
+                BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT,
+                BillReconciliationMatchReason.PROVIDER_AND_AMOUNT,
+                BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT,
+                BillReconciliationMatchReason.PROVIDER_AND_AMOUNT,
+            ),
+            matches.map { it.matchReason },
+        )
+    }
+
+    @Test
+    fun `prunes unmatchable bills and out-of-window payments before matching`() {
+        val emptyWindowBill =
+            openBill(
+                reminderId = "empty-window-bill",
+                title = "Stale BESCOM Bill",
+                providerName = "BESCOM",
+                amountPaise = 500_000L,
+                billSmsTimestampEpochMillis = dueDateTs + BillReminderReconciler.DEFAULT_POST_DUE_GRACE_WINDOW_MILLIS + dayMs,
+            )
+        val keylessBill =
+            openBill(
+                reminderId = "keyless-bill",
+                title = "Generic Utility Bill",
+                providerName = "Bank Card Bill",
+                referenceCode = "Ref 998877",
+                amountPaise = 500_000L,
+            )
+        val validBill = openBill(reminderId = "valid-bill", title = "Airtel Postpaid", providerName = "Airtel", amountPaise = 99_900L)
+        val basePayment =
+            settledPayment(
+                id = "txn-window-in",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = "Airtel Postpaid",
+                merchantNormalized = "airtel",
+                merchantDisplayName = "Airtel",
+                amountPaise = 99_900L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+        val tooEarly = basePayment.copy(id = "txn-window-early", occurredAtEpochMillis = billSmsTs - dayMs)
+        val tooLate =
+            basePayment.copy(
+                id = "txn-window-late",
+                occurredAtEpochMillis = dueDateTs + BillReminderReconciler.DEFAULT_POST_DUE_GRACE_WINDOW_MILLIS + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(emptyWindowBill, keylessBill, validBill), listOf(tooEarly, tooLate, basePayment))
+
+        assertEquals(1, matches.size)
+        assertEquals("valid-bill", matches.single().reminderId)
+        assertEquals("txn-window-in", matches.single().matchedTransactionId)
+    }
+
+    @Test
+    fun `exits early once all open bills settle and ignores trailing payments`() {
+        val bill = openBill(reminderId = "early-exit-bill", title = "BESCOM Bill", providerName = "BESCOM", amountPaise = 150_000L)
+        val settlingPayment =
+            settledPayment(
+                id = "txn-settle-000",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = "BESCOM",
+                merchantNormalized = "bescom",
+                merchantDisplayName = "BESCOM",
+                amountPaise = 150_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+        val trailingPayments =
+            (1..200).map { idx ->
+                settlingPayment.copy(id = "txn-trailing-$idx", occurredAtEpochMillis = billSmsTs + dayMs + idx * 60_000L)
+            }
+
+        val matches = reconciler.reconcile(listOf(bill), listOf(settlingPayment) + trailingPayments)
+
+        assertEquals(1, matches.size)
+        assertEquals("txn-settle-000", matches.single().matchedTransactionId)
+    }
+
+    @Test
+    fun `scales efficiently across many open bills and routine debits`() {
+        val billCount = 250
+        val bills = buildScaleTestBills(billCount)
+        val transactions =
+            buildScaleTestDebits(count = 1_500, outOfWindow = true) +
+                buildScaleTestDebits(count = 1_500, outOfWindow = false) +
+                buildScaleTestMatchingPayments(billCount)
+
+        val startNanos = System.nanoTime()
+        val matches = reconciler.reconcile(bills, transactions)
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertEquals(billCount, matches.size)
+        assertEquals((0 until billCount).map { "scale-bill-${it.toString().padStart(3, '0')}" }, matches.map { it.reminderId })
+        assertTrue("Expected indexed reconciliation to finish well under 5000ms, took ${elapsedMillis}ms", elapsedMillis < 5_000L)
+    }
+
+    @Suppress("LongParameterList")
+    private fun openBill(
+        reminderId: String,
+        title: String,
+        providerName: String?,
+        amountPaise: Long,
+        referenceCode: String? = null,
+        billSmsTimestampEpochMillis: Long = billSmsTs,
+    ): OpenBillReminderCandidate =
+        OpenBillReminderCandidate(
+            reminderId = reminderId,
+            status = ReminderStatus.ACTIVE,
+            title = title,
+            providerName = providerName,
+            referenceCode = referenceCode,
+            amountPaise = amountPaise,
+            eventEpochMillis = dueDateTs,
+            billSmsTimestampEpochMillis = billSmsTimestampEpochMillis,
+        )
+
+    private fun buildScaleTestBills(billCount: Int): List<OpenBillReminderCandidate> =
+        (0 until billCount).map { index ->
+            val padded = index.toString().padStart(3, '0')
+            openBill(
+                reminderId = "scale-bill-$padded",
+                title = "Biller$padded Bill",
+                providerName = "Biller$padded",
+                referenceCode = if (index % 2 == 0) "Card XX${2000 + index}" else "CA $padded",
+                amountPaise = if (index == 0) 5_000_000L else 100_000L + index * 100L,
+            )
+        }
+
+    private fun buildScaleTestDebits(
+        count: Int,
+        outOfWindow: Boolean,
+    ): List<FinancialTransaction> {
+        val merchants = listOf("Swiggy", "Zomato", "Uber", "Amazon", "Blinkit", "BigBasket", "Zepto", "Metro")
+        return (0 until count).map { idx ->
+            val merchant = merchants[idx % merchants.size]
+            settledPayment(
+                id = if (outOfWindow) "txn-oow-$idx" else "txn-routine-$idx",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = if (outOfWindow) "$merchant India Pvt Ltd" else "$merchant Order #$idx",
+                merchantNormalized = merchant.lowercase(),
+                merchantDisplayName = merchant,
+                amountPaise = if (outOfWindow) 25_000L else 35_000L,
+                occurredAtEpochMillis = if (outOfWindow) billSmsTs - (idx + 1L) * 60_000L else billSmsTs + dayMs + idx * 1_000L,
+            )
+        }
+    }
+
+    private fun buildScaleTestMatchingPayments(billCount: Int): List<FinancialTransaction> =
+        (0 until billCount).map { index ->
+            val padded = index.toString().padStart(3, '0')
+            val isCardBill = index % 2 == 0
+            settledPayment(
+                id = "txn-scale-match-$padded",
+                state = if (isCardBill) FinancialTransactionState.INTERNAL_TRANSFER else FinancialTransactionState.POSTED_EXPENSE,
+                direction = if (isCardBill) TransactionDirection.NEUTRAL else TransactionDirection.DEBIT,
+                counterpartyLast4 = if (isCardBill) (2000 + index).toString() else null,
+                merchantRaw = "Biller$padded Payment",
+                merchantNormalized = "biller$padded",
+                merchantDisplayName = "Biller$padded",
+                amountPaise = if (index == 0) 5_000_000L else 100_000L + index * 100L,
+                occurredAtEpochMillis = billSmsTs + 2L * dayMs + index * 1_000L,
+            )
+        }
+}
+
 class RuPayUpiBillReminderReconcilerTest {
     private val reconciler = BillReminderReconciler()
     private val dayMs = 24L * 60L * 60L * 1000L
