@@ -58,15 +58,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -90,6 +81,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
@@ -897,7 +889,7 @@ private fun PrivateVaultReplyComposerBar(
                         ),
                     modifier =
                         inputModifier
-                            .vaultEnterToSendKeyEvent(
+                            .enterToSendKeyEvent(
                                 enabled = enterKeySendsMessage,
                                 canSend = canSend,
                                 onSendClick = onSendReply,
@@ -1116,27 +1108,4 @@ private fun vaultComposerKeyboardActions(
         )
     } else {
         KeyboardActions.Default
-    }
-
-private fun Modifier.vaultEnterToSendKeyEvent(
-    enabled: Boolean,
-    canSend: Boolean,
-    onSendClick: () -> Unit,
-): Modifier =
-    if (!enabled) {
-        this
-    } else {
-        onPreviewKeyEvent { event ->
-            val isEnterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
-            val hasModifier =
-                event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
-            if (!isEnterKey || hasModifier) {
-                false
-            } else {
-                if (event.type == KeyEventType.KeyUp && canSend) {
-                    onSendClick()
-                }
-                true
-            }
-        }
     }
