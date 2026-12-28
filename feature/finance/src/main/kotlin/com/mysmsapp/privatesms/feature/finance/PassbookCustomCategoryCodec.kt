@@ -13,16 +13,18 @@ internal data class PersistedPassbookCustomCategoryMetadata(
     val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     val merchantRuleLabels: Map<String, String> = emptyMap(),
     val needsExactRuleMigration: Boolean = false,
+    val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
 )
 
 /**
  * Dedicated versioned JSON codec for custom Passbook expense categories, exact
- * `merchantNormalized` category rules, and `CONTAINS` pattern rules persisted in encrypted
- * SQLCipher `app_metadata`.
+ * `merchantNormalized` rules (category, rename, tags, spend exclusion), and `CONTAINS`
+ * pattern rules persisted in encrypted SQLCipher `app_metadata`.
  */
 @Suppress("TooManyFunctions")
 internal object PassbookCustomCategoryCodec {
     internal const val SCHEMA_VERSION: Int = 1
+    internal const val MERCHANT_RULES_SCHEMA_VERSION: Int = 2
     internal const val METADATA_KEY_CUSTOM_CATEGORIES: String = "passbook_custom_categories_json"
     internal const val METADATA_KEY_MERCHANT_CATEGORY_RULES: String = "passbook_merchant_category_rules_json"
     internal val ALL_METADATA_KEYS: List<String> =
@@ -49,7 +51,7 @@ internal object PassbookCustomCategoryCodec {
                 rawJson = rulesJson,
                 validCustomCategoryIds = validCustomIds,
             )
-        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - decodedExact.rules.size).coerceAtLeast(0)
+        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - decodedExact.totalExactRuleCount).coerceAtLeast(0)
         val patternRules =
             decodeMerchantPatternRules(
                 rawJson = rulesJson,
@@ -62,6 +64,7 @@ internal object PassbookCustomCategoryCodec {
             merchantPatternRules = patternRules,
             merchantRuleLabels = decodedExact.labels,
             needsExactRuleMigration = decodedExact.needsMigration,
+            exactMerchantRuleActions = decodedExact.exactActions,
         )
     }
 
@@ -106,6 +109,7 @@ internal object PassbookCustomCategoryCodec {
                             rules = snapshot.merchantRules,
                             patternRules = snapshot.merchantPatternRules,
                             ruleLabels = snapshot.merchantRuleLabels,
+                            exactRuleActions = snapshot.exactMerchantRuleActions,
                         ),
                     createdAtEpochMillis = existingRules?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
@@ -178,41 +182,99 @@ internal object PassbookCustomCategoryCodec {
         rules: Map<String, PassbookCategoryKey>,
         patternRules: List<PassbookMerchantPatternRule> = emptyList(),
         ruleLabels: Map<String, String> = emptyMap(),
+        exactRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     ): String {
+        val mergedExactActions = mergeExactActionsForEncode(rules, exactRuleActions)
         val rulesObj = JSONObject()
+        val exactActionsObj = JSONObject()
         val encodedExactKeys = LinkedHashSet<String>()
-        rules.entries
+        mergedExactActions.entries
             .asSequence()
-            .mapNotNull { (merchant, key) ->
-                val canonicalMerchant = normalizeExactMerchantRuleKey(merchant)
-                val normalizedKey = PassbookCategoryKey.fromPersistedOrNull(key.rawKey)
-                if (canonicalMerchant.isEmpty() || normalizedKey == null) {
-                    null
-                } else {
-                    canonicalMerchant to normalizedKey.rawKey
-                }
-            }.sortedBy { it.first }
+            .sortedBy { it.key }
             .take(MAX_MERCHANT_CATEGORY_RULES)
-            .forEach { (merchant, rawKey) ->
-                rulesObj.put(merchant, rawKey)
+            .forEach { (merchant, actions) ->
                 encodedExactKeys.add(merchant)
+                actions.effectiveCategoryKey?.let { catKey ->
+                    rulesObj.put(merchant, catKey.rawKey)
+                }
+                if (!actions.isCategoryOnly) {
+                    exactActionsObj.put(merchant, encodeRuleActionsObject(actions))
+                }
             }
+        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - encodedExactKeys.size).coerceAtLeast(0)
+        val patternArray =
+            if (remainingCapacity > 0 && patternRules.isNotEmpty()) {
+                encodePatternRulesArray(patternRules, remainingCapacity)
+            } else {
+                JSONArray()
+            }
+        val hasMultiActionPayload =
+            exactActionsObj.length() > 0 ||
+                patternRules.any { !it.actions.isCategoryOnly && it.hasAnyAction }
         val root =
             JSONObject()
-                .put("version", SCHEMA_VERSION)
+                .put("version", if (hasMultiActionPayload) MERCHANT_RULES_SCHEMA_VERSION else SCHEMA_VERSION)
                 .put("rules", rulesObj)
+        if (exactActionsObj.length() > 0) {
+            root.put("exactRuleActions", exactActionsObj)
+        }
         val labelsObj = encodeRuleLabelsObject(ruleLabels, encodedExactKeys)
         if (labelsObj.length() > 0) {
             root.put("ruleLabels", labelsObj)
         }
-        val remainingCapacity = (MAX_MERCHANT_CATEGORY_RULES - encodedExactKeys.size).coerceAtLeast(0)
-        if (remainingCapacity > 0 && patternRules.isNotEmpty()) {
-            val patternArray = encodePatternRulesArray(patternRules, remainingCapacity)
-            if (patternArray.length() > 0) {
-                root.put("patternRules", patternArray)
-            }
+        if (patternArray.length() > 0) {
+            root.put("patternRules", patternArray)
         }
         return root.toString()
+    }
+
+    private fun mergeExactActionsForEncode(
+        rules: Map<String, PassbookCategoryKey>,
+        exactRuleActions: Map<String, PassbookMerchantRuleActions>,
+    ): LinkedHashMap<String, PassbookMerchantRuleActions> {
+        val merged = LinkedHashMap<String, PassbookMerchantRuleActions>()
+        for ((merchant, key) in rules) {
+            val canonicalMerchant = normalizeExactMerchantRuleKey(merchant)
+            val normalizedKey = PassbookCategoryKey.fromPersistedOrNull(key.rawKey)
+            if (canonicalMerchant.isNotEmpty() && normalizedKey != null) {
+                merged[canonicalMerchant] = PassbookMerchantRuleActions(categoryKey = normalizedKey)
+            }
+        }
+        for ((merchant, rawActions) in exactRuleActions) {
+            val canonicalMerchant = normalizeExactMerchantRuleKey(merchant)
+            if (canonicalMerchant.isEmpty()) continue
+            val existing = merged[canonicalMerchant]
+            val parsedCategory =
+                rawActions.effectiveCategoryKey?.let { PassbookCategoryKey.fromPersistedOrNull(it.rawKey) }
+                    ?: existing?.effectiveCategoryKey
+            val normalized =
+                PassbookMerchantRuleActions(
+                    categoryKey = parsedCategory,
+                    renameMerchantTo = rawActions.normalizedRenameMerchantTo,
+                    tagsToAdd = rawActions.normalizedTagsToAdd,
+                    excludeFromSpend = rawActions.excludeFromSpend,
+                )
+            if (normalized.hasAnyAction) {
+                merged[canonicalMerchant] = normalized
+            }
+        }
+        return merged
+    }
+
+    private fun encodeRuleActionsObject(actions: PassbookMerchantRuleActions): JSONObject {
+        val obj = JSONObject()
+        actions.effectiveCategoryKey?.let { obj.put("categoryKey", it.rawKey) }
+        actions.normalizedRenameMerchantTo?.let { obj.put("renameMerchantTo", it) }
+        val tags = actions.normalizedTagsToAdd
+        if (tags.isNotEmpty()) {
+            val tagsArray = JSONArray()
+            tags.forEach(tagsArray::put)
+            obj.put("tagsToAdd", tagsArray)
+        }
+        if (actions.excludeFromSpend) {
+            obj.put("excludeFromSpend", true)
+        }
+        return obj
     }
 
     private fun encodeRuleLabelsObject(
@@ -238,6 +300,7 @@ internal object PassbookCustomCategoryCodec {
         return labelsObj
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun encodePatternRulesArray(
         patternRules: List<PassbookMerchantPatternRule>,
         maxCount: Int,
@@ -246,29 +309,56 @@ internal object PassbookCustomCategoryCodec {
         for (rule in patternRules) {
             if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) continue
             val normalizedPattern = normalizeMerchantRuleKey(rule.pattern)
-            val normalizedKey = PassbookCategoryKey.fromPersistedOrNull(rule.categoryKey.rawKey)
-            if (normalizedPattern.isEmpty() || normalizedKey == null) continue
-            deduped[normalizedPattern] =
+            if (normalizedPattern.isEmpty()) continue
+            val normalizedKey =
+                rule.effectiveCategoryKey?.let { PassbookCategoryKey.fromPersistedOrNull(it.rawKey) }
+                    ?: PassbookCategoryKey.KEEP_CURRENT
+            val normalizedRename = normalizeMerchantRenameTarget(rule.renameMerchantTo)
+            val normalizedTags = normalizeMerchantRuleTags(rule.tagsToAdd)
+            val normalizedRule =
                 PassbookMerchantPatternRule(
                     pattern = normalizedPattern,
                     categoryKey = normalizedKey,
                     matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                    renameMerchantTo = normalizedRename,
+                    tagsToAdd = normalizedTags,
+                    excludeFromSpend = rule.excludeFromSpend,
                 )
+            if (!normalizedRule.hasAnyAction) continue
+            deduped[normalizedPattern] = normalizedRule
         }
         val array = JSONArray()
         deduped.values
             .sortedBy { it.pattern }
             .take(maxCount)
             .forEach { rule ->
-                array.put(
+                val obj =
                     JSONObject()
                         .put("pattern", rule.pattern)
                         .put("matchMode", rule.matchMode.name)
-                        .put("categoryKey", rule.categoryKey.rawKey),
-                )
+                rule.effectiveCategoryKey?.let { obj.put("categoryKey", it.rawKey) }
+                rule.renameMerchantTo?.let { obj.put("renameMerchantTo", it) }
+                if (rule.tagsToAdd.isNotEmpty()) {
+                    val tagsArray = JSONArray()
+                    rule.tagsToAdd.forEach(tagsArray::put)
+                    obj.put("tagsToAdd", tagsArray)
+                }
+                if (rule.excludeFromSpend) {
+                    obj.put("excludeFromSpend", true)
+                }
+                array.put(obj)
             }
         return array
     }
+
+    fun decodeExactMerchantRuleActions(
+        rawJson: String?,
+        validCustomCategoryIds: Set<String>? = null,
+    ): Map<String, PassbookMerchantRuleActions> =
+        decodeExactMerchantRulesWithMetadata(
+            rawJson = rawJson,
+            validCustomCategoryIds = validCustomCategoryIds,
+        ).exactActions
 
     fun decodeMerchantRules(
         rawJson: String?,
@@ -283,7 +373,11 @@ internal object PassbookCustomCategoryCodec {
         val rules: Map<String, PassbookCategoryKey> = emptyMap(),
         val labels: Map<String, String> = emptyMap(),
         val needsMigration: Boolean = false,
-    )
+        val exactActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    ) {
+        val totalExactRuleCount: Int
+            get() = (rules.keys + exactActions.keys).size
+    }
 
     private fun decodeExactMerchantRulesWithMetadata(
         rawJson: String?,
@@ -297,39 +391,109 @@ internal object PassbookCustomCategoryCodec {
             } catch (_: JSONException) {
                 return DecodedExactMerchantRules()
             }
-        val rulesObj = root.optJSONObject("rules") ?: return DecodedExactMerchantRules()
-        return decodeExactRulesFromObject(root, rulesObj, validCustomCategoryIds)
+        val rulesObj = root.optJSONObject("rules")
+        val exactActionsObj = root.optJSONObject("exactRuleActions")
+        if (rulesObj == null && exactActionsObj == null) return DecodedExactMerchantRules()
+        return decodeExactRulesFromObject(root, rulesObj, exactActionsObj, validCustomCategoryIds)
     }
 
+    @Suppress("CyclomaticComplexMethod", "NestedBlockDepth")
     private fun decodeExactRulesFromObject(
         root: JSONObject,
-        rulesObj: JSONObject,
+        rulesObj: JSONObject?,
+        exactActionsObj: JSONObject?,
         validCustomCategoryIds: Set<String>?,
     ): DecodedExactMerchantRules {
-        val orderedKeys = orderedRuleKeysForDecode(rulesObj)
         val result = LinkedHashMap<String, PassbookCategoryKey>()
+        val exactActions = LinkedHashMap<String, PassbookMerchantRuleActions>()
         val migratedLabels = LinkedHashMap<String, String>()
         var needsMigration = false
-        for (rawMerchant in orderedKeys) {
-            if (result.size >= MAX_MERCHANT_CATEGORY_RULES) break
-            val entry =
-                decodeSingleExactRuleEntry(
-                    rawMerchant = rawMerchant,
-                    rawCategoryKey = rulesObj.optString(rawMerchant),
-                    validCustomCategoryIds = validCustomCategoryIds,
-                ) ?: continue
-            if (entry.wasMigrated) {
-                needsMigration = true
-                entry.migratedLabel?.let { migratedLabels[entry.canonicalKey] = it }
+        if (rulesObj != null) {
+            val orderedKeys = orderedRuleKeysForDecode(rulesObj)
+            for (rawMerchant in orderedKeys) {
+                if (result.size >= MAX_MERCHANT_CATEGORY_RULES) break
+                val entry =
+                    decodeSingleExactRuleEntry(
+                        rawMerchant = rawMerchant,
+                        rawCategoryKey = rulesObj.optString(rawMerchant),
+                        validCustomCategoryIds = validCustomCategoryIds,
+                    ) ?: continue
+                if (entry.wasMigrated) {
+                    needsMigration = true
+                    entry.migratedLabel?.let { migratedLabels[entry.canonicalKey] = it }
+                }
+                result[entry.canonicalKey] = entry.categoryKey
             }
-            result[entry.canonicalKey] = entry.categoryKey
         }
-        val labels = parseStoredRuleLabels(root.optJSONObject("ruleLabels"), result.keys, migratedLabels)
+        if (exactActionsObj != null) {
+            val orderedActionKeys = orderedRuleKeysForDecode(exactActionsObj)
+            for (rawMerchant in orderedActionKeys) {
+                val canonicalKey = normalizeExactMerchantRuleKey(rawMerchant)
+                if (canonicalKey.isEmpty()) continue
+                val existingTotal = (result.keys + exactActions.keys).size
+                if (canonicalKey !in result && canonicalKey !in exactActions && existingTotal >= MAX_MERCHANT_CATEGORY_RULES) {
+                    break
+                }
+                val actionObj = exactActionsObj.optJSONObject(rawMerchant) ?: continue
+                val parsed = parseRuleActionsObject(actionObj, validCustomCategoryIds) ?: continue
+                val mergedCategory = parsed.effectiveCategoryKey ?: result[canonicalKey]
+                val mergedActions = parsed.copy(categoryKey = mergedCategory).normalized()
+                if (!mergedActions.hasAnyAction) continue
+                exactActions[canonicalKey] = mergedActions
+                if (mergedCategory != null) {
+                    result[canonicalKey] = mergedCategory
+                }
+                if (rawMerchant != canonicalKey) {
+                    needsMigration = true
+                    normalizeMerchantRuleDisplayLabel(rawMerchant)
+                        .takeIf { it.isNotEmpty() }
+                        ?.let { migratedLabels[canonicalKey] = it }
+                }
+            }
+        }
+        val allValidExactKeys = result.keys + exactActions.keys
+        val labels = parseStoredRuleLabels(root.optJSONObject("ruleLabels"), allValidExactKeys, migratedLabels)
         return DecodedExactMerchantRules(
             rules = result,
             labels = labels,
             needsMigration = needsMigration,
+            exactActions = exactActions,
         )
+    }
+
+    private fun parseRuleActionsObject(
+        obj: JSONObject,
+        validCustomCategoryIds: Set<String>?,
+    ): PassbookMerchantRuleActions? {
+        val rawCategory = obj.optString("categoryKey", "")
+        val parsedCategory =
+            PassbookCategoryKey.fromPersistedOrNull(rawCategory)?.takeIf { key ->
+                val customId = key.customIdOrNull
+                customId == null || validCustomCategoryIds == null || customId in validCustomCategoryIds
+            }
+        val renameMerchantTo = normalizeMerchantRenameTarget(obj.optString("renameMerchantTo", ""))
+        val tagsToAdd = parseTagsArray(obj.optJSONArray("tagsToAdd"))
+        val excludeFromSpend = obj.optBoolean("excludeFromSpend", false)
+        val actions =
+            PassbookMerchantRuleActions(
+                categoryKey = parsedCategory,
+                renameMerchantTo = renameMerchantTo,
+                tagsToAdd = tagsToAdd,
+                excludeFromSpend = excludeFromSpend,
+            )
+        return actions.takeIf { it.hasAnyAction }
+    }
+
+    private fun parseTagsArray(array: JSONArray?): List<String> {
+        if (array == null || array.length() == 0) return emptyList()
+        val raw = ArrayList<String>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optString(i, "")
+            if (item.isNotBlank()) {
+                raw.add(item)
+            }
+        }
+        return normalizeMerchantRuleTags(raw)
     }
 
     private data class DecodedExactRuleEntry(
@@ -433,20 +597,29 @@ internal object PassbookCustomCategoryCodec {
     ): PassbookMerchantPatternRule? {
         if (obj == null) return null
         val normalizedPattern = normalizeMerchantRuleKey(obj.optString("pattern"))
-        val parsedKey = PassbookCategoryKey.fromPersistedOrNull(obj.optString("categoryKey"))
-        if (normalizedPattern.isEmpty() || parsedKey == null) return null
-        val customId = parsedKey.customIdOrNull
-        if (customId != null && validCustomCategoryIds != null && customId !in validCustomCategoryIds) {
-            return null
-        }
+        if (normalizedPattern.isEmpty()) return null
         val rawMode = obj.optString("matchMode", PassbookMerchantRuleMatchMode.CONTAINS.name).trim()
         if (!rawMode.equals(PassbookMerchantRuleMatchMode.CONTAINS.name, ignoreCase = true)) {
             return null
         }
-        return PassbookMerchantPatternRule(
-            pattern = normalizedPattern,
-            categoryKey = parsedKey,
-            matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
-        )
+        val rawCategoryKey = obj.optString("categoryKey", "")
+        val parsedKey =
+            PassbookCategoryKey.fromPersistedOrNull(rawCategoryKey)?.takeIf { key ->
+                val customId = key.customIdOrNull
+                customId == null || validCustomCategoryIds == null || customId in validCustomCategoryIds
+            }
+        val renameMerchantTo = normalizeMerchantRenameTarget(obj.optString("renameMerchantTo", ""))
+        val tagsToAdd = parseTagsArray(obj.optJSONArray("tagsToAdd"))
+        val excludeFromSpend = obj.optBoolean("excludeFromSpend", false)
+        val rule =
+            PassbookMerchantPatternRule(
+                pattern = normalizedPattern,
+                categoryKey = parsedKey ?: PassbookCategoryKey.KEEP_CURRENT,
+                matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+                renameMerchantTo = renameMerchantTo,
+                tagsToAdd = tagsToAdd,
+                excludeFromSpend = excludeFromSpend,
+            )
+        return rule.takeIf { it.hasAnyAction }
     }
 }

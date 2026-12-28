@@ -122,6 +122,7 @@ data class PassbookPdfStatementOptions(
     val manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val refundLinks: List<RefundLink> = emptyList(),
     val annotations: Map<String, TransactionAnnotation> = emptyMap(),
@@ -214,6 +215,7 @@ object PassbookPdfStatementExporter {
 }
 
 private object StatementDataBuilder {
+    @Suppress("LongMethod")
     fun prepare(
         transactions: List<FinancialTransaction>,
         options: PassbookPdfStatementOptions,
@@ -222,7 +224,12 @@ private object StatementDataBuilder {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(options.refundLinks)
         val linkedRefundCreditIds = options.refundLinks.mapTo(HashSet()) { it.refundTransactionId }
         val customCategoriesById = options.customCategories.associateBy { it.id }
-        val compiledRuleIndex = CompiledMerchantRuleIndex.compile(options.merchantCategoryRules, options.merchantPatternRules)
+        val compiledRuleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = options.merchantCategoryRules,
+                patternRules = options.merchantPatternRules,
+                exactRuleActions = options.exactMerchantRuleActions,
+            )
 
         val currencyAccumulators = LinkedHashMap<String, MutableCurrencyAccumulator>()
         val categoryAccumulators = LinkedHashMap<Pair<String, PassbookCategoryKey>, MutableCategoryAccumulator>()
@@ -234,11 +241,18 @@ private object StatementDataBuilder {
             acc.transactionCount += 1
 
             val annotation = options.annotations[txn.id]
+            val overlay = resolveEffectiveTransactionOverlay(txn, annotation, compiledRuleIndex)
             val rawDebitRefund = refundTotalsByDebitId[txn.id] ?: 0L
             val resolvedCategory = resolveFallbackCategory(txn, options, customCategoriesById, compiledRuleIndex)
 
             val isIncome = countsTowardPassbookIncome(txn, options.excludedIncomeSmsIds, linkedRefundCreditIds)
-            val effectiveSpend = effectiveSpendPaise(txn, annotation, rawDebitRefund)
+            val effectiveSpend =
+                effectiveSpendPaise(
+                    transaction = txn,
+                    annotation = annotation,
+                    linkedRefundPaise = rawDebitRefund,
+                    ruleExcludedFromSpend = overlay.isExcludedByRule,
+                )
 
             if (isIncome) {
                 acc.totalIncomeMinor += txn.amountPaise
@@ -254,6 +268,7 @@ private object StatementDataBuilder {
                     customCategoriesById = customCategoriesById,
                     rawDebitRefund = rawDebitRefund,
                     categoryAccumulators = categoryAccumulators,
+                    ruleExcludedFromSpend = overlay.isExcludedByRule,
                 )
             }
 
@@ -262,6 +277,7 @@ private object StatementDataBuilder {
                     txn = txn,
                     currency = currency,
                     annotation = annotation,
+                    overlay = overlay,
                     fallbackCategory = resolvedCategory,
                     customCategoriesById = customCategoriesById,
                     rawDebitRefund = rawDebitRefund,
@@ -315,6 +331,7 @@ private object StatementDataBuilder {
         customCategoriesById: Map<String, PassbookCustomCategory>,
         rawDebitRefund: Long,
         categoryAccumulators: LinkedHashMap<Pair<String, PassbookCategoryKey>, MutableCategoryAccumulator>,
+        ruleExcludedFromSpend: Boolean = false,
     ) {
         val allocations =
             resolveCategoryAllocationsPaise(
@@ -323,6 +340,7 @@ private object StatementDataBuilder {
                 fallbackCategory = fallbackCategory,
                 customCategoriesById = customCategoriesById,
                 linkedRefundPaise = rawDebitRefund,
+                ruleExcludedFromSpend = ruleExcludedFromSpend,
             )
         for (allocation in allocations) {
             val mapKey = currency to allocation.categoryKey
@@ -343,6 +361,7 @@ private object StatementDataBuilder {
         txn: FinancialTransaction,
         currency: String,
         annotation: TransactionAnnotation?,
+        overlay: EffectiveTransactionOverlay,
         fallbackCategory: PassbookResolvedCategory,
         customCategoriesById: Map<String, PassbookCustomCategory>,
         rawDebitRefund: Long,
@@ -355,7 +374,7 @@ private object StatementDataBuilder {
                 .ofEpochMilli(txn.occurredAtEpochMillis.coerceAtLeast(0L))
                 .atZone(zoneId)
                 .format(LEDGER_DATE_FORMATTER)
-        val baseMerchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName).ifBlank { "Unknown" }
+        val baseMerchant = AccountMaskValidator.redactAccountRuns(overlay.displayMerchantName).ifBlank { "Unknown" }
         val merchant = if (isImportedCsvTransaction(txn)) "$baseMerchant [Imported]" else baseMerchant
         val categoryLabel =
             formatCategoryForLedger(
@@ -364,6 +383,7 @@ private object StatementDataBuilder {
                 fallbackCategory = fallbackCategory,
                 customCategoriesById = customCategoriesById,
                 rawDebitRefund = rawDebitRefund,
+                ruleExcludedFromSpend = overlay.isExcludedByRule,
             )
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution).trim()
         val last4 = AccountMaskValidator.requireMaskedLast4(txn.last4)
@@ -385,12 +405,14 @@ private object StatementDataBuilder {
         )
     }
 
+    @Suppress("LongParameterList")
     private fun formatCategoryForLedger(
         txn: FinancialTransaction,
         annotation: TransactionAnnotation?,
         fallbackCategory: PassbookResolvedCategory,
         customCategoriesById: Map<String, PassbookCustomCategory>,
         rawDebitRefund: Long,
+        ruleExcludedFromSpend: Boolean = false,
     ): String {
         val rawSplits = annotation?.categorySplits.orEmpty().filter { it.amountPaise > 0L }
         if (rawSplits.isEmpty()) {
@@ -403,6 +425,7 @@ private object StatementDataBuilder {
                 fallbackCategory = fallbackCategory,
                 customCategoriesById = customCategoriesById,
                 linkedRefundPaise = rawDebitRefund,
+                ruleExcludedFromSpend = ruleExcludedFromSpend,
             )
         if (allocations.isEmpty()) {
             return AccountMaskValidator.redactAccountRuns(fallbackCategory.label)
