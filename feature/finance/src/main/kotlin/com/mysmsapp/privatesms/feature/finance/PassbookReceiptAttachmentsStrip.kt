@@ -290,10 +290,7 @@ internal fun PassbookReceiptAttachmentsStrip(
 
             if (!feedbackMessage.isNullOrBlank()) {
                 Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -304,6 +301,7 @@ internal fun PassbookReceiptAttachmentsStrip(
                         modifier =
                             Modifier
                                 .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .testTag(PassbookReceiptTestTags.FEEDBACK_TEXT),
                     )
                     IconButton(
