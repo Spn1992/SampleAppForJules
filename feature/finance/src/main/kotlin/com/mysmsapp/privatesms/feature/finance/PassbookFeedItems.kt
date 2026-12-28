@@ -12,6 +12,7 @@ internal data class PassbookTopBannerFlags(
     val hasAuthFeedback: Boolean,
     val isExportingCsv: Boolean,
     val hasCsvFeedback: Boolean,
+    val showPeriodHeader: Boolean,
     val showAccountFilterIndicator: Boolean,
 )
 
@@ -53,72 +54,53 @@ internal class PassbookBudgetsAndBillsTabSlots(
 )
 
 internal class PassbookTrackersTabSlots(
+    val scopeCaption: @Composable LazyItemScope.() -> Unit,
     val netWorthSummaryCard: @Composable LazyItemScope.() -> Unit,
     val netWorthTrendCard: @Composable LazyItemScope.() -> Unit,
     val iouLedgerCard: @Composable LazyItemScope.() -> Unit,
     val savingsGoalsCard: @Composable LazyItemScope.() -> Unit,
 )
 
+private fun LazyListScope.optionalItem(
+    show: Boolean,
+    key: String,
+    contentType: PassbookListContentType,
+    content: @Composable LazyItemScope.() -> Unit,
+) {
+    if (show) {
+        item(key = key, contentType = contentType, content = content)
+    }
+}
+
 internal fun LazyListScope.passbookTopHeaderAndBannerItems(
     flags: PassbookTopBannerFlags,
     slots: PassbookTopBannerSlots,
 ) {
     item(key = "passbook_header", contentType = PassbookListContentType.HEADER, content = slots.header)
-    if (flags.hasLoadError) {
-        item(
-            key = "passbook_load_error_banner",
-            contentType = PassbookListContentType.LOAD_ERROR_BANNER,
-            content = slots.loadErrorBanner,
-        )
-    }
-    if (flags.isFinanceLockEnabled) {
-        item(
-            key = "finance_lock_banner",
-            contentType = PassbookListContentType.FINANCE_LOCK_BANNER,
-            content = slots.financeLockBanner,
-        )
-    }
-    if (flags.hasIntrusionAlert) {
-        item(
-            key = "finance_intrusion_alert_banner",
-            contentType = PassbookListContentType.INTRUSION_ALERT_BANNER,
-            content = slots.intrusionAlertBanner,
-        )
-    }
-    if (flags.hasAuthFeedback) {
-        item(
-            key = "auth_feedback",
-            contentType = PassbookListContentType.AUTH_FEEDBACK_BANNER,
-            content = slots.authFeedbackBanner,
-        )
-    }
-    if (flags.isExportingCsv) {
-        item(
-            key = "csv_exporting_banner",
-            contentType = PassbookListContentType.CSV_EXPORTING_BANNER,
-            content = slots.csvExportingBanner,
-        )
-    }
-    if (flags.hasCsvFeedback) {
-        item(
-            key = "csv_export_feedback",
-            contentType = PassbookListContentType.CSV_EXPORT_FEEDBACK_BANNER,
-            content = slots.csvExportFeedbackBanner,
-        )
-    }
-    item(key = "passbook_tab_bar", contentType = PassbookListContentType.TAB_BAR, content = slots.tabBar)
-    item(
-        key = "passbook_period_header",
-        contentType = PassbookListContentType.PERIOD_HEADER,
-        content = slots.periodHeader,
+    optionalItem(flags.hasLoadError, "passbook_load_error_banner", PassbookListContentType.LOAD_ERROR_BANNER, slots.loadErrorBanner)
+    optionalItem(flags.isFinanceLockEnabled, "finance_lock_banner", PassbookListContentType.FINANCE_LOCK_BANNER, slots.financeLockBanner)
+    optionalItem(
+        flags.hasIntrusionAlert,
+        "finance_intrusion_alert_banner",
+        PassbookListContentType.INTRUSION_ALERT_BANNER,
+        slots.intrusionAlertBanner,
     )
-    if (flags.showAccountFilterIndicator) {
-        item(
-            key = "passbook_account_filter_indicator",
-            contentType = PassbookListContentType.ACCOUNT_FILTER_INDICATOR,
-            content = slots.accountFilterIndicator,
-        )
-    }
+    optionalItem(flags.hasAuthFeedback, "auth_feedback", PassbookListContentType.AUTH_FEEDBACK_BANNER, slots.authFeedbackBanner)
+    optionalItem(flags.isExportingCsv, "csv_exporting_banner", PassbookListContentType.CSV_EXPORTING_BANNER, slots.csvExportingBanner)
+    optionalItem(
+        flags.hasCsvFeedback,
+        "csv_export_feedback",
+        PassbookListContentType.CSV_EXPORT_FEEDBACK_BANNER,
+        slots.csvExportFeedbackBanner,
+    )
+    item(key = "passbook_tab_bar", contentType = PassbookListContentType.TAB_BAR, content = slots.tabBar)
+    optionalItem(flags.showPeriodHeader, "passbook_period_header", PassbookListContentType.PERIOD_HEADER, slots.periodHeader)
+    optionalItem(
+        flags.showAccountFilterIndicator,
+        "passbook_account_filter_indicator",
+        PassbookListContentType.ACCOUNT_FILTER_INDICATOR,
+        slots.accountFilterIndicator,
+    )
 }
 
 internal fun LazyListScope.passbookOverviewTabItems(
@@ -157,6 +139,11 @@ internal fun LazyListScope.passbookOverviewTabItems(
 }
 
 internal fun LazyListScope.passbookTrackersTabItems(slots: PassbookTrackersTabSlots) {
+    item(
+        key = "trackers_scope_caption",
+        contentType = PassbookListContentType.TRACKERS_SCOPE_CAPTION,
+        content = slots.scopeCaption,
+    )
     item(
         key = "net_worth_summary_card",
         contentType = PassbookListContentType.NET_WORTH_SUMMARY_CARD,

@@ -75,6 +75,7 @@ object PassbookTabTestTags {
     const val TRACKERS_TAB = "passbook_tab_trackers"
     const val ACTIVITY_FILTER_BADGE = "passbook_tab_activity_filter_badge"
     const val ACCOUNT_FILTER_INDICATOR = "passbook_account_filter_indicator"
+    const val TRACKERS_SCOPE_CAPTION = "passbook_trackers_scope_caption"
 }
 
 private val PASSBOOK_SINGLE_ROW_MIN_WIDTH = 280.dp
@@ -271,6 +272,31 @@ internal fun PassbookAccountFilterIndicator(
                         supplementalContext = clearContext,
                         mergeDescendants = true,
                     ).testTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR),
+        )
+    }
+}
+
+@Composable
+internal fun PassbookTrackersScopeCaption(modifier: Modifier = Modifier) {
+    val caption = stringResource(R.string.passbook_trackers_scope_caption)
+    val captionCd = stringResource(R.string.passbook_trackers_scope_caption_cd)
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = captionCd
+                }.testTag(PassbookTabTestTags.TRACKERS_SCOPE_CAPTION),
+    ) {
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            softWrap = true,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
 }

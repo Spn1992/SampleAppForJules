@@ -672,6 +672,294 @@ class BackupPreEstimateAndScopeFiltersTest {
         }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BackupMessageRecordEnrichmentTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @Test
+    @Suppress("LongMethod")
+    fun `BackupOrchestrator enriches starred, pinned, and override records with short-circuit, MMS fallback, and scope filters`() =
+        runTest {
+            val safDir = tempFolder.newFolder("saf_enriched_records")
+            val treeUri = "content://test/enriched_records"
+            val gateway =
+                DirectoryBackedSafTreeGateway(safDir).apply {
+                    grantPersistablePermission(treeUri)
+                }
+            val safStorage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger())
+            val nowMs = 1_760_000_000_000L
+            val recentMs = nowMs - 2L * 24L * 60L * 60L * 1000L
+            val oldMs = nowMs - 100L * 24L * 60L * 60L * 1000L
+
+            val smsList =
+                listOf(
+                    SmsMessageRecord(
+                        address = "+14155550101",
+                        timestampEpochMs = recentMs,
+                        body = "Recent thread 10 SMS",
+                        isIncoming = true,
+                        providerMessageId = 1L,
+                    ),
+                    SmsMessageRecord(
+                        address = "+14155550202",
+                        timestampEpochMs = oldMs,
+                        body = "Old thread 20 SMS",
+                        isIncoming = true,
+                        providerMessageId = 2L,
+                    ),
+                )
+            val threadBySmsId = mapOf(1L to 10L, 2L to 20L)
+            val mmsList =
+                listOf(
+                    MmsMessageBackupSource(
+                        timestampEpochMs = recentMs,
+                        messageBox = 1,
+                        messageId = "mms-101",
+                        addresses = listOf(MmsAddressRecord(type = 137, address = "+14155550101")),
+                        parts = listOf(MmsPartBackupSource(seq = 0, contentType = "text/plain", inlineText = "MMS 101")),
+                        providerMessageId = 101L,
+                        threadId = 10L,
+                    ),
+                    MmsMessageBackupSource(
+                        timestampEpochMs = oldMs,
+                        messageBox = 1,
+                        messageId = "mms-102",
+                        addresses = listOf(MmsAddressRecord(type = 137, address = "+14155550202")),
+                        parts = listOf(MmsPartBackupSource(seq = 0, contentType = "text/plain", inlineText = "MMS 102")),
+                        providerMessageId = 102L,
+                        threadId = 20L,
+                    ),
+                )
+
+            val fixtures =
+                ScopedOrganizationFixtures(
+                    starredMessages =
+                        listOf(
+                            StarredMessageBackupRecord(
+                                messageId = "sms:1",
+                                starredAtEpochMillis = recentMs,
+                                messageFingerprint = "canonical-fp-starred-1",
+                                protocol = "CUSTOM_PROTO",
+                            ),
+                            StarredMessageBackupRecord(
+                                messageId = "mms:101",
+                                starredAtEpochMillis = recentMs + 1L,
+                            ),
+                            StarredMessageBackupRecord(
+                                messageId = "sms:101",
+                                starredAtEpochMillis = recentMs + 2L,
+                            ),
+                            StarredMessageBackupRecord(
+                                messageId = "sms:2",
+                                starredAtEpochMillis = oldMs,
+                            ),
+                            StarredMessageBackupRecord(
+                                messageId = "sms:999",
+                                starredAtEpochMillis = recentMs + 3L,
+                            ),
+                        ),
+                    pinnedMessages =
+                        listOf(
+                            PinnedMessageBackupRecord(
+                                threadId = 10L,
+                                messageId = "sms:1",
+                                previewText = "Canonical pin",
+                                messageTimestampEpochMillis = recentMs,
+                                pinnedAtEpochMillis = recentMs,
+                                messageFingerprint = "canonical-fp-pinned-1",
+                                protocol = "CUSTOM_PROTO",
+                                normalizedAddressKey = "addr:already-set",
+                            ),
+                            PinnedMessageBackupRecord(
+                                threadId = 10L,
+                                messageId = "mms:101",
+                                previewText = "MMS pin",
+                                messageTimestampEpochMillis = recentMs,
+                                pinnedAtEpochMillis = recentMs + 1L,
+                            ),
+                            PinnedMessageBackupRecord(
+                                threadId = 10L,
+                                messageId = "sms:101",
+                                previewText = "SMS-to-MMS fallback pin",
+                                messageTimestampEpochMillis = recentMs,
+                                pinnedAtEpochMillis = recentMs + 2L,
+                            ),
+                            PinnedMessageBackupRecord(
+                                threadId = 20L,
+                                messageId = "sms:2",
+                                previewText = "Old thread pin",
+                                messageTimestampEpochMillis = oldMs,
+                                pinnedAtEpochMillis = oldMs,
+                            ),
+                            PinnedMessageBackupRecord(
+                                threadId = 10L,
+                                messageId = "sms:999",
+                                previewText = "Missing message pin",
+                                messageTimestampEpochMillis = recentMs,
+                                pinnedAtEpochMillis = recentMs + 3L,
+                            ),
+                        ),
+                    singleMessageOverrides =
+                        listOf(
+                            SingleMessageOverrideBackupRecord(
+                                messageId = "sms:1",
+                                targetCategory = "TRANSACTIONS",
+                                updatedAtEpochMs = recentMs,
+                                messageFingerprint = "canonical-fp-override-1",
+                                protocol = "CUSTOM_PROTO",
+                            ),
+                            SingleMessageOverrideBackupRecord(
+                                messageId = "mms:101",
+                                targetCategory = "PERSONAL",
+                                updatedAtEpochMs = recentMs + 1L,
+                            ),
+                            SingleMessageOverrideBackupRecord(
+                                messageId = "sms:101",
+                                targetCategory = "PROMOTIONS",
+                                updatedAtEpochMs = recentMs + 2L,
+                            ),
+                            SingleMessageOverrideBackupRecord(
+                                messageId = "sms:2",
+                                targetCategory = "PERSONAL",
+                                updatedAtEpochMs = oldMs,
+                            ),
+                            SingleMessageOverrideBackupRecord(
+                                messageId = "sms:999",
+                                targetCategory = "PERSONAL",
+                                updatedAtEpochMs = recentMs + 3L,
+                            ),
+                        ),
+                    threadAddressKeys = mapOf(10L to "addr:+14155550101", 20L to "addr:+14155550202"),
+                )
+
+            val configRepo =
+                ScopedBackupFakeConfigRepository(
+                    smsList = smsList,
+                    threadBySmsId = threadBySmsId,
+                    mmsList = mmsList,
+                    safConfig =
+                        SafFolderConfig(
+                            treeUri = treeUri,
+                            displayPath = "Documents/EnrichedBackups",
+                            providerType = SafProviderType.LOCAL_STORAGE,
+                            hasPersistedReadWritePermission = true,
+                        ),
+                    organizationFixtures = fixtures,
+                )
+            val orchestrator =
+                BackupOrchestrator(
+                    configRepository = configRepo,
+                    safStorage = safStorage,
+                    driveSyncClient = NoOpDriveSyncClient,
+                    logger = PrivacySafeLogger(),
+                    argon2Config = Argon2idConfig(memoryKiB = 16384, iterations = 2, parallelism = 1),
+                )
+
+            fun readRecords(archiveName: String): List<NdjsonArchiveRecord> {
+                val records = mutableListOf<NdjsonArchiveRecord>()
+                gateway.openArchiveInputStream(treeUri, archiveName).use { encryptedIn ->
+                    StreamingBackupEngine().readAuthenticatedStream(
+                        encryptedInputStream = encryptedIn,
+                        credential = StreamingUnlockCredential.Passphrase(configRepo.getPassphraseChars()),
+                    ) { decryptingStream, _ ->
+                        BackupArchiveNdjsonCodec.forEachRecord(decryptingStream) { record ->
+                            records.add(record)
+                        }
+                    }
+                }
+                return records
+            }
+
+            // 1. Unfiltered backup: verifies short-circuit, unconditional PROTOCOL_SMS -> MMS fallback, unresolved fallback, and order
+            configRepo.updateContentSelection(BackupContentSelection())
+            val fullReport = orchestrator.runBackupNow(nowMs - 60_000L)
+            val fullRecords = readRecords(fullReport.safResult.writtenEntry.name)
+
+            val fullStarred = fullRecords.filterIsInstance<NdjsonArchiveRecord.StarredMessage>().map { it.record }
+            val fullPinned = fullRecords.filterIsInstance<NdjsonArchiveRecord.PinnedMessage>().map { it.record }
+            val fullOverrides = fullRecords.filterIsInstance<NdjsonArchiveRecord.SingleMessageOverride>().map { it.record }
+
+            assertEquals(5, fullStarred.size)
+            assertEquals(5, fullPinned.size)
+            assertEquals(5, fullOverrides.size)
+
+            // Verify emission order: all StarredMessage -> all PinnedMessage -> all SingleMessageOverride
+            val lastStarredIdx = fullRecords.indexOfLast { it is NdjsonArchiveRecord.StarredMessage }
+            val firstPinnedIdx = fullRecords.indexOfFirst { it is NdjsonArchiveRecord.PinnedMessage }
+            val lastPinnedIdx = fullRecords.indexOfLast { it is NdjsonArchiveRecord.PinnedMessage }
+            val firstOverrideIdx = fullRecords.indexOfFirst { it is NdjsonArchiveRecord.SingleMessageOverride }
+            assertTrue(lastStarredIdx < firstPinnedIdx)
+            assertTrue(lastPinnedIdx < firstOverrideIdx)
+
+            // Canonical fingerprint short-circuit preserves pre-existing fingerprint and protocol across all 3 types
+            val starredCanonical = fullStarred.single { it.messageId == "sms:1" }
+            assertEquals("canonical-fp-starred-1", starredCanonical.messageFingerprint)
+            assertEquals("CUSTOM_PROTO", starredCanonical.protocol)
+
+            val pinnedCanonical = fullPinned.single { it.messageId == "sms:1" }
+            assertEquals("canonical-fp-pinned-1", pinnedCanonical.messageFingerprint)
+            assertEquals("CUSTOM_PROTO", pinnedCanonical.protocol)
+            assertEquals("addr:already-set", pinnedCanonical.normalizedAddressKey)
+
+            val overrideCanonical = fullOverrides.single { it.messageId == "sms:1" }
+            assertEquals("canonical-fp-override-1", overrideCanonical.messageFingerprint)
+            assertEquals("CUSTOM_PROTO", overrideCanonical.protocol)
+
+            // Unconditional PROTOCOL_SMS -> MMS fallback (explicit "sms:101" resolves to MMS 101's fingerprint and PROTOCOL_MMS)
+            val mms101Fp = fullStarred.single { it.messageId == "mms:101" }.messageFingerprint
+            assertNotNull(mms101Fp)
+
+            val starredFallback = fullStarred.single { it.messageId == "sms:101" }
+            assertEquals(mms101Fp, starredFallback.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_MMS, starredFallback.protocol)
+
+            val pinnedFallback = fullPinned.single { it.messageId == "sms:101" }
+            assertEquals(mms101Fp, pinnedFallback.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_MMS, pinnedFallback.protocol)
+            assertEquals("addr:+14155550101", pinnedFallback.normalizedAddressKey)
+
+            val overrideFallback = fullOverrides.single { it.messageId == "sms:101" }
+            assertEquals(mms101Fp, overrideFallback.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_MMS, overrideFallback.protocol)
+
+            // Unresolved ID keeps null fingerprint and falls back to parsed protocol
+            val starredUnresolved = fullStarred.single { it.messageId == "sms:999" }
+            assertNull(starredUnresolved.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, starredUnresolved.protocol)
+
+            val pinnedUnresolved = fullPinned.single { it.messageId == "sms:999" }
+            assertNull(pinnedUnresolved.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, pinnedUnresolved.protocol)
+
+            val overrideUnresolved = fullOverrides.single { it.messageId == "sms:999" }
+            assertNull(overrideUnresolved.messageFingerprint)
+            assertEquals(CanonicalMessageIdCodec.PROTOCOL_SMS, overrideUnresolved.protocol)
+
+            // 2. Scoped backup (last 30 days + thread 10 only): excludes sms:2 (out of scope), sms:999 (unresolved), and sms:101 (non-ambiguous prefix not in exportedSmsProviderIds)
+            configRepo.updateContentSelection(
+                BackupContentSelection(
+                    includeMmsAttachments = true,
+                    dateRangePreset = BackupDateRangePreset.LAST_30_DAYS,
+                    includedThreadIds = setOf(10L),
+                ),
+            )
+            val scopedReport = orchestrator.runBackupNow(nowMs)
+            val scopedRecords = readRecords(scopedReport.safResult.writtenEntry.name)
+
+            val scopedStarred = scopedRecords.filterIsInstance<NdjsonArchiveRecord.StarredMessage>().map { it.record }
+            val scopedPinned = scopedRecords.filterIsInstance<NdjsonArchiveRecord.PinnedMessage>().map { it.record }
+            val scopedOverrides = scopedRecords.filterIsInstance<NdjsonArchiveRecord.SingleMessageOverride>().map { it.record }
+
+            assertEquals(setOf("sms:1", "mms:101"), scopedStarred.map { it.messageId }.toSet())
+            assertEquals(setOf("sms:1", "mms:101"), scopedPinned.map { it.messageId }.toSet())
+            assertEquals(setOf("sms:1", "mms:101"), scopedOverrides.map { it.messageId }.toSet())
+            assertEquals("addr:+14155550101", scopedPinned.single { it.messageId == "mms:101" }.normalizedAddressKey)
+        }
+}
+
 internal class FakeTelephonyEstimateProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
@@ -755,11 +1043,19 @@ internal class FakeTelephonyEstimateProvider : ContentProvider() {
     }
 }
 
+private data class ScopedOrganizationFixtures(
+    val starredMessages: List<StarredMessageBackupRecord> = emptyList(),
+    val pinnedMessages: List<PinnedMessageBackupRecord> = emptyList(),
+    val singleMessageOverrides: List<SingleMessageOverrideBackupRecord> = emptyList(),
+    val threadAddressKeys: Map<Long, String> = emptyMap(),
+)
+
 private class ScopedBackupFakeConfigRepository(
     private val smsList: List<SmsMessageRecord>,
     private val threadBySmsId: Map<Long, Long>,
     private val mmsList: List<MmsMessageBackupSource>,
     private var safConfig: SafFolderConfig?,
+    private val organizationFixtures: ScopedOrganizationFixtures = ScopedOrganizationFixtures(),
 ) : BackupConfigRepository {
     private var driveStatus = DriveSyncStatus()
     private var scheduleConfig = BackupScheduleConfig(keepLastN = 5)
@@ -815,5 +1111,14 @@ private class ScopedBackupFakeConfigRepository(
             override fun smsThreadId(providerMessageId: Long): Long? = threadBySmsId[providerMessageId]
 
             override fun mmsMessages(): Flow<MmsMessageBackupSource> = mmsList.asFlow()
+
+            override fun starredMessages(): Flow<StarredMessageBackupRecord> = organizationFixtures.starredMessages.asFlow()
+
+            override fun pinnedMessages(): Flow<PinnedMessageBackupRecord> = organizationFixtures.pinnedMessages.asFlow()
+
+            override fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> =
+                organizationFixtures.singleMessageOverrides.asFlow()
+
+            override fun resolveThreadNormalizedAddressKey(threadId: Long): String? = organizationFixtures.threadAddressKeys[threadId]
         }
 }

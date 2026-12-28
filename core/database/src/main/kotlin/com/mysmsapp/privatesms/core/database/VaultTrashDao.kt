@@ -604,7 +604,10 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             )
         upsertArchivedSms(smsEnvelope.copy(messageMetaId = insertedMetaId))
         if (vaultedThread != null && vaultedThread.threadId > 0L) {
-            upsertVaultedThread(vaultedThread)
+            val existingRule = getVaultedThread(vaultedThread.threadId)
+            if (existingRule == null || existingRule.normalizedAddressKey.isBlank()) {
+                upsertVaultedThread(vaultedThread)
+            }
         }
         deleteFtsEntry(insertedMetaId)
         return insertedMetaId

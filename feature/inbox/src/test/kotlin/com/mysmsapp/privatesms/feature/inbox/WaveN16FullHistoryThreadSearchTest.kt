@@ -1355,6 +1355,62 @@ class WaveN16FullHistoryThreadSearchTest {
             return result
         }
 
+        override suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
+            likePattern: String,
+            threadId: Long,
+            isOutbound: Boolean?,
+            senderNormalizedAddress: String?,
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow> {
+            threadFtsQueryCalls++
+            val result =
+                delegate.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = likePattern,
+                    threadId = threadId,
+                    isOutbound = isOutbound,
+                    senderNormalizedAddress = senderNormalizedAddress,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                    limit = limit,
+                )
+            threadFtsRowsFetched += result.size
+            return result
+        }
+
+        override suspend fun searchProviderBackedFilteredSubstringForAddressPage(
+            likePattern: String,
+            normalizedAddress: String,
+            isOutbound: Boolean?,
+            senderNormalizedAddress: String?,
+            minTimestampMillis: Long?,
+            maxTimestampMillis: Long?,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow> {
+            threadFtsQueryCalls++
+            val result =
+                delegate.searchProviderBackedFilteredSubstringForAddressPage(
+                    likePattern = likePattern,
+                    normalizedAddress = normalizedAddress,
+                    isOutbound = isOutbound,
+                    senderNormalizedAddress = senderNormalizedAddress,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                    limit = limit,
+                )
+            threadFtsRowsFetched += result.size
+            return result
+        }
+
         override suspend fun hasProviderBackedMessageOlderThanForThreadId(
             threadId: Long,
             beforeTimestampMillis: Long,

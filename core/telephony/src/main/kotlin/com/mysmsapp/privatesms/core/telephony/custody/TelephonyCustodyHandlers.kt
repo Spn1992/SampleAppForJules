@@ -1312,6 +1312,15 @@ class OutboundSmsCustodyHandler(
         if (cleanedRecipient.isEmpty() || body.isBlank()) {
             return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message text")
         }
+        if (',' in cleanedRecipient ||
+            ';' in cleanedRecipient ||
+            cleanedRecipient.contains("Group MMS", ignoreCase = true)
+        ) {
+            return OutboundSmsResult.Failed(
+                emptyList(),
+                "Vault SMS replies require a single valid recipient",
+            )
+        }
         val vaultDao =
             resolveVaultTrashDao()
                 ?: return OutboundSmsResult.Failed(emptyList(), "Encrypted vault storage unavailable")

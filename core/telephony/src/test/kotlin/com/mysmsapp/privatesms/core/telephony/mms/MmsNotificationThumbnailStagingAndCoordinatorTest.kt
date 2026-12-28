@@ -41,12 +41,14 @@ import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceR
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneWorker
+import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
 import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
 import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationResult
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalHit
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalSeverity
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,6 +118,7 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
 
     @After
     fun tearDown() {
+        MmsStagedFilePruneWorker.testNotificationDispatcherOverride = null
         FakeMmsPartContentProvider.reset()
         stagingStore.clearAllStagedAndExportedFiles()
         tempSourceDir.deleteRecursively()
@@ -461,10 +464,223 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
             assertEquals("Scam-flagged MMS must not stage thumbnail", 0, stagedThumbnailCount())
         }
 
+    @Test
+    fun `pruneOrphanedFiles and MmsStagedFilePruneWorker preserve active notification thumbnails past 30 minutes`() =
+        runBlocking {
+            val activePng = createPng("active_thumb.png", 640, 480)
+            val orphanPng = createPng("orphan_thumb.png", 640, 480)
+
+            val activeSlot = stagingStore.stageNotificationThumbnail(Uri.fromFile(activePng), "image/png")!!
+            val orphanSlot = stagingStore.stageNotificationThumbnail(Uri.fromFile(orphanPng), "image/png")!!
+
+            val activeFile = File(stagingStore.notificationThumbnailDirectory(), "thumb_${activeSlot.slotId}.png")
+            val orphanFile = File(stagingStore.notificationThumbnailDirectory(), "thumb_${orphanSlot.slotId}.png")
+            val twoHoursAgo = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
+            assertTrue(activeFile.setLastModified(twoHoursAgo))
+            assertTrue(orphanFile.setLastModified(twoHoursAgo))
+
+            // Direct store prune with activeThumbnailUris preserves active and deletes orphan
+            val prunedDirect =
+                stagingStore.pruneOrphanedFiles(
+                    maxAgeMillis = MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
+                    activeThumbnailUris = setOf(activeSlot.contentUri),
+                )
+            assertEquals(1, prunedDirect)
+            assertTrue("Active thumbnail must survive orphan prune", activeFile.exists())
+            assertFalse("Unreferenced expired thumbnail must be pruned", orphanFile.exists())
+
+            // Worker integration with live AndroidSmsNotificationDispatcher
+            val dispatcher = createDispatcher(previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/910"),
+                sender = "+15550009010",
+                subject = "Active photo",
+                retryableDownloadPending = false,
+                threadId = 910L,
+                mediaAttachment =
+                    com.mysmsapp.privatesms.core.notifications.NotificationMediaAttachment(
+                        mimeType = activeSlot.mimeType,
+                        contentUri = activeSlot.contentUri,
+                    ),
+            )
+            val secondOrphanSlot = stagingStore.stageNotificationThumbnail(Uri.fromFile(orphanPng), "image/png")!!
+            val secondOrphanFile = File(stagingStore.notificationThumbnailDirectory(), "thumb_${secondOrphanSlot.slotId}.png")
+            assertTrue(secondOrphanFile.setLastModified(twoHoursAgo))
+
+            MmsStagedFilePruneWorker.testNotificationDispatcherOverride = dispatcher
+            val worker =
+                TestListenableWorkerBuilder<MmsStagedFilePruneWorker>(context)
+                    .setInputData(
+                        workDataOf(MmsStagedFilePruneWorker.KEY_MAX_AGE_MS to MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS),
+                    ).build()
+            val workResult = worker.doWork()
+            assertTrue(workResult is ListenableWorker.Result.Success)
+            assertTrue("Worker must preserve thumbnail attached to active notification", activeFile.exists())
+            assertFalse("Worker must prune unreferenced expired thumbnail", secondOrphanFile.exists())
+        }
+
+    @Test
+    fun `NotificationActionReceiver swipe-dismiss deleteIntent cleans up thumbnail even while whole-app lock is active`() =
+        runBlocking {
+            val photoFile = createJpegWithExif("swipe_dismiss.jpg", width = 1200, height = 900)
+            FakeMmsPartContentProvider.registerParts(
+                mmsId = 911L,
+                parts = listOf(FakePart(partId = 21L, contentType = "image/jpeg", file = photoFile)),
+            )
+            val auth = VaultAuthSessionManager().apply { setAppLockEnabled(true) }
+            auth.unlockAppWithBiometricSuccess()
+            val dispatcher =
+                createDispatcher(
+                    previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS,
+                    vaultAuthSessionManager = auth,
+                )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = createNoOpInboxSorter(),
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    mmsPduStagingStore = stagingStore,
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = Uri.parse("content://mms/911"),
+                    senderAddress = "+15550009011",
+                    subject = "Dismiss me",
+                    previewText = "Dismiss me",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 911L,
+                    receivedAtEpochMs = 1_771_000_005_000L,
+                ),
+            )
+            assertEquals(1, stagedThumbnailCount())
+            val posted = findPostedNotificationByTitle(manager, "+15550009011")
+            assertNotNull(posted)
+            val deleteIntent = shadowOf(posted!!.deleteIntent).savedIntent
+
+            // Lock the app and fire the swipe-dismissal deleteIntent
+            auth.lockSession()
+            val receiver =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = dispatcher,
+                    vaultAuthSessionManagerOverride = auth,
+                    asyncDispatcher = Dispatchers.Unconfined,
+                )
+            receiver.onReceive(context, deleteIntent)
+            receiver.lastAsyncJob?.join()
+
+            assertEquals("Swipe-dismiss deleteIntent must delete staged thumbnail even while locked", 0, stagedThumbnailCount())
+            assertTrue("Active staged thumbnail URIs must be empty after dismiss", dispatcher.activeStagedThumbnailUris().isEmpty())
+        }
+
+    @Test
+    fun `InboundMessagePostPersistenceCoordinator skips null or blank _DATA and corrupt images to stage next valid raster part`() =
+        runBlocking {
+            val corruptFile = File(tempSourceDir, "corrupt_first.jpg").apply { writeBytes(byteArrayOf(0x00, 0x01, 0x02)) }
+            val validPng = createPng("valid_fallback.png", width = 800, height = 600)
+            FakeMmsPartContentProvider.registerParts(
+                mmsId = 912L,
+                parts =
+                    listOf(
+                        FakePart(partId = 31L, contentType = "image/jpeg", file = null, dataPathOverride = null),
+                        FakePart(partId = 32L, contentType = "image/jpeg", file = null, dataPathOverride = "   "),
+                        FakePart(partId = 33L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 34L, contentType = "image/png", file = validPng),
+                    ),
+            )
+            val dispatcher = createDispatcher(previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = createNoOpInboxSorter(),
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    mmsPduStagingStore = stagingStore,
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = Uri.parse("content://mms/912"),
+                    senderAddress = "+15550009012",
+                    subject = "Multi-part album",
+                    previewText = "Multi-part album",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 912L,
+                    receivedAtEpochMs = 1_771_000_006_000L,
+                ),
+            )
+
+            val posted = findPostedNotificationByTitle(manager, "+15550009012")
+            assertNotNull(posted)
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted!!)
+            assertNotNull(style)
+            val msg = style!!.messages.last()
+            assertEquals("image/png", msg.dataMimeType)
+            assertNotNull("Next valid downloaded raster image part must be staged", msg.dataUri)
+            assertEquals(1, stagedThumbnailCount())
+        }
+
+    @Test
+    fun `InboundMessagePostPersistenceCoordinator bounds multi-part fallback attempts to fixed maximum`() =
+        runBlocking {
+            val corruptFile = File(tempSourceDir, "corrupt_cap.jpg").apply { writeBytes(byteArrayOf(0x00, 0x01, 0x02)) }
+            val validPng = createPng("beyond_cap.png", width = 640, height = 480)
+            FakeMmsPartContentProvider.registerParts(
+                mmsId = 913L,
+                parts =
+                    listOf(
+                        FakePart(partId = 41L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 42L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 43L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 44L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 45L, contentType = "image/jpeg", file = corruptFile),
+                        FakePart(partId = 46L, contentType = "image/png", file = validPng),
+                    ),
+            )
+            val dispatcher = createDispatcher(previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = createNoOpInboxSorter(),
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    mmsPduStagingStore = stagingStore,
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = Uri.parse("content://mms/913"),
+                    senderAddress = "+15550009013",
+                    subject = "Too many corrupt parts",
+                    previewText = "Too many corrupt parts",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 913L,
+                    receivedAtEpochMs = 1_771_000_007_000L,
+                ),
+            )
+
+            assertEquals("Fallback must stop after bounded candidate limit", 0, stagedThumbnailCount())
+            val posted = findPostedNotificationByTitle(manager, "+15550009013")
+            assertNotNull(posted)
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted!!)
+            assertNull(style?.messages?.last()?.dataUri)
+        }
+
     internal data class FakePart(
         val partId: Long,
         val contentType: String,
         val file: File?,
+        val dataPathOverride: String? = file?.absolutePath,
     )
 
     internal class FakeMmsPartContentProvider : ContentProvider() {
@@ -490,7 +706,7 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
                 val mmsId = segments[0].toLongOrNull()
                 val parts = mmsId?.let { partsByMmsId[it] }.orEmpty()
                 for (part in parts) {
-                    cursor.addRow(arrayOf<Any?>(part.partId, part.contentType, part.file?.absolutePath))
+                    cursor.addRow(arrayOf<Any?>(part.partId, part.contentType, part.dataPathOverride))
                 }
             }
             return cursor

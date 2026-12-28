@@ -254,6 +254,9 @@ data class ThreadSearchMatchRecord(
     val stableMessageId: String,
     val timestampEpochMs: Long,
     val cursor: ThreadMessageCursor,
+    val address: String = "",
+    val body: String = "",
+    val isOutbound: Boolean = false,
 )
 
 /**
@@ -838,11 +841,12 @@ class AndroidTelephonyThreadRepository(
         scopedHeaders: List<RawThreadMmsHeader>,
         trimmedQuery: String,
     ): List<ThreadSearchMatchRecord> {
-        val matchedIds = HashSet<Long>()
+        val matchedTextById = HashMap<Long, String>()
         val headersNeedingPartCheck = ArrayList<RawThreadMmsHeader>(scopedHeaders.size)
         for (header in scopedHeaders) {
-            if (header.subject?.contains(trimmedQuery, ignoreCase = true) == true) {
-                matchedIds += header.mmsId
+            val subject = header.subject
+            if (subject != null && subject.contains(trimmedQuery, ignoreCase = true)) {
+                matchedTextById[header.mmsId] = subject
             } else {
                 headersNeedingPartCheck += header
             }
@@ -850,18 +854,21 @@ class AndroidTelephonyThreadRepository(
         if (headersNeedingPartCheck.isNotEmpty() && accessGuard.canReadHistoricalTelephony()) {
             val captionsById = mmsBatcher.queryMmsTextCaptionsBatch(headersNeedingPartCheck.map { it.mmsId })
             for (header in headersNeedingPartCheck) {
-                if (captionsById[header.mmsId]?.contains(trimmedQuery, ignoreCase = true) == true) {
-                    matchedIds += header.mmsId
+                val caption = captionsById[header.mmsId]
+                if (caption != null && caption.contains(trimmedQuery, ignoreCase = true)) {
+                    matchedTextById[header.mmsId] = caption
                 }
             }
         }
         return scopedHeaders
-            .filter { it.mmsId in matchedIds }
-            .map { header ->
+            .mapNotNull { header ->
+                val matchedText = matchedTextById[header.mmsId] ?: return@mapNotNull null
                 ThreadSearchMatchRecord(
                     stableMessageId = "mms:${header.mmsId}",
                     timestampEpochMs = header.effectiveDate,
                     cursor = header.toSearchCursor(),
+                    body = matchedText,
+                    isOutbound = header.isOutboundBox,
                 )
             }
     }
@@ -1065,6 +1072,19 @@ class AndroidTelephonyThreadRepository(
         }
         val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
         if (!body.contains(trimmedQuery, ignoreCase = true)) return null
+        val address =
+            if (cursor.getColumnIndex(Telephony.Sms.ADDRESS) >= 0) {
+                cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+            } else {
+                ""
+            }
+        val isOutbound =
+            if (cursor.getColumnIndex(Telephony.Sms.TYPE) >= 0) {
+                cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX) !=
+                    Telephony.Sms.MESSAGE_TYPE_INBOX
+            } else {
+                false
+            }
         return ThreadSearchMatchRecord(
             stableMessageId = "sms:$providerId",
             timestampEpochMs = timestampMs,
@@ -1074,6 +1094,9 @@ class AndroidTelephonyThreadRepository(
                     providerId = providerId,
                     isMms = false,
                 ),
+            address = address,
+            body = body,
+            isOutbound = isOutbound,
         )
     }
 
