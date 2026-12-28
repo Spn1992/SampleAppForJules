@@ -4074,27 +4074,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             sanitize = { record -> sanitizeRefundLink(record, resolveSmsProviderId) },
         )
 
-    private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? {
-        val id = record.id.trim()
-        val merchant = record.merchantName.trim()
-        val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
-        if (!hasRequiredText || record.amountPaise <= 0L || record.occurredAtEpochMillis <= 0L) {
-            return null
-        }
-        return PassbookManualCashExpenseWireRecord(
-            id = id,
-            merchantName = merchant,
-            amountPaise = record.amountPaise,
-            category = record.category?.trim()?.takeIf { it.isNotEmpty() },
-            occurredAtEpochMillis = record.occurredAtEpochMillis,
-            note = record.note.trim(),
-            tags = PassbookLocalMetadataJsonCodec.normalizeTagList(record.tags),
-            updatedAtEpochMillis =
-                record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.occurredAtEpochMillis,
-            state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(record.state).name,
-            direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(record.direction).name,
-        )
-    }
+    private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? =
+        com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+            .manualCashExpenseToWireRecordOrNull(record)
 
     private fun sanitizeTransactionAnnotation(
         record: PassbookTransactionAnnotationBackupRecord,

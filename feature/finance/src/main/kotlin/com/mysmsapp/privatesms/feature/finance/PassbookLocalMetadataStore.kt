@@ -58,26 +58,121 @@ data class ManualCashExpense(
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
     val direction: TransactionDirection = TransactionDirection.DEBIT,
+    val accountId: String = MANUAL_CASH_ACCOUNT_ID,
+    val institution: String = MANUAL_CASH_INSTITUTION,
+    val accountKind: AccountKind = AccountKind.WALLET,
+    val last4: String = MANUAL_CASH_LAST4,
+    val counterpartyAccountId: String? = null,
 ) {
+    val isTransfer: Boolean
+        get() = state == FinancialTransactionState.INTERNAL_TRANSFER && direction == TransactionDirection.NEUTRAL
+
+    val isCashWalletEntry: Boolean
+        get() = accountId == MANUAL_CASH_ACCOUNT_ID
+
+    val involvesCashWallet: Boolean
+        get() = accountId == MANUAL_CASH_ACCOUNT_ID || counterpartyAccountId == MANUAL_CASH_ACCOUNT_ID
+
     fun toFinancialTransaction(): FinancialTransaction {
         val trimmedMerchant = merchantName.trim()
+        val resolvedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(accountId)
+        val resolvedInstitution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(institution)
+        val resolvedLast4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(last4)
+        val resolvedCounterpartyAccountId =
+            PassbookLocalMetadataJsonCodec.normalizeCounterpartyAccountId(
+                rawCounterpartyId = counterpartyAccountId,
+                sourceAccountId = resolvedAccountId,
+            )
+        val isNeutralTransfer = direction == TransactionDirection.NEUTRAL
+        val resolvedState =
+            if (isNeutralTransfer) {
+                FinancialTransactionState.INTERNAL_TRANSFER
+            } else {
+                state
+            }
+        val resolvedDirection =
+            if (isNeutralTransfer) {
+                TransactionDirection.NEUTRAL
+            } else {
+                direction
+            }
+        val resolvedPaymentRail =
+            when (accountKind) {
+                AccountKind.WALLET -> PaymentRail.WALLET
+                AccountKind.CREDIT_CARD,
+                AccountKind.RUPAY_CREDIT_CARD,
+                -> PaymentRail.CARD
+                AccountKind.BANK_ACCOUNT -> PaymentRail.UPI
+            }
         return FinancialTransaction(
             id = id,
             sourceSmsId = "manual_$id",
-            accountId = MANUAL_CASH_ACCOUNT_ID,
-            institution = MANUAL_CASH_INSTITUTION,
-            accountKind = AccountKind.WALLET,
-            last4 = MANUAL_CASH_LAST4,
-            state = state,
+            accountId = resolvedAccountId,
+            counterpartyAccountId = resolvedCounterpartyAccountId,
+            institution = resolvedInstitution,
+            accountKind = accountKind,
+            last4 = resolvedLast4,
+            state = resolvedState,
             merchantRaw = trimmedMerchant,
             merchantNormalized = trimmedMerchant.lowercase(Locale.ROOT),
             merchantDisplayName = trimmedMerchant,
             amountPaise = amountPaise,
             occurredAtEpochMillis = occurredAtEpochMillis,
-            paymentRail = PaymentRail.WALLET,
-            direction = direction,
-            userOverridden = state != FinancialTransactionState.POSTED_EXPENSE,
+            paymentRail = resolvedPaymentRail,
+            direction = resolvedDirection,
+            userOverridden = resolvedState != FinancialTransactionState.POSTED_EXPENSE,
         )
+    }
+}
+
+/**
+ * Computes the offline Cash Wallet running balance from [openingBalance] and [manualEntries],
+ * crediting Cash Wallet when it is a transfer destination, debiting it when it is a transfer
+ * source, applying direct Cash Wallet credits/debits, and ignoring entries on other accounts.
+ */
+fun calculateCashWalletRunningBalancePaise(
+    openingBalance: CashWalletOpeningBalance?,
+    manualEntries: List<ManualCashExpense>,
+): Long? {
+    val config = openingBalance ?: return null
+    var balance = config.openingBalancePaise
+    for (entry in manualEntries) {
+        balance += computeCashWalletEntryDeltaPaise(entry, config.effectiveDateEpochMillis)
+    }
+    return balance
+}
+
+private fun computeCashWalletEntryDeltaPaise(
+    entry: ManualCashExpense,
+    effectiveDateEpochMillis: Long,
+): Long {
+    if (entry.occurredAtEpochMillis < effectiveDateEpochMillis) return 0L
+    val affectsCashWallet =
+        entry.state == FinancialTransactionState.POSTED_EXPENSE ||
+            entry.state == FinancialTransactionState.INTERNAL_TRANSFER
+    if (!affectsCashWallet) return 0L
+
+    val resolvedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(entry.accountId)
+    val resolvedCounterpartyId =
+        PassbookLocalMetadataJsonCodec.normalizeCounterpartyAccountId(
+            rawCounterpartyId = entry.counterpartyAccountId,
+            sourceAccountId = resolvedAccountId,
+        )
+    if (entry.direction == TransactionDirection.NEUTRAL) {
+        return when {
+            resolvedAccountId == MANUAL_CASH_ACCOUNT_ID && resolvedCounterpartyId != null -> -entry.amountPaise
+            resolvedCounterpartyId == MANUAL_CASH_ACCOUNT_ID && resolvedAccountId != MANUAL_CASH_ACCOUNT_ID ->
+                entry.amountPaise
+            else -> 0L
+        }
+    }
+    if (resolvedAccountId != MANUAL_CASH_ACCOUNT_ID) return 0L
+    return when (entry.direction) {
+        TransactionDirection.CREDIT -> entry.amountPaise
+        TransactionDirection.DEBIT -> -entry.amountPaise
+        TransactionDirection.NEUTRAL,
+        TransactionDirection.NOTICE,
+        -> 0L
     }
 }
 
@@ -1709,6 +1804,12 @@ private fun sanitizeManualExpense(
 ): ManualCashExpense? {
     val merchant = expense.merchantName.trim()
     if (merchant.isEmpty() || expense.amountPaise <= 0L) return null
+    val normalizedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(expense.accountId)
+    val rawCounterparty = expense.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
+    if (rawCounterparty != null && rawCounterparty == normalizedAccountId) {
+        return null
+    }
+    val isNeutralTransfer = expense.direction == TransactionDirection.NEUTRAL
     val normalizedId =
         expense.id.trim().let { rawId ->
             when {
@@ -1721,10 +1822,16 @@ private fun sanitizeManualExpense(
     return expense.copy(
         id = normalizedId,
         merchantName = merchant,
+        category = if (isNeutralTransfer) null else expense.category,
         occurredAtEpochMillis = occurredAt,
         note = expense.note.trim(),
         tags = normalizeTagList(expense.tags),
         updatedAtEpochMillis = nowMillis,
+        state = if (isNeutralTransfer) FinancialTransactionState.INTERNAL_TRANSFER else expense.state,
+        accountId = normalizedAccountId,
+        institution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(expense.institution),
+        last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(expense.last4),
+        counterpartyAccountId = rawCounterparty,
     )
 }
 

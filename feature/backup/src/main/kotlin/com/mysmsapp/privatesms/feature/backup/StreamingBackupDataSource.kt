@@ -4,11 +4,15 @@ import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
 import kotlinx.coroutines.flow.Flow
@@ -304,5 +308,89 @@ interface StreamingBackupDataSource : AutoCloseable {
 
                 override fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> = payload.suppressionTombstones.asFlow()
             }
+
+        /**
+         * Maps a persisted [PassbookManualCashExpenseWireRecord] into a [PassbookManualCashExpenseBackupRecord],
+         * preserving account selector metadata and transfer counterparty while enforcing masked `last4` digits.
+         */
+        fun manualCashExpenseToBackupRecord(wire: PassbookManualCashExpenseWireRecord): PassbookManualCashExpenseBackupRecord {
+            val normalizedDirection = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(wire.direction)
+            val normalizedState =
+                if (normalizedDirection == TransactionDirection.NEUTRAL) {
+                    FinancialTransactionState.INTERNAL_TRANSFER
+                } else {
+                    PassbookLocalMetadataJsonCodec.normalizeTransactionState(wire.state)
+                }
+            val normalizedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(wire.accountId)
+            return PassbookManualCashExpenseBackupRecord(
+                id = wire.id.trim(),
+                merchantName = wire.merchantName.trim(),
+                amountPaise = wire.amountPaise,
+                category = if (normalizedDirection == TransactionDirection.NEUTRAL) null else wire.category,
+                occurredAtEpochMillis = wire.occurredAtEpochMillis,
+                note = wire.note.trim(),
+                tags = PassbookLocalMetadataJsonCodec.normalizeTagList(wire.tags),
+                updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                state = normalizedState.name,
+                direction = normalizedDirection.name,
+                accountId = normalizedAccountId,
+                institution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(wire.institution),
+                accountKind = PassbookLocalMetadataJsonCodec.normalizeAccountKind(wire.accountKind).name,
+                last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(wire.last4),
+                counterpartyAccountId =
+                    PassbookLocalMetadataJsonCodec.normalizeCounterpartyAccountId(
+                        rawCounterpartyId = wire.counterpartyAccountId,
+                        sourceAccountId = normalizedAccountId,
+                    ),
+            )
+        }
+
+        /**
+         * Sanitizes a restored [PassbookManualCashExpenseBackupRecord] back into a wire record,
+         * defaulting omitted account fields to Cash Wallet and rejecting self-transfers.
+         */
+        fun manualCashExpenseToWireRecordOrNull(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? {
+            val id = record.id.trim()
+            val merchant = record.merchantName.trim()
+            val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
+            if (!hasRequiredText || record.amountPaise <= 0L || record.occurredAtEpochMillis <= 0L) {
+                return null
+            }
+            val normalizedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(record.accountId)
+            val rawCounterparty = record.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawCounterparty != null && rawCounterparty == normalizedAccountId) {
+                return null
+            }
+            val normalizedDirection = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(record.direction)
+            val normalizedState =
+                if (normalizedDirection == TransactionDirection.NEUTRAL) {
+                    FinancialTransactionState.INTERNAL_TRANSFER
+                } else {
+                    PassbookLocalMetadataJsonCodec.normalizeTransactionState(record.state)
+                }
+            return PassbookManualCashExpenseWireRecord(
+                id = id,
+                merchantName = merchant,
+                amountPaise = record.amountPaise,
+                category =
+                    if (normalizedDirection == TransactionDirection.NEUTRAL) {
+                        null
+                    } else {
+                        record.category?.trim()?.takeIf { it.isNotEmpty() }
+                    },
+                occurredAtEpochMillis = record.occurredAtEpochMillis,
+                note = record.note.trim(),
+                tags = PassbookLocalMetadataJsonCodec.normalizeTagList(record.tags),
+                updatedAtEpochMillis =
+                    record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.occurredAtEpochMillis,
+                state = normalizedState.name,
+                direction = normalizedDirection.name,
+                accountId = normalizedAccountId,
+                institution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(record.institution),
+                accountKind = PassbookLocalMetadataJsonCodec.normalizeAccountKind(record.accountKind).name,
+                last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(record.last4),
+                counterpartyAccountId = rawCounterparty,
+            )
+        }
     }
 }

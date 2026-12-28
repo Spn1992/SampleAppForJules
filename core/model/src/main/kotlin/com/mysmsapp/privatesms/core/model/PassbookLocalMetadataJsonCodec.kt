@@ -28,6 +28,11 @@ data class PassbookManualCashExpenseWireRecord(
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: String = FinancialTransactionState.POSTED_EXPENSE.name,
     val direction: String = TransactionDirection.DEBIT.name,
+    val accountId: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_ACCOUNT_ID,
+    val institution: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_INSTITUTION,
+    val accountKind: String = AccountKind.WALLET.name,
+    val last4: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4,
+    val counterpartyAccountId: String? = null,
 )
 
 @Serializable
@@ -88,6 +93,9 @@ object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
     const val METADATA_KEY_OFFLINE_FX_RATES: String = "passbook_local_offline_fx_rates_json"
+    const val DEFAULT_MANUAL_CASH_ACCOUNT_ID: String = "manual_cash_wallet"
+    const val DEFAULT_MANUAL_CASH_INSTITUTION: String = "Cash"
+    const val DEFAULT_MANUAL_CASH_LAST4: String = "0000"
     const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
     private val ISO_CURRENCY_CODE_REGEX = Regex("^[A-Z]{3}$")
 
@@ -111,32 +119,69 @@ object PassbookLocalMetadataJsonCodec {
         val array =
             buildJsonArray {
                 expenses.sortedByDescending { it.occurredAtEpochMillis }.forEach { item ->
-                    add(
-                        buildJsonObject {
-                            put("id", item.id)
-                            put("merchantName", item.merchantName)
-                            put("amountPaise", item.amountPaise)
-                            put("category", item.category.orEmpty())
-                            put("occurredAtEpochMillis", item.occurredAtEpochMillis)
-                            put("note", item.note)
-                            put(
-                                "tags",
-                                buildJsonArray {
-                                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
-                                },
-                            )
-                            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-                            put("state", normalizeTransactionState(item.state).name)
-                            val normalizedDirection = normalizeManualCashDirection(item.direction)
-                            if (normalizedDirection != TransactionDirection.DEBIT) {
-                                put("direction", normalizedDirection.name)
-                            }
-                        },
-                    )
+                    add(encodeManualCashExpenseObject(item))
                 }
             }
         return array.toString()
     }
+
+    private fun encodeManualCashExpenseObject(item: PassbookManualCashExpenseWireRecord): JsonObject =
+        buildJsonObject {
+            val normalizedDirection = normalizeManualCashDirection(item.direction)
+            val normalizedState =
+                if (normalizedDirection == TransactionDirection.NEUTRAL) {
+                    FinancialTransactionState.INTERNAL_TRANSFER
+                } else {
+                    normalizeTransactionState(item.state)
+                }
+            val normalizedCategory =
+                if (normalizedDirection == TransactionDirection.NEUTRAL) {
+                    ""
+                } else {
+                    item.category.orEmpty()
+                }
+            val normalizedAccountId = normalizeManualAccountId(item.accountId)
+            val normalizedInstitution = normalizeManualInstitution(item.institution)
+            val normalizedAccountKind = normalizeAccountKind(item.accountKind)
+            val normalizedLast4 = normalizeMaskedLast4(item.last4)
+            val normalizedCounterpartyId =
+                normalizeCounterpartyAccountId(
+                    rawCounterpartyId = item.counterpartyAccountId,
+                    sourceAccountId = normalizedAccountId,
+                )
+            put("id", item.id)
+            put("merchantName", item.merchantName)
+            put("amountPaise", item.amountPaise)
+            put("category", normalizedCategory)
+            put("occurredAtEpochMillis", item.occurredAtEpochMillis)
+            put("note", item.note)
+            put(
+                "tags",
+                buildJsonArray {
+                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
+                },
+            )
+            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+            put("state", normalizedState.name)
+            if (normalizedDirection != TransactionDirection.DEBIT) {
+                put("direction", normalizedDirection.name)
+            }
+            if (normalizedAccountId != DEFAULT_MANUAL_CASH_ACCOUNT_ID) {
+                put("accountId", normalizedAccountId)
+            }
+            if (normalizedInstitution != DEFAULT_MANUAL_CASH_INSTITUTION) {
+                put("institution", normalizedInstitution)
+            }
+            if (normalizedAccountKind != AccountKind.WALLET) {
+                put("accountKind", normalizedAccountKind.name)
+            }
+            if (normalizedLast4 != DEFAULT_MANUAL_CASH_LAST4) {
+                put("last4", normalizedLast4)
+            }
+            if (normalizedCounterpartyId != null) {
+                put("counterpartyAccountId", normalizedCounterpartyId)
+            }
+        }
 
     fun decodeTransactionAnnotations(rawJson: String?): List<PassbookTransactionAnnotationWireRecord> {
         val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
@@ -462,11 +507,43 @@ object PassbookLocalMetadataJsonCodec {
 
     fun normalizeManualCashDirection(rawDirection: String?): TransactionDirection {
         val trimmed = rawDirection?.trim().orEmpty()
-        return if (trimmed.equals(TransactionDirection.CREDIT.name, ignoreCase = true)) {
-            TransactionDirection.CREDIT
-        } else {
-            TransactionDirection.DEBIT
+        return when {
+            trimmed.equals(TransactionDirection.CREDIT.name, ignoreCase = true) -> TransactionDirection.CREDIT
+            trimmed.equals(TransactionDirection.NEUTRAL.name, ignoreCase = true) -> TransactionDirection.NEUTRAL
+            else -> TransactionDirection.DEBIT
         }
+    }
+
+    fun normalizeAccountKind(rawAccountKind: String?): AccountKind {
+        val trimmed = rawAccountKind?.trim().orEmpty()
+        if (trimmed.isEmpty()) return AccountKind.WALLET
+        return AccountKind.entries.firstOrNull {
+            it.name.equals(trimmed, ignoreCase = true)
+        } ?: AccountKind.WALLET
+    }
+
+    fun normalizeManualAccountId(rawAccountId: String?): String =
+        rawAccountId?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_MANUAL_CASH_ACCOUNT_ID
+
+    fun normalizeManualInstitution(rawInstitution: String?): String =
+        rawInstitution?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_MANUAL_CASH_INSTITUTION
+
+    fun normalizeMaskedLast4(rawLast4: String?): String {
+        val trimmed = rawLast4?.trim().orEmpty()
+        if (trimmed.isEmpty()) return DEFAULT_MANUAL_CASH_LAST4
+        return runCatching {
+            AccountMaskValidator.requireMaskedLast4(trimmed)
+        }.recoverCatching {
+            AccountMaskValidator.extractSafeLast4(trimmed)
+        }.getOrDefault(DEFAULT_MANUAL_CASH_LAST4)
+    }
+
+    fun normalizeCounterpartyAccountId(
+        rawCounterpartyId: String?,
+        sourceAccountId: String,
+    ): String? {
+        val trimmed = rawCounterpartyId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return trimmed.takeUnless { it == sourceAccountId }
     }
 
     private fun parseJsonArrayOrNull(rawJson: String?): JsonArray? {
@@ -504,19 +581,39 @@ object PassbookLocalMetadataJsonCodec {
         val note = obj.optTrimmedString("note")
         val tags = decodeTagArray(obj["tags"])
         val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
-        val state = normalizeTransactionState(obj.optTrimmedString("state")).name
-        val direction = normalizeManualCashDirection(obj.optTrimmedString("direction")).name
+        val direction = normalizeManualCashDirection(obj.optTrimmedString("direction"))
+        val state =
+            if (direction == TransactionDirection.NEUTRAL) {
+                FinancialTransactionState.INTERNAL_TRANSFER
+            } else {
+                normalizeTransactionState(obj.optTrimmedString("state"))
+            }
+        val normalizedCategory = if (direction == TransactionDirection.NEUTRAL) null else category
+        val accountId = normalizeManualAccountId(obj.optTrimmedString("accountId"))
+        val institution = normalizeManualInstitution(obj.optTrimmedString("institution"))
+        val accountKind = normalizeAccountKind(obj.optTrimmedString("accountKind"))
+        val last4 = normalizeMaskedLast4(obj.optTrimmedString("last4"))
+        val counterpartyAccountId =
+            normalizeCounterpartyAccountId(
+                rawCounterpartyId = obj.optTrimmedString("counterpartyAccountId"),
+                sourceAccountId = accountId,
+            )
         return PassbookManualCashExpenseWireRecord(
             id = id,
             merchantName = merchant,
             amountPaise = amount,
-            category = category,
+            category = normalizedCategory,
             occurredAtEpochMillis = occurredAt,
             note = note,
             tags = tags,
             updatedAtEpochMillis = updatedAt,
-            state = state,
-            direction = direction,
+            state = state.name,
+            direction = direction.name,
+            accountId = accountId,
+            institution = institution,
+            accountKind = accountKind.name,
+            last4 = last4,
+            counterpartyAccountId = counterpartyAccountId,
         )
     }
 

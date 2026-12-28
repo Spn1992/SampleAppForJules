@@ -362,23 +362,50 @@ internal object PassbookLocalMetadataCodec {
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
                     state = item.state.name,
                     direction = item.direction.name,
+                    accountId = item.accountId,
+                    institution = item.institution,
+                    accountKind = item.accountKind.name,
+                    last4 = item.last4,
+                    counterpartyAccountId = item.counterpartyAccountId,
                 )
             },
         )
 
     fun decodeManualExpenses(rawJson: String?): List<ManualCashExpense> =
         PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(rawJson).map { wire ->
+            val direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(wire.direction)
+            val state =
+                if (direction == com.mysmsapp.privatesms.core.model.TransactionDirection.NEUTRAL) {
+                    com.mysmsapp.privatesms.core.model.FinancialTransactionState.INTERNAL_TRANSFER
+                } else {
+                    PassbookLocalMetadataJsonCodec.normalizeTransactionState(wire.state)
+                }
+            val accountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(wire.accountId)
             ManualCashExpense(
                 id = wire.id,
                 merchantName = wire.merchantName,
                 amountPaise = wire.amountPaise,
-                category = PassbookExpenseCategory.fromPersistedNameOrNull(wire.category),
+                category =
+                    if (direction == com.mysmsapp.privatesms.core.model.TransactionDirection.NEUTRAL) {
+                        null
+                    } else {
+                        PassbookExpenseCategory.fromPersistedNameOrNull(wire.category)
+                    },
                 occurredAtEpochMillis = wire.occurredAtEpochMillis,
                 note = wire.note,
                 tags = wire.tags,
                 updatedAtEpochMillis = wire.updatedAtEpochMillis,
-                state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(wire.state),
-                direction = PassbookLocalMetadataJsonCodec.normalizeManualCashDirection(wire.direction),
+                state = state,
+                direction = direction,
+                accountId = accountId,
+                institution = PassbookLocalMetadataJsonCodec.normalizeManualInstitution(wire.institution),
+                accountKind = PassbookLocalMetadataJsonCodec.normalizeAccountKind(wire.accountKind),
+                last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(wire.last4),
+                counterpartyAccountId =
+                    PassbookLocalMetadataJsonCodec.normalizeCounterpartyAccountId(
+                        rawCounterpartyId = wire.counterpartyAccountId,
+                        sourceAccountId = accountId,
+                    ),
             )
         }
 
