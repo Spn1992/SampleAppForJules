@@ -51,14 +51,6 @@ private data class VaultDateFormatterKey(
 
 private val VAULT_HEADER_DATE_FORMATTERS = ConcurrentHashMap<VaultDateFormatterKey, DateTimeFormatter>()
 
-private fun vaultDateFormatter(
-    pattern: String,
-    locale: Locale,
-): DateTimeFormatter =
-    VAULT_HEADER_DATE_FORMATTERS.computeIfAbsent(VaultDateFormatterKey(pattern, locale)) { key ->
-        DateTimeFormatter.ofPattern(key.pattern, key.locale)
-    }
-
 private fun Long.toVaultLocalDateOrNull(zoneId: ZoneId): LocalDate? {
     if (this <= 0L) return null
     return runCatching {
@@ -110,15 +102,20 @@ internal sealed interface PrivateVaultTimelineItem {
 internal fun formatVaultDateHeaderLabel(
     date: LocalDate,
     dateConfig: VaultTimelineDateConfig = VaultTimelineDateConfig(),
-): String =
-    when {
-        date == dateConfig.today -> dateConfig.todayLabel
-        date == dateConfig.today.minusDays(1) -> dateConfig.yesterdayLabel
-        date.year == dateConfig.today.year ->
-            date.format(vaultDateFormatter("d MMM", dateConfig.locale))
-        else ->
-            date.format(vaultDateFormatter("d MMM yyyy", dateConfig.locale))
-    }
+): String {
+    val pattern =
+        when {
+            date == dateConfig.today -> return dateConfig.todayLabel
+            date == dateConfig.today.minusDays(1) -> return dateConfig.yesterdayLabel
+            date.year == dateConfig.today.year -> "d MMM"
+            else -> "d MMM yyyy"
+        }
+    val formatter =
+        VAULT_HEADER_DATE_FORMATTERS.computeIfAbsent(VaultDateFormatterKey(pattern, dateConfig.locale)) { key ->
+            DateTimeFormatter.ofPattern(key.pattern, key.locale)
+        }
+    return date.format(formatter)
+}
 
 /**
  * Builds the reversed timeline list for `LazyColumn(reverseLayout = true)` from chronological
@@ -171,6 +168,21 @@ internal fun findVaultTimelineIndexForMessage(
     reversedTimeline.indexOfFirst { entry ->
         entry is PrivateVaultTimelineItem.Message && entry.item.meta.messageMetaId == messageMetaId
     }
+
+/**
+ * Builds an index map from [PrivateVaultTimelineItem.Message] `messageMetaId` to its index in
+ * [reversedTimeline] so search jump targets resolve in O(1) time.
+ */
+internal fun buildVaultTimelineIndexByMessageId(reversedTimeline: List<PrivateVaultTimelineItem>): Map<Long, Int> {
+    if (reversedTimeline.isEmpty()) return emptyMap()
+    val indexByMessageId = HashMap<Long, Int>(reversedTimeline.size)
+    reversedTimeline.forEachIndexed { index, entry ->
+        if (entry is PrivateVaultTimelineItem.Message) {
+            indexByMessageId.putIfAbsent(entry.item.meta.messageMetaId, index)
+        }
+    }
+    return indexByMessageId
+}
 
 /**
  * Filters already-hydrated in-memory vaulted messages using case-insensitive substring matching
@@ -260,14 +272,19 @@ internal fun PrivateVaultConversationSearchTopBar(
     onPreviousMatchClick: () -> Unit,
     onNextMatchClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSearchPending: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val counterLabel =
-        formatPrivateVaultSearchCounter(
-            query = query,
-            matchCount = matchCount,
-            activeMatchIndex = activeMatchIndex,
-        )
+        if (isSearchPending && matchCount == 0) {
+            ""
+        } else {
+            formatPrivateVaultSearchCounter(
+                query = query,
+                matchCount = matchCount,
+                activeMatchIndex = activeMatchIndex,
+            )
+        }
     val hasMatches = matchCount > 0
 
     Surface(
