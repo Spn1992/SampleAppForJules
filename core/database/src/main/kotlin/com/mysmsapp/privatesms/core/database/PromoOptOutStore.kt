@@ -110,7 +110,7 @@ class PromoOptOutStore
         }
 
         private suspend fun hydrateAndCanonicalizeLocked() {
-            val marker = appMetadataDao.getByKey(CANONICALIZATION_MARKER_KEY)
+            val marker = appMetadataDao.getByKeys(listOf(CANONICALIZATION_MARKER_KEY)).firstOrNull()
             val allEntities = appMetadataDao.getByKeyPrefix(KEY_PREFIX)
             val canonicalMap = buildCanonicalOptOutMap(allEntities)
             persistCanonicalizationIfNeeded(
@@ -158,10 +158,14 @@ class PromoOptOutStore
                 appMetadataDao.deleteByKeys(staleLegacyKeys)
             }
             if (!markerPresent) {
-                appMetadataDao.upsertValue(
-                    key = CANONICALIZATION_MARKER_KEY,
-                    value = CANONICALIZATION_MARKER_VALUE,
-                    nowMillis = System.currentTimeMillis(),
+                val nowMillis = System.currentTimeMillis()
+                appMetadataDao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = CANONICALIZATION_MARKER_KEY,
+                        metadataValue = CANONICALIZATION_MARKER_VALUE,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
                 )
             }
         }
