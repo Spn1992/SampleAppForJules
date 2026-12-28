@@ -660,8 +660,8 @@ internal fun ConversationThreadGalleryDialog(
         }
     }
 
-    val filteredSortedMedia by
-        remember(content.media, searchQuery, mediaFilter, sortOrder) {
+    val filteredSortedMediaState =
+        remember(content.media) {
             derivedStateOf {
                 val filtered =
                     ThreadGalleryFilterHelpers.filterMediaItems(
@@ -672,8 +672,8 @@ internal fun ConversationThreadGalleryDialog(
                 ThreadGalleryStorageHelpers.sortMediaItems(filtered, sortOrder)
             }
         }
-    val filteredSortedFiles by
-        remember(content.files, searchQuery, fileFilter, sortOrder) {
+    val filteredSortedFilesState =
+        remember(content.files) {
             derivedStateOf {
                 val filtered =
                     ThreadGalleryFilterHelpers.filterFileItems(
@@ -684,8 +684,8 @@ internal fun ConversationThreadGalleryDialog(
                 ThreadGalleryStorageHelpers.sortFileItems(filtered, sortOrder)
             }
         }
-    val filteredLinks by
-        remember(content.links, searchQuery, linkFilter) {
+    val filteredLinksState =
+        remember(content.links) {
             derivedStateOf {
                 ThreadGalleryFilterHelpers.filterLinkItems(
                     items = content.links,
@@ -694,8 +694,8 @@ internal fun ConversationThreadGalleryDialog(
                 )
             }
         }
-    val filteredStarred by
-        remember(content.starred, searchQuery, starredFilter) {
+    val filteredStarredState =
+        remember(content.starred) {
             derivedStateOf {
                 ThreadGalleryFilterHelpers.filterStarredItems(
                     items = content.starred,
@@ -714,10 +714,10 @@ internal fun ConversationThreadGalleryDialog(
         }
     val activeTabVisibleCount =
         when (selectedTab) {
-            ThreadGalleryTab.MEDIA -> filteredSortedMedia.size
-            ThreadGalleryTab.LINKS -> filteredLinks.size
-            ThreadGalleryTab.FILES -> filteredSortedFiles.size
-            ThreadGalleryTab.STARRED -> filteredStarred.size
+            ThreadGalleryTab.MEDIA -> filteredSortedMediaState.value.size
+            ThreadGalleryTab.LINKS -> filteredLinksState.value.size
+            ThreadGalleryTab.FILES -> filteredSortedFilesState.value.size
+            ThreadGalleryTab.STARRED -> filteredStarredState.value.size
         }
     val activeTabTotalCount =
         when (selectedTab) {
@@ -725,10 +725,6 @@ internal fun ConversationThreadGalleryDialog(
             ThreadGalleryTab.LINKS -> content.links.size
             ThreadGalleryTab.FILES -> content.files.size
             ThreadGalleryTab.STARRED -> content.starred.size
-        }
-    val imageParts =
-        remember(filteredSortedMedia) {
-            filteredSortedMedia.filterNot { it.isVideo }.map { it.part }
         }
     val effectiveStorageSummary =
         remember(content) {
@@ -745,18 +741,52 @@ internal fun ConversationThreadGalleryDialog(
                 content.files.forEach { put(it.part.partUri.toString(), it.part to (it.sizeBytes ?: 0L)) }
             }
         }
-    val visibleFilteredPartUris =
-        remember(filteredSortedMedia, filteredSortedFiles) {
-            buildSet {
-                filteredSortedMedia.forEach { add(it.part.partUri.toString()) }
-                filteredSortedFiles.forEach { add(it.part.partUri.toString()) }
+    val mediaPartUris =
+        remember(content.media) {
+            content.media.mapTo(HashSet(content.media.size)) { it.part.partUri.toString() }
+        }
+    val filePartUris =
+        remember(content.files) {
+            content.files.mapTo(HashSet(content.files.size)) { it.part.partUri.toString() }
+        }
+    val visibleFilteredPartUrisState =
+        remember(
+            filteredSortedMediaState,
+            filteredSortedFilesState,
+            mediaPartUris,
+            filePartUris,
+            selectedPartUrisState,
+        ) {
+            derivedStateOf {
+                val selectedUris = selectedPartUrisState.value
+                if (!isSelectionMode || selectedUris.isEmpty()) {
+                    return@derivedStateOf emptySet()
+                }
+                val hasSelectedMedia = selectedUris.any { it in mediaPartUris }
+                val hasSelectedFiles = selectedUris.any { it in filePartUris }
+                if (!hasSelectedMedia && !hasSelectedFiles) {
+                    return@derivedStateOf emptySet()
+                }
+                buildSet {
+                    if (hasSelectedMedia) {
+                        filteredSortedMediaState.value.forEach { add(it.part.partUri.toString()) }
+                    }
+                    if (hasSelectedFiles) {
+                        filteredSortedFilesState.value.forEach { add(it.part.partUri.toString()) }
+                    }
+                }
             }
         }
     val activeSelectedUrisState: State<Set<String>> =
-        remember(partByUri, visibleFilteredPartUris, selectedPartUrisState) {
+        remember(partByUri, visibleFilteredPartUrisState, selectedPartUrisState) {
             derivedStateOf {
-                selectedPartUrisState.value.filterTo(LinkedHashSet()) {
-                    it in partByUri && it in visibleFilteredPartUris
+                val selectedUris = selectedPartUrisState.value
+                if (!isSelectionMode || selectedUris.isEmpty()) {
+                    return@derivedStateOf emptySet()
+                }
+                val visibleUris = visibleFilteredPartUrisState.value
+                selectedUris.filterTo(LinkedHashSet()) {
+                    it in partByUri && it in visibleUris
                 }
             }
         }
@@ -769,17 +799,46 @@ internal fun ConversationThreadGalleryDialog(
         remember(activeSelectedUris, partByUri) {
             activeSelectedUris.sumOf { (partByUri[it]?.second ?: 0L).coerceAtLeast(0L) }
         }
-    val activeTabSelectableUris =
-        remember(selectedTab, filteredSortedMedia, filteredSortedFiles) {
-            when (selectedTab) {
-                ThreadGalleryTab.MEDIA -> filteredSortedMedia.map { it.part.partUri.toString() }.toSet()
-                ThreadGalleryTab.FILES -> filteredSortedFiles.map { it.part.partUri.toString() }.toSet()
-                else -> emptySet()
+    val canSelectOnCurrentTab by
+        remember(filteredSortedMediaState, filteredSortedFilesState) {
+            derivedStateOf {
+                when (selectedTab) {
+                    ThreadGalleryTab.MEDIA -> filteredSortedMediaState.value.isNotEmpty()
+                    ThreadGalleryTab.FILES -> filteredSortedFilesState.value.isNotEmpty()
+                    ThreadGalleryTab.LINKS,
+                    ThreadGalleryTab.STARRED,
+                    -> false
+                }
             }
         }
-    val canSelectOnCurrentTab = activeTabSelectableUris.isNotEmpty()
-    val allVisibleSelected =
-        activeTabSelectableUris.isNotEmpty() && activeTabSelectableUris.all { it in activeSelectedUris }
+    val activeTabSelectableUrisState =
+        remember(filteredSortedMediaState, filteredSortedFilesState) {
+            derivedStateOf {
+                if (!isSelectionMode) {
+                    return@derivedStateOf emptySet()
+                }
+                when (selectedTab) {
+                    ThreadGalleryTab.MEDIA ->
+                        filteredSortedMediaState.value.mapTo(HashSet()) { it.part.partUri.toString() }
+                    ThreadGalleryTab.FILES ->
+                        filteredSortedFilesState.value.mapTo(HashSet()) { it.part.partUri.toString() }
+                    ThreadGalleryTab.LINKS,
+                    ThreadGalleryTab.STARRED,
+                    -> emptySet()
+                }
+            }
+        }
+    val allVisibleSelected by
+        remember(activeTabSelectableUrisState, activeSelectedUrisState) {
+            derivedStateOf {
+                if (!isSelectionMode) {
+                    return@derivedStateOf false
+                }
+                val selectableUris = activeTabSelectableUrisState.value
+                val selectedUris = activeSelectedUrisState.value
+                selectableUris.isNotEmpty() && selectableUris.all { it in selectedUris }
+            }
+        }
 
     val toggleSelection: (String) -> Unit =
         remember(activeSelectedUrisState, selectedPartUrisState) {
@@ -802,11 +861,12 @@ internal fun ConversationThreadGalleryDialog(
             }
         }
     val onMediaClick: (ThreadGalleryMediaItem) -> Unit =
-        remember(imageParts, onOpenMediaFile, onOpenPhoto) {
+        remember(filteredSortedMediaState, onOpenMediaFile, onOpenPhoto) {
             { item: ThreadGalleryMediaItem ->
                 if (item.isVideo) {
                     onOpenMediaFile(item.part)
                 } else {
+                    val imageParts = filteredSortedMediaState.value.filterNot { it.isVideo }.map { it.part }
                     val idx =
                         imageParts
                             .indexOfFirst { it.partUri == item.part.partUri }
@@ -847,11 +907,12 @@ internal fun ConversationThreadGalleryDialog(
                     allVisibleSelected = allVisibleSelected,
                     onExitSelection = exitSelection,
                     onToggleSelectAll = {
+                        val selectableUris = activeTabSelectableUrisState.value
                         selectedPartUrisState.value =
                             if (allVisibleSelected) {
-                                activeSelectedUris - activeTabSelectableUris
+                                activeSelectedUris - selectableUris
                             } else {
-                                activeSelectedUris + activeTabSelectableUris
+                                activeSelectedUris + selectableUris
                             }
                     },
                 )
@@ -1053,7 +1114,7 @@ internal fun ConversationThreadGalleryDialog(
                     when (selectedTab) {
                         ThreadGalleryTab.MEDIA ->
                             ThreadGalleryMediaTab(
-                                items = filteredSortedMedia,
+                                items = filteredSortedMediaState.value,
                                 isSelectionMode = isSelectionMode,
                                 selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
@@ -1065,7 +1126,7 @@ internal fun ConversationThreadGalleryDialog(
 
                         ThreadGalleryTab.LINKS ->
                             ThreadGalleryLinksTab(
-                                items = filteredLinks,
+                                items = filteredLinksState.value,
                                 onLinkClick = onOpenLink,
                                 onShowInChat = onShowInChat,
                                 hasActiveFilter = hasActiveTabFilter,
@@ -1074,7 +1135,7 @@ internal fun ConversationThreadGalleryDialog(
 
                         ThreadGalleryTab.FILES ->
                             ThreadGalleryFilesTab(
-                                items = filteredSortedFiles,
+                                items = filteredSortedFilesState.value,
                                 isSelectionMode = isSelectionMode,
                                 selectedPartUrisState = activeSelectedUrisState,
                                 onToggleSelect = toggleSelection,
@@ -1086,7 +1147,7 @@ internal fun ConversationThreadGalleryDialog(
 
                         ThreadGalleryTab.STARRED ->
                             ThreadGalleryStarredTab(
-                                items = filteredStarred,
+                                items = filteredStarredState.value,
                                 onShowInChat = onShowInChat,
                                 onUnstarMessage = onUnstarMessage,
                                 hasActiveFilter = hasActiveTabFilter,
