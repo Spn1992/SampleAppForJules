@@ -811,18 +811,6 @@ private fun CalendarBillStripRow(
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val sourceLabel =
-        when (bill.source) {
-            PassbookCalendarBillSource.UPCOMING_MANDATE ->
-                stringResource(R.string.passbook_calendar_bill_source_autopay)
-            PassbookCalendarBillSource.RECURRING_COMMITMENT ->
-                stringResource(R.string.passbook_calendar_bill_source_recurring)
-            PassbookCalendarBillSource.MANUAL_RECURRING ->
-                stringResource(R.string.passbook_calendar_bill_source_manual_recurring)
-            PassbookCalendarBillSource.CARD_BILL_DUE ->
-                stringResource(R.string.passbook_calendar_bill_source_card_bill)
-        }
     Row(
         modifier =
             Modifier
@@ -843,25 +831,8 @@ private fun CalendarBillStripRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = extendedColors.autoPayBadgeContainer,
-                ) {
-                    Text(
-                        text = sourceLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extendedColors.onAutoPayBadgeContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
-                val formattedAccountSuffix = formatCalendarBillAccountSuffix(bill.accountLast4)
-                if (formattedAccountSuffix != null) {
-                    Text(
-                        text = formattedAccountSuffix,
-                        style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                CalendarBillSourceBadge(source = bill.source)
+                CalendarBillAccountSuffixText(rawAccountLast4 = bill.accountLast4)
             }
             Text(
                 text = bill.title,
@@ -883,6 +854,53 @@ private fun CalendarBillStripRow(
             )
         }
     }
+}
+
+@Composable
+internal fun calendarBillSourceLabel(source: PassbookCalendarBillSource): String =
+    when (source) {
+        PassbookCalendarBillSource.UPCOMING_MANDATE ->
+            stringResource(R.string.passbook_calendar_bill_source_autopay)
+        PassbookCalendarBillSource.RECURRING_COMMITMENT ->
+            stringResource(R.string.passbook_calendar_bill_source_recurring)
+        PassbookCalendarBillSource.MANUAL_RECURRING ->
+            stringResource(R.string.passbook_calendar_bill_source_manual_recurring)
+        PassbookCalendarBillSource.CARD_BILL_DUE ->
+            stringResource(R.string.passbook_calendar_bill_source_card_bill)
+    }
+
+@Composable
+internal fun CalendarBillSourceBadge(
+    source: PassbookCalendarBillSource,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    Surface(
+        shape = CircleShape,
+        color = extendedColors.autoPayBadgeContainer,
+        modifier = modifier,
+    ) {
+        Text(
+            text = calendarBillSourceLabel(source),
+            style = MaterialTheme.typography.labelSmall,
+            color = extendedColors.onAutoPayBadgeContainer,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+internal fun CalendarBillAccountSuffixText(
+    rawAccountLast4: String,
+    modifier: Modifier = Modifier,
+) {
+    val formattedAccountSuffix = formatCalendarBillAccountSuffix(rawAccountLast4) ?: return
+    Text(
+        text = formattedAccountSuffix,
+        style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
 }
 
 internal fun formatCalendarBillAccountSuffix(rawAccountLast4: String): String? {

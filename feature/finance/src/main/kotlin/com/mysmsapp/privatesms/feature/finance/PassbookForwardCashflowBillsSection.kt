@@ -7,10 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 
 private const val FORECAST_BILLS_PREVIEW_LIMIT = 3
@@ -114,24 +111,11 @@ private fun CashflowForecastBillRow(
     bill: PassbookForecastBillItem,
     hideBalances: Boolean,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
     val dueDateText =
         remember(bill.dueDate, locale) {
             PassbookDateFormatters.formatLocalDate(bill.dueDate, locale = locale)
         }
-    val sourceLabel =
-        when (bill.source) {
-            PassbookCalendarBillSource.UPCOMING_MANDATE ->
-                stringResource(R.string.passbook_calendar_bill_source_autopay)
-            PassbookCalendarBillSource.RECURRING_COMMITMENT ->
-                stringResource(R.string.passbook_calendar_bill_source_recurring)
-            PassbookCalendarBillSource.MANUAL_RECURRING ->
-                stringResource(R.string.passbook_calendar_bill_source_manual_recurring)
-            PassbookCalendarBillSource.CARD_BILL_DUE ->
-                stringResource(R.string.passbook_calendar_bill_source_card_bill)
-        }
-    val formattedAccountSuffix = formatCalendarBillAccountSuffix(bill.accountLast4)
 
     Row(
         modifier =
@@ -152,29 +136,13 @@ private fun CashflowForecastBillRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = extendedColors.autoPayBadgeContainer,
-                ) {
-                    Text(
-                        text = sourceLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extendedColors.onAutoPayBadgeContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
-                }
+                CalendarBillSourceBadge(source = bill.source)
                 Text(
                     text = dueDateText,
                     style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (formattedAccountSuffix != null) {
-                    Text(
-                        text = formattedAccountSuffix,
-                        style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                CalendarBillAccountSuffixText(rawAccountLast4 = bill.accountLast4)
             }
             Text(
                 text = bill.title,
