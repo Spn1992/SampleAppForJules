@@ -154,6 +154,7 @@ import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.Trai1909ReportBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.VaultPreRegisteredContactsBackupCodec
 import com.mysmsapp.privatesms.feature.backup.canonicalMmsThreadAddressKey
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
@@ -584,9 +585,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 val existingByKey = dao.getByKeys(metadataEntries.keys.toList()).associateBy { it.metadataKey }
                 val entities =
                     metadataEntries.map { (key, value) ->
+                        val effectiveValue =
+                            if (key == BackupSettingsAllowlist.VAULT_PRE_REGISTERED_CONTACTS_KEY) {
+                                VaultPreRegisteredContactsBackupCodec.merge(
+                                    existingJson = existingByKey[key]?.metadataValue,
+                                    restoredJson = value,
+                                ) ?: value
+                            } else {
+                                value
+                            }
                         AppMetadataEntity(
                             metadataKey = key,
-                            metadataValue = value,
+                            metadataValue = effectiveValue,
                             createdAtEpochMillis = existingByKey[key]?.createdAtEpochMillis ?: now,
                             updatedAtEpochMillis = now,
                         )

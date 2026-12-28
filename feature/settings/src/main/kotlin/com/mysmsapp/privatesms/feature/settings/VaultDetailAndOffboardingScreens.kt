@@ -599,21 +599,17 @@ fun PrivateVaultManagementScreen(
         remember(visibleVaultMessages) {
             groupVaultMessagesByThread(visibleVaultMessages)
         }
-    val existingThreadAddresses =
-        remember(allGroupedThreads) {
-            allGroupedThreads.mapTo(HashSet()) { it.normalizedAddress }.apply { remove("") }
-        }
-    val zeroMessagePreRegisteredContacts =
-        remember(visiblePreRegisteredContacts, existingThreadAddresses) {
-            visiblePreRegisteredContacts.filter { it.normalizedAddress !in existingThreadAddresses }
+    val activePreRegisteredAddresses =
+        remember(visiblePreRegisteredContacts) {
+            visiblePreRegisteredContacts.mapTo(HashSet()) { it.normalizedAddress }.apply { remove("") }
         }
     val filteredPreRegisteredContacts =
-        remember(zeroMessagePreRegisteredContacts, effectiveSearchQuery) {
+        remember(visiblePreRegisteredContacts, effectiveSearchQuery) {
             val query = effectiveSearchQuery.trim()
             if (query.isEmpty()) {
-                zeroMessagePreRegisteredContacts
+                visiblePreRegisteredContacts
             } else {
-                zeroMessagePreRegisteredContacts.filter { contact ->
+                visiblePreRegisteredContacts.filter { contact ->
                     contact.displayTitle.contains(query, ignoreCase = true) ||
                         contact.normalizedAddress.contains(query, ignoreCase = true) ||
                         contact.displayAddress.contains(query, ignoreCase = true)
@@ -1429,7 +1425,7 @@ fun PrivateVaultManagementScreen(
                         }
                     }
                     if (visibleVaultMessages.isNotEmpty() ||
-                        zeroMessagePreRegisteredContacts.isNotEmpty() ||
+                        visiblePreRegisteredContacts.isNotEmpty() ||
                         effectiveSearchQuery.isNotEmpty()
                     ) {
                         item(
@@ -1491,7 +1487,7 @@ fun PrivateVaultManagementScreen(
                             )
                         }
                     }
-                    if (visibleVaultMessages.isEmpty() && zeroMessagePreRegisteredContacts.isEmpty()) {
+                    if (visibleVaultMessages.isEmpty() && visiblePreRegisteredContacts.isEmpty()) {
                         item(
                             key = "vault_empty_state",
                             contentType = VaultAndBinListContentType.EMPTY_STATE,
@@ -1565,6 +1561,8 @@ fun PrivateVaultManagementScreen(
                             thread = thread,
                             isSelectionMode = isSelectionMode,
                             selectionState = selectionState,
+                            hasActivePreRegisteredRule =
+                                isRealUnlocked && thread.normalizedAddress in activePreRegisteredAddresses,
                             onToggleSelect = onToggleVaultThreadSelection,
                             onOpenThread = onOpenVaultThread,
                             onLongClick = onLongClickVaultThread,
@@ -2456,6 +2454,7 @@ private fun PrivateVaultThreadRowSelectionSlot(
     thread: PrivateVaultThreadSummary,
     isSelectionMode: Boolean,
     selectionState: SelectionStateHolder<Long>,
+    hasActivePreRegisteredRule: Boolean = false,
     onToggleSelect: (List<Long>) -> Unit,
     onOpenThread: (PrivateVaultThreadSummary) -> Unit,
     onLongClick: (List<Long>) -> Unit,
@@ -2587,6 +2586,14 @@ private fun PrivateVaultThreadRowSelectionSlot(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (hasActivePreRegisteredRule) {
+            Text(
+                text = stringResource(R.string.private_vault_contacts_section_title),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("vault_thread_auto_vault_rule_${latestItem.messageMetaId}"),
+            )
+        }
         Text(
             text = thread.latestPreview,
             style = MaterialTheme.typography.bodySmall,
