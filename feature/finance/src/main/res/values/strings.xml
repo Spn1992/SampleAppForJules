@@ -1157,7 +1157,9 @@
     <string name="passbook_offline_fx_row_rate">1 %1$s = ₹%2$s</string>
     <string name="passbook_offline_fx_row_updated">Updated %1$s</string>
     <string name="passbook_offline_fx_edit_action">Edit</string>
+    <string name="passbook_offline_fx_edit_action_cd">Edit %1$s rate</string>
     <string name="passbook_offline_fx_remove_action">Remove</string>
+    <string name="passbook_offline_fx_remove_action_cd">Remove %1$s rate</string>
     <string name="passbook_detail_foreign_inr_title">INR conversion (offline)</string>
     <string name="passbook_detail_foreign_inr_status_override">Included in INR totals using billed INR override (%1$s).</string>
     <string name="passbook_detail_foreign_inr_status_rate">Included in INR totals at 1 %1$s = ₹%2$s (%3$s).</string>
