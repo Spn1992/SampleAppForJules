@@ -208,7 +208,8 @@ fun OffersRoute(
     onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
     isSmsRoleHeld: Boolean = true,
     activeSimLabel: String? = null,
-    onSendStopSms: (suspend (senderAddress: String) -> Boolean)? = null,
+    resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)? = null,
+    onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> Boolean)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -254,6 +255,7 @@ fun OffersRoute(
         onScheduleExpiryReminder = onScheduleExpiryReminder,
         isSmsRoleHeld = isSmsRoleHeld,
         activeSimLabel = activeSimLabel,
+        resolveOfferStopSim = resolveOfferStopSim,
         onSendStopSms = onSendStopSms,
         onRecordPromoOptOut = viewModel::recordPromoOptOut,
         onUndoPromoOptOut = viewModel::undoPromoOptOut,
@@ -294,7 +296,8 @@ fun OffersScreen(
     onCopyCodeWithResult: ((String) -> ClipboardCopyResult)? = null,
     isSmsRoleHeld: Boolean = true,
     activeSimLabel: String? = null,
-    onSendStopSms: (suspend (senderAddress: String) -> Boolean)? = null,
+    resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)? = null,
+    onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> Boolean)? = null,
     onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)? = null,
     onUndoPromoOptOut: ((senderAddress: String) -> Unit)? = null,
 ) {
@@ -498,6 +501,7 @@ fun OffersScreen(
             optedOutSendersByKey = state.optedOutSendersByKey,
             isSmsRoleHeld = isSmsRoleHeld,
             activeSimLabel = activeSimLabel,
+            resolveOfferStopSim = resolveOfferStopSim,
             onSendStopSms = onSendStopSms,
             onRecordPromoOptOut = onRecordPromoOptOut,
             onUndoPromoOptOut = onUndoPromoOptOut,
@@ -754,7 +758,8 @@ private fun OfferDetailSheetHost(
     optedOutSendersByKey: Map<String, PromoOptOutRecord>,
     isSmsRoleHeld: Boolean,
     activeSimLabel: String?,
-    onSendStopSms: (suspend (senderAddress: String) -> Boolean)?,
+    resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)?,
+    onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> Boolean)?,
     onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)?,
     onUndoPromoOptOut: ((senderAddress: String) -> Unit)?,
     onShowSnackbar: (String) -> Unit,
@@ -772,6 +777,21 @@ private fun OfferDetailSheetHost(
     var isUnsubscribing by remember { mutableStateOf(false) }
     var unsubscribeErrorMessage by remember { mutableStateOf<String?>(null) }
     var localOptOutOverrides by remember { mutableStateOf<Map<String, PromoOptOutRecord?>>(emptyMap()) }
+    val currentResolveOfferStopSim by rememberUpdatedState(resolveOfferStopSim)
+    var resolvedStopSimTarget by
+        remember(selectedOffer.sourceSmsId) {
+            mutableStateOf<OfferStopSimTarget?>(null)
+        }
+
+    LaunchedEffect(selectedOffer.sourceSmsId, resolveOfferStopSim != null) {
+        val resolver = currentResolveOfferStopSim ?: return@LaunchedEffect
+        resolvedStopSimTarget =
+            runCatching { resolver(selectedOffer.sourceSmsId) }
+                .getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    null
+                }
+    }
 
     LaunchedEffect(selectedOffer.offerId) {
         reminderSuccessMessage = null
@@ -917,20 +937,24 @@ private fun OfferDetailSheetHost(
     )
 
     if (showUnsubscribeConfirmDialog) {
+        val effectiveStopSimLabel =
+            resolvedStopSimTarget?.simLabel?.takeIf { it.isNotBlank() } ?: activeSimLabel
         PromoUnsubscribeConfirmationDialog(
             senderAddress = selectedOffer.senderAddress,
             isSmsRoleHeld = isSmsRoleHeld,
-            simSlotLabel = activeSimLabel,
+            simSlotLabel = effectiveStopSimLabel,
             isBusy = isUnsubscribing,
             onConfirmSendStop = {
                 showUnsubscribeConfirmDialog = false
                 unsubscribeErrorMessage = null
                 val sender = selectedOffer.senderAddress
+                val sourceSmsId = selectedOffer.sourceSmsId
+                val resolvedSubscriptionId = resolvedStopSimTarget?.subscriptionId
                 if (onSendStopSms != null) {
                     isUnsubscribing = true
                     scope.launch {
                         val sent =
-                            runCatching { onSendStopSms(sender) }
+                            runCatching { onSendStopSms(sender, sourceSmsId, resolvedSubscriptionId) }
                                 .getOrElse { throwable ->
                                     if (throwable is CancellationException) throw throwable
                                     false

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.offers
 import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -93,6 +94,14 @@ sealed interface OfferExpiryDisplay {
         val expiryDate: LocalDate? = null,
     ) : OfferExpiryDisplay
 }
+
+@Immutable
+data class OfferStopSimTarget(
+    val subscriptionId: Int?,
+    val simLabel: String?,
+)
+
+fun parseOfferSourceSmsMessageId(rawSourceSmsId: String?): Long? = OfferShareAndReminderHelper.parseSourceSmsMessageId(rawSourceSmsId)
 
 data class OfferCardItem(
     val offerId: String,
