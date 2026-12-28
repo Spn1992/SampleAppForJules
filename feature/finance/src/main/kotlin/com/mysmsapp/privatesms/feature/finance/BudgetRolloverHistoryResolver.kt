@@ -255,6 +255,11 @@ object BudgetRolloverHistoryResolver {
         val customCategoriesById =
             if (input.customCategories.isEmpty()) emptyMap() else input.customCategories.associateBy { it.id }
         val validCustomIds = customCategoriesById.keys
+        val compiledRuleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = input.merchantCategoryRules,
+                patternRules = input.merchantPatternRules,
+            )
         return { txn ->
             val overrideKey =
                 input.categoryKeyOverrides[txn.id]
@@ -263,9 +268,8 @@ object BudgetRolloverHistoryResolver {
                 PassbookExpenseCategorizer.categorizeKey(
                     txn = txn,
                     categoryOverrideKey = overrideKey,
-                    merchantRules = input.merchantCategoryRules,
+                    compiledRuleIndex = compiledRuleIndex,
                     validCustomCategoryIds = validCustomIds,
-                    merchantPatternRules = input.merchantPatternRules,
                 )
             resolvePassbookCategory(resolvedKey, customCategoriesById)
         }

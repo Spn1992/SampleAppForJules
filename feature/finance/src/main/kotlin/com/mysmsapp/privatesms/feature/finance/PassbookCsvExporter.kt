@@ -42,6 +42,11 @@ object PassbookCsvExporter {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
         val refundLinkByCreditId = refundLinks.associateBy { it.refundTransactionId }
         val customCategoriesById = customCategories.associateBy { it.id }
+        val compiledRuleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = merchantCategoryRules,
+                patternRules = merchantPatternRules,
+            )
         outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
@@ -59,6 +64,7 @@ object PassbookCsvExporter {
                         refundLinkByCreditId = refundLinkByCreditId,
                         annotations = annotations,
                         merchantPatternRules = merchantPatternRules,
+                        compiledRuleIndex = compiledRuleIndex,
                     ),
                 )
                 writer.write("\r\n")
@@ -81,6 +87,7 @@ object PassbookCsvExporter {
         refundLinkByCreditId: Map<String, RefundLink> = emptyMap(),
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+        compiledRuleIndex: CompiledMerchantRuleIndex? = null,
     ): String {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
@@ -89,13 +96,22 @@ object PassbookCsvExporter {
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
         val resolvedKey =
-            PassbookExpenseCategorizer.categorizeKey(
-                txn = txn,
-                categoryOverrideKey = effectiveOverrideKey,
-                merchantRules = merchantCategoryRules,
-                validCustomCategoryIds = customCategoriesById.keys,
-                merchantPatternRules = merchantPatternRules,
-            )
+            if (compiledRuleIndex != null) {
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    categoryOverrideKey = effectiveOverrideKey,
+                    compiledRuleIndex = compiledRuleIndex,
+                    validCustomCategoryIds = customCategoriesById.keys,
+                )
+            } else {
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    categoryOverrideKey = effectiveOverrideKey,
+                    merchantRules = merchantCategoryRules,
+                    validCustomCategoryIds = customCategoriesById.keys,
+                    merchantPatternRules = merchantPatternRules,
+                )
+            }
         val fallbackResolved = resolvePassbookCategory(resolvedKey, customCategoriesById)
         val currency = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
         val rawDebitRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L

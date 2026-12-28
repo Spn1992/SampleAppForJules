@@ -1592,6 +1592,13 @@ fun PassbookScreen(
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
                 }
+                val compiledMerchantRuleIndex =
+                    remember(effectiveState.merchantCategoryRules, effectiveState.merchantPatternRules) {
+                        CompiledMerchantRuleIndex.compile(
+                            exactRules = effectiveState.merchantCategoryRules,
+                            patternRules = effectiveState.merchantPatternRules,
+                        )
+                    }
                 LazyColumn(
                     state = listState,
                     modifier =
@@ -2028,6 +2035,7 @@ fun PassbookScreen(
                                 manualCashCategories = state.manualCashCategories,
                                 merchantCategoryRules = effectiveState.merchantCategoryRules,
                                 merchantPatternRules = effectiveState.merchantPatternRules,
+                                compiledMerchantRuleIndex = compiledMerchantRuleIndex,
                                 transactionAnnotations = effectiveState.transactionAnnotations,
                                 refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                                 minAmountPaise = effectiveState.minAmountPaise,
