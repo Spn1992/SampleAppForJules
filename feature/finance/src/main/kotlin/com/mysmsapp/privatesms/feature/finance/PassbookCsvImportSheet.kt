@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,16 +49,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -525,6 +529,10 @@ private fun CsvImportColumnMappingStep(
         )
 
         if (preview.sampleRows.isNotEmpty()) {
+            val expandPreviewLines =
+                LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+            val previewMaxLines = if (expandPreviewLines) Int.MAX_VALUE else 2
+            val previewOverflow = if (expandPreviewLines) TextOverflow.Clip else TextOverflow.Ellipsis
             Text(
                 text = stringResource(R.string.passbook_csv_import_mapping_sample_title),
                 style = MaterialTheme.typography.labelMedium,
@@ -542,8 +550,8 @@ private fun CsvImportColumnMappingStep(
                         text = preview.headers.joinToString(" | "),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = previewMaxLines,
+                        overflow = previewOverflow,
                     )
                     preview.sampleRows.take(2).forEach { row ->
                         val displayedRow =
@@ -557,8 +565,8 @@ private fun CsvImportColumnMappingStep(
                             text = displayedRow.joinToString(" | "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = previewMaxLines,
+                            overflow = previewOverflow,
                         )
                     }
                 }
@@ -769,6 +777,7 @@ private fun CsvColumnPickerRow(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
         PrivateSmsSingleSelectChipGroup(
             layout = SingleSelectChipLayout.FlowWrap,
@@ -776,11 +785,17 @@ private fun CsvColumnPickerRow(
             verticalSpacing = 6.dp,
         ) {
             if (allowNone) {
+                val noneLabel = stringResource(R.string.passbook_csv_import_mapping_none)
                 RadioChip(
                     selected = selectedIndex == null,
                     onClick = { onSelect(null) },
-                    label = { Text(stringResource(R.string.passbook_csv_import_mapping_none)) },
-                    modifier = Modifier.testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, null)),
+                    label = { Text(noneLabel) },
+                    modifier =
+                        Modifier
+                            .accessibleLabelWithContext(
+                                visibleLabel = noneLabel,
+                                supplementalContext = label,
+                            ).testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, null)),
                 )
             }
             headers.forEachIndexed { index, header ->
@@ -792,7 +807,12 @@ private fun CsvColumnPickerRow(
                     selected = selectedIndex == index,
                     onClick = { onSelect(index) },
                     label = { Text(chipLabel) },
-                    modifier = Modifier.testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, index)),
+                    modifier =
+                        Modifier
+                            .accessibleLabelWithContext(
+                                visibleLabel = chipLabel,
+                                supplementalContext = label,
+                            ).testTag(PassbookCsvImportTestTags.columnPickerChip(fieldKey, index)),
                 )
             }
         }
@@ -886,15 +906,20 @@ private fun CsvImportPreviewStep(
             }
             if (readyCandidates.size > visibleReadyCount) {
                 val remaining = readyCandidates.size - visibleReadyCount
+                val showMoreLabel = stringResource(R.string.passbook_csv_import_show_more_rows, remaining)
+                val readySectionLabel = stringResource(R.string.passbook_csv_import_kpi_ready)
                 TextButton(
                     onClick = { visibleReadyCount += READY_PREVIEW_PAGE_SIZE },
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookCsvImportTestTags.READY_SHOW_MORE_BUTTON),
+                            .accessibleLabelWithContext(
+                                visibleLabel = showMoreLabel,
+                                supplementalContext = readySectionLabel,
+                            ).testTag(PassbookCsvImportTestTags.READY_SHOW_MORE_BUTTON),
                 ) {
-                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
+                    Text(showMoreLabel)
                 }
             }
         }
@@ -991,15 +1016,20 @@ private fun CsvImportPreviewStep(
             }
             if (duplicates.size > visibleDuplicatesCount) {
                 val remaining = duplicates.size - visibleDuplicatesCount
+                val showMoreLabel = stringResource(R.string.passbook_csv_import_show_more_rows, remaining)
+                val duplicatesSectionLabel = stringResource(R.string.passbook_csv_import_kpi_duplicates)
                 TextButton(
                     onClick = { visibleDuplicatesCount += DUPLICATES_PREVIEW_PAGE_SIZE },
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookCsvImportTestTags.DUPLICATES_SHOW_MORE_BUTTON),
+                            .accessibleLabelWithContext(
+                                visibleLabel = showMoreLabel,
+                                supplementalContext = duplicatesSectionLabel,
+                            ).testTag(PassbookCsvImportTestTags.DUPLICATES_SHOW_MORE_BUTTON),
                 ) {
-                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
+                    Text(showMoreLabel)
                 }
             }
         }
@@ -1046,15 +1076,20 @@ private fun CsvImportPreviewStep(
             }
             if (preview.errors.size > visibleErrorsCount) {
                 val remaining = preview.errors.size - visibleErrorsCount
+                val showMoreLabel = stringResource(R.string.passbook_csv_import_show_more_rows, remaining)
+                val errorsSectionLabel = stringResource(R.string.passbook_csv_import_kpi_errors)
                 TextButton(
                     onClick = { visibleErrorsCount += ERRORS_PREVIEW_PAGE_SIZE },
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookCsvImportTestTags.ERRORS_SHOW_MORE_BUTTON),
+                            .accessibleLabelWithContext(
+                                visibleLabel = showMoreLabel,
+                                supplementalContext = errorsSectionLabel,
+                            ).testTag(PassbookCsvImportTestTags.ERRORS_SHOW_MORE_BUTTON),
                 ) {
-                    Text(stringResource(R.string.passbook_csv_import_show_more_rows, remaining))
+                    Text(showMoreLabel)
                 }
             }
             OutlinedButton(
@@ -1253,7 +1288,7 @@ private fun CsvImportResultStep(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.semantics { heading() },
         )
-        Text(
+        AccessibleInlineStatusText(
             text =
                 stringResource(
                     R.string.passbook_csv_import_result_summary,
@@ -1264,6 +1299,8 @@ private fun CsvImportResultStep(
                     result.batch.errorCount,
                 ),
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            liveRegionMode = LiveRegionMode.Polite,
             modifier = Modifier.testTag(PassbookCsvImportTestTags.RESULT_SUMMARY),
         )
 

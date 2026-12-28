@@ -15,6 +15,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -777,11 +780,11 @@ class PassbookCashWalletBalanceTest {
             }
         }
 
-        composeRule.onNodeWithText("Cash Wallet · Manual balance").assertIsDisplayed()
+        composeRule.onNodeWithText("Cash Wallet · Manual balance", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(
-            composeRule.onAllNodesWithText("as per last SMS", substring = true).fetchSemanticsNodes().isEmpty(),
+            composeRule.onAllNodesWithText("as per last SMS", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
         )
-        composeRule.onNodeWithText("₹4,300", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("₹4,300", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Tap card to filter transactions to manual_cash_wallet
         composeRule.onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID").performClick()
@@ -790,8 +793,8 @@ class PassbookCashWalletBalanceTest {
         // Privacy masking hides balance amount
         hideBalancesState.value = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("₹••••", substring = true).assertIsDisplayed()
-        assertTrue(composeRule.onAllNodesWithText("₹4,300", substring = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("₹••••", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("₹4,300", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -821,13 +824,13 @@ class PassbookCashWalletBalanceTest {
             }
         }
 
-        composeRule.onNodeWithText("Set opening balance").assertIsDisplayed()
-        composeRule.onNodeWithText("Cash Wallet · Manual balance").assertIsDisplayed()
+        composeRule.onNodeWithText("Set opening balance", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Cash Wallet · Manual balance", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to negative balance (-₹1,200)
         accountsState.value = listOf(unconfiguredCash.copy(reportedBalancePaise = -120_000L))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("-₹1,200", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("-₹1,200", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -1013,7 +1016,7 @@ class PassbookCashWalletBalanceTest {
         accountsState.value = listOf(unconfiguredCash.copy(reportedBalancePaise = 500_000L))
         composeRule.waitForIdle()
         ctaNodeInteraction.assertDoesNotExist()
-        composeRule.onNodeWithText("₹5,000", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("₹5,000", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -1150,7 +1153,7 @@ class PassbookCashWalletBalanceTest {
 
         assertEquals(500_000L, uiState.value.cashWalletOpeningBalance?.openingBalancePaise)
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_WALLET_SET_OPENING_BALANCE_CTA).assertDoesNotExist()
-        composeRule.onNodeWithText("₹5,000", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("₹5,000", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -1241,8 +1244,12 @@ class PassbookCashWalletBalanceTest {
             .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("₹••••", substring = true)
-        assertTrue(composeRule.onAllNodesWithText("₹5,000", substring = true).fetchSemanticsNodes().isEmpty())
+        composeRule
+            .onNode(
+                hasText("₹••••", substring = true) and hasAnyAncestor(hasTestTag("account_card_$MANUAL_CASH_ACCOUNT_ID")),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("₹5,000", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         val maskedCd =
             composeRule
                 .onNodeWithTag("account_card_$MANUAL_CASH_ACCOUNT_ID")

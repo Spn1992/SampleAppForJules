@@ -143,7 +143,7 @@ class PassbookRecurringFilterEmptyLiveRegionTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Netflix").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test

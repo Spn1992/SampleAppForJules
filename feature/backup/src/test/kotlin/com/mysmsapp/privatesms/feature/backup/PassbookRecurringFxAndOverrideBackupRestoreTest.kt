@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.ManualRecurringRestoreReconciler
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
@@ -565,6 +566,37 @@ class PassbookRecurringFxAndOverrideBackupRestoreTest {
             assertNull("In-window gap must not be auto-filled", restoredOccurrences["mrt_partial_local:2026-10-20"])
         }
 
+    @Test
+    fun `legacy date-scoped restore synthesizes omitted boundary-day occurrence and preserves existing posted row`() =
+        runBlocking {
+            val windowStartMs = istEpochMillisAt(2026, 10, 15, hour = 14, minute = 30)
+            val nowMs = istEpochMillisAt(2026, 11, 14, hour = 14, minute = 30)
+            val boundaryPostedMs = istEpochMillisAt(2026, 10, 15, hour = 18, minute = 0)
+            val archiveFile = tempFolder.newFile("passbook_legacy_boundary_day.psmsbak")
+            writeEncryptedNdjson(archiveFile, nowMs) { writer ->
+                writeLegacyBoundaryDayFixture(writer, windowStartMs, nowMs, boundaryPostedMs)
+            }
+            val completed = restoreFinanceArchive(archiveFile)
+            assertEquals(2, completed.organizationCounts.passbookManualRecurringTemplatesRestored)
+            assertEquals(2, completed.organizationCounts.passbookManualRecurringOccurrencesRestored)
+            val restoredOccurrences =
+                targetDb.passbookManualRecurringTemplateDao().getAllOccurrencesSnapshot().associateBy { it.occurrenceKey }
+            assertLegacyBoundaryDayRestoredOccurrences(restoredOccurrences, boundaryPostedMs)
+        }
+
+    @Test
+    fun `reconciler respects lastProcessedDueDate endDate and strictly in-window gaps on mid-day cutoff`() {
+        val windowStartMs = istEpochMillisAt(2026, 10, 15, hour = 14, minute = 30)
+        val synthesized =
+            ManualRecurringRestoreReconciler
+                .collectMissingPreWindowOccurrences(
+                    templates = boundaryReconcilerTemplates(windowStartMs),
+                    windowStartEpochMs = windowStartMs,
+                    existingOccurrences = boundaryReconcilerExistingOccurrences(),
+                ).associateBy { it.occurrenceKey }
+        assertBoundaryReconcilerResults(synthesized)
+    }
+
     private suspend fun seedSourceDatabase(
         now: Long,
         templates: List<PassbookManualRecurringTemplateEntity>,
@@ -676,10 +708,18 @@ private fun istEpochMillis(
     year: Int,
     month: Int,
     day: Int,
+): Long = istEpochMillisAt(year, month, day, hour = 12, minute = 0)
+
+private fun istEpochMillisAt(
+    year: Int,
+    month: Int,
+    day: Int,
+    hour: Int,
+    minute: Int,
 ): Long =
     java.time.LocalDate
         .of(year, month, day)
-        .atTime(12, 0)
+        .atTime(hour, minute)
         .atZone(java.time.ZoneId.of("Asia/Kolkata"))
         .toInstant()
         .toEpochMilli()
@@ -836,6 +876,194 @@ private fun legacyPartialScopedTemplates(
                 createdAtEpochMillis = windowStartMs - 10_000L,
                 updatedAtEpochMillis = nowMs,
             ),
+        ),
+    )
+
+private fun writeLegacyBoundaryDayFixture(
+    writer: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    windowStartMs: Long,
+    nowMs: Long,
+    boundaryPostedMs: Long,
+) {
+    writer.writeRecord(
+        NdjsonArchiveRecord.Header(
+            schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+            backupId = UUID.randomUUID().toString(),
+            createdAtEpochMs = nowMs,
+            scopeSummary = BackupArchiveScopeSummary("LAST_30_DAYS", startEpochMs = windowStartMs, endEpochMs = nowMs),
+        ),
+    )
+    legacyBoundaryDayTemplates(windowStartMs, nowMs).forEach { writer.writeRecord(it) }
+    legacyBoundaryDayOccurrences(nowMs, boundaryPostedMs).forEach { writer.writeRecord(it) }
+}
+
+private fun legacyBoundaryDayTemplates(
+    windowStartMs: Long,
+    nowMs: Long,
+): List<NdjsonArchiveRecord> =
+    listOf(
+        NdjsonArchiveRecord.PassbookManualRecurringTemplate(
+            PassbookManualRecurringTemplateBackupRecord(
+                id = "mrt_boundary_omitted",
+                merchantName = "Daily Coffee",
+                amountPaise = 25_000L,
+                cadence = "DAILY",
+                startDateIso = "2026-10-14",
+                postingMode = "AUTO_POST",
+                lifecycleState = "ACTIVE",
+                lastProcessedDueDateIso = "2026-10-17",
+                createdAtEpochMillis = windowStartMs - 86_400_000L,
+                updatedAtEpochMillis = nowMs,
+            ),
+        ),
+        NdjsonArchiveRecord.PassbookManualRecurringTemplate(
+            PassbookManualRecurringTemplateBackupRecord(
+                id = "mrt_boundary_posted",
+                merchantName = "Evening Transit",
+                amountPaise = 15_000L,
+                cadence = "DAILY",
+                startDateIso = "2026-10-14",
+                postingMode = "AUTO_POST",
+                lifecycleState = "ACTIVE",
+                lastProcessedDueDateIso = "2026-10-15",
+                createdAtEpochMillis = windowStartMs - 86_400_000L,
+                updatedAtEpochMillis = nowMs,
+            ),
+        ),
+    )
+
+private fun legacyBoundaryDayOccurrences(
+    nowMs: Long,
+    boundaryPostedMs: Long,
+): List<NdjsonArchiveRecord> =
+    listOf(
+        NdjsonArchiveRecord.PassbookManualRecurringOccurrence(
+            PassbookManualRecurringOccurrenceBackupRecord(
+                occurrenceKey = "mrt_boundary_omitted:2026-10-17",
+                templateId = "mrt_boundary_omitted",
+                dueLocalDateIso = "2026-10-17",
+                status = "POSTED",
+                postedExpenseId = "manual_cash_rec_mrt_boundary_omitted_2026-10-17",
+                processedAtEpochMillis = nowMs - 1_000L,
+            ),
+        ),
+        NdjsonArchiveRecord.PassbookManualRecurringOccurrence(
+            PassbookManualRecurringOccurrenceBackupRecord(
+                occurrenceKey = "mrt_boundary_posted:2026-10-15",
+                templateId = "mrt_boundary_posted",
+                dueLocalDateIso = "2026-10-15",
+                status = "POSTED",
+                postedExpenseId = "manual_cash_rec_mrt_boundary_posted_2026-10-15",
+                processedAtEpochMillis = boundaryPostedMs,
+            ),
+        ),
+    )
+
+private fun assertLegacyBoundaryDayRestoredOccurrences(
+    restoredOccurrences: Map<String, PassbookManualRecurringOccurrenceEntity>,
+    boundaryPostedMs: Long,
+) {
+    val synthesizedBoundary = restoredOccurrences["mrt_boundary_omitted:2026-10-15"]
+    assertNotNull("Omitted boundary-day occurrence should be synthesized as SKIPPED", synthesizedBoundary)
+    assertEquals("SKIPPED", synthesizedBoundary?.status)
+    assertNull(synthesizedBoundary?.postedExpenseId)
+    assertEquals(0L, synthesizedBoundary?.processedAtEpochMillis)
+    assertEquals("SKIPPED", restoredOccurrences["mrt_boundary_omitted:2026-10-14"]?.status)
+    assertNull(
+        "Strictly in-window gap after windowStartDate must remain unfilled",
+        restoredOccurrences["mrt_boundary_omitted:2026-10-16"],
+    )
+    assertEquals("POSTED", restoredOccurrences["mrt_boundary_omitted:2026-10-17"]?.status)
+
+    val preservedBoundary = restoredOccurrences["mrt_boundary_posted:2026-10-15"]
+    assertNotNull("Existing boundary-day POSTED row must be preserved", preservedBoundary)
+    assertEquals("POSTED", preservedBoundary?.status)
+    assertEquals("manual_cash_rec_mrt_boundary_posted_2026-10-15", preservedBoundary?.postedExpenseId)
+    assertEquals(boundaryPostedMs, preservedBoundary?.processedAtEpochMillis)
+    assertEquals("SKIPPED", restoredOccurrences["mrt_boundary_posted:2026-10-14"]?.status)
+}
+
+private fun boundaryReconcilerExistingOccurrences(): List<PassbookManualRecurringOccurrenceEntity> =
+    listOf(
+        postedOccurrenceEntity("mrt_keep_boundary", "2026-10-15", istEpochMillisAt(2026, 10, 15, hour = 18, minute = 0)),
+        postedOccurrenceEntity("mrt_omitted_boundary", "2026-10-17", istEpochMillisAt(2026, 10, 17, hour = 9, minute = 0)),
+    )
+
+private fun assertBoundaryReconcilerResults(synthesized: Map<String, PassbookManualRecurringOccurrenceEntity>) {
+    assertEquals(
+        setOf(
+            "mrt_omitted_boundary:2026-10-14",
+            "mrt_omitted_boundary:2026-10-15",
+            "mrt_keep_boundary:2026-10-14",
+            "mrt_before_last_processed:2026-10-14",
+            "mrt_before_end_date:2026-10-14",
+        ),
+        synthesized.keys,
+    )
+    assertTrue(synthesized.values.all { it.status == "SKIPPED" && it.postedExpenseId == null && it.processedAtEpochMillis == 0L })
+    assertNull("Existing boundary-day POSTED row must not be re-synthesized", synthesized["mrt_keep_boundary:2026-10-15"])
+    assertNull(
+        "Boundary-day date after lastProcessedDueDate must not be synthesized",
+        synthesized["mrt_before_last_processed:2026-10-15"],
+    )
+    assertNull("Boundary-day date after endDate must not be synthesized", synthesized["mrt_before_end_date:2026-10-15"])
+    assertNull("Strictly in-window gap after windowStartDate must remain unfilled", synthesized["mrt_omitted_boundary:2026-10-16"])
+}
+
+private fun boundaryReconcilerTemplates(windowStartMs: Long): List<PassbookManualRecurringTemplateEntity> =
+    listOf(
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_omitted_boundary",
+            direction = "DEBIT",
+            merchantName = "Daily Coffee",
+            amountPaise = 25_000L,
+            cadence = "DAILY",
+            startDateIso = "2026-10-14",
+            postingMode = "AUTO_POST",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-10-17",
+            createdAtEpochMillis = windowStartMs - 86_400_000L,
+            updatedAtEpochMillis = windowStartMs,
+        ),
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_keep_boundary",
+            direction = "DEBIT",
+            merchantName = "Evening Transit",
+            amountPaise = 15_000L,
+            cadence = "DAILY",
+            startDateIso = "2026-10-14",
+            postingMode = "AUTO_POST",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-10-15",
+            createdAtEpochMillis = windowStartMs - 86_400_000L,
+            updatedAtEpochMillis = windowStartMs,
+        ),
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_before_last_processed",
+            direction = "DEBIT",
+            merchantName = "Unpaid Boundary",
+            amountPaise = 30_000L,
+            cadence = "DAILY",
+            startDateIso = "2026-10-14",
+            postingMode = "AUTO_POST",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-10-14",
+            createdAtEpochMillis = windowStartMs - 86_400_000L,
+            updatedAtEpochMillis = windowStartMs,
+        ),
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_before_end_date",
+            direction = "DEBIT",
+            merchantName = "Ended Series",
+            amountPaise = 40_000L,
+            cadence = "DAILY",
+            startDateIso = "2026-10-14",
+            endDateIso = "2026-10-14",
+            postingMode = "AUTO_POST",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-10-15",
+            createdAtEpochMillis = windowStartMs - 86_400_000L,
+            updatedAtEpochMillis = windowStartMs,
         ),
     )
 

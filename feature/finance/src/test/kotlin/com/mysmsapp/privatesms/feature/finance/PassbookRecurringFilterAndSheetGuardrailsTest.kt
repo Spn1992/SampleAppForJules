@@ -132,13 +132,13 @@ class PassbookRecurringFilterAndSheetGuardrailsTest {
             .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(PassbookCommitmentKind.EMI))
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithText("HDFC Home Loan").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Netflix").assertDoesNotExist()
+        composeRule.onNodeWithText("HDFC Home Loan", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix", useUnmergedTree = true).assertDoesNotExist()
 
         composeRule.runOnIdle { currentSummary = singleGroupSummary }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Netflix").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookRecurringCommitmentsTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()
     }
 
@@ -193,7 +193,7 @@ class PassbookRecurringFilterAndSheetGuardrailsTest {
             .assertIsDisplayed()
             .performClick()
 
-        composeRule.onNodeWithText("Netflix").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Netflix", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookRecurringCommitmentsTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()
     }
 

@@ -13,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -31,6 +33,7 @@ fun PrivateSmsToggleRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     thumbContent: (@Composable () -> Unit)? = null,
+    subtitleContentDescription: String? = null,
 ) {
     Row(
         modifier =
@@ -46,6 +49,7 @@ fun PrivateSmsToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val hasSpokenSubtitleOverride = !subtitle.isNullOrBlank() && subtitleContentDescription != null
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -59,12 +63,28 @@ fun PrivateSmsToggleRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                modifier =
+                    if (hasSpokenSubtitleOverride) {
+                        Modifier.clearAndSetSemantics {
+                            contentDescription = title
+                        }
+                    } else {
+                        Modifier
+                    },
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        if (subtitleContentDescription != null) {
+                            Modifier.clearAndSetSemantics {
+                                contentDescription = subtitleContentDescription
+                            }
+                        } else {
+                            Modifier
+                        },
                 )
             }
         }

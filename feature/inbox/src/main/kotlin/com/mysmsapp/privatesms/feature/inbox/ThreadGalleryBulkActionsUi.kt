@@ -80,69 +80,73 @@ internal fun ThreadGalleryStorageSummaryCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
+            AdaptiveHeaderRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_gallery_storage_total_format, totalFormatted),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    if (isEnrichingSizes) {
-                        AccessibleProgressIndicator(
-                            contentDescription = stringResource(R.string.inbox_gallery_storage_enriching_cd),
-                            variant = AccessibleProgressIndicatorVariant.Circular,
-                            strokeWidth = 2.dp,
-                            color = colors.primary,
+                titleContent = { titleModifier ->
+                    Row(
+                        modifier = titleModifier,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_gallery_storage_total_format, totalFormatted),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
                             modifier =
                                 Modifier
-                                    .size(16.dp)
-                                    .testTag("thread_gallery_storage_enriching"),
+                                    .weight(1f, fill = false)
+                                    .semantics { heading() },
                         )
+                        if (isEnrichingSizes) {
+                            AccessibleProgressIndicator(
+                                contentDescription = stringResource(R.string.inbox_gallery_storage_enriching_cd),
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                                strokeWidth = 2.dp,
+                                color = colors.primary,
+                                modifier =
+                                    Modifier
+                                        .size(16.dp)
+                                        .testTag("thread_gallery_storage_enriching"),
+                            )
+                        }
                     }
-                }
-                val sortLabel =
-                    stringResource(
-                        if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
-                            R.string.inbox_gallery_sort_largest
-                        } else {
-                            R.string.inbox_gallery_sort_newest
-                        },
-                    )
-                val toggleSortActionLabel =
-                    stringResource(
-                        if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
-                            R.string.inbox_gallery_sort_switch_to_newest_action
-                        } else {
-                            R.string.inbox_gallery_sort_switch_to_largest_action
-                        },
-                    )
-                PrivateSmsOutlinedButton(
-                    onClick = onToggleSortOrder,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier =
-                        Modifier
-                            .semantics {
-                                onClick(label = toggleSortActionLabel, action = null)
-                            }.testTag("thread_gallery_sort_toggle"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Sort,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = sortLabel)
-                }
-            }
+                },
+                trailingContent = {
+                    val sortLabel =
+                        stringResource(
+                            if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
+                                R.string.inbox_gallery_sort_largest
+                            } else {
+                                R.string.inbox_gallery_sort_newest
+                            },
+                        )
+                    val toggleSortActionLabel =
+                        stringResource(
+                            if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
+                                R.string.inbox_gallery_sort_switch_to_newest_action
+                            } else {
+                                R.string.inbox_gallery_sort_switch_to_largest_action
+                            },
+                        )
+                    PrivateSmsOutlinedButton(
+                        onClick = onToggleSortOrder,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .semantics {
+                                    onClick(label = toggleSortActionLabel, action = null)
+                                }.testTag("thread_gallery_sort_toggle"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Sort,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = sortLabel)
+                    }
+                },
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

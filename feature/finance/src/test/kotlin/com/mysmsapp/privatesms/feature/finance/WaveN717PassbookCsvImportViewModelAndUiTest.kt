@@ -1724,6 +1724,436 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
         )
     }
 
+    @Test
+    fun composeUi_resultStep_summaryExposesPoliteLiveRegionWithoutStealingFocus() {
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(10, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val batch =
+            CsvImportBatchSummary(
+                batchId = "batch-result-live",
+                fileName = "march_statement.csv",
+                sourcePreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                importedAtEpochMillis = occurredAt,
+                totalRows = 12,
+                importedCount = 9,
+                duplicateSkippedCount = 2,
+                errorCount = 1,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.RESULT,
+                            lastCommitResult = CsvImportCommitResult(batch = batch, importedTransactions = emptyList()),
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookCsvImportTestTags.RESULT_SUMMARY)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Imported 9 of 12 rows from march_statement.csv (2 duplicates skipped, 1 errors).")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        val doneNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.DONE_BUTTON)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(doneNode.config.getOrNull(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
+    fun composeUi_columnPickerRows_exposeHeadingSemanticsAndContextualRadioChipLabels() {
+        val headers = listOf("Date", "", "Amount")
+        val mapping =
+            CsvColumnMapping(
+                dateColumnIndex = 0,
+                merchantColumnIndex = 1,
+                amountColumnIndex = 2,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.COLUMN_MAPPING,
+                            preview =
+                                CsvImportDryRunPreview(
+                                    fileName = "headers_context.csv",
+                                    detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                                    headers = headers,
+                                    sampleRows = emptyList(),
+                                    mapping = mapping,
+                                    totalDataRows = 1,
+                                    candidates = emptyList(),
+                                    errors = emptyList(),
+                                ),
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Field labels expose heading() semantics.
+        listOf(
+            "Date column (required)",
+            "Merchant / Description column (required)",
+            "Amount column (required)",
+            "Direction / Cr-Dr (optional)",
+        ).forEach { fieldLabel ->
+            composeRule
+                .onNodeWithText(fieldLabel)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        }
+
+        // Standard header chip exposes visible label followed by field context.
+        val dateChipNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("date", 0))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Date, Date column (required)"),
+            dateChipNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Date"),
+            dateChipNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        // Blank CSV header falls back to "Column 2" before building contextual contentDescription.
+        val blankHeaderChipNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("merchant", 1))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Column 2, Merchant / Description column (required)"),
+            blankHeaderChipNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Column 2"),
+            blankHeaderChipNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        // Optional field's "Not mapped" chip exposes field context.
+        val directionNoneChipNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("direction", null))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Not mapped, Direction / Cr-Dr (optional)"),
+            directionNoneChipNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Not mapped"),
+            directionNoneChipNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+    }
+
+    @Test
+    fun composeUi_previewShowMoreButtons_exposeSectionScopedContentDescriptions() {
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(10, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val readyCandidates =
+            (1..12).map { index ->
+                CsvParsedRowCandidate(
+                    lineNumber = index + 1,
+                    occurredAtEpochMillis = occurredAt,
+                    merchantRaw = "Merchant $index",
+                    merchantNormalized = "merchant $index",
+                    merchantDisplayName = "Merchant $index",
+                    amountPaise = 100_00L * index,
+                    direction = TransactionDirection.DEBIT,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    currencyCode = "INR",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4321",
+                    accountId = "bank_hdfc_4321",
+                    paymentRail = PaymentRail.UPI,
+                    duplicateReason = null,
+                    includeInImport = true,
+                )
+            }
+        val duplicateCandidates =
+            (1..23).map { index ->
+                CsvParsedRowCandidate(
+                    lineNumber = 100 + index,
+                    occurredAtEpochMillis = occurredAt,
+                    merchantRaw = "Duplicate $index",
+                    merchantNormalized = "duplicate $index",
+                    merchantDisplayName = "Duplicate $index",
+                    amountPaise = 200_00L,
+                    direction = TransactionDirection.DEBIT,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    currencyCode = "INR",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4321",
+                    accountId = "bank_hdfc_4321",
+                    paymentRail = PaymentRail.UPI,
+                    duplicateReason = CsvDuplicateMatchReason.SMS_OVERLAP,
+                    includeInImport = false,
+                )
+            }
+        val errors =
+            (1..29).map { index ->
+                CsvRowValidationError(
+                    lineNumber = 200 + index,
+                    reason = "Invalid date on row $index",
+                    rawRow = "bad,$index,100",
+                )
+            }
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.PREVIEW,
+                            preview =
+                                CsvImportDryRunPreview(
+                                    fileName = "large_statement.csv",
+                                    detectedPreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                                    headers = listOf("Date", "Merchant", "Amount"),
+                                    sampleRows = emptyList(),
+                                    mapping =
+                                        CsvColumnMapping(
+                                            dateColumnIndex = 0,
+                                            merchantColumnIndex = 1,
+                                            amountColumnIndex = 2,
+                                        ),
+                                    totalDataRows = readyCandidates.size + duplicateCandidates.size + errors.size,
+                                    candidates = readyCandidates + duplicateCandidates,
+                                    errors = errors,
+                                ),
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        val readyShowMoreNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.READY_SHOW_MORE_BUTTON)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Show more (2 remaining), Ready"),
+            readyShowMoreNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Show more (2 remaining)"),
+            readyShowMoreNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        val duplicatesShowMoreNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.DUPLICATES_SHOW_MORE_BUTTON)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Show more (3 remaining), Duplicates"),
+            duplicatesShowMoreNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Show more (3 remaining)"),
+            duplicatesShowMoreNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        val errorsShowMoreNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.ERRORS_SHOW_MORE_BUTTON)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Show more (4 remaining), Errors"),
+            errorsShowMoreNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Show more (4 remaining)"),
+            errorsShowMoreNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        qualifiers = "w320dp-h1200dp-xxhdpi",
+        fontScale = 2.0f,
+    )
+    fun composeUi_columnMappingSamplePreview_wrapsWithoutTruncationAt200PercentFontScaleAndMasksAmounts() {
+        val headers =
+            listOf(
+                "Transaction Date",
+                "Merchant Description & Branch",
+                "Settlement Amount INR",
+                "Payment Channel",
+                "Reference Number",
+            )
+        val sampleRow =
+            listOf(
+                "2026-03-15",
+                "Sri Lakshmi Narasimha Organic Super Market Bengaluru",
+                "-12450.75",
+                "UPI Collect",
+                "RRN998877665544",
+            )
+        val expectedHeaderText = headers.joinToString(" | ")
+        val expectedMaskedSampleText =
+            listOf(
+                "2026-03-15",
+                "Sri Lakshmi Narasimha Organic Super Market Bengaluru",
+                "Amount hidden",
+                "UPI Collect",
+                "RRN998877665544",
+            ).joinToString(" | ")
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    PassbookCsvImportSheet(
+                        uiState =
+                            CsvImportUiState(
+                                isSheetVisible = true,
+                                step = CsvImportWizardStep.COLUMN_MAPPING,
+                                preview =
+                                    CsvImportDryRunPreview(
+                                        fileName = "wide_preview.csv",
+                                        detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                                        headers = headers,
+                                        sampleRows = listOf(sampleRow),
+                                        mapping =
+                                            CsvColumnMapping(
+                                                dateColumnIndex = 0,
+                                                merchantColumnIndex = 1,
+                                                amountColumnIndex = 2,
+                                            ),
+                                        totalDataRows = 1,
+                                        candidates = emptyList(),
+                                        errors = emptyList(),
+                                    ),
+                            ),
+                        hideBalances = true,
+                        onDismiss = {},
+                        onPickCsvFile = {},
+                        onDownloadTemplate = {},
+                        onUpdateMapping = {},
+                        onProceedToPreview = {},
+                        onReturnToMapping = {},
+                        onToggleDuplicateInclusion = { _, _ -> },
+                        onConfirmCommit = {},
+                        onUndoBatch = {},
+                        onExportErrorReport = {},
+                        onDismissFeedback = {},
+                    )
+                }
+            }
+        }
+
+        val headerNode =
+            composeRule
+                .onNodeWithText(expectedHeaderText)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val headerLayout = requireTextLayoutResult(headerNode)
+        assertTrue(
+            "Expected wide CSV preview header to wrap past 2 lines at 200% font scale, got ${headerLayout.lineCount}",
+            headerLayout.lineCount > 2,
+        )
+        assertFalse("Expected CSV preview header not to overflow visually", headerLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected CSV preview header not to ellipsize",
+            headerLayout.isLineEllipsized(headerLayout.lineCount - 1),
+        )
+
+        val sampleNode =
+            composeRule
+                .onNodeWithText(expectedMaskedSampleText)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val sampleLayout = requireTextLayoutResult(sampleNode)
+        assertTrue(
+            "Expected wide CSV sample row to wrap past 2 lines at 200% font scale, got ${sampleLayout.lineCount}",
+            sampleLayout.lineCount > 2,
+        )
+        assertFalse("Expected CSV sample row not to overflow visually", sampleLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected CSV sample row not to ellipsize",
+            sampleLayout.isLineEllipsized(sampleLayout.lineCount - 1),
+        )
+    }
+
     private fun hasAncestorWithProperty(
         node: SemanticsNode,
         property: SemanticsPropertyKey<*>,

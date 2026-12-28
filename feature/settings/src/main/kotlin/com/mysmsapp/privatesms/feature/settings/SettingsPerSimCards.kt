@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 
 @Composable
@@ -50,10 +51,8 @@ internal fun SettingsPerSimNotificationChannelsSection(
         )
         if (enabled) {
             if (simChannels.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.settings_notifications_per_sim_empty_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 Text(

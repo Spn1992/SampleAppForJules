@@ -182,7 +182,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.onNodeWithText("₹12,499").assertIsDisplayed()
         composeRule.onNodeWithTag("bank_account_tile").assertIsDisplayed()
         composeRule.onNodeWithTag("rupay_card_tile").assertIsDisplayed()
-        composeRule.onNodeWithText("Card Liability").assertIsDisplayed()
+        composeRule.onNodeWithText("Card Liability", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Upcoming AutoPay · 24h RBI Notice").assertDoesNotExist()
 
         // Capture month-end Passbook dashboard screenshot (Overview tab)

@@ -143,7 +143,7 @@ class CreditCardLimitsAndCyclesComposeTest {
             }
         }
 
-        composeRule.onNodeWithText("Utilization hidden", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Utilization hidden", substring = true, useUnmergedTree = true).assertIsDisplayed()
         val cardNode = composeRule.onNodeWithTag("account_card_${card.accountId}").fetchSemanticsNode()
         val cd = cardNode.config[SemanticsProperties.ContentDescription].joinToString(" ")
         assertTrue("Expected Utilization hidden in TalkBack CD: $cd", cd.contains("Utilization hidden"))

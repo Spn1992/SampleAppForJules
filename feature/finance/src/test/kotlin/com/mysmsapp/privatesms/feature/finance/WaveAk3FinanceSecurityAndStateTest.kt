@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -153,9 +154,13 @@ class WaveAk3FinanceSecurityAndStateTest {
         }
 
         composeRule.onNodeWithTag("upcoming_autopay_banner").assertDoesNotExist()
-        composeRule.onNodeWithText("Not reported").assertIsDisplayed()
-        composeRule.onNodeWithText("Avl Limit Not reported").assertIsDisplayed()
-        composeRule.onNodeWithText("₹0").assertDoesNotExist()
+        composeRule.onNodeWithText("Not reported", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("account_card_rupay-null")
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Available Limit Not reported", substring = true)
+        composeRule.onNodeWithText("Avl Limit Not reported", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("₹0", useUnmergedTree = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag("passbook_csv_export_feedback_dismiss").assertIsDisplayed().performClick()
         assertTrue(dismissedFeedback)
