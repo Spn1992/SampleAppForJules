@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -803,10 +804,8 @@ internal fun SettingsSmartSortingCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (savedMoveRules.isEmpty()) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.settings_smart_sorting_no_rules),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     savedMoveRules.forEach { rule ->
@@ -889,15 +888,14 @@ internal fun SettingsSmartSortingCard(
 
                 Text(
                     text = stringResource(R.string.settings_smart_sorting_keyword_section_title),
+                    modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
 
                 if (savedKeywordRules.isEmpty()) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.settings_smart_sorting_no_keyword_rules),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     savedKeywordRules.forEach { kwRule ->
@@ -1037,10 +1035,8 @@ internal fun SettingsSmartSortingCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 if (customFolders.isEmpty()) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.settings_smart_sorting_no_folders),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
