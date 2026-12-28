@@ -5,15 +5,18 @@ import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.ImportedFinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.ImportedStatementBatchEntity
 import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
@@ -132,11 +135,96 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
         )
     }
 
+    private suspend fun seedParentSmsTransaction(
+        db: PrivateSmsDatabase,
+        transactionId: String,
+        sourceSmsId: String,
+    ) {
+        db.passbookDao().upsertSmsMessages(
+            listOf(
+                SmsMessageMetaEntity(
+                    smsId = sourceSmsId,
+                    senderAddress = "AD-HDFCBK-T",
+                    previewBody = "Spent INR 320.00 at Coffee Shop",
+                    timestampEpochMillis = baseNowMs,
+                    simSlot = 0,
+                    category = "TRANSACTIONS",
+                    createdAt = baseNowMs,
+                    updatedAt = baseNowMs,
+                ),
+            ),
+        )
+        db.passbookDao().upsertTransactions(
+            listOf(
+                FinancialTransactionEntity(
+                    id = transactionId,
+                    sourceSmsId = sourceSmsId,
+                    pairedSourceSmsId = null,
+                    accountId = "acct_hdfc_4321",
+                    counterpartyAccountId = null,
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4321",
+                    counterpartyLast4 = null,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    supersededByTransactionId = null,
+                    matchedMandateId = null,
+                    umnOrMandateRef = null,
+                    rrn = null,
+                    merchantRaw = "COFFEE SHOP",
+                    merchantNormalized = "coffee shop",
+                    merchantDisplayName = "Coffee Shop",
+                    amountPaise = 320_00L,
+                    maxMandateCapPaise = null,
+                    scheduledDebitEpochMillis = null,
+                    occurredAtEpochMillis = baseNowMs,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                    reportedBalanceAfterPaise = null,
+                    availableLimitAfterPaise = null,
+                    confidence = 0.95f,
+                    userOverridden = false,
+                    createdAt = baseNowMs,
+                    updatedAt = baseNowMs,
+                    currencyCode = "INR",
+                    parsedAmountPaise = 320_00L,
+                ),
+            ),
+        )
+    }
+
     @Test
     fun `encrypted backup and restore round-trips photo and PDF receipt attachments across distinct local vault keys`() =
         runBlocking {
             val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4)
             val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
+
+            // Seed real parent SMS transaction and manual cash expense so backup export retains both receipts
+            seedParentSmsTransaction(sourceDb, transactionId = "txn_sms:9041", sourceSmsId = "sms:9041")
+            val manualCashJson =
+                PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(
+                    listOf(
+                        PassbookManualCashExpenseWireRecord(
+                            id = "manual_cash_9042",
+                            merchantName = "Hardware Store",
+                            amountPaise = 1_250_00L,
+                            category = null,
+                            occurredAtEpochMillis = baseNowMs + 1000L,
+                            note = "",
+                            tags = emptyList(),
+                            updatedAtEpochMillis = baseNowMs + 1000L,
+                        ),
+                    ),
+                )
+            sourceDb.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                    metadataValue = manualCashJson,
+                    createdAtEpochMillis = baseNowMs,
+                    updatedAtEpochMillis = baseNowMs,
+                ),
+            )
 
             val encryptedPng =
                 sourceVaultCrypto.encryptAndStore(
@@ -343,13 +431,17 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
         }
 
     @Test
-    fun `backup data source skips orphaned cash and csv receipt attachments while exporting active receipts`() =
+    fun `backup data source skips orphaned sms, cash, and csv receipt attachments while exporting active receipts`() =
         runBlocking {
             val activeCashBytes = "%PDF-1.4\nactive-cash\n%%EOF".encodeToByteArray()
             val orphanCashBytes = "%PDF-1.4\norphan-cash\n%%EOF".encodeToByteArray()
             val activeCsvBytes = "%PDF-1.4\nactive-csv\n%%EOF".encodeToByteArray()
             val orphanCsvBytes = "%PDF-1.4\norphan-csv\n%%EOF".encodeToByteArray()
             val smsBytes = "%PDF-1.4\nactive-sms\n%%EOF".encodeToByteArray()
+            val orphanSmsBytes = "%PDF-1.4\norphan-sms\n%%EOF".encodeToByteArray()
+
+            // Seed one active SMS-derived Passbook transaction
+            seedParentSmsTransaction(sourceDb, transactionId = "txn_sms:5001", sourceSmsId = "sms:5001")
 
             // Seed one active manual cash expense
             val activeCashJson =
@@ -450,6 +542,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
             seedReceipt("rcpt_active_csv", "csv_import:batch_active:1", activeCsvBytes)
             seedReceipt("rcpt_orphan_csv", "csv_import:batch_undone:2", orphanCsvBytes)
             seedReceipt("rcpt_active_sms", "txn_sms:5001", smsBytes)
+            seedReceipt("rcpt_orphan_sms", "txn_sms:deleted_999", orphanSmsBytes)
 
             val dataSource =
                 StreamingDeviceBackupDataSource(
@@ -470,6 +563,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
             )
             assertFalse("rcpt_orphan_cash" in exportedIds)
             assertFalse("rcpt_orphan_csv" in exportedIds)
+            assertFalse("rcpt_orphan_sms" in exportedIds)
 
             // Verify decryption & SHA-256 integrity remain preserved for all exported active receipts
             val byId = exported.associateBy { it.attachmentId }
@@ -477,13 +571,25 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
                 activeCashBytes,
                 Base64.decode(byId.getValue("rcpt_active_cash").payloadBase64, Base64.NO_WRAP),
             )
+            assertEquals(
+                PassbookReceiptVaultCrypto.computeSha256Hex(activeCashBytes),
+                byId.getValue("rcpt_active_cash").sha256Hex,
+            )
             assertArrayEquals(
                 activeCsvBytes,
                 Base64.decode(byId.getValue("rcpt_active_csv").payloadBase64, Base64.NO_WRAP),
             )
+            assertEquals(
+                PassbookReceiptVaultCrypto.computeSha256Hex(activeCsvBytes),
+                byId.getValue("rcpt_active_csv").sha256Hex,
+            )
             assertArrayEquals(
                 smsBytes,
                 Base64.decode(byId.getValue("rcpt_active_sms").payloadBase64, Base64.NO_WRAP),
+            )
+            assertEquals(
+                PassbookReceiptVaultCrypto.computeSha256Hex(smsBytes),
+                byId.getValue("rcpt_active_sms").sha256Hex,
             )
         }
 }
