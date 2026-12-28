@@ -391,14 +391,44 @@ enum class ScheduleFrequency(
 }
 
 @Serializable
+enum class BackupRetentionMode {
+    COUNT,
+    DAYS,
+}
+
+@Serializable
+data class BackupRetentionPolicy(
+    val mode: BackupRetentionMode = BackupRetentionMode.COUNT,
+    val keepLastN: Int = DEFAULT_KEEP_LAST_N,
+    val maxAgeDays: Int = DEFAULT_MAX_AGE_DAYS,
+) {
+    companion object {
+        const val DEFAULT_KEEP_LAST_N = 10
+        const val DEFAULT_MAX_AGE_DAYS = 30
+        const val MIN_RETAINED_ARCHIVES = 1
+        const val MILLIS_PER_DAY = 86_400_000L
+    }
+}
+
+@Serializable
 data class BackupScheduleConfig(
     val frequency: ScheduleFrequency = ScheduleFrequency.DAILY,
     val hourOfDay: Int = 2,
     val minute: Int = 0,
     val wifiOnlyForDriveMirror: Boolean = true,
     val chargingOnly: Boolean = false,
-    val keepLastN: Int = 10,
+    val keepLastN: Int = BackupRetentionPolicy.DEFAULT_KEEP_LAST_N,
+    val retentionMode: BackupRetentionMode = BackupRetentionMode.COUNT,
+    val maxAgeDays: Int = BackupRetentionPolicy.DEFAULT_MAX_AGE_DAYS,
+    val skipScheduledIfUnchanged: Boolean = false,
 ) {
+    fun toRetentionPolicy(): BackupRetentionPolicy =
+        BackupRetentionPolicy(
+            mode = retentionMode,
+            keepLastN = keepLastN.coerceAtLeast(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES),
+            maxAgeDays = maxAgeDays.coerceAtLeast(1),
+        )
+
     fun formatSummary(): String {
         if (frequency == ScheduleFrequency.MANUAL) {
             return "Manual backups only"

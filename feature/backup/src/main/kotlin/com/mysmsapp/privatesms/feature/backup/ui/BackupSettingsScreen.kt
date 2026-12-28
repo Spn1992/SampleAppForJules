@@ -138,6 +138,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPin
 import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveTokenHealthState
@@ -167,6 +168,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupRunDestination
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunTrigger
+import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -676,6 +678,19 @@ fun BackupSettingsRoute(
                     minute = minute,
                 )
             },
+            onSaveScheduleWithSkipUnchanged = { frequency, wifiOnly, chargingOnly, hourOfDay, minute, skipUnchanged ->
+                SharedPrefsBackupConfigRepository.persistSkipScheduledIfUnchanged(
+                    context = context.applicationContext,
+                    skipUnchanged = skipUnchanged,
+                )
+                viewModel.onUpdateSchedule(
+                    frequency = frequency,
+                    wifiOnlyForDriveMirror = wifiOnly,
+                    chargingOnly = chargingOnly,
+                    hourOfDay = hourOfDay,
+                    minute = minute,
+                )
+            },
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
             onSelectDateRangePreset = viewModel::onSelectDateRangePreset,
@@ -725,7 +740,23 @@ fun BackupSettingsRoute(
             onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
-            onUpdateRetention = viewModel::onUpdateRetention,
+            onUpdateRetention = { count ->
+                SharedPrefsBackupConfigRepository.persistRetentionPolicy(
+                    context = context.applicationContext,
+                    mode = BackupRetentionMode.COUNT,
+                    value = count,
+                )
+                viewModel.onUpdateRetention(count)
+            },
+            onUpdateRetentionPolicy = { mode, value ->
+                SharedPrefsBackupConfigRepository.persistRetentionPolicy(
+                    context = context.applicationContext,
+                    mode = mode,
+                    value = value,
+                )
+                val keepCount = if (mode == BackupRetentionMode.COUNT) value else state.scheduleConfig.keepLastN
+                viewModel.onUpdateRetention(keepCount)
+            },
             onClickSetPassphrase = { launchBackupAuth(PendingBackupAuthAction.CHANGE_PASSPHRASE) },
             onDismissPassphraseDialog = { viewModel.onOpenPassphraseDialog(false) },
             onSavePassphrase = viewModel::onSaveBackupPassphrase,
@@ -1025,6 +1056,7 @@ fun BackupSettingsScreen(
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
     onSaveScheduleConfig: ((ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit)? = null,
+    onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)? = null,
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
     onSelectDateRangePreset: (BackupDateRangePreset) -> Unit = {},
@@ -1052,6 +1084,7 @@ fun BackupSettingsScreen(
     onClickRetention: () -> Unit = {},
     onDismissRetentionDialog: () -> Unit = {},
     onUpdateRetention: (Int) -> Unit = {},
+    onUpdateRetentionPolicy: ((BackupRetentionMode, Int) -> Unit)? = null,
     onClickSetPassphrase: () -> Unit = {},
     onDismissPassphraseDialog: () -> Unit = {},
     onSavePassphrase: (CharArray) -> Unit = {},
@@ -1660,66 +1693,29 @@ fun BackupSettingsScreen(
                     onUpdateSchedule(frequency, wifiOnly)
                 }
             },
+            onSaveScheduleWithSkipUnchanged =
+                onSaveScheduleWithSkipUnchanged?.let { callback ->
+                    { frequency, chargingOnly, wifiOnly, hourOfDay, minute, skipUnchanged ->
+                        callback(frequency, wifiOnly, chargingOnly, hourOfDay, minute, skipUnchanged)
+                    }
+                },
         )
     }
 
     if (state.showRetentionDialog) {
-        PrivateSmsAlertDialog(
-            onDismissRequest = onDismissRetentionDialog,
-            title = stringResource(R.string.backup_retention_dialog_title),
-            text = {
-                Column(
-                    modifier = Modifier.selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf(5, 10, 20).forEach { count ->
-                        val isSelected = state.scheduleConfig.keepLastN == count
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(MaterialTheme.shapes.small)
-                                    .selectable(
-                                        selected = isSelected,
-                                        role = Role.RadioButton,
-                                        onClick = { onUpdateRetention(count) },
-                                    ).padding(horizontal = 12.dp, vertical = 10.dp)
-                                    .testTag("retention_option_$count"),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.backup_retention_keep_last, count),
-                                style = MaterialTheme.typography.labelLarge,
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
+        BackupRetentionDialog(
+            scheduleConfig = state.scheduleConfig,
+            showDriveRetentionHint = state.isDriveSupportedInFlavor && state.driveStatus.enabled,
+            onDismiss = onDismissRetentionDialog,
+            onSelectCount = { count ->
+                if (onUpdateRetentionPolicy != null) {
+                    onUpdateRetentionPolicy(BackupRetentionMode.COUNT, count)
+                } else {
+                    onUpdateRetention(count)
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = onDismissRetentionDialog,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.backup_close))
-                }
+            onSelectDays = { days ->
+                onUpdateRetentionPolicy?.invoke(BackupRetentionMode.DAYS, days)
             },
         )
     }
@@ -1850,6 +1846,134 @@ private fun canRetryDriveBackupOperation(
 }
 
 @Composable
+private fun BackupRetentionDialog(
+    scheduleConfig: BackupScheduleConfig,
+    showDriveRetentionHint: Boolean,
+    onDismiss: () -> Unit,
+    onSelectCount: (Int) -> Unit,
+    onSelectDays: (Int) -> Unit,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.backup_retention_dialog_title),
+        text = {
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Keep by backup count",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = extendedColors.subtleText,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+                listOf(5, 10, 20).forEach { count ->
+                    val isSelected =
+                        scheduleConfig.retentionMode == BackupRetentionMode.COUNT &&
+                            scheduleConfig.keepLastN == count
+                    RetentionOptionRow(
+                        label = stringResource(R.string.backup_retention_keep_last, count),
+                        isSelected = isSelected,
+                        testTag = "retention_option_$count",
+                        onClick = { onSelectCount(count) },
+                    )
+                }
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+                Text(
+                    text = "Keep by age (days)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = extendedColors.subtleText,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+                listOf(7, 30, 90).forEach { days ->
+                    val isSelected =
+                        scheduleConfig.retentionMode == BackupRetentionMode.DAYS &&
+                            scheduleConfig.maxAgeDays == days
+                    RetentionOptionRow(
+                        label = "Keep backups for $days days",
+                        isSelected = isSelected,
+                        testTag = "retention_days_option_$days",
+                        onClick = { onSelectDays(days) },
+                    )
+                }
+                val safetyNote =
+                    if (showDriveRetentionHint) {
+                        "Always keeps at least 1 newest verified backup across local storage and Google Drive."
+                    } else {
+                        "Always keeps at least 1 newest verified backup in local storage."
+                    }
+                Text(
+                    text = safetyNote,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extendedColors.subtleText,
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("retention_safety_note"),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.backup_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun RetentionOptionRow(
+    label: String,
+    isSelected: Boolean,
+    testTag: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .selectable(
+                    selected = isSelected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag(testTag),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+        )
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun BackupScheduleDialog(
     scheduleConfig: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
@@ -1857,12 +1981,14 @@ internal fun BackupScheduleDialog(
     onDismiss: () -> Unit,
     onSaveSchedule: (ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit,
     is24Hour: Boolean = DateFormat.is24HourFormat(LocalContext.current),
+    onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)? = null,
 ) {
     var draftFrequency by remember(scheduleConfig) { mutableStateOf(scheduleConfig.frequency) }
     var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
     var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
     var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
     var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
+    var draftSkipUnchanged by remember(scheduleConfig) { mutableStateOf(scheduleConfig.skipScheduledIfUnchanged) }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var showDiscardConfirmDialog by remember(scheduleConfig) { mutableStateOf(false) }
     val draftConfig =
@@ -1872,6 +1998,7 @@ internal fun BackupScheduleDialog(
             minute = draftMinute,
             chargingOnly = draftChargingOnly,
             wifiOnlyForDriveMirror = draftWifiOnly,
+            skipScheduledIfUnchanged = draftSkipUnchanged,
         )
     val hasUnsavedChanges = draftConfig != scheduleConfig
     val requestDismiss: () -> Unit = {
@@ -1991,6 +2118,15 @@ internal fun BackupScheduleDialog(
                                 .clip(MaterialTheme.shapes.small)
                                 .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
                     )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    ScheduleSkipUnchangedToggleRow(
+                        checked = draftSkipUnchanged,
+                        isDriveSupportedInFlavor = isDriveSupportedInFlavor,
+                        isDriveSyncEnabled = isDriveSyncEnabled,
+                        onCheckedChange = { draftSkipUnchanged = it },
+                    )
                 }
 
                 if (isDriveSupportedInFlavor && isDriveSyncEnabled) {
@@ -2012,13 +2148,24 @@ internal fun BackupScheduleDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    onSaveSchedule(
-                        draftFrequency,
-                        draftChargingOnly,
-                        draftWifiOnly,
-                        draftHourOfDay,
-                        draftMinute,
-                    )
+                    if (onSaveScheduleWithSkipUnchanged != null) {
+                        onSaveScheduleWithSkipUnchanged(
+                            draftFrequency,
+                            draftChargingOnly,
+                            draftWifiOnly,
+                            draftHourOfDay,
+                            draftMinute,
+                            draftSkipUnchanged,
+                        )
+                    } else {
+                        onSaveSchedule(
+                            draftFrequency,
+                            draftChargingOnly,
+                            draftWifiOnly,
+                            draftHourOfDay,
+                            draftMinute,
+                        )
+                    }
                 },
                 modifier =
                     Modifier
@@ -3304,34 +3451,83 @@ internal fun formatBackupScheduleSummary(
     locale: Locale = Locale.getDefault(),
     resources: Resources? = null,
 ): String {
-    val wifiOnlyActive = isDriveSupportedInFlavor && isDriveSyncEnabled && config.wifiOnlyForDriveMirror
-    val chargingOnlyActive = config.frequency != ScheduleFrequency.MANUAL && config.chargingOnly
-    val baseSummary =
-        if (config.frequency == ScheduleFrequency.MANUAL) {
-            resources?.getString(R.string.backup_schedule_summary_manual) ?: "Manual backups only"
-        } else {
-            val timeFormatted =
-                formatBackupScheduleTime(
-                    hourOfDay = config.hourOfDay,
-                    minute = config.minute,
-                    is24Hour = is24Hour,
-                    locale = locale,
-                )
-            val frequencyLabel = resources?.getString(config.frequency.labelRes()) ?: config.frequency.label
-            resources?.getString(R.string.backup_schedule_summary_scheduled, frequencyLabel, timeFormatted)
-                ?: "$frequencyLabel at $timeFormatted"
-        }
+    val baseSummary = formatBackupScheduleBaseSummary(config, is24Hour, locale, resources)
     val constraints =
-        buildList {
-            if (chargingOnlyActive) {
-                add(resources?.getString(R.string.backup_schedule_summary_charging_only) ?: "Charging only")
-            }
-            if (wifiOnlyActive) {
-                add(resources?.getString(R.string.backup_schedule_summary_wifi_only) ?: "Wi-Fi only")
-            }
-        }
+        collectBackupScheduleConstraints(
+            config = config,
+            isDriveSupportedInFlavor = isDriveSupportedInFlavor,
+            isDriveSyncEnabled = isDriveSyncEnabled,
+            resources = resources,
+        )
     return constraints.fold(baseSummary) { acc, constraint ->
         resources?.getString(R.string.backup_hub_summary_join, acc, constraint) ?: "$acc · $constraint"
+    }
+}
+
+@Composable
+private fun ScheduleSkipUnchangedToggleRow(
+    checked: Boolean,
+    isDriveSupportedInFlavor: Boolean,
+    isDriveSyncEnabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val subtitle =
+        if (isDriveSupportedInFlavor && isDriveSyncEnabled) {
+            "Skip scheduled backups and Drive uploads when nothing changed"
+        } else {
+            "Skip scheduled backups when no messages or settings changed"
+        }
+    PrivateSmsToggleRow(
+        title = "Skip when unchanged",
+        subtitle = subtitle,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier =
+            Modifier
+                .clip(MaterialTheme.shapes.small)
+                .testTag("schedule_skip_unchanged_switch"),
+    )
+}
+
+private fun formatBackupScheduleBaseSummary(
+    config: BackupScheduleConfig,
+    is24Hour: Boolean,
+    locale: Locale,
+    resources: Resources?,
+): String {
+    if (config.frequency == ScheduleFrequency.MANUAL) {
+        return resources?.getString(R.string.backup_schedule_summary_manual) ?: "Manual backups only"
+    }
+    val timeFormatted =
+        formatBackupScheduleTime(
+            hourOfDay = config.hourOfDay,
+            minute = config.minute,
+            is24Hour = is24Hour,
+            locale = locale,
+        )
+    val frequencyLabel = resources?.getString(config.frequency.labelRes()) ?: config.frequency.label
+    return resources?.getString(R.string.backup_schedule_summary_scheduled, frequencyLabel, timeFormatted)
+        ?: "$frequencyLabel at $timeFormatted"
+}
+
+private fun collectBackupScheduleConstraints(
+    config: BackupScheduleConfig,
+    isDriveSupportedInFlavor: Boolean,
+    isDriveSyncEnabled: Boolean,
+    resources: Resources?,
+): List<String> {
+    val isScheduled = config.frequency != ScheduleFrequency.MANUAL
+    val wifiOnlyActive = isDriveSupportedInFlavor && isDriveSyncEnabled && config.wifiOnlyForDriveMirror
+    return buildList {
+        if (isScheduled && config.chargingOnly) {
+            add(resources?.getString(R.string.backup_schedule_summary_charging_only) ?: "Charging only")
+        }
+        if (wifiOnlyActive) {
+            add(resources?.getString(R.string.backup_schedule_summary_wifi_only) ?: "Wi-Fi only")
+        }
+        if (isScheduled && config.skipScheduledIfUnchanged) {
+            add("Skip if unchanged")
+        }
     }
 }
 
@@ -3661,7 +3857,10 @@ private fun BackupRunHistoryRow(
             if (entry.archiveSizeBytes > 0L) {
                 add(formatArchiveSize(entry.archiveSizeBytes, locale))
             }
-            if (entry.trigger != BackupRunTrigger.VERIFY && entry.outcome != BackupRunOutcome.FAILED) {
+            if (entry.trigger != BackupRunTrigger.VERIFY &&
+                entry.outcome != BackupRunOutcome.FAILED &&
+                entry.outcome != BackupRunOutcome.SKIPPED_UNCHANGED
+            ) {
                 add(pluralStringResource(R.plurals.backup_scope_conversation_message_count, entry.messageCount, entry.messageCount))
             }
         }
@@ -3729,6 +3928,7 @@ private fun backupRunOutcomeLabel(outcome: BackupRunOutcome): String =
         BackupRunOutcome.SUCCESS -> stringResource(R.string.backup_history_outcome_success)
         BackupRunOutcome.PARTIAL -> stringResource(R.string.backup_history_outcome_partial)
         BackupRunOutcome.FAILED -> stringResource(R.string.backup_history_outcome_failed)
+        BackupRunOutcome.SKIPPED_UNCHANGED -> "Skipped (unchanged)"
     }
 
 @Composable
@@ -3737,4 +3937,5 @@ private fun backupRunOutcomeColor(outcome: BackupRunOutcome): Color =
         BackupRunOutcome.SUCCESS -> MaterialTheme.colorScheme.secondary
         BackupRunOutcome.PARTIAL -> MaterialTheme.colorScheme.tertiary
         BackupRunOutcome.FAILED -> MaterialTheme.colorScheme.error
+        BackupRunOutcome.SKIPPED_UNCHANGED -> MaterialTheme.colorScheme.onSurfaceVariant
     }

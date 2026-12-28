@@ -61,6 +61,7 @@ class ScheduledBackupWorker(
             return Result.failure()
         }
         return try {
+            // Skipped-unchanged runs return skippedUnchanged = true and complete cleanly without alerting.
             orchestrator.runBackupNow(nowEpochMs, trigger = BackupRunTrigger.SCHEDULED)
             Result.success()
         } catch (_: SecurityException) {
