@@ -5791,6 +5791,8 @@ class PassbookViewModel(
         currencyCode: String? = null,
     ): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val normalizedId = iouId.trim()
+        val priorEntry = iouStore.entries.value.firstOrNull { it.iouId == normalizedId }
         val updated =
             iouStore.updateEntry(
                 iouId = iouId,
@@ -5802,13 +5804,21 @@ class PassbookViewModel(
                 note = note,
             )
         syncIouState()
+        if (updated && priorEntry != null) {
+            reconcileSplitSpendAnnotation(priorEntry)
+        }
         return updated
     }
 
     fun deleteIouEntry(iouId: String): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val normalizedId = iouId.trim()
+        val priorEntry = iouStore.entries.value.firstOrNull { it.iouId == normalizedId }
         val deleted = iouStore.deleteEntry(iouId = iouId)
         syncIouState()
+        if (deleted && priorEntry != null) {
+            reconcileSplitSpendAnnotation(priorEntry)
+        }
         return deleted
     }
 
@@ -5927,6 +5937,64 @@ class PassbookViewModel(
         }
         return result
     }
+
+    private fun reconcileSplitSpendAnnotation(priorEntry: PassbookIouEntry) {
+        val sourceTransactionId = priorEntry.sourceTransactionId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (!isSplitIouEntry(priorEntry)) return
+        val sourceTransaction =
+            _uiState.value.summary.allTransactions
+                .firstOrNull { it.id == sourceTransactionId }
+        val expectedCurrencyCode =
+            PassbookIouCalculator.normalizeCurrencyCode(
+                sourceTransaction?.currencyCode ?: priorEntry.currencyCode,
+            )
+        val remainingSplitEntries =
+            iouStore.entries.value.filter { entry ->
+                entry.sourceTransactionId?.trim() == sourceTransactionId &&
+                    isSplitIouEntry(entry) &&
+                    entry.direction == PassbookIouDirection.LENT &&
+                    PassbookIouCalculator.normalizeCurrencyCode(entry.currencyCode) == expectedCurrencyCode
+            }
+        val existingAnnotation = localMetadataStore.annotations.value[sourceTransactionId]
+        if (remainingSplitEntries.isEmpty()) {
+            if (existingAnnotation != null && (existingAnnotation.personalSharePaise != null || existingAnnotation.excludedFromSpend)) {
+                setTransactionAnnotation(
+                    transactionId = sourceTransactionId,
+                    note = existingAnnotation.note,
+                    tags = existingAnnotation.tags,
+                    excludedFromSpend = false,
+                    personalSharePaise = null,
+                    categorySplits = existingAnnotation.categorySplits,
+                    billedInrOverridePaise = existingAnnotation.billedInrOverridePaise,
+                )
+            }
+            return
+        }
+        val transactionAmountPaise = sourceTransaction?.amountPaise ?: return
+        val selfSharePaise =
+            PassbookBillSplitCalculator.computeSelfSharePaise(
+                totalAmountPaise = transactionAmountPaise,
+                counterpartyEntries = remainingSplitEntries,
+            )
+        val excludedFromSpend = selfSharePaise <= 0L
+        val nextPersonalSharePaise =
+            if (excludedFromSpend || selfSharePaise >= transactionAmountPaise) {
+                null
+            } else {
+                selfSharePaise
+            }
+        setTransactionAnnotation(
+            transactionId = sourceTransactionId,
+            note = existingAnnotation?.note.orEmpty(),
+            tags = existingAnnotation?.tags.orEmpty(),
+            excludedFromSpend = excludedFromSpend,
+            personalSharePaise = nextPersonalSharePaise,
+            categorySplits = existingAnnotation?.categorySplits.orEmpty(),
+            billedInrOverridePaise = existingAnnotation?.billedInrOverridePaise,
+        )
+    }
+
+    private fun isSplitIouEntry(entry: PassbookIouEntry): Boolean = !entry.splitGroupId.isNullOrBlank() || entry.splitMode != null
 
     private fun syncIouState() {
         val latestEntries = iouStore.entries.value
