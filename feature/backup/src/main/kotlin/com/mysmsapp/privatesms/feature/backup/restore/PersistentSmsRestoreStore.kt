@@ -44,6 +44,7 @@ import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEnti
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
@@ -603,6 +604,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     }
                 for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
                     dao.upsertAll(chunk)
+                }
+                if (metadataEntries.keys.any { it.startsWith(PromoOptOutStore.KEY_PREFIX) }) {
+                    PromoOptOutStore.invalidateAllCaches()
                 }
                 restoredCount += entities.size
             }

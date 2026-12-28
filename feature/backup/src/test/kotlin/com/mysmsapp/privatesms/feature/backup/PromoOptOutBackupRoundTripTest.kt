@@ -208,6 +208,37 @@ class PromoOptOutBackupRoundTripTest {
         }
 
     @Test
+    fun backupRestore_invalidatesPreHydratedPromoOptOutStoreCache() =
+        runBlocking {
+            val logger = PrivacySafeLogger()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "promo-cache-invalidate-pass!".toCharArray()
+            val archiveBytes =
+                buildArchiveWithHeaderSettings(
+                    passphrase = passphrase.copyOf(),
+                    settings =
+                        mapOf(
+                            "promo_opt_out:VM-SWIGGY-P" to
+                                """{"rawSender":"VM-SWIGGY-P","mode":"LOCAL_PROMO_MUTE","optedOutAtEpochMillis":1766000010000}""",
+                        ),
+                )
+
+            val preHydratedStore = PromoOptOutStore(database.appMetadataDao())
+            assertFalse(preHydratedStore.isOptedOut("AD-SWIGGY-P"))
+
+            val restoreManager = buildRestoreManager(logger, dispatcherProvider)
+            restoreManager.restoreFromArchiveStream(
+                openArchiveStream = { ByteArrayInputStream(archiveBytes) },
+                credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                contentSelection = RestoreContentSelection(includeSettings = true),
+            ) as RestoreOutcome.Completed
+
+            assertTrue(preHydratedStore.isOptedOut("AD-SWIGGY-P"))
+            assertTrue(PromoOptOutStore.isSenderOptedOut(database.appMetadataDao(), "AD-SWIGGY-P"))
+        }
+
+    @Test
     fun includeSettingsFalse_skipsPromoOptOutsOnExportEvenWhenIncludeFinanceTrue() =
         runBlocking {
             val treeUri = "content://com.android.externalstorage.documents/tree/primary%3APromoExportGated"

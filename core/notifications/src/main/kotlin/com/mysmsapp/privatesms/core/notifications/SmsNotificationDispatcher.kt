@@ -535,6 +535,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
     private val quietHoursPreferencesStoreProvider: (() -> QuietHoursPreferencesStore?)? = null,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val promoOptOutStoreProvider: (() -> PromoOptOutStore?)? = null,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -639,6 +640,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     }
 
     @Inject
+    @Suppress("LongParameterList")
     constructor(
         @ApplicationContext context: Context,
         privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
@@ -648,6 +650,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         discreetVaultPreferencesStore: Lazy<DiscreetVaultNotificationPreferencesStore>,
         repeatAlertScheduler: Lazy<RepeatingUnreadAlertScheduler>,
         quietHoursPreferencesStore: Lazy<QuietHoursPreferencesStore>,
+        promoOptOutStore: Lazy<PromoOptOutStore>,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter.get() },
@@ -657,6 +660,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         discreetVaultPreferencesStoreProvider = { discreetVaultPreferencesStore.get() },
         repeatAlertSchedulerProvider = { repeatAlertScheduler.get() },
         quietHoursPreferencesStoreProvider = { quietHoursPreferencesStore.get() },
+        promoOptOutStoreProvider = { promoOptOutStore.get() },
     )
 
     constructor(
@@ -698,6 +702,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
         quietHoursPreferencesStore: QuietHoursPreferencesStore? = null,
         zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+        promoOptOutStore: PromoOptOutStore? = null,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -713,6 +718,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         simSlotResolver = simSlotResolver,
         quietHoursPreferencesStoreProvider = quietHoursPreferencesStore?.let { store -> { store } },
         zoneIdProvider = zoneIdProvider,
+        promoOptOutStoreProvider = promoOptOutStore?.let { store -> { store } },
     )
 
     private suspend fun evaluateQuietHoursDecisionSuspend(
@@ -1135,12 +1141,17 @@ class AndroidSmsNotificationDispatcher private constructor(
         resolvedCategory: SmsCategory?,
         stores: NotificationRoutingStores?,
         rawSender: String?,
-    ): Boolean =
-        resolvedCategory == SmsCategory.PROMOTIONS &&
-            PromoOptOutStore.isSenderOptedOut(
-                appMetadataDao = stores?.appMetadataDaoOrNull(),
-                senderAddress = rawSender,
-            )
+    ): Boolean {
+        if (resolvedCategory != SmsCategory.PROMOTIONS || rawSender.isNullOrBlank()) return false
+        val store = promoOptOutStoreProvider?.let { runCatching { it.invoke() }.getOrNull() }
+        if (store != null) {
+            return store.isOptedOut(rawSender)
+        }
+        return PromoOptOutStore.isSenderOptedOut(
+            appMetadataDao = stores?.appMetadataDaoOrNull(),
+            senderAddress = rawSender,
+        )
+    }
 
     private suspend fun resolveIncomingDispatchContextSuspend(
         request: IncomingNotificationDispatchRequest,
