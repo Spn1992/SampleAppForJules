@@ -192,14 +192,22 @@ class WaveN14PassbookParityComposeTest {
 
         val cashflowRow = composeRule.onNodeWithTag("passbook_cashflow_summary_row")
         cashflowRow.assertIsDisplayed()
-        cashflowRow.assertTextContains("₹90,000", substring = true)
-        cashflowRow.assertTextContains("+₹60,000", substring = true)
+        composeRule
+            .onNodeWithTag("passbook_cashflow_income_value", useUnmergedTree = true)
+            .assertTextContains("₹90,000", substring = true)
+        composeRule
+            .onNodeWithTag("passbook_cashflow_net_value", useUnmergedTree = true)
+            .assertTextContains("+₹60,000", substring = true)
         val desc = cashflowRow.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
         assertTrue("Expected TalkBack cashflow description, got: $desc", desc.contains("plus ₹60,000"))
 
         hideBalances = true
         composeRule.waitForIdle()
-        cashflowRow.assertTextContains("••••", substring = true)
+        composeRule
+            .onNodeWithTag("passbook_cashflow_income_value", useUnmergedTree = true)
+            .assertTextContains("••••", substring = true)
+        val hiddenDesc = cashflowRow.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString()
+        assertTrue("Expected hidden TalkBack cashflow description, got: $hiddenDesc", hiddenDesc.contains("Amount hidden"))
     }
 
     @Test

@@ -255,13 +255,19 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
         composeRule
             .onNodeWithTag(PassbookBudgetTestTags.BUDGET_ACTION_BUTTON)
             .assertTextContains("Edit budget", substring = true)
-        composeRule.onNodeWithText("₹1,800 of ₹2,500 · ₹700 left").assertIsDisplayed()
+        composeRule.onNodeWithText("₹1,800 of ₹2,500 · ₹700 left", useUnmergedTree = true).assertIsDisplayed()
 
         // Toggling hideBalances masks amounts in Monthly Budget summary card
         composeRule.onNodeWithTag("toggle_hide_balances").performClick()
         composeRule.waitForIdle()
-        assertEquals(0, composeRule.onAllNodesWithText("₹1,800", substring = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithText("₹2,500", substring = true).fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("₹1,800", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithText("₹2,500", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size,
+        )
     }
 
     @Test
