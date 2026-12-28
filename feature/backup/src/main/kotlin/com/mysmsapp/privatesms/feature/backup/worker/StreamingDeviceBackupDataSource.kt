@@ -12,7 +12,6 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
-import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
@@ -1184,11 +1183,10 @@ internal class StreamingDeviceBackupDataSource(
         flow {
             val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
             if (entities.isEmpty()) return@flow
-            val activeManualCashIds = loadActiveManualCashIdsIfNeeded(entities)
-            val activeCsvTransactionIds = loadActiveCsvTransactionIdsIfNeeded(entities)
+            val activeTransactionIds = loadActiveReceiptParentTransactionIds()
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
-                if (!hasActiveReceiptParent(entity.transactionId, activeManualCashIds, activeCsvTransactionIds)) {
+                if (entity.transactionId.trim() !in activeTransactionIds) {
                     continue
                 }
                 val decryptedBytes =
@@ -1229,41 +1227,23 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
-    private suspend fun loadActiveManualCashIdsIfNeeded(entities: List<PassbookReceiptAttachmentEntity>): Set<String> {
-        if (entities.none { it.transactionId.trim().startsWith(MANUAL_CASH_TRANSACTION_ID_PREFIX) }) {
-            return emptySet()
+    private suspend fun loadActiveReceiptParentTransactionIds(): Set<String> {
+        val activeIds = HashSet<String>()
+        for (txn in database.passbookDao().getTransactionsSnapshot()) {
+            activeIds.add(txn.id.trim())
         }
-        val raw =
+        for (csvTxn in database.passbookCsvImportDao().getAllTransactionsSnapshot()) {
+            activeIds.add(csvTxn.id.trim())
+        }
+        val rawManualExpenses =
             database
                 .appMetadataDao()
                 .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
                 ?.metadataValue
-        return PassbookLocalMetadataJsonCodec
-            .decodeManualCashExpenses(raw)
-            .mapTo(HashSet()) { it.id }
-    }
-
-    private suspend fun loadActiveCsvTransactionIdsIfNeeded(entities: List<PassbookReceiptAttachmentEntity>): Set<String> {
-        if (entities.none { it.transactionId.trim().startsWith(CSV_IMPORT_TRANSACTION_ID_PREFIX) }) {
-            return emptySet()
+        for (cashExpense in PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(rawManualExpenses)) {
+            activeIds.add(cashExpense.id.trim())
         }
-        return database
-            .passbookCsvImportDao()
-            .getAllTransactionsSnapshot()
-            .mapTo(HashSet()) { it.id }
-    }
-
-    private fun hasActiveReceiptParent(
-        transactionId: String,
-        activeManualCashIds: Set<String>,
-        activeCsvTransactionIds: Set<String>,
-    ): Boolean {
-        val cleanId = transactionId.trim()
-        return when {
-            cleanId.startsWith(MANUAL_CASH_TRANSACTION_ID_PREFIX) -> cleanId in activeManualCashIds
-            cleanId.startsWith(CSV_IMPORT_TRANSACTION_ID_PREFIX) -> cleanId in activeCsvTransactionIds
-            else -> true
-        }
+        return activeIds
     }
 
     override fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> =
@@ -1378,8 +1358,6 @@ internal class StreamingDeviceBackupDataSource(
         private const val HIDDEN_PAGE_SIZE = 100
         private const val SMS_AUDIT_BATCH_SIZE = 250
         private const val THREAD_KEY_PREFIX = "thread:"
-        private const val MANUAL_CASH_TRANSACTION_ID_PREFIX = "cash_"
-        private const val CSV_IMPORT_TRANSACTION_ID_PREFIX = "csv_import:"
     }
 }
 

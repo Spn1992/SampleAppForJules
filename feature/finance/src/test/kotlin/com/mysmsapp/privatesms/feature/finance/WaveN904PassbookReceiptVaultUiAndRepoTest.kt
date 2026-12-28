@@ -303,6 +303,67 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         }
 
     @Test
+    fun `deleteAttachmentsForTransactions chunks large transaction ID lists across SQLite bind boundaries`() =
+        runTest {
+            val pdfBytes = "%PDF-1.4\nchunk-test\n%%EOF".encodeToByteArray()
+            val totalIds = PassbookReceiptAttachmentRepository.BULK_TRANSACTION_QUERY_CHUNK_SIZE + 25
+            val batchIds = (1..totalIds).map { index -> "csv_import:bulk_chunk:$index" }
+
+            // Attach receipts in the first chunk and in the second chunk beyond the 200-ID boundary
+            val firstChunkAtt =
+                (
+                    repository.attachFromStream(
+                        transactionId = batchIds.first(),
+                        displayName = "first_chunk.pdf",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                        openInputStream = { ByteArrayInputStream(pdfBytes) },
+                        nowEpochMillis = 1_798_100_010_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val secondChunkAtt =
+                (
+                    repository.attachFromStream(
+                        transactionId = batchIds.last(),
+                        displayName = "second_chunk.pdf",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                        openInputStream = { ByteArrayInputStream(pdfBytes) },
+                        nowEpochMillis = 1_798_100_011_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+            val keepAtt =
+                (
+                    repository.attachFromStream(
+                        transactionId = "SMS-9870-KEEP",
+                        displayName = "keep_chunk.pdf",
+                        mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                        openInputStream = { ByteArrayInputStream(pdfBytes) },
+                        nowEpochMillis = 1_798_100_012_000L,
+                    ) as PassbookReceiptAttachResult.Success
+                ).attachment
+
+            val firstFile = vaultCrypto.resolveSafeReceiptFile(firstChunkAtt.relativeFilePath)
+            val secondFile = vaultCrypto.resolveSafeReceiptFile(secondChunkAtt.relativeFilePath)
+            val keepFile = vaultCrypto.resolveSafeReceiptFile(keepAtt.relativeFilePath)
+
+            // Simulate already-missing disk file in the second chunk to verify idempotency across chunks
+            assertTrue(secondFile.delete())
+
+            val deletedCount = repository.deleteAttachmentsForTransactions(batchIds)
+            assertEquals(2, deletedCount)
+            assertFalse(firstFile.exists())
+            assertFalse(secondFile.exists())
+            assertTrue(repository.getForTransactionSnapshot(batchIds.first()).isEmpty())
+            assertTrue(repository.getForTransactionSnapshot(batchIds.last()).isEmpty())
+
+            // Re-running on already cleaned chunked list is idempotent
+            assertEquals(0, repository.deleteAttachmentsForTransactions(batchIds))
+
+            // Unrelated receipt remains intact
+            assertTrue(keepFile.isFile)
+            assertEquals(1, repository.getForTransactionSnapshot("SMS-9870-KEEP").size)
+        }
+
+    @Test
     fun `attachFromStream enforces per-file size limit, MIME allowlist, and per-transaction count limit`() =
         runTest {
             val badMime =

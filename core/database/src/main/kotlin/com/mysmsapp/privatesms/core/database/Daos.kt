@@ -250,6 +250,12 @@ interface PassbookDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertUserOverridesIgnore(overrides: List<UserTransactionOverrideEntity>)
 
+    @Query("SELECT id FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
+    suspend fun getTransactionIdsBySourceSmsId(sourceSmsId: String): List<String>
+
+    @Query("SELECT id FROM financial_transactions WHERE sourceSmsId IN (:sourceSmsIds)")
+    suspend fun getTransactionIdsBySourceSmsIds(sourceSmsIds: List<String>): List<String>
+
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
     suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
 

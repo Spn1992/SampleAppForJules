@@ -64,6 +64,8 @@ interface PassbookReceiptAttachmentDao {
 
     suspend fun getByTransactionIdSnapshot(transactionId: String): List<PassbookReceiptAttachmentEntity>
 
+    suspend fun getByTransactionIds(transactionIds: List<String>): List<PassbookReceiptAttachmentEntity>
+
     suspend fun getById(attachmentId: String): PassbookReceiptAttachmentEntity?
 
     suspend fun getByIds(attachmentIds: List<String>): List<PassbookReceiptAttachmentEntity>
@@ -81,6 +83,8 @@ interface PassbookReceiptAttachmentDao {
     suspend fun deleteById(attachmentId: String): Int
 
     suspend fun deleteByTransactionId(transactionId: String): Int
+
+    suspend fun deleteByTransactionIds(transactionIds: List<String>): Int
 
     suspend fun deleteAll()
 }
@@ -113,6 +117,15 @@ internal interface RoomPassbookReceiptAttachmentDao : PassbookReceiptAttachmentD
         """,
     )
     override suspend fun getByTransactionIdSnapshot(transactionId: String): List<PassbookReceiptAttachmentEntity>
+
+    @Query(
+        """
+        SELECT * FROM passbook_receipt_attachments
+        WHERE transaction_id IN (:transactionIds)
+        ORDER BY created_at_epoch_millis ASC, attachment_id ASC
+        """,
+    )
+    override suspend fun getByTransactionIds(transactionIds: List<String>): List<PassbookReceiptAttachmentEntity>
 
     @Query(
         """
@@ -176,6 +189,14 @@ internal interface RoomPassbookReceiptAttachmentDao : PassbookReceiptAttachmentD
         """,
     )
     override suspend fun deleteByTransactionId(transactionId: String): Int
+
+    @Query(
+        """
+        DELETE FROM passbook_receipt_attachments
+        WHERE transaction_id IN (:transactionIds)
+        """,
+    )
+    override suspend fun deleteByTransactionIds(transactionIds: List<String>): Int
 
     @Query("DELETE FROM passbook_receipt_attachments")
     override suspend fun deleteAll()

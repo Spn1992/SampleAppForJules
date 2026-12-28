@@ -243,9 +243,14 @@ class PassbookReceiptAttachmentRepository(
                     .toList()
             if (normalizedIds.isEmpty()) return@withContext 0
             var deletedRows = 0
-            for (cleanTransactionId in normalizedIds) {
+            for (chunk in normalizedIds.chunked(BULK_TRANSACTION_QUERY_CHUNK_SIZE)) {
                 currentCoroutineContext().ensureActive()
-                deletedRows += deleteAttachmentsForNormalizedTransactionId(cleanTransactionId)
+                val existing = dao.getByTransactionIds(chunk)
+                if (existing.isEmpty()) continue
+                for (attachment in existing) {
+                    vaultCrypto.deleteReceiptFile(attachment.relativeFilePath)
+                }
+                deletedRows += dao.deleteByTransactionIds(chunk)
             }
             deletedRows
         }
@@ -440,6 +445,7 @@ class PassbookReceiptAttachmentRepository(
     }
 
     companion object {
+        internal const val BULK_TRANSACTION_QUERY_CHUNK_SIZE: Int = 200
         private const val MAX_SOURCE_IMAGE_READ_BYTES: Int = 16 * 1024 * 1024
         private const val MAX_IMAGE_DIMENSION_PX: Int = 2048
         private val IMAGE_COMPRESSION_QUALITIES = intArrayOf(88, 76, 64, 52, 40, 30)
