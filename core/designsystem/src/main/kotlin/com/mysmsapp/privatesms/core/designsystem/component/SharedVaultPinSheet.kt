@@ -1,9 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
-import android.content.Context
-import android.content.ContextWrapper
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,7 +53,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +64,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -331,7 +326,7 @@ fun SharedVaultPinSheet(
     val throttledText = if (isThrottled) strings.throttledFormat(remainingThrottleSeconds) else null
     val activeStatusMessage = throttledText ?: localError ?: errorMessage
 
-    SheetBackPressEffect(enabled = handleBackPress) {
+    BackHandler(enabled = handleBackPress) {
         clearTransientInput()
         clearPendingCreateBuffer()
         onClose()
@@ -905,35 +900,3 @@ private fun SharedPinKeypadDigitButton(
         )
     }
 }
-
-@Composable
-internal fun SheetBackPressEffect(
-    enabled: Boolean,
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    val currentOnBack by rememberUpdatedState(onBack)
-    DisposableEffect(context, enabled) {
-        val owner = context.findOnBackPressedDispatcherOwner()
-        if (!enabled || owner == null) {
-            return@DisposableEffect onDispose {}
-        }
-        val callback =
-            object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    currentOnBack()
-                }
-            }
-        owner.onBackPressedDispatcher.addCallback(callback)
-        onDispose {
-            callback.remove()
-        }
-    }
-}
-
-private tailrec fun Context.findOnBackPressedDispatcherOwner(): OnBackPressedDispatcherOwner? =
-    when (this) {
-        is OnBackPressedDispatcherOwner -> this
-        is ContextWrapper -> baseContext.findOnBackPressedDispatcherOwner()
-        else -> null
-    }

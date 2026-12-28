@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -359,7 +360,7 @@ fun ScheduleSendBottomSheet(
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
 ) {
-    SheetBackPressEffect(enabled = handleBackPress, onBack = onCancelClick)
+    BackHandler(enabled = handleBackPress, onBack = onCancelClick)
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     val fallbackCustomMillis =
