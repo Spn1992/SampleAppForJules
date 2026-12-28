@@ -81,6 +81,7 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_net_worth_snapshots,
                 R.plurals.backup_restore_org_csv_import_batches,
                 R.plurals.backup_restore_org_csv_imported_transactions,
+                R.plurals.backup_restore_org_receipt_attachments,
                 R.plurals.backup_restore_summary_sorting_rules,
                 R.plurals.backup_restore_summary_reminders,
                 R.plurals.backup_restore_summary_finance_records,
@@ -283,6 +284,9 @@ class WaveN534RestoreSummaryFormattingTest {
                 },
                 "passbookCsvImportedTransactionsRestored" to { n ->
                     RestoredOrganizationCounts(passbookCsvImportedTransactionsRestored = n)
+                },
+                "passbookReceiptAttachmentsRestored" to { n ->
+                    RestoredOrganizationCounts(passbookReceiptAttachmentsRestored = n)
                 },
                 "trai1909ReportsRestored" to { n -> RestoredOrganizationCounts(trai1909ReportsRestored = n) },
             )
