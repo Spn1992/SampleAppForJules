@@ -424,6 +424,11 @@ class ConversationActionBridge(
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
     val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
     val onContinueThreadSearch: (() -> Unit)? = null,
+    val onToggleThreadSearchListView: (() -> Unit)? = null,
+    val onSelectThreadSearchResult: ((String) -> Unit)? = null,
+    val onSelectThreadSearchSenderFilter: ((ThreadSearchSenderFilter) -> Unit)? = null,
+    val onSelectThreadSearchDateRangePreset: ((ThreadSearchDateRangePreset) -> Unit)? = null,
+    val onApplyThreadSearchCustomDateRange: ((Long?, Long?) -> Unit)? = null,
     val onSetQuotedReply: ((QuotedReplyTarget) -> Unit)? = null,
     val onClearQuotedReply: (() -> Unit)? = null,
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
@@ -538,10 +543,13 @@ data class ConversationMoveUiState(
     val isThreadSearchOpen: Boolean = false,
     val threadSearchQuery: String = "",
     val threadSearchMatchIds: List<String> = emptyList(),
+    val threadSearchResults: List<ThreadSearchResultItem> = emptyList(),
     val activeThreadSearchMatchIndex: Int = -1,
     val isSearchingThreadHistory: Boolean = false,
     val isThreadSearchTruncated: Boolean = false,
     val isThreadSearchJumpCapped: Boolean = false,
+    val isThreadSearchListView: Boolean = false,
+    val threadSearchFilter: ThreadSearchFilterState = ThreadSearchFilterState(),
     val selectedMessageIds: Set<String> = emptySet(),
     val pendingUndoAction: ConversationUndoAction? = null,
     val globalSignature: String = "",
@@ -922,9 +930,6 @@ fun ConversationMoveRuleScreen(
     var showJumpToDatePicker by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localQuotedReply by remember(state.threadHeader.rawSender) { mutableStateOf<QuotedReplyTarget?>(null) }
-    var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
-    var localThreadSearchQuery by remember(state.threadHeader.rawSender) { mutableStateOf("") }
-    var localThreadSearchMatchIndex by remember(state.threadHeader.rawSender) { mutableIntStateOf(-1) }
 
     val effectiveMmsStatusMessage = state.mmsStatusMessage ?: localMediaError
     val effectiveActionFeedback = state.actionFeedbackMessage ?: localActionFeedback
@@ -954,39 +959,24 @@ fun ConversationMoveRuleScreen(
     val effectiveDateJumpStatusMessage = state.dateJumpStatusMessage ?: localDateJumpStatusMessage
     val effectiveHighlightJumpNonce = highlightJumpNonce + state.highlightJumpNonce
 
-    val useExternalThreadSearch = onOpenThreadSearch != null || state.isThreadSearchOpen
-    val effectiveSearchOpen = if (useExternalThreadSearch) state.isThreadSearchOpen else localThreadSearchOpen
-    val effectiveSearchQuery = if (useExternalThreadSearch) state.threadSearchQuery else localThreadSearchQuery
-    val effectiveSearchMatchIds =
-        if (useExternalThreadSearch) {
-            state.threadSearchMatchIds
-        } else {
-            remember(state.messages, localThreadSearchQuery, localThreadSearchOpen) {
-                if (localThreadSearchOpen) {
-                    computeThreadSearchMatchIds(state.messages, localThreadSearchQuery)
-                } else {
-                    emptyList()
-                }
-            }
-        }
-    val effectiveActiveSearchIndex =
-        if (useExternalThreadSearch) {
-            state.activeThreadSearchMatchIndex
-        } else {
-            when {
-                effectiveSearchMatchIds.isEmpty() -> -1
-                localThreadSearchMatchIndex in effectiveSearchMatchIds.indices -> localThreadSearchMatchIndex
-                else -> effectiveSearchMatchIds.lastIndex
-            }
-        }
+    val searchController =
+        rememberThreadSearchScreenController(
+            state = state,
+            onOpenThreadSearch = onOpenThreadSearch,
+            onCloseThreadSearch = onCloseThreadSearch,
+            onThreadSearchQueryChange = onThreadSearchQueryChange,
+            onNavigateToPreviousThreadMatch = onNavigateToPreviousThreadMatch,
+            onNavigateToNextThreadMatch = onNavigateToNextThreadMatch,
+            onIncrementHighlightJumpNonce = { highlightJumpNonce += 1 },
+        )
     val effectiveHighlightedMessageId =
         when {
             localDateHighlightedMessageId != null -> localDateHighlightedMessageId
-            effectiveSearchOpen && effectiveSearchQuery.isNotBlank() ->
-                if (useExternalThreadSearch) {
+            searchController.isOpen && searchController.query.isNotBlank() ->
+                if (searchController.useExternal) {
                     state.highlightedMessageId
                 } else {
-                    effectiveSearchMatchIds.getOrNull(effectiveActiveSearchIndex)
+                    searchController.matchIds.getOrNull(searchController.activeMatchIndex)
                 }
             localGalleryHighlightedMessageId != null -> localGalleryHighlightedMessageId
             else -> state.highlightedMessageId
@@ -1055,52 +1045,6 @@ fun ConversationMoveRuleScreen(
             bridgeDismiss()
         } else {
             localDateJumpStatusMessage = null
-        }
-    }
-
-    val handleOpenThreadSearch: () -> Unit = {
-        if (onOpenThreadSearch != null) {
-            onOpenThreadSearch()
-        } else {
-            localThreadSearchOpen = true
-            localThreadSearchQuery = ""
-            localThreadSearchMatchIndex = -1
-        }
-    }
-    val handleCloseThreadSearch: () -> Unit = {
-        if (onCloseThreadSearch != null) {
-            onCloseThreadSearch()
-        } else {
-            localThreadSearchOpen = false
-            localThreadSearchQuery = ""
-            localThreadSearchMatchIndex = -1
-        }
-    }
-    val handleThreadSearchQueryChange: (String) -> Unit = { query ->
-        if (onThreadSearchQueryChange != null) {
-            onThreadSearchQueryChange(query)
-        } else {
-            localThreadSearchQuery = query
-            val matches = computeThreadSearchMatchIds(state.messages, query)
-            localThreadSearchMatchIndex = if (matches.isNotEmpty()) matches.lastIndex else -1
-        }
-    }
-    val handlePreviousThreadMatch: () -> Unit = {
-        if (onNavigateToPreviousThreadMatch != null) {
-            onNavigateToPreviousThreadMatch()
-        } else if (effectiveSearchMatchIds.isNotEmpty()) {
-            val currentIdx = effectiveActiveSearchIndex
-            localThreadSearchMatchIndex =
-                if (currentIdx <= 0) effectiveSearchMatchIds.lastIndex else currentIdx - 1
-        }
-    }
-    val handleNextThreadMatch: () -> Unit = {
-        if (onNavigateToNextThreadMatch != null) {
-            onNavigateToNextThreadMatch()
-        } else if (effectiveSearchMatchIds.isNotEmpty()) {
-            val currentIdx = effectiveActiveSearchIndex
-            localThreadSearchMatchIndex =
-                if (currentIdx < 0 || currentIdx >= effectiveSearchMatchIds.lastIndex) 0 else currentIdx + 1
         }
     }
 
@@ -2761,13 +2705,13 @@ fun ConversationMoveRuleScreen(
         enabled =
             isInlineMessageActionBarVisible ||
                 effectiveMultiSelectActive ||
-                effectiveSearchOpen ||
+                searchController.isOpen ||
                 showTextSizeControlBar,
     ) {
         when {
             isInlineMessageActionBarVisible -> handleDismissSheet()
             effectiveMultiSelectActive -> handleClearSelection()
-            effectiveSearchOpen -> handleCloseThreadSearch()
+            searchController.isOpen -> searchController.onClose()
             showTextSizeControlBar -> showTextSizeControlBar = false
         }
     }
@@ -2812,24 +2756,33 @@ fun ConversationMoveRuleScreen(
                             ),
                     )
                 }
-                effectiveSearchOpen -> {
+                searchController.isOpen -> {
                     ConversationThreadSearchTopBar(
-                        query = effectiveSearchQuery,
-                        matchCount = effectiveSearchMatchIds.size,
-                        activeMatchIndex = effectiveActiveSearchIndex,
+                        query = searchController.query,
+                        matchCount = searchController.matchIds.size,
+                        activeMatchIndex = searchController.activeMatchIndex,
                         hasMoreOlderMessages = state.hasMoreOlderMessages,
                         isLoadingOlderMessages = state.isLoadingOlderMessages,
-                        onQueryChange = handleThreadSearchQueryChange,
-                        onCloseClick = handleCloseThreadSearch,
-                        onPreviousMatchClick = handlePreviousThreadMatch,
-                        onNextMatchClick = handleNextThreadMatch,
+                        onQueryChange = searchController.onQueryChange,
+                        onCloseClick = searchController.onClose,
+                        onPreviousMatchClick = searchController.onPreviousMatch,
+                        onNextMatchClick = searchController.onNextMatch,
                         onLoadOlderClick = onLoadOlderMessages,
                         isSearchingFullHistory = state.isSearchingThreadHistory,
-                        isFullHistorySearchSupported = onThreadSearchQueryChange != null,
+                        isFullHistorySearchSupported = onThreadSearchQueryChange != null && !state.isVaultOwnedThread,
                         isSearchTruncated = state.isThreadSearchTruncated,
                         isJumpLoadCapped = state.isThreadSearchJumpCapped,
                         onContinueSearchClick = state.actionBridge?.onContinueThreadSearch,
                         onJumpToDateClick = { showJumpToDatePicker = true },
+                        isListView = searchController.isListView,
+                        onToggleListView = searchController.onToggleListView,
+                        filterState = searchController.filter,
+                        isGroupMmsThread = state.isGroupMmsThread,
+                        contactDisplayName = state.contactDisplayName,
+                        groupParticipants = state.groupParticipants,
+                        onSelectSenderFilter = searchController.onSelectSenderFilter,
+                        onSelectDateRangePreset = searchController.onSelectDateRangePreset,
+                        onOpenCustomDateRangePicker = searchController.onOpenCustomDateRangePicker,
                     )
                 }
                 else -> {
@@ -2855,7 +2808,7 @@ fun ConversationMoveRuleScreen(
                         isSavedContact = isSavedContact,
                         onCallSender = handleCallSender,
                         onOpenOrAddContact = handleOpenOrAddContact,
-                        onOpenThreadSearch = handleOpenThreadSearch,
+                        onOpenThreadSearch = searchController.onOpen,
                         onOpenThreadGallery = handleOpenThreadGallery,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
                         onRenameGroup = { showGroupRenameDialog = true },
@@ -3008,38 +2961,54 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            ConversationMessageTimelineViewport(
-                state = state,
-                messageListState = messageListState,
-                effectiveHighlightedMessageId = effectiveHighlightedMessageId,
-                effectiveHighlightJumpNonce = effectiveHighlightJumpNonce,
-                selectedItem = selectedItem,
-                currentEffectiveSelectedIdsState = currentEffectiveSelectedIdsState,
-                effectiveMultiSelectActive = effectiveMultiSelectActive,
-                effectiveSearchOpen = effectiveSearchOpen,
-                effectiveSearchQuery = effectiveSearchQuery,
-                chatBubblePalette = chatBubblePalette,
-                chatWallpaper = wallpaperController.effectiveWallpaper,
-                hasPhishingBanner = hasPhishingBanner,
-                activePhishingBanner = activePhishingBanner,
-                pinchToZoomEnabled = pinchToZoomEnabled,
-                localChatFontScale = localChatFontScale,
-                onPinchingChatFontScaleChange = { isPinchingChatFontScale = it },
-                onLocalChatFontScaleChange = { localChatFontScale = it },
-                onCommitChatFontScale = { scale -> currentOnChatFontScaleChanged?.invoke(scale) },
-                onLoadOlderMessages = onLoadOlderMessages,
-                onEditScheduledMessage = { editingScheduledMessage = it },
-                onSendScheduledMessageNow = resolvedOnSendScheduledMessageNow,
-                onCancelScheduledMessage = resolvedOnCancelScheduledMessage,
-                onBlockSender = onBlockSender,
-                onReportNotSpam = handleReportNotSpam,
-                onRequestEmptySpam = { showEmptySpamDialog = true },
-                rowCallbacks = rowCallbacks,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-            )
+            if (searchController.isOpen && searchController.isListView) {
+                ConversationThreadSearchResultsList(
+                    query = searchController.query,
+                    results = searchController.results,
+                    senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                    fallbackContactName = effectiveHeaderDisplayTitle,
+                    hasActiveFilters = searchController.filter.hasActiveFilters,
+                    isSearchingFullHistory = state.isSearchingThreadHistory,
+                    onSelectResult = searchController.onSelectResult,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                )
+            } else {
+                ConversationMessageTimelineViewport(
+                    state = state,
+                    messageListState = messageListState,
+                    effectiveHighlightedMessageId = effectiveHighlightedMessageId,
+                    effectiveHighlightJumpNonce = effectiveHighlightJumpNonce,
+                    selectedItem = selectedItem,
+                    currentEffectiveSelectedIdsState = currentEffectiveSelectedIdsState,
+                    effectiveMultiSelectActive = effectiveMultiSelectActive,
+                    effectiveSearchOpen = searchController.isOpen,
+                    effectiveSearchQuery = searchController.query,
+                    chatBubblePalette = chatBubblePalette,
+                    chatWallpaper = wallpaperController.effectiveWallpaper,
+                    hasPhishingBanner = hasPhishingBanner,
+                    activePhishingBanner = activePhishingBanner,
+                    pinchToZoomEnabled = pinchToZoomEnabled,
+                    localChatFontScale = localChatFontScale,
+                    onPinchingChatFontScaleChange = { isPinchingChatFontScale = it },
+                    onLocalChatFontScaleChange = { localChatFontScale = it },
+                    onCommitChatFontScale = { scale -> currentOnChatFontScaleChanged?.invoke(scale) },
+                    onLoadOlderMessages = onLoadOlderMessages,
+                    onEditScheduledMessage = { editingScheduledMessage = it },
+                    onSendScheduledMessageNow = resolvedOnSendScheduledMessageNow,
+                    onCancelScheduledMessage = resolvedOnCancelScheduledMessage,
+                    onBlockSender = onBlockSender,
+                    onReportNotSpam = handleReportNotSpam,
+                    onRequestEmptySpam = { showEmptySpamDialog = true },
+                    rowCallbacks = rowCallbacks,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                )
+            }
 
             if (state.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR && selectedItem != null) {
                 val isSelectedStarred = selectedItem.sms.messageId in state.starredMessageIds
@@ -3194,6 +3163,11 @@ fun ConversationMoveRuleScreen(
                 showJumpToDatePicker = false
                 handleJumpToDateEpochDay(selectedEpochDay)
             },
+            showSearchCustomDateRangePicker = searchController.showCustomDateRangePicker,
+            searchCustomStartEpochMs = searchController.filter.customStartEpochMillis,
+            searchCustomEndEpochMs = searchController.filter.customEndEpochMillis,
+            onDismissSearchCustomDateRangePicker = searchController.onDismissCustomDateRangePicker,
+            onApplySearchCustomDateRange = searchController.onApplyCustomDateRange,
         )
 
         if (state.showScheduleSheet) {
@@ -9318,6 +9292,11 @@ private fun ConversationPickerDialogs(
     showJumpToDatePicker: Boolean,
     onDismissJumpToDatePicker: () -> Unit,
     onSelectJumpToDateEpochDay: (Long) -> Unit,
+    showSearchCustomDateRangePicker: Boolean = false,
+    searchCustomStartEpochMs: Long? = null,
+    searchCustomEndEpochMs: Long? = null,
+    onDismissSearchCustomDateRangePicker: () -> Unit = {},
+    onApplySearchCustomDateRange: (Long?, Long?) -> Unit = { _, _ -> },
 ) {
     if (multiNumberContactTextChoices.isNotEmpty()) {
         MultiNumberContactPickerDialog(
@@ -9344,6 +9323,16 @@ private fun ConversationPickerDialogs(
             dialogTestTag = "conversation_jump_to_date_dialog",
             confirmTestTag = "conversation_jump_to_date_confirm",
             dismissTestTag = "conversation_jump_to_date_dismiss",
+        )
+    }
+
+    if (showSearchCustomDateRangePicker) {
+        ThreadSearchCustomDateRangeDialog(
+            initialStartEpochMs = searchCustomStartEpochMs,
+            initialEndEpochMs = searchCustomEndEpochMs,
+            onDismiss = onDismissSearchCustomDateRangePicker,
+            onApply = onApplySearchCustomDateRange,
+            onSelectAnyTime = { onApplySearchCustomDateRange(null, null) },
         )
     }
 }

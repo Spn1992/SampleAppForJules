@@ -929,4 +929,111 @@ class BoundedMessageQueryDaoTest {
                 planDetails.none { it.contains("SCAN m", ignoreCase = true) || it.contains("SCAN message_meta", ignoreCase = true) },
             )
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `filtered thread substring search pushes sender outbound and date bounds while isolating vault and trash`() =
+        runTest {
+            val baseTs = 1_766_300_000_000L
+            val threadId = 77L
+            val alice = "+15551112222"
+            val bob = "+15553334444"
+            val vaultDao = db.vaultTrashDao()
+
+            suspend fun seed(
+                providerId: Long,
+                address: String,
+                isOutbound: Boolean,
+                timestampMillis: Long,
+                searchableBody: String,
+                previewSummary: String = searchableBody.take(24),
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+            ) {
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = threadId,
+                            address = address,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = timestampMillis,
+                            isRead = true,
+                            displayTitle = address,
+                            previewSummary = previewSummary,
+                            createdAtMillis = timestampMillis,
+                            updatedAtMillis = timestampMillis,
+                            isOutbound = isOutbound,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = address,
+                        displayTitle = address,
+                        searchableBody = searchableBody,
+                    ),
+                )
+            }
+
+            seed(1L, alice, false, baseTs + 1_000L, "Invoice #100 from Alice old")
+            seed(2L, alice, true, baseTs + 2_000L, "Invoice #100 sent by me mid")
+            seed(3L, bob, false, baseTs + 3_000L, "Invoice #100 from Bob recent")
+            seed(4L, alice, false, baseTs + 4_000L, "Invoice #100 hidden in vault", storageState = MessageStorageState.VAULT_OWNED)
+            seed(5L, bob, false, baseTs + 5_000L, "Invoice #100 moved to trash", storageState = MessageStorageState.TRASH_OWNED)
+
+            val dao = db.boundedMessageQueryDao()
+            val pattern = BoundedMessageQueryDao.buildEscapedLikePattern("Invoice #100")
+
+            val allRows =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    limit = 20,
+                )
+            assertEquals(listOf(3L, 2L, 1L), allRows.map { it.meta.providerMessageId })
+            assertTrue(allRows.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
+            assertEquals("Invoice #100 from Bob recent", allRows.first().searchableBody)
+
+            val outboundOnly =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    isOutbound = true,
+                    limit = 20,
+                )
+            assertEquals(listOf(2L), outboundOnly.map { it.meta.providerMessageId })
+
+            val bobOnly =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    isOutbound = false,
+                    senderNormalizedAddress = bob,
+                    limit = 20,
+                )
+            assertEquals(listOf(3L), bobOnly.map { it.meta.providerMessageId })
+
+            val dateBounded =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    minTimestampMillis = baseTs + 1_500L,
+                    maxTimestampMillis = baseTs + 2_500L,
+                    limit = 20,
+                )
+            assertEquals(listOf(2L), dateBounded.map { it.meta.providerMessageId })
+
+            val addressFiltered =
+                dao.searchProviderBackedFilteredSubstringForAddressPage(
+                    likePattern = pattern,
+                    normalizedAddress = alice,
+                    isOutbound = false,
+                    minTimestampMillis = baseTs,
+                    maxTimestampMillis = baseTs + 1_500L,
+                    limit = 20,
+                )
+            assertEquals(listOf(1L), addressFiltered.map { it.meta.providerMessageId })
+            assertTrue(addressFiltered.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
+        }
 }
