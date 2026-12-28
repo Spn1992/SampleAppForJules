@@ -1035,5 +1035,37 @@ class BoundedMessageQueryDaoTest {
                 )
             assertEquals(listOf(1L), addressFiltered.map { it.meta.providerMessageId })
             assertTrue(addressFiltered.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            // Nullable likePattern supports filter-only queries across threadId and address scopes
+            val filterOnlyOutbound =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = null,
+                    threadId = threadId,
+                    isOutbound = true,
+                    limit = 20,
+                )
+            assertEquals(listOf(2L), filterOnlyOutbound.map { it.meta.providerMessageId })
+
+            val filterOnlyBob =
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
+                    likePattern = null,
+                    threadId = threadId,
+                    isOutbound = false,
+                    senderNormalizedAddress = bob,
+                    limit = 20,
+                )
+            assertEquals(listOf(3L), filterOnlyBob.map { it.meta.providerMessageId })
+            assertTrue(filterOnlyBob.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            val filterOnlyAddressDateRange =
+                dao.searchProviderBackedFilteredSubstringForAddressPage(
+                    likePattern = null,
+                    normalizedAddress = alice,
+                    isOutbound = false,
+                    minTimestampMillis = baseTs,
+                    maxTimestampMillis = baseTs + 1_500L,
+                    limit = 20,
+                )
+            assertEquals(listOf(1L), filterOnlyAddressDateRange.map { it.meta.providerMessageId })
         }
 }

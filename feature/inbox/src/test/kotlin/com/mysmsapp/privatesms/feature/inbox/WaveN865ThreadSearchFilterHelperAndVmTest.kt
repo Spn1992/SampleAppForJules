@@ -144,7 +144,179 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
         assertTrue("Expected ellipsis prefix: $snippet", snippet.startsWith("…"))
         assertTrue("Expected ellipsis suffix: $snippet", snippet.endsWith("…"))
         assertTrue("Expected bounded length <= 82, got ${snippet.length}", snippet.length <= 82)
+
+        val blankQuerySnippet = buildBoundedThreadSearchSnippet(body = body, query = "   ", maxChars = 80)
+        assertTrue("Expected bounded blank-query preview <= 82", blankQuerySnippet.length <= 82)
+        val unhighlighted =
+            buildHighlightedThreadSearchSnippet(
+                snippet = blankQuerySnippet,
+                query = "   ",
+                highlightBackground = androidx.compose.ui.graphics.Color.Yellow,
+                highlightTextColor = androidx.compose.ui.graphics.Color.Black,
+            )
+        assertTrue("Expected zero span styles when query is blank", unhighlighted.spanStyles.isEmpty())
     }
+
+    @Test
+    fun `blank query with active filters computes hits merges loaded ids and formats counter`() {
+        val baseTs = 1_766_500_000_000L
+        val alice = "+15551110001"
+        val bob = "+15552220002"
+        val messages =
+            listOf(
+                evaluatedSms("sms:1", alice, "Hello from Alice", baseTs + 1_000L),
+                evaluatedSms("sms:2", bob, "Hello from Bob", baseTs + 2_000L),
+                evaluatedSms("sms:3", alice, "Sent by me", baseTs + 3_000L),
+            )
+        val bobBounds = ThreadSearchFilterBounds(isOutbound = false, senderNormalizedAddress = bob)
+
+        assertTrue(computeThreadSearchHits(messages = messages, query = "").isEmpty())
+        assertEquals("", formatThreadSearchCounter(query = "", matchCount = 0, activeMatchIndex = -1, hasActiveFilters = false))
+
+        val filterHits =
+            computeThreadSearchHits(
+                messages = messages,
+                query = "   ",
+                outboundMessageIds = setOf("sms:3"),
+                filterBounds = bobBounds,
+            )
+        assertEquals(listOf("sms:2"), filterHits.map { it.messageId })
+        assertEquals("Hello from Bob", filterHits.single().snippet)
+
+        val mergedIds =
+            mergeLoadedThreadMatchIds(
+                existingMatchIds = emptyList(),
+                evaluatedMessages = messages,
+                query = "",
+                outboundMessageIds = setOf("sms:3"),
+                filterBounds = bobBounds,
+            )
+        assertEquals(listOf("sms:2"), mergedIds)
+        assertEquals("1 / 1", formatThreadSearchCounter(query = "", matchCount = 1, activeMatchIndex = 0, hasActiveFilters = true))
+        assertEquals("0 / 0", formatThreadSearchCounter(query = "", matchCount = 0, activeMatchIndex = -1, hasActiveFilters = true))
+    }
+
+    @Suppress("LongMethod")
+    @Test
+    fun `blank query filter-only helper scans inMemory Room and group MMS telephony fallback`() =
+        runTest {
+            val baseTs = 1_766_500_000_000L
+            val threadId = 89L
+            val alice = "+15551110001"
+            val bob = "+15552220002"
+            seedIndexedRow(threadId, 20L, alice, false, baseTs + 20_000L, "Indexed from Alice")
+            seedIndexedRow(threadId, 21L, bob, false, baseTs + 21_000L, "Indexed from Bob")
+            val inMemory =
+                listOf(
+                    evaluatedSms("sms:30", alice, "In-memory from Alice", baseTs + 30_000L),
+                    evaluatedSms("sms:31", bob, "In-memory from Bob", baseTs + 31_000L),
+                )
+            val telephonyMatches =
+                listOf(
+                    ThreadSearchMatchRecord(
+                        stableMessageId = "mms:10",
+                        timestampEpochMs = baseTs + 10_000L,
+                        cursor = ThreadMessageCursor(baseTs + 10_000L, 10L, true),
+                        address = alice,
+                        body = "Group MMS from Alice",
+                        isOutbound = false,
+                    ),
+                    ThreadSearchMatchRecord(
+                        stableMessageId = "mms:11",
+                        timestampEpochMs = baseTs + 11_000L,
+                        cursor = ThreadMessageCursor(baseTs + 11_000L, 11L, true),
+                        address = bob,
+                        body = "Group MMS from Bob",
+                        isOutbound = false,
+                    ),
+                )
+            val repo = FakeThreadRepo(records = emptyList(), searchMatches = telephonyMatches)
+
+            val result =
+                ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                    request =
+                        ThreadFullHistorySearchRequest(
+                            threadId = threadId,
+                            fallbackAddress = alice,
+                            query = "",
+                            inMemoryMessages = inMemory,
+                            oldestLoadedCursor = ThreadMessageCursor(baseTs + 30_000L, 30L, false),
+                            hasMoreOlderMessages = true,
+                            isOutboundFilter = false,
+                            senderNormalizedAddressFilter = bob,
+                        ),
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    telephonyThreadRepository = repo,
+                )
+
+            assertEquals(listOf("mms:11", "sms:21", "sms:31"), result.matchIds)
+            assertEquals(1, repo.searchCalls)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `viewModel runs and continues blank-query filter-only search and clears filters`() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val baseTs = 1_766_850_000_000L
+                val threadId = 107L
+                val sender = "+15556660000"
+                seedIndexedRow(threadId, 1L, sender, true, baseTs + 1_000L, "Older outbound #1")
+                seedIndexedRow(threadId, 2L, sender, false, baseTs + 2_000L, "Older inbound #2")
+                seedIndexedRow(threadId, 3L, sender, true, baseTs + 3_000L, "Older outbound #3")
+                val loaded = listOf(smsRecord(4L, threadId, sender, "Loaded outbound #4", baseTs + 4_000L, isOutbound = true))
+                val spyDao = SpyBoundedDao(db.boundedMessageQueryDao())
+                val repo = FakeThreadRepo(records = loaded, hasMoreOlder = false)
+                val vm =
+                    createViewModel(
+                        repo = repo,
+                        dao = spyDao,
+                        ioDispatcher = testDispatcher,
+                        indexedPageLimit = 1,
+                        maxIndexedPages = 1,
+                    )
+
+                vm.bindConversation(senderAddress = sender, threadId = threadId)
+                runCurrent()
+                vm.openThreadSearch()
+                vm.onThreadSearchSenderFilterChange(ThreadSearchSenderFilter.FromMe)
+                runCurrent()
+
+                assertTrue(vm.uiState.value.isThreadSearchTruncated)
+                assertEquals(listOf("sms:3", "sms:4"), vm.uiState.value.threadSearchMatchIds)
+                assertEquals("sms:4", vm.uiState.value.highlightedMessageId)
+
+                vm.continueThreadSearchHistory()
+                runCurrent()
+                assertFalse(vm.uiState.value.isThreadSearchTruncated)
+                assertEquals(listOf("sms:1", "sms:3", "sms:4"), vm.uiState.value.threadSearchMatchIds)
+
+                // Clearing filters restores default state when query is blank
+                vm.clearThreadSearchFilters()
+                runCurrent()
+                assertFalse(vm.uiState.value.threadSearchFilter.hasActiveFilters)
+                assertTrue(
+                    vm.uiState.value.threadSearchMatchIds
+                        .isEmpty(),
+                )
+                assertTrue(
+                    vm.uiState.value.threadSearchResults
+                        .isEmpty(),
+                )
+
+                // Vault-owned threads remain strictly in-memory for blank-query filters
+                val callsBeforeVault = spyDao.filteredQueryCalls
+                vm.setVaultOwnedThreadForTest(true)
+                vm.onThreadSearchSenderFilterChange(ThreadSearchSenderFilter.FromMe)
+                runCurrent()
+                assertEquals(callsBeforeVault, spyDao.filteredQueryCalls)
+                assertEquals(listOf("sms:4"), vm.uiState.value.threadSearchMatchIds)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
 
     @Suppress("LongMethod")
     @Test
@@ -513,7 +685,7 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
             private set
 
         override suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
-            likePattern: String,
+            likePattern: String?,
             threadId: Long,
             isOutbound: Boolean?,
             senderNormalizedAddress: String?,

@@ -251,6 +251,75 @@ class WaveN68FilteredTelephonySearchTest {
             assertEquals(0, mmsProvider.binaryStreamOpenCount)
         }
 
+    @Suppress("LongMethod")
+    @Test
+    fun `searchSmsMatchesForThread supports blank query and hydrates MMS participant addresses`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val repo = createRepository(dispatcher)
+            val alice = "+15551110001"
+            val bob = "+15552220002"
+
+            smsProvider.addRow(
+                id = 10L,
+                threadId = 42L,
+                address = alice,
+                body = "SMS from Alice",
+                dateMs = 1_765_000_010_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+            smsProvider.addRow(
+                id = 11L,
+                threadId = 42L,
+                address = alice,
+                body = "Outbound SMS from me",
+                dateMs = 1_765_000_011_000L,
+                type = Telephony.Sms.MESSAGE_TYPE_SENT,
+            )
+            mmsProvider.addHeader(id = 200L, threadId = 42L, dateSeconds = 1_765_000_020L, subject = "Group receipt")
+            mmsProvider.addAddr(msgId = 200L, address = bob, type = 137)
+            mmsProvider.addHeader(id = 201L, threadId = 42L, dateSeconds = 1_765_000_021L, subject = null)
+            mmsProvider.addPart(partId = 201L, msgId = 201L, contentType = "text/plain", text = "Photo caption from Alice")
+            mmsProvider.addAddr(msgId = 201L, address = alice, type = 137)
+
+            val blankPage =
+                repo.searchSmsMatchesForThread(
+                    threadId = 42L,
+                    fallbackAddress = alice,
+                    query = "   ",
+                    limit = 20,
+                )
+
+            assertEquals(listOf("mms:201", "mms:200", "sms:11", "sms:10"), blankPage.matches.map { it.stableMessageId })
+            val byId = blankPage.matches.associateBy { it.stableMessageId }
+            assertEquals(alice, byId.getValue("mms:201").address)
+            assertEquals("Photo caption from Alice", byId.getValue("mms:201").body)
+            assertEquals(bob, byId.getValue("mms:200").address)
+            assertEquals("Group receipt", byId.getValue("mms:200").body)
+            assertTrue(byId.getValue("sms:11").isOutbound)
+            assertFalse(byId.getValue("sms:10").isOutbound)
+            assertEquals(alice, byId.getValue("sms:10").address)
+            assertFalse(
+                "Expected blank query SMS selection to omit BODY LIKE clause",
+                smsProvider.recordedQueries
+                    .single()
+                    .selection
+                    .contains("${Telephony.Sms.BODY} LIKE"),
+            )
+
+            // Keyword MMS match also hydrates participant address
+            val keywordPage =
+                repo.searchSmsMatchesForThread(
+                    threadId = 42L,
+                    fallbackAddress = alice,
+                    query = "receipt",
+                    limit = 20,
+                )
+            assertEquals(listOf("mms:200"), keywordPage.matches.map { it.stableMessageId })
+            assertEquals(bob, keywordPage.matches.single().address)
+            assertEquals(0, mmsProvider.binaryStreamOpenCount)
+        }
+
     private fun seedMmsSubjectAndCaptionFixture() {
         mmsProvider.addHeader(id = 100L, threadId = 42L, dateSeconds = 1_765_000_100L, subject = "Annual Receipt Summary")
         mmsProvider.addHeader(id = 101L, threadId = 42L, dateSeconds = 1_765_000_101L, subject = null)
@@ -343,14 +412,16 @@ class WaveN68FilteredTelephonySearchTest {
         private val rows = mutableListOf<SmsRow>()
         val recordedQueries = mutableListOf<RecordedSmsQuery>()
 
+        @Suppress("LongParameterList")
         fun addRow(
             id: Long,
             threadId: Long,
             address: String,
             body: String,
             dateMs: Long,
+            type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
         ) {
-            rows += SmsRow(id = id, threadId = threadId, address = address, body = body, dateMs = dateMs)
+            rows += SmsRow(id = id, threadId = threadId, address = address, body = body, dateMs = dateMs, type = type)
         }
 
         override fun onCreate(): Boolean = true
@@ -491,15 +562,23 @@ class WaveN68FilteredTelephonySearchTest {
             val text: String?,
         )
 
+        private data class MmsAddrRow(
+            val msgId: Long,
+            val address: String,
+            val type: Int,
+        )
+
         private val headers = mutableListOf<MmsHeaderRow>()
         private val parts = mutableListOf<MmsPartRow>()
+        private val addrs = mutableListOf<MmsAddrRow>()
         val headerQueries = mutableListOf<RecordedMmsQuery>()
         val partQueries = mutableListOf<RecordedMmsQuery>()
+        val addrQueries = mutableListOf<RecordedMmsQuery>()
         var binaryStreamOpenCount: Int = 0
             private set
 
         val queryCount: Int
-            get() = headerQueries.size + partQueries.size
+            get() = headerQueries.size + partQueries.size + addrQueries.size
 
         fun addHeader(
             id: Long,
@@ -528,6 +607,14 @@ class WaveN68FilteredTelephonySearchTest {
             parts += MmsPartRow(partId = partId, msgId = msgId, seq = seq, contentType = contentType, text = text)
         }
 
+        fun addAddr(
+            msgId: Long,
+            address: String,
+            type: Int = 137,
+        ) {
+            addrs += MmsAddrRow(msgId = msgId, address = address, type = type)
+        }
+
         override fun onCreate(): Boolean = true
 
         override fun query(
@@ -541,12 +628,19 @@ class WaveN68FilteredTelephonySearchTest {
             val sel = selection.orEmpty()
             val args = selectionArgs?.map { it }?.toTypedArray() ?: emptyArray()
             val recorded = RecordedMmsQuery(uri, cols, sel, args, sortOrder)
-            return if (uri.path?.contains("part") == true) {
-                partQueries += recorded
-                queryParts(cols, sel, args)
-            } else {
-                headerQueries += recorded
-                queryHeaders(cols)
+            return when {
+                uri.path?.contains("part") == true -> {
+                    partQueries += recorded
+                    queryParts(cols, sel, args)
+                }
+                uri.path?.contains("addr") == true -> {
+                    addrQueries += recorded
+                    queryAddrs(uri, cols)
+                }
+                else -> {
+                    headerQueries += recorded
+                    queryHeaders(cols)
+                }
             }
         }
 
@@ -598,6 +692,34 @@ class WaveN68FilteredTelephonySearchTest {
                             Telephony.Mms.Part.SEQ -> part.seq
                             Telephony.Mms.Part.CONTENT_TYPE -> part.contentType
                             Telephony.Mms.Part.TEXT -> part.text
+                            else -> null
+                        }
+                    },
+                )
+            }
+            return cursor
+        }
+
+        private fun queryAddrs(
+            uri: Uri,
+            cols: Array<String>,
+        ): Cursor {
+            val pathSegments = uri.pathSegments.orEmpty()
+            val singleMsgId =
+                if (pathSegments.size >= 2 && pathSegments.last() == "addr") {
+                    pathSegments[pathSegments.lastIndex - 1].toLongOrNull()
+                } else {
+                    null
+                }
+            val cursor = MatrixCursor(cols)
+            val filtered = addrs.filter { singleMsgId == null || it.msgId == singleMsgId }
+            for (addr in filtered) {
+                cursor.addRow(
+                    cols.map { col ->
+                        when (col) {
+                            Telephony.Mms.Addr.MSG_ID -> addr.msgId
+                            Telephony.Mms.Addr.ADDRESS -> addr.address
+                            Telephony.Mms.Addr.TYPE -> addr.type
                             else -> null
                         }
                     },

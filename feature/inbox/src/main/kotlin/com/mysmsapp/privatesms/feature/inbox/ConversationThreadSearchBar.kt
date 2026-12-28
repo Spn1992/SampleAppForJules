@@ -54,15 +54,18 @@ internal fun computeThreadSearchHits(
     filterBounds: ThreadSearchFilterBounds = ThreadSearchFilterBounds(),
 ): List<ThreadSearchResultItem> {
     val trimmed = query.trim()
-    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.isEmpty() && !filterBounds.hasActiveFilters) return emptyList()
     val lowerQuery = trimmed.lowercase(Locale.ROOT)
     return messages
         .asSequence()
         .filter { message ->
             val isOutbound = message.sms.messageId in outboundMessageIds
-            message.sms.body
-                .lowercase(Locale.ROOT)
-                .contains(lowerQuery) &&
+            (
+                lowerQuery.isEmpty() ||
+                    message.sms.body
+                        .lowercase(Locale.ROOT)
+                        .contains(lowerQuery)
+            ) &&
                 matchesThreadSearchFilterBounds(
                     isOutbound = isOutbound,
                     senderAddress = message.sms.sender,
@@ -97,8 +100,9 @@ internal fun formatThreadSearchCounter(
     query: String,
     matchCount: Int,
     activeMatchIndex: Int,
+    hasActiveFilters: Boolean = false,
 ): String {
-    if (query.isBlank()) return ""
+    if (query.isBlank() && !hasActiveFilters) return ""
     if (matchCount <= 0 || activeMatchIndex !in 0 until matchCount) return "0 / 0"
     return "${activeMatchIndex + 1} / $matchCount"
 }
@@ -133,7 +137,13 @@ internal fun ConversationThreadSearchTopBar(
     onOpenCustomDateRangePicker: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    val counterLabel = formatThreadSearchCounter(query, matchCount, activeMatchIndex)
+    val counterLabel =
+        formatThreadSearchCounter(
+            query = query,
+            matchCount = matchCount,
+            activeMatchIndex = activeMatchIndex,
+            hasActiveFilters = filterState.hasActiveFilters,
+        )
     val hasMatches = matchCount > 0
 
     Surface(

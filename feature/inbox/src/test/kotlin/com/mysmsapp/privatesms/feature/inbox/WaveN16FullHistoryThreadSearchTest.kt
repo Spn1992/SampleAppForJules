@@ -1356,7 +1356,7 @@ class WaveN16FullHistoryThreadSearchTest {
         }
 
         override suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
-            likePattern: String,
+            likePattern: String?,
             threadId: Long,
             isOutbound: Boolean?,
             senderNormalizedAddress: String?,
@@ -1384,7 +1384,7 @@ class WaveN16FullHistoryThreadSearchTest {
         }
 
         override suspend fun searchProviderBackedFilteredSubstringForAddressPage(
-            likePattern: String,
+            likePattern: String?,
             normalizedAddress: String,
             isOutbound: Boolean?,
             senderNormalizedAddress: String?,
