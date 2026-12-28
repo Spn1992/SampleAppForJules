@@ -113,6 +113,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -1850,6 +1851,14 @@ private fun CouponGridCard(
                 color = extendedColors.controlBorder,
             )
 
+            val toggleUsedLabel =
+                if (offer.isUsed) {
+                    stringResource(R.string.offers_restore)
+                } else {
+                    stringResource(R.string.offers_mark_used)
+                }
+            val viewSmsLabel = stringResource(R.string.offers_view_sms)
+
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1861,16 +1870,13 @@ private fun CouponGridCard(
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                         modifier =
                             Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(OffersTestTags.markUsedButton(offer.offerId)),
+                                .contextualActionSemantics(
+                                    visibleLabel = toggleUsedLabel,
+                                    context = offer.merchantDisplayName,
+                                ).testTag(OffersTestTags.markUsedButton(offer.offerId)),
                     ) {
                         Text(
-                            text =
-                                if (offer.isUsed) {
-                                    stringResource(R.string.offers_restore)
-                                } else {
-                                    stringResource(R.string.offers_mark_used)
-                                },
+                            text = toggleUsedLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = extendedColors.subtleText,
                         )
@@ -1881,11 +1887,13 @@ private fun CouponGridCard(
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(OffersTestTags.viewSmsButton(offer.offerId)),
+                            .contextualActionSemantics(
+                                visibleLabel = viewSmsLabel,
+                                context = offer.merchantDisplayName,
+                            ).testTag(OffersTestTags.viewSmsButton(offer.offerId)),
                 ) {
                     Text(
-                        text = stringResource(R.string.offers_view_sms),
+                        text = viewSmsLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                     )

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -54,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledText
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import java.time.Instant
 import java.time.ZoneId
@@ -179,54 +181,32 @@ internal fun PassbookSavingsGoalsCard(
             )
 
             if (activeGoals.isEmpty() && archivedGoals.isEmpty()) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(PassbookSavingsGoalsTestTags.EMPTY_STATE),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_savings_goals_empty_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = stringResource(R.string.passbook_savings_goals_empty_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    PrivateSmsOutlinedButton(
-                        onClick = onAddGoalClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
-                    ) {
-                        Text(text = stringResource(R.string.passbook_savings_goals_add_cta))
-                    }
-                }
+                AccessibleInlineEmptyState(
+                    title = stringResource(R.string.passbook_savings_goals_empty_title),
+                    message = stringResource(R.string.passbook_savings_goals_empty_body),
+                    modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.EMPTY_STATE),
+                    spacing = 8.dp,
+                    actionContent = {
+                        PrivateSmsOutlinedButton(
+                            onClick = onAddGoalClick,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookSavingsGoalsTestTags.ADD_GOAL_BUTTON),
+                        ) {
+                            Text(text = stringResource(R.string.passbook_savings_goals_add_cta))
+                        }
+                    },
+                )
             } else {
                 if (activeGoals.isEmpty()) {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(PassbookSavingsGoalsTestTags.ARCHIVED_ONLY_EMPTY_STATE),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_savings_goals_archived_only_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = stringResource(R.string.passbook_savings_goals_archived_only_body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    AccessibleInlineEmptyState(
+                        title = stringResource(R.string.passbook_savings_goals_archived_only_title),
+                        message = stringResource(R.string.passbook_savings_goals_archived_only_body),
+                        modifier = Modifier.testTag(PassbookSavingsGoalsTestTags.ARCHIVED_ONLY_EMPTY_STATE),
+                        spacing = 4.dp,
+                    )
                 } else {
                     activeGoals.forEach { progress ->
                         PassbookSavingsGoalItemCard(
@@ -492,6 +472,16 @@ private fun PassbookSavingsGoalItemCard(
                 )
             }
 
+            val archiveLabel =
+                stringResource(
+                    if (goal.isArchived) {
+                        R.string.passbook_savings_goal_unarchive_cta
+                    } else {
+                        R.string.passbook_savings_goal_archive_cta
+                    },
+                )
+            val contributeLabel = stringResource(R.string.passbook_savings_goal_contribute_cta)
+
             AdaptiveActionRow(
                 horizontalSpacing = 4.dp,
                 verticalSpacing = 4.dp,
@@ -500,19 +490,12 @@ private fun PassbookSavingsGoalItemCard(
                     onClick = onToggleArchiveGoal,
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSavingsGoalsTestTags.archiveButton(goal.goalId)),
+                            .contextualActionSemantics(
+                                visibleLabel = archiveLabel,
+                                context = goal.name,
+                            ).testTag(PassbookSavingsGoalsTestTags.archiveButton(goal.goalId)),
                 ) {
-                    Text(
-                        text =
-                            stringResource(
-                                if (goal.isArchived) {
-                                    R.string.passbook_savings_goal_unarchive_cta
-                                } else {
-                                    R.string.passbook_savings_goal_archive_cta
-                                },
-                            ),
-                    )
+                    Text(text = archiveLabel)
                 }
                 IconButton(
                     onClick = onEditGoalClick,
@@ -531,10 +514,12 @@ private fun PassbookSavingsGoalItemCard(
                         onClick = onContributeClick,
                         modifier =
                             Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookSavingsGoalsTestTags.contributeButton(goal.goalId)),
+                                .contextualActionSemantics(
+                                    visibleLabel = contributeLabel,
+                                    context = goal.name,
+                                ).testTag(PassbookSavingsGoalsTestTags.contributeButton(goal.goalId)),
                     ) {
-                        Text(text = stringResource(R.string.passbook_savings_goal_contribute_cta))
+                        Text(text = contributeLabel)
                     }
                 }
             }

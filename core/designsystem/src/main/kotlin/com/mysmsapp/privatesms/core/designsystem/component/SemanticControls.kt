@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -111,6 +112,27 @@ fun Modifier.accessibleLabelWithContext(
         contentDescription = resolvedDescription
     }
 }
+
+/**
+ * Applies a minimum touch target (`48.dp` by default) and WCAG 2.2 SC 2.5.3 (Techniques G208 and
+ * G211) label-first `contentDescription` semantics via [Modifier.accessibleLabelWithContext].
+ *
+ * Intended for repeated card action buttons (such as Archive, Contribute, Mark Used, Restore, or
+ * View SMS) whose concise visible label needs item or merchant [context] for TalkBack users while
+ * preserving Voice Access prefix matching.
+ */
+@Composable
+fun Modifier.contextualActionSemantics(
+    visibleLabel: String,
+    context: String?,
+    minTouchTarget: Dp = 48.dp,
+): Modifier =
+    this
+        .sizeIn(minWidth = minTouchTarget, minHeight = minTouchTarget)
+        .accessibleLabelWithContext(
+            visibleLabel = visibleLabel,
+            supplementalContext = context,
+        )
 
 /**
  * Exposes localized disclosure state (`Expanded` / `Collapsed`) via `stateDescription`

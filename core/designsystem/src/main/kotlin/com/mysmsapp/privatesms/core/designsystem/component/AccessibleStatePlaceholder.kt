@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -367,6 +368,75 @@ fun AccessibleInlineStatusText(
                 }
             },
     )
+}
+
+/**
+ * Shared compact inline empty-state block for card sections, rendering a left-aligned [title] and
+ * [message] inside a non-interactive merged [LiveRegionMode.Polite] status region while keeping any
+ * optional [actionContent] outside both `mergeDescendants = true` and `liveRegion` so interactive
+ * controls remain independently focusable in TalkBack (WCAG 2.2 SC 4.1.3 / SC 4.1.2).
+ */
+@Composable
+fun AccessibleInlineEmptyState(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    statusModifier: Modifier = Modifier,
+    spacing: Dp = 8.dp,
+    textSpacing: Dp = spacing,
+    titleStyle: TextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+    messageStyle: TextStyle = MaterialTheme.typography.bodySmall,
+    actionContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    if (actionContent == null) {
+        Column(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }.then(statusModifier),
+            verticalArrangement = Arrangement.spacedBy(textSpacing),
+        ) {
+            Text(
+                text = title,
+                style = titleStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            AccessibleInlineStatusText(
+                text = message,
+                style = messageStyle,
+                liveRegionMode = null,
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+            Column(
+                modifier =
+                    statusModifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                verticalArrangement = Arrangement.spacedBy(textSpacing),
+            ) {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                AccessibleInlineStatusText(
+                    text = message,
+                    style = messageStyle,
+                    liveRegionMode = null,
+                )
+            }
+            actionContent()
+        }
+    }
 }
 
 @Composable
