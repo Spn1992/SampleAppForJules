@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.provider.Telephony
+import androidx.compose.runtime.Immutable
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -56,6 +57,7 @@ fun ArchivedMmsPduEntity.toVaultSendStatus(): VaultMessageSendStatus =
 /**
  * Conversation-level summary displayed on the Private Vault home screen.
  */
+@Immutable
 data class PrivateVaultThreadSummary(
     val threadKey: String,
     val threadId: Long,
@@ -82,6 +84,7 @@ data class PrivateVaultThreadSummary(
 /**
  * Hydrated chronological message item rendered inside [PrivateVaultConversationScreen].
  */
+@Immutable
 data class PrivateVaultConversationItem(
     val meta: MessageMetaRecord,
     val bodyText: String,
