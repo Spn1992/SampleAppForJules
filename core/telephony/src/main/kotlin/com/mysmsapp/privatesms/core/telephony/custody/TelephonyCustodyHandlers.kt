@@ -1650,11 +1650,67 @@ class OutboundSmsCustodyHandler(
                 },
         )
 
+    private sealed interface RecipientVaultCustodyDecision {
+        data object Public : RecipientVaultCustodyDecision
+
+        data object Vaulted : RecipientVaultCustodyDecision
+
+        data class LookupFailed(
+            val reason: String,
+            val failureDetails: SmsSendFailureDetails? = null,
+        ) : RecipientVaultCustodyDecision
+    }
+
+    private suspend fun resolveRecipientVaultCustodySuspend(
+        recipient: String,
+        threadId: Long?,
+    ): RecipientVaultCustodyDecision {
+        val provider = vaultTrashDaoProvider ?: return RecipientVaultCustodyDecision.Public
+        val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(recipient)
+        return runCatchingNonCancellation {
+            val vaultDao = provider.invoke()
+            when {
+                vaultDao == null -> {
+                    logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
+                    RecipientVaultCustodyDecision.LookupFailed(
+                        reason = "Encrypted vault storage unavailable",
+                    )
+                }
+                vaultDao.isThreadOrNormalizedAddressVaulted(
+                    threadId = threadId?.takeIf { it > 0L },
+                    normalizedAddressKey = normalizedAddress,
+                ) -> RecipientVaultCustodyDecision.Vaulted
+                else -> RecipientVaultCustodyDecision.Public
+            }
+        }.getOrElse { error ->
+            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = error)
+            RecipientVaultCustodyDecision.LookupFailed(
+                reason = "Vault custody verification failed",
+                failureDetails = SmsSendFailureMapper.fromDispatchException(error),
+            )
+        }
+    }
+
     suspend fun sendAndPersistSmsSuspend(
         recipients: List<String>,
         body: String,
         subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
         timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult =
+        sendAndPersistSmsSuspend(
+            recipients = recipients,
+            body = body,
+            subId = subId,
+            timestampEpochMs = timestampEpochMs,
+            threadId = null,
+        )
+
+    suspend fun sendAndPersistSmsSuspend(
+        recipients: List<String>,
+        body: String,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+        threadId: Long?,
     ): OutboundSmsResult =
         dispatchOutboundSmsBatch(
             recipients = recipients,
@@ -1663,9 +1719,10 @@ class OutboundSmsCustodyHandler(
             timestampEpochMs = timestampEpochMs,
             requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend(),
             useSimpleCharacters = preferenceReader.isSmsSimpleCharactersEnabledSuspend(),
+            threadId = threadId,
         )
 
-    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
+    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod", "ReturnCount")
     private suspend fun dispatchOutboundSmsBatch(
         recipients: List<String>,
         body: String,
@@ -1673,6 +1730,7 @@ class OutboundSmsCustodyHandler(
         timestampEpochMs: Long,
         requestDeliveryReport: Boolean,
         useSimpleCharacters: Boolean,
+        threadId: Long? = null,
     ): OutboundSmsResult {
         if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
             return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
@@ -1681,23 +1739,127 @@ class OutboundSmsCustodyHandler(
         if (cleanedRecipients.isEmpty() || body.isBlank()) {
             return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message text")
         }
+
+        val dispatchedUris = ArrayList<Uri>()
+        val failedUris = ArrayList<Uri>()
+        val publicRecipients = ArrayList<String>()
+        var resolvedSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        var hasFailure = false
+        var lastFailureReason: String? = null
+        var lastFailureDetails: SmsSendFailureDetails? = null
+
+        for (recipient in cleanedRecipients) {
+            when (val decision = resolveRecipientVaultCustodySuspend(recipient = recipient, threadId = threadId)) {
+                RecipientVaultCustodyDecision.Public -> {
+                    publicRecipients += recipient
+                }
+                RecipientVaultCustodyDecision.Vaulted -> {
+                    val displayTitle =
+                        resolveContactDisplayNameSafely(context, contactsResolver, recipient) ?: recipient
+                    val vaultResult =
+                        sendVaultSmsSuspend(
+                            threadId = threadId?.takeIf { it > 0L } ?: 0L,
+                            recipient = recipient,
+                            displayTitle = displayTitle,
+                            body = body,
+                            subId = subId,
+                            timestampEpochMs = timestampEpochMs,
+                        )
+                    if (vaultResult is OutboundSmsResult.Sent) {
+                        dispatchedUris += vaultResult.messageUris
+                        resolvedSubId = vaultResult.resolvedSubId
+                    } else if (vaultResult is OutboundSmsResult.Failed) {
+                        hasFailure = true
+                        failedUris += vaultResult.failedUris
+                        lastFailureReason = vaultResult.reason
+                        lastFailureDetails = vaultResult.failureDetails
+                    }
+                }
+                is RecipientVaultCustodyDecision.LookupFailed -> {
+                    hasFailure = true
+                    lastFailureReason = decision.reason
+                    lastFailureDetails = decision.failureDetails
+                }
+            }
+        }
+
+        if (publicRecipients.isNotEmpty()) {
+            val publicResult =
+                dispatchPublicOutboundSmsBatch(
+                    publicRecipients = publicRecipients,
+                    body = body,
+                    subId = subId,
+                    timestampEpochMs = timestampEpochMs,
+                    requestDeliveryReport = requestDeliveryReport,
+                    useSimpleCharacters = useSimpleCharacters,
+                )
+            dispatchedUris += publicResult.dispatchedUris
+            failedUris += publicResult.failedUris
+            if (publicResult.resolvedSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                resolvedSubId = publicResult.resolvedSubId
+            }
+            if (publicResult.hasFailure) {
+                hasFailure = true
+                lastFailureReason = publicResult.failureReason ?: lastFailureReason
+                lastFailureDetails = publicResult.failureDetails ?: lastFailureDetails
+            }
+        }
+
+        return if (!hasFailure && failedUris.isEmpty() && dispatchedUris.isNotEmpty()) {
+            OutboundSmsResult.Sent(dispatchedUris, resolvedSubId = resolvedSubId)
+        } else {
+            OutboundSmsResult.Failed(
+                failedUris = failedUris,
+                reason = lastFailureReason ?: "One or more messages failed to send",
+                failureDetails = lastFailureDetails,
+            )
+        }
+    }
+
+    private data class PublicBatchDispatchOutcome(
+        val dispatchedUris: List<Uri>,
+        val failedUris: List<Uri>,
+        val resolvedSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        val hasFailure: Boolean = false,
+        val failureReason: String? = null,
+        val failureDetails: SmsSendFailureDetails? = null,
+    )
+
+    @Suppress("LongParameterList", "LongMethod")
+    private suspend fun dispatchPublicOutboundSmsBatch(
+        publicRecipients: List<String>,
+        body: String,
+        subId: Int,
+        timestampEpochMs: Long,
+        requestDeliveryReport: Boolean,
+        useSimpleCharacters: Boolean,
+    ): PublicBatchDispatchOutcome {
         val effectiveBody =
             if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
         val subIdResolution = OutboundSimResolver.resolve(subId, activeSimProvider)
         if (subIdResolution !is OutboundSimResolution.Active) {
-            return rejectBatchForInactiveSim(
-                recipients = cleanedRecipients,
-                effectiveBody = effectiveBody,
-                requestedSubId = subId,
-                timestampEpochMs = timestampEpochMs,
+            val inactiveFailure =
+                rejectBatchForInactiveSim(
+                    recipients = publicRecipients,
+                    effectiveBody = effectiveBody,
+                    requestedSubId = subId,
+                    timestampEpochMs = timestampEpochMs,
+                )
+            return PublicBatchDispatchOutcome(
+                dispatchedUris = emptyList(),
+                failedUris = inactiveFailure.failedUris,
+                hasFailure = true,
+                failureReason = inactiveFailure.reason,
+                failureDetails = inactiveFailure.failureDetails,
             )
         }
         val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         val dispatchedUris = ArrayList<Uri>()
         val failedUris = ArrayList<Uri>()
         var lastFailureDetails: SmsSendFailureDetails? = null
+        var hasFailure = false
 
-        for (recipient in cleanedRecipients) {
+        for (recipient in publicRecipients) {
             val outboxUri =
                 providerStore.insertOutboxRow(
                     recipient = recipient,
@@ -1726,6 +1888,7 @@ class OutboundSmsCustodyHandler(
                 }
                 logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             } else {
+                hasFailure = true
                 val failureDetails = SmsSendFailureMapper.fromDispatchException(dispatchAttempt.exceptionOrNull())
                 lastFailureDetails = failureDetails
                 val failedUri =
@@ -1749,18 +1912,14 @@ class OutboundSmsCustodyHandler(
                 )
             }
         }
-
         providerStore.refreshInboxIfAuthorized()
-
-        return if (failedUris.isEmpty() && dispatchedUris.isNotEmpty()) {
-            OutboundSmsResult.Sent(dispatchedUris, resolvedSubId = effectiveSubId)
-        } else {
-            OutboundSmsResult.Failed(
-                failedUris = failedUris,
-                reason = "One or more messages failed to send",
-                failureDetails = lastFailureDetails,
-            )
-        }
+        return PublicBatchDispatchOutcome(
+            dispatchedUris = dispatchedUris,
+            failedUris = failedUris,
+            resolvedSubId = effectiveSubId,
+            hasFailure = hasFailure,
+            failureDetails = lastFailureDetails,
+        )
     }
 
     private suspend fun rejectBatchForInactiveSim(

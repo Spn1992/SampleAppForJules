@@ -49,6 +49,7 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.WorkManagerAwayModeExpir
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.EntryPoint
@@ -419,7 +420,19 @@ class NotificationActionReceiver(
                     recipients = listOf(sender),
                     body = effectiveReplyBody,
                     subId = subId,
+                    threadId = effectiveThreadId,
                 )
+            val isVaultRouted =
+                when (result) {
+                    is OutboundSmsResult.Sent -> result.messageUris.any(VaultSmsUriContract::isVaultSmsUri)
+                    is OutboundSmsResult.Failed -> result.failedUris.any(VaultSmsUriContract::isVaultSmsUri)
+                }
+            if (isVaultRouted) {
+                if (notificationId > 0) {
+                    dispatcher.cancelThreadNotification(notificationId)
+                }
+                return@launchUnlockedAsync
+            }
             val senderDisplayName =
                 runCatching {
                     contactsResolver

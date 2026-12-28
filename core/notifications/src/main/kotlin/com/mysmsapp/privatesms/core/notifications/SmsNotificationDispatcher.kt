@@ -1446,6 +1446,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
     }
 
+    @Suppress("ReturnCount")
     override suspend fun appendInlineReplySuspend(
         notificationId: Int,
         sender: String,
@@ -1455,6 +1456,21 @@ class AndroidSmsNotificationDispatcher private constructor(
         senderDisplayName: String?,
     ) {
         if (replyText.isBlank()) return
+        val existing = threadStates[notificationId]
+        val effectiveThreadId = threadId?.takeIf { it > 0L } ?: existing?.threadId
+        val effectiveSender = sender.ifBlank { existing?.sender.orEmpty() }
+        if (
+            !isFailedMessageNotificationPermittedSuspend(
+                threadId = effectiveThreadId,
+                recipient = effectiveSender,
+                messageUri = null,
+            )
+        ) {
+            if (notificationId > 0) {
+                cancelThreadNotification(notificationId)
+            }
+            return
+        }
         redactedRepeatContexts.remove(notificationId)
         resolveRepeatAlertScheduler().cancelRepeat(notificationId)
         ensureChannelsRegistered()

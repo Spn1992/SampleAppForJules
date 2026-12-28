@@ -611,25 +611,36 @@ class HeadlessSmsSendService(
                     .onFailure { if (it is CancellationException) throw it }
                     .getOrNull()
         for (recipient in recipients) {
-            val effectiveThreadId =
-                OutboundSmsSignatureApplier.resolveEffectiveThreadId(
-                    recipient = recipient,
-                    threadRepo = threadRepo,
-                )
-            val signedBody =
-                OutboundSmsSignatureApplier.applyConfiguredSignature(
-                    body = rawBody,
-                    recipient = recipient,
+            runCatching {
+                val effectiveThreadId =
+                    OutboundSmsSignatureApplier.resolveEffectiveThreadId(
+                        recipient = recipient,
+                        threadRepo = threadRepo,
+                    )
+                val signedBody =
+                    OutboundSmsSignatureApplier.applyConfiguredSignature(
+                        body = rawBody,
+                        recipient = recipient,
+                        threadId = effectiveThreadId,
+                        requestedSubId = subId,
+                        activeSimProvider = activeSimProvider,
+                        metadataDao = metadataDao,
+                    )
+                outboundHandler.sendAndPersistSmsSuspend(
+                    recipients = listOf(recipient),
+                    body = signedBody,
+                    subId = subId,
                     threadId = effectiveThreadId,
-                    requestedSubId = subId,
-                    activeSimProvider = activeSimProvider,
-                    metadataDao = metadataDao,
                 )
-            outboundHandler.sendAndPersistSmsSuspend(
-                recipients = listOf(recipient),
-                body = signedBody,
-                subId = subId,
-            )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                lastSendError = throwable
+                logger.error(
+                    "HeadlessSmsSendService",
+                    LogEvent.OUTBOUND_SMS_FAILED,
+                    throwable = throwable,
+                )
+            }
         }
     }
 }
