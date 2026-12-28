@@ -13,8 +13,12 @@ import android.provider.BaseColumns
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -214,6 +218,210 @@ class IncrementalThreadSummaryCacheTest {
             assertEquals(13L, loader.summaryBuildCountForTesting())
         }
 
+    @Test
+    fun `single thread vault evicts incrementally without full provider scan or replaceAll`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            seedVaultScenarioThreads(baseNow = baseNow, includeActiveDraft = true)
+            val clock = AtomicLong(baseNow)
+            val summaryDao = CountingInboxThreadSummaryDao(database.inboxThreadSummaryDao())
+            val loader = createLoader(clock = clock, inboxThreadSummaryDao = summaryDao, vaultTrashDao = database.vaultTrashDao())
+
+            assertEquals(30, loader.loadThreadsReadOnly().size)
+            assertEquals(30, database.inboxThreadSummaryDao().getAll().size)
+            val initialCacheSize = loader.classificationCacheSizeForTesting()
+            assertTrue(initialCacheSize >= 30)
+
+            smsProvider.resetQueryCounters()
+            summaryDao.resetCounters()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 5L, normalizedAddressKey = "+919800000005", lockedAtMillis = baseNow),
+            )
+
+            val afterVault = loader.loadThreadsReadOnly()
+            assertEquals("Vaulting 1 thread must issue 0 full-table scans", 0, smsProvider.fullTableScanCount)
+            assertTrue("Vaulting 1 thread must issue 0 targeted thread queries", smsProvider.targetedThreadQueries.isEmpty())
+            assertEquals("Vaulting 1 thread must not call replaceAll", 0, summaryDao.replaceAllCalls)
+            assertEquals(1, summaryDao.deleteByThreadKeysInChunksCalls)
+            assertEquals(listOf("thread:5"), summaryDao.deletedThreadKeys)
+            assertEquals("Classification cache should remain intact", initialCacheSize, loader.classificationCacheSizeForTesting())
+            assertEquals(29, afterVault.size)
+            assertFalse(afterVault.any { it.threadId == 5L })
+            assertFalse(loader.draftsByThreadKey.value.containsKey("thread:5"))
+            assertEquals("Draft on active thread 6", loader.draftsByThreadKey.value["thread:6"]?.draftBody)
+
+            val persistedAfterVault = database.inboxThreadSummaryDao().getAll()
+            assertEquals(29, persistedAfterVault.size)
+            assertFalse(persistedAfterVault.any { it.threadKey == "thread:5" })
+
+            val freshLoader = createLoader(clock = clock, vaultTrashDao = database.vaultTrashDao())
+            assertEquals(freshLoader.loadThreadsReadOnly(), afterVault)
+            assertEquals(freshLoader.draftsByThreadKey.value, loader.draftsByThreadKey.value)
+        }
+
+    @Test
+    fun `single thread unvault queries only affected thread_id without full scan or replaceAll`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            seedVaultScenarioThreads(baseNow = baseNow, includeActiveDraft = false)
+            val clock = AtomicLong(baseNow)
+            val summaryDao = CountingInboxThreadSummaryDao(database.inboxThreadSummaryDao())
+            val loader = createLoader(clock = clock, inboxThreadSummaryDao = summaryDao, vaultTrashDao = database.vaultTrashDao())
+
+            loader.loadThreadsReadOnly()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 5L, normalizedAddressKey = "+919800000005", lockedAtMillis = baseNow),
+            )
+            val whileVaulted = loader.loadThreadsReadOnly()
+            assertEquals(29, whileVaulted.size)
+            assertFalse(whileVaulted.any { it.threadId == 5L })
+
+            smsProvider.resetQueryCounters()
+            summaryDao.resetCounters()
+            database.vaultTrashDao().deleteVaultedThreadsByIds(listOf(5L))
+
+            val afterUnvault = loader.loadThreadsReadOnly()
+            assertEquals("Unvaulting 1 thread must issue 0 full-table scans", 0, smsProvider.fullTableScanCount)
+            assertEquals(listOf(setOf(5L)), smsProvider.targetedThreadQueries)
+            assertEquals("Unvaulting 1 thread must not call replaceAll", 0, summaryDao.replaceAllCalls)
+            assertEquals(1, summaryDao.upsertInChunksCalls)
+            assertEquals(listOf("thread:5"), summaryDao.upsertedThreadKeys)
+            assertEquals(30, afterUnvault.size)
+            val restoredThread5 = afterUnvault.first { it.threadId == 5L }
+            assertEquals("Unread message on thread 5", restoredThread5.snippet)
+            assertEquals(1, restoredThread5.unreadCount)
+            assertEquals("Draft on thread 5", loader.draftsByThreadKey.value["thread:5"]?.draftBody)
+
+            val persistedAfterUnvault = database.inboxThreadSummaryDao().getAll()
+            assertEquals(30, persistedAfterUnvault.size)
+            assertEquals(1, persistedAfterUnvault.first { it.threadKey == "thread:5" }.unreadCount)
+
+            val freshLoader = createLoader(clock = clock, vaultTrashDao = database.vaultTrashDao())
+            assertEquals(freshLoader.loadThreadsReadOnly(), afterUnvault)
+            assertEquals(freshLoader.draftsByThreadKey.value, loader.draftsByThreadKey.value)
+        }
+
+    private fun seedVaultScenarioThreads(
+        baseNow: Long,
+        includeActiveDraft: Boolean,
+    ) {
+        seedThreads(count = 30, baseNow = baseNow, ageOffsetMs = 3L * 60L * 60_000L)
+        smsProvider.addRow(
+            id = 31L,
+            threadId = 5L,
+            address = "+919800000005",
+            body = "Unread message on thread 5",
+            date = baseNow - 60_000L,
+            read = 0,
+        )
+        smsProvider.addRow(
+            id = 32L,
+            threadId = 5L,
+            address = "+919800000005",
+            body = "Draft on thread 5",
+            date = baseNow - 90_000L,
+            read = 1,
+            type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
+        )
+        if (includeActiveDraft) {
+            smsProvider.addRow(
+                id = 33L,
+                threadId = 6L,
+                address = "+919800000006",
+                body = "Draft on active thread 6",
+                date = baseNow - 20_000L,
+                read = 1,
+                type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
+            )
+        }
+    }
+
+    @Test
+    fun `address-only unvault falls back to full rebuild and restores thread`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            seedThreads(count = 15, baseNow = baseNow, ageOffsetMs = 3L * 60L * 60_000L)
+            val clock = AtomicLong(baseNow)
+            val summaryDao = CountingInboxThreadSummaryDao(database.inboxThreadSummaryDao())
+            val loader =
+                createLoader(
+                    clock = clock,
+                    inboxThreadSummaryDao = summaryDao,
+                    vaultTrashDao = database.vaultTrashDao(),
+                )
+
+            assertEquals(15, loader.loadThreadsReadOnly().size)
+
+            // Vault thread 4 by address only (threadId = 0L).
+            smsProvider.resetQueryCounters()
+            summaryDao.resetCounters()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 0L,
+                    normalizedAddressKey = "+919800000004",
+                    lockedAtMillis = baseNow,
+                ),
+            )
+            val afterVault = loader.loadThreadsReadOnly()
+            assertEquals(14, afterVault.size)
+            assertFalse(afterVault.any { it.threadId == 4L })
+            assertEquals(0, smsProvider.fullTableScanCount)
+            assertEquals(0, summaryDao.replaceAllCalls)
+
+            // Unvault address-only entry -> must fall back to full rebuild.
+            smsProvider.resetQueryCounters()
+            summaryDao.resetCounters()
+            database.vaultTrashDao().deleteVaultedThreadsByIds(listOf(0L))
+
+            val afterUnvault = loader.loadThreadsReadOnly()
+            assertEquals("Address-only unvault must fall back to full scan", 1, smsProvider.fullTableScanCount)
+            assertEquals("Address-only unvault must call replaceAll", 1, summaryDao.replaceAllCalls)
+            assertEquals(15, afterUnvault.size)
+            assertTrue(afterUnvault.any { it.threadId == 4L })
+            assertEquals(15, database.inboxThreadSummaryDao().getAll().size)
+        }
+
+    @Test
+    fun `bulk unvault exceeding threshold falls back to full rebuild and restores all threads`() =
+        runTest {
+            val baseNow = 1_765_000_000_000L
+            seedThreads(count = 30, baseNow = baseNow, ageOffsetMs = 3L * 60L * 60_000L)
+            val clock = AtomicLong(baseNow)
+            val summaryDao = CountingInboxThreadSummaryDao(database.inboxThreadSummaryDao())
+            val loader =
+                createLoader(
+                    clock = clock,
+                    inboxThreadSummaryDao = summaryDao,
+                    vaultTrashDao = database.vaultTrashDao(),
+                )
+
+            assertEquals(30, loader.loadThreadsReadOnly().size)
+
+            val bulkThreadIds = (1L..26L).toList()
+            database.vaultTrashDao().upsertVaultedThreads(
+                bulkThreadIds.map { tid ->
+                    VaultedThreadEntity(
+                        threadId = tid,
+                        normalizedAddressKey = "+91980000%04d".format(tid),
+                        lockedAtMillis = baseNow,
+                    )
+                },
+            )
+            val afterBulkVault = loader.loadThreadsReadOnly()
+            assertEquals(4, afterBulkVault.size)
+
+            // Unvault 26 threads (> BULK_DELETION_REBUILD_THRESHOLD = 25) -> must fall back to full rebuild.
+            smsProvider.resetQueryCounters()
+            summaryDao.resetCounters()
+            database.vaultTrashDao().deleteVaultedThreadsByIds(bulkThreadIds)
+
+            val afterBulkUnvault = loader.loadThreadsReadOnly()
+            assertEquals("Bulk unvault > 25 must fall back to full scan", 1, smsProvider.fullTableScanCount)
+            assertEquals("Bulk unvault > 25 must call replaceAll", 1, summaryDao.replaceAllCalls)
+            assertEquals(30, afterBulkUnvault.size)
+            assertEquals(30, database.inboxThreadSummaryDao().getAll().size)
+        }
+
     private fun seedThreads(
         count: Int,
         baseNow: Long,
@@ -237,6 +445,8 @@ class IncrementalThreadSummaryCacheTest {
         clock: AtomicLong,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
+        inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+        vaultTrashDao: VaultTrashDao? = null,
     ): ContentResolverTelephonyInboxThreadLoader =
         ContentResolverTelephonyInboxThreadLoader(
             context = app,
@@ -244,7 +454,9 @@ class IncrementalThreadSummaryCacheTest {
             ioDispatcher = Dispatchers.Unconfined,
             threadTriageStateDao = database.threadTriageStateDao(),
             contactsResolver = contactsResolver,
+            inboxThreadSummaryDao = inboxThreadSummaryDao,
             activeSimProvider = activeSimProvider,
+            vaultTrashDao = vaultTrashDao,
         ).apply {
             clockMillisProvider = { clock.get() }
         }
@@ -297,11 +509,58 @@ class IncrementalThreadSummaryCacheTest {
         val subId: Int,
     )
 
+    private class CountingInboxThreadSummaryDao(
+        private val delegate: InboxThreadSummaryDao,
+    ) : InboxThreadSummaryDao by delegate {
+        var replaceAllCalls: Int = 0
+            private set
+        var deleteByThreadKeysInChunksCalls: Int = 0
+            private set
+        val deletedThreadKeys = mutableListOf<String>()
+        var upsertInChunksCalls: Int = 0
+            private set
+        val upsertedThreadKeys = mutableListOf<String>()
+
+        fun resetCounters() {
+            replaceAllCalls = 0
+            deleteByThreadKeysInChunksCalls = 0
+            deletedThreadKeys.clear()
+            upsertInChunksCalls = 0
+            upsertedThreadKeys.clear()
+        }
+
+        override suspend fun replaceAll(summaries: List<InboxThreadSummaryEntity>) {
+            replaceAllCalls += 1
+            delegate.replaceAll(summaries)
+        }
+
+        override suspend fun deleteByThreadKeysInChunks(threadKeys: List<String>) {
+            deleteByThreadKeysInChunksCalls += 1
+            deletedThreadKeys.addAll(threadKeys)
+            delegate.deleteByThreadKeysInChunks(threadKeys)
+        }
+
+        override suspend fun upsertInChunks(summaries: List<InboxThreadSummaryEntity>) {
+            upsertInChunksCalls += 1
+            upsertedThreadKeys.addAll(summaries.map { it.threadKey })
+            delegate.upsertInChunks(summaries)
+        }
+    }
+
     class IncrementalTestSmsProvider : ContentProvider() {
         private val rows = mutableListOf<TestSmsRow>()
+        var fullTableScanCount: Int = 0
+            private set
+        val targetedThreadQueries = mutableListOf<Set<Long>>()
 
         fun clear() {
             rows.clear()
+            resetQueryCounters()
+        }
+
+        fun resetQueryCounters() {
+            fullTableScanCount = 0
+            targetedThreadQueries.clear()
         }
 
         @Suppress("LongParameterList")
@@ -340,9 +599,24 @@ class IncrementalThreadSummaryCacheTest {
                     Telephony.Sms.SUBSCRIPTION_ID,
                 )
             val cursor = MatrixCursor(cols)
+            val threadInQuery = selection?.contains("${Telephony.Sms.THREAD_ID} IN") == true
+            val allowedThreadIds =
+                if (threadInQuery) {
+                    selectionArgs
+                        ?.mapNotNull { it.toLongOrNull() }
+                        ?.toSet()
+                        .orEmpty()
+                        .also { targetedThreadQueries += it }
+                } else {
+                    null
+                }
             val afterId =
                 if (selection?.contains("${Telephony.Sms._ID} > ?") == true) {
-                    selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L
+                    val parsed = selectionArgs?.firstOrNull()?.toLongOrNull() ?: 0L
+                    if (parsed == 0L) {
+                        fullTableScanCount += 1
+                    }
+                    parsed
                 } else {
                     0L
                 }
@@ -351,7 +625,8 @@ class IncrementalThreadSummaryCacheTest {
             val filtered =
                 rows
                     .filter { row ->
-                        row.id > afterId &&
+                        (allowedThreadIds == null || row.threadId in allowedThreadIds) &&
+                            row.id > afterId &&
                             (
                                 !unreadOnly ||
                                     (row.read == 0 && row.type != Telephony.Sms.MESSAGE_TYPE_DRAFT) ||
