@@ -1,19 +1,47 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,10 +72,107 @@ object PassbookManualCashTestTags {
     const val AMOUNT_PRIVACY_HINT = "passbook_cash_amount_privacy_hint"
     const val DIRECTION_EXPENSE_CHIP = "passbook_cash_direction_expense"
     const val DIRECTION_INCOME_CHIP = "passbook_cash_direction_income"
+    const val DIRECTION_TRANSFER_CHIP = "passbook_cash_direction_transfer"
+    const val ACCOUNT_PICKER_BUTTON = "passbook_cash_account_picker_button"
+    const val SOURCE_ACCOUNT_PICKER_BUTTON = "passbook_cash_source_account_picker_button"
+    const val DESTINATION_ACCOUNT_PICKER_BUTTON = "passbook_cash_destination_account_picker_button"
+    const val ACCOUNT_PICKER_SHEET = "passbook_cash_account_picker_sheet"
+    const val SAME_ACCOUNT_ERROR = "passbook_cash_same_account_error"
+    const val ADJUST_NET_WORTH_BALANCE_TOGGLE = "passbook_cash_adjust_net_worth_balance_toggle"
 
     fun categoryChip(category: PassbookExpenseCategory): String = "passbook_cash_category_${category.name}"
 
     fun categoryChipByKey(categoryKey: PassbookCategoryKey): String = "passbook_cash_category_${categoryKey.rawKey}"
+
+    fun accountPickerOption(accountId: String): String = "passbook_cash_account_option_$accountId"
+}
+
+enum class ManualEntryAccountSource {
+    CASH_WALLET,
+    SMS_ACCOUNT,
+    MANUAL_NET_WORTH,
+}
+
+data class ManualEntryAccountOption(
+    val accountId: String,
+    val displayLabel: String,
+    val institution: String,
+    val accountKind: AccountKind,
+    val last4: String,
+    val source: ManualEntryAccountSource,
+    val manualAccountSide: PassbookManualAccountSide? = null,
+)
+
+private enum class ManualEntryAccountPickerTarget {
+    SINGLE_ACCOUNT,
+    TRANSFER_SOURCE,
+    TRANSFER_DESTINATION,
+}
+
+internal fun defaultCashWalletAccountOption(): ManualEntryAccountOption =
+    ManualEntryAccountOption(
+        accountId = MANUAL_CASH_ACCOUNT_ID,
+        displayLabel = MANUAL_CASH_DISPLAY_NAME,
+        institution = MANUAL_CASH_INSTITUTION,
+        accountKind = AccountKind.WALLET,
+        last4 = MANUAL_CASH_LAST4,
+        source = ManualEntryAccountSource.CASH_WALLET,
+    )
+
+fun buildManualEntryAccountOptions(
+    smsAccounts: List<FinancialAccountRef>,
+    manualAccounts: List<PassbookManualAccount>,
+    accountNicknames: Map<String, String> = emptyMap(),
+): List<ManualEntryAccountOption> {
+    val result = ArrayList<ManualEntryAccountOption>(1 + smsAccounts.size + manualAccounts.size)
+    val seenIds = HashSet<String>()
+    val cashOption = defaultCashWalletAccountOption()
+    result.add(cashOption)
+    seenIds.add(cashOption.accountId)
+
+    for (account in smsAccounts) {
+        val id = account.accountId.trim()
+        if (id.isEmpty() || !seenIds.add(id)) continue
+        result.add(
+            ManualEntryAccountOption(
+                accountId = id,
+                displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                institution = account.institution.trim().ifEmpty { account.displayName },
+                accountKind = account.accountKind,
+                last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(account.last4),
+                source = ManualEntryAccountSource.SMS_ACCOUNT,
+            ),
+        )
+    }
+
+    for (manualAccount in manualAccounts) {
+        if (manualAccount.isHidden) continue
+        val id = manualAccount.accountId.trim()
+        if (id.isEmpty() || !seenIds.add(id)) continue
+        val label = manualAccount.name.trim().ifEmpty { manualAccount.category.defaultLabel }
+        result.add(
+            ManualEntryAccountOption(
+                accountId = id,
+                displayLabel = label,
+                institution = label,
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = MANUAL_CASH_LAST4,
+                source = ManualEntryAccountSource.MANUAL_NET_WORTH,
+                manualAccountSide = manualAccount.side,
+            ),
+        )
+    }
+
+    return result
+}
+
+fun isTransferAccountSelectionValid(
+    sourceAccountId: String,
+    destinationAccountId: String?,
+): Boolean {
+    val normalizedSource = sourceAccountId.trim()
+    val normalizedDest = destinationAccountId?.trim().orEmpty()
+    return normalizedSource.isNotEmpty() && normalizedDest.isNotEmpty() && normalizedSource != normalizedDest
 }
 
 private val CASH_DATE_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -93,10 +218,26 @@ internal fun PassbookManualCashEditorSheet(
     onSaveWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
     onSaveRecurringTemplate: ((ManualRecurringTemplate) -> Unit)? = null,
     allowRepeatToggle: Boolean = existingExpense == null && onSaveRecurringTemplate != null,
+    availableAccounts: List<FinancialAccountRef> = emptyList(),
+    manualAccounts: List<PassbookManualAccount> = emptyList(),
+    accountNicknames: Map<String, String> = emptyMap(),
+    onAdjustManualAccountBalance: ((accountId: String, deltaPaise: Long) -> Unit)? = null,
 ) {
+    FlagSecureScreenEffect(enabled = true)
+
     val isEditing = existingExpense != null
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
     val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
+
+    val accountOptions =
+        remember(availableAccounts, manualAccounts, accountNicknames) {
+            buildManualEntryAccountOptions(
+                smsAccounts = availableAccounts,
+                manualAccounts = manualAccounts,
+                accountNicknames = accountNicknames,
+            )
+        }
+    val accountOptionsById = remember(accountOptions) { accountOptions.associateBy { it.accountId } }
 
     val amountState =
         rememberPassbookPrivacyAmountState(
@@ -105,14 +246,27 @@ internal fun PassbookManualCashEditorSheet(
             stateKey,
         )
     val initialDirection =
-        if (existingExpense?.direction == TransactionDirection.CREDIT) {
-            TransactionDirection.CREDIT
-        } else {
-            TransactionDirection.DEBIT
+        when (existingExpense?.direction) {
+            TransactionDirection.CREDIT -> TransactionDirection.CREDIT
+            TransactionDirection.NEUTRAL -> TransactionDirection.NEUTRAL
+            else -> TransactionDirection.DEBIT
         }
     var selectedDirection by remember(stateKey) {
         mutableStateOf(initialDirection)
     }
+    val initialAccountId =
+        existingExpense?.accountId?.trim()?.takeIf { it.isNotEmpty() } ?: MANUAL_CASH_ACCOUNT_ID
+    var selectedAccountId by remember(stateKey) {
+        mutableStateOf(initialAccountId)
+    }
+    val initialDestinationAccountId = existingExpense?.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
+    var selectedDestinationAccountId by remember(stateKey) {
+        mutableStateOf(initialDestinationAccountId)
+    }
+    var adjustNetWorthBalance by remember(stateKey) { mutableStateOf(true) }
+    var showSameAccountError by remember(stateKey) { mutableStateOf(false) }
+    var activePickerTarget by remember { mutableStateOf<ManualEntryAccountPickerTarget?>(null) }
+
     val initialMerchantText = existingExpense?.merchantName.orEmpty()
     var merchantText by remember(stateKey) {
         mutableStateOf(initialMerchantText)
@@ -146,10 +300,24 @@ internal fun PassbookManualCashEditorSheet(
     var remainingCountText by remember(stateKey) { mutableStateOf("") }
     var showRemainingCountError by remember(stateKey) { mutableStateOf(false) }
 
+    val isTransfer = selectedDirection == TransactionDirection.NEUTRAL
+    val selectedSourceOption =
+        resolveSelectedAccountOption(
+            accountId = selectedAccountId,
+            optionsById = accountOptionsById,
+            existingExpense = existingExpense,
+        )
+    val selectedDestinationOption = selectedDestinationAccountId?.let(accountOptionsById::get)
+    val involvesManualNetWorthAccount =
+        selectedSourceOption.source == ManualEntryAccountSource.MANUAL_NET_WORTH ||
+            (isTransfer && selectedDestinationOption?.source == ManualEntryAccountSource.MANUAL_NET_WORTH)
+
     val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
         amountDirty ||
             selectedDirection != initialDirection ||
+            selectedAccountId != initialAccountId ||
+            selectedDestinationAccountId != initialDestinationAccountId ||
             merchantText.trim() != initialMerchantText.trim() ||
             selectedCategoryKey != initialCategoryKey ||
             selectedEpochMillis != initialEpochMillis ||
@@ -174,18 +342,29 @@ internal fun PassbookManualCashEditorSheet(
         onRequestDismiss = requestDismiss,
         onPrimaryActionClick = {
             val paise = amountState.resolveRequiredPaise()
-            val trimmedMerchant = merchantText.trim()
+            val transferAccountsValid =
+                !isTransfer || isTransferAccountSelectionValid(selectedAccountId, selectedDestinationAccountId)
+            val trimmedMerchant =
+                if (isTransfer && merchantText.trim().isEmpty() && selectedDestinationOption != null) {
+                    "Transfer: ${selectedSourceOption.displayLabel} -> ${selectedDestinationOption.displayLabel}"
+                } else {
+                    merchantText.trim()
+                }
             val (remainingValid, parsedRemaining) =
-                if (isRepeatEnabled && allowRepeatToggle) {
+                if (!isTransfer && isRepeatEnabled && allowRepeatToggle) {
                     parseOptionalRemainingCount(remainingCountText)
                 } else {
                     true to null
                 }
             showAmountError = paise == null
-            showMerchantError = trimmedMerchant.isEmpty()
+            showMerchantError = !isTransfer && trimmedMerchant.isEmpty()
+            showSameAccountError = !transferAccountsValid
             showRemainingCountError = !remainingValid
-            if (paise != null && trimmedMerchant.isNotEmpty() && remainingValid) {
-                if (isRepeatEnabled && allowRepeatToggle && onSaveRecurringTemplate != null) {
+            val canSaveEntry = paise != null && trimmedMerchant.isNotEmpty()
+            val canSaveTransferAndRecurrence = transferAccountsValid && remainingValid
+            if (canSaveEntry && canSaveTransferAndRecurrence) {
+                val saveAsRecurring = !isTransfer && isRepeatEnabled && allowRepeatToggle
+                if (saveAsRecurring && onSaveRecurringTemplate != null) {
                     val startDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
                     val template =
                         buildActiveManualRecurringTemplate(
@@ -204,30 +383,40 @@ internal fun PassbookManualCashEditorSheet(
                     onSaveRecurringTemplate(template)
                     onDismiss()
                 } else {
-                    val updated =
-                        if (existingExpense != null) {
-                            existingExpense.copy(
-                                merchantName = trimmedMerchant,
-                                amountPaise = paise,
-                                category = selectedCategoryKey?.builtInOrNull,
-                                occurredAtEpochMillis = selectedEpochMillis,
-                                note = noteText.trim(),
-                                tags = parseTransactionTags(tagsText),
-                                direction = selectedDirection,
-                            )
+                    val resolvedState =
+                        if (isTransfer) {
+                            FinancialTransactionState.INTERNAL_TRANSFER
                         } else {
-                            ManualCashExpense(
-                                merchantName = trimmedMerchant,
-                                amountPaise = paise,
-                                category = selectedCategoryKey?.builtInOrNull,
-                                occurredAtEpochMillis = selectedEpochMillis,
-                                note = noteText.trim(),
-                                tags = parseTransactionTags(tagsText),
-                                direction = selectedDirection,
-                            )
+                            existingExpense
+                                ?.state
+                                ?.takeUnless { it == FinancialTransactionState.INTERNAL_TRANSFER }
+                                ?: FinancialTransactionState.POSTED_EXPENSE
                         }
+                    val resolvedCategoryKey = if (isTransfer) null else selectedCategoryKey
+                    val updated =
+                        buildSavedManualEntry(
+                            existingExpense = existingExpense,
+                            merchantName = trimmedMerchant,
+                            amountPaise = paise,
+                            categoryKey = resolvedCategoryKey,
+                            occurredAtEpochMillis = selectedEpochMillis,
+                            note = noteText.trim(),
+                            tags = parseTransactionTags(tagsText),
+                            state = resolvedState,
+                            direction = selectedDirection,
+                            sourceOption = selectedSourceOption,
+                            counterpartyAccountId = if (isTransfer) selectedDestinationAccountId else null,
+                        )
+                    if (involvesManualNetWorthAccount && adjustNetWorthBalance && onAdjustManualAccountBalance != null) {
+                        manualAccounts.forEach { manualAccount ->
+                            val delta = computeManualAccountBalanceDeltaPaise(manualAccount, updated)
+                            if (delta != 0L) {
+                                onAdjustManualAccountBalance(manualAccount.accountId, delta)
+                            }
+                        }
+                    }
                     if (onSaveWithCategoryKey != null) {
-                        onSaveWithCategoryKey(updated, selectedCategoryKey)
+                        onSaveWithCategoryKey(updated, resolvedCategoryKey)
                     } else {
                         onSave(updated)
                     }
@@ -248,12 +437,65 @@ internal fun PassbookManualCashEditorSheet(
         deleteButtonTestTag = PassbookManualCashTestTags.DELETE_BUTTON,
         onDeleteClick = { showDeleteConfirm = true },
     ) {
-        PassbookManualDirectionSelector(
+        ManualCashDirectionSelector(
             selectedDirection = selectedDirection,
-            onSelectDirection = { selectedDirection = it },
+            onSelectDirection = { next ->
+                selectedDirection = next
+                showSameAccountError = false
+                if (next == TransactionDirection.NEUTRAL) {
+                    isRepeatEnabled = false
+                    if (selectedDestinationAccountId == null || selectedDestinationAccountId == selectedAccountId) {
+                        selectedDestinationAccountId =
+                            accountOptions.firstOrNull { it.accountId != selectedAccountId }?.accountId
+                    }
+                }
+            },
             expenseChipTestTag = PassbookManualCashTestTags.DIRECTION_EXPENSE_CHIP,
             incomeChipTestTag = PassbookManualCashTestTags.DIRECTION_INCOME_CHIP,
+            transferChipTestTag = PassbookManualCashTestTags.DIRECTION_TRANSFER_CHIP,
         )
+
+        if (isTransfer) {
+            ManualEntryAccountSelectorRow(
+                label = stringResource(R.string.passbook_cash_source_account_label),
+                selectedLabel = selectedSourceOption.displayLabel,
+                buttonTestTag = PassbookManualCashTestTags.SOURCE_ACCOUNT_PICKER_BUTTON,
+                onClick = { activePickerTarget = ManualEntryAccountPickerTarget.TRANSFER_SOURCE },
+            )
+            ManualEntryAccountSelectorRow(
+                label = stringResource(R.string.passbook_cash_destination_account_label),
+                selectedLabel =
+                    selectedDestinationOption?.displayLabel
+                        ?: stringResource(R.string.passbook_cash_select_account_placeholder),
+                buttonTestTag = PassbookManualCashTestTags.DESTINATION_ACCOUNT_PICKER_BUTTON,
+                onClick = { activePickerTarget = ManualEntryAccountPickerTarget.TRANSFER_DESTINATION },
+            )
+            if (showSameAccountError) {
+                Text(
+                    text = stringResource(R.string.passbook_cash_same_account_error),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(PassbookManualCashTestTags.SAME_ACCOUNT_ERROR),
+                )
+            }
+        } else if (accountOptions.size > 1 || selectedAccountId != MANUAL_CASH_ACCOUNT_ID) {
+            ManualEntryAccountSelectorRow(
+                label = stringResource(R.string.passbook_cash_account_label),
+                selectedLabel = selectedSourceOption.displayLabel,
+                buttonTestTag = PassbookManualCashTestTags.ACCOUNT_PICKER_BUTTON,
+                onClick = { activePickerTarget = ManualEntryAccountPickerTarget.SINGLE_ACCOUNT },
+            )
+        }
+
+        if (involvesManualNetWorthAccount) {
+            PrivateSmsFilterChip(
+                selected = adjustNetWorthBalance,
+                onClick = { adjustNetWorthBalance = !adjustNetWorthBalance },
+                label = { Text(stringResource(R.string.passbook_cash_adjust_net_worth_toggle)) },
+                role = Role.Switch,
+                modifier = Modifier.testTag(PassbookManualCashTestTags.ADJUST_NET_WORTH_BALANCE_TOGGLE),
+            )
+        }
 
         PassbookManualEntryAmountAndMerchantFields(
             amountState = amountState,
@@ -273,23 +515,25 @@ internal fun PassbookManualCashEditorSheet(
             merchantErrorTestTag = PassbookManualCashTestTags.MERCHANT_ERROR,
         )
 
-        PassbookCategoryRadioSelector(
-            sectionTitle = stringResource(R.string.passbook_cash_category_label),
-            nullOptionLabel = stringResource(R.string.passbook_cash_category_auto),
-            selectedCategoryKey = selectedCategoryKey,
-            onSelectCategoryKey = { selectedCategoryKey = it },
-            customCategories = customCategories,
-            nullOptionTestTag = PassbookManualCashTestTags.CATEGORY_AUTO_CHIP,
-            builtInCategoryTestTag = PassbookManualCashTestTags::categoryChip,
-            customCategoryTestTag = PassbookManualCashTestTags::categoryChipByKey,
-        )
+        if (!isTransfer) {
+            PassbookCategoryRadioSelector(
+                sectionTitle = stringResource(R.string.passbook_cash_category_label),
+                nullOptionLabel = stringResource(R.string.passbook_cash_category_auto),
+                selectedCategoryKey = selectedCategoryKey,
+                onSelectCategoryKey = { selectedCategoryKey = it },
+                customCategories = customCategories,
+                nullOptionTestTag = PassbookManualCashTestTags.CATEGORY_AUTO_CHIP,
+                builtInCategoryTestTag = PassbookManualCashTestTags::categoryChip,
+                customCategoryTestTag = PassbookManualCashTestTags::categoryChipByKey,
+            )
+        }
 
         ManualCashDateSelectorField(
             selectedEpochMillis = selectedEpochMillis,
             onOpenDatePicker = { showDatePicker = true },
         )
 
-        if (allowRepeatToggle && onSaveRecurringTemplate != null) {
+        if (!isTransfer && allowRepeatToggle && onSaveRecurringTemplate != null) {
             PrivateSmsFilterChip(
                 selected = isRepeatEnabled,
                 onClick = { isRepeatEnabled = !isRepeatEnabled },
@@ -323,6 +567,49 @@ internal fun PassbookManualCashEditorSheet(
             tagsText = tagsText,
             onTagsChange = { tagsText = it },
             tagsInputTestTag = PassbookManualCashTestTags.TAGS_INPUT,
+        )
+    }
+
+    activePickerTarget?.let { target ->
+        val pickerTitle =
+            when (target) {
+                ManualEntryAccountPickerTarget.SINGLE_ACCOUNT ->
+                    stringResource(R.string.passbook_cash_account_picker_title)
+                ManualEntryAccountPickerTarget.TRANSFER_SOURCE ->
+                    stringResource(R.string.passbook_cash_source_account_picker_title)
+                ManualEntryAccountPickerTarget.TRANSFER_DESTINATION ->
+                    stringResource(R.string.passbook_cash_destination_account_picker_title)
+            }
+        val currentSelectionId =
+            when (target) {
+                ManualEntryAccountPickerTarget.SINGLE_ACCOUNT,
+                ManualEntryAccountPickerTarget.TRANSFER_SOURCE,
+                -> selectedAccountId
+                ManualEntryAccountPickerTarget.TRANSFER_DESTINATION -> selectedDestinationAccountId
+            }
+        ManualEntryAccountPickerSheet(
+            title = pickerTitle,
+            options = accountOptions,
+            selectedAccountId = currentSelectionId,
+            onDismiss = { activePickerTarget = null },
+            onSelectOption = { option ->
+                when (target) {
+                    ManualEntryAccountPickerTarget.SINGLE_ACCOUNT -> {
+                        selectedAccountId = option.accountId
+                    }
+                    ManualEntryAccountPickerTarget.TRANSFER_SOURCE -> {
+                        selectedAccountId = option.accountId
+                        showSameAccountError =
+                            selectedDestinationAccountId != null &&
+                            selectedDestinationAccountId == option.accountId
+                    }
+                    ManualEntryAccountPickerTarget.TRANSFER_DESTINATION -> {
+                        selectedDestinationAccountId = option.accountId
+                        showSameAccountError = selectedAccountId == option.accountId
+                    }
+                }
+                activePickerTarget = null
+            },
         )
     }
 
@@ -369,6 +656,239 @@ internal fun PassbookManualCashEditorSheet(
         )
     }
 }
+
+@Composable
+internal fun ManualCashDirectionSelector(
+    selectedDirection: TransactionDirection,
+    onSelectDirection: (TransactionDirection) -> Unit,
+    expenseChipTestTag: String,
+    incomeChipTestTag: String,
+    transferChipTestTag: String = PassbookManualCashTestTags.DIRECTION_TRANSFER_CHIP,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_cash_direction_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PrivateSmsFilterChip(
+                selected = selectedDirection == TransactionDirection.DEBIT,
+                onClick = { onSelectDirection(TransactionDirection.DEBIT) },
+                label = { Text(stringResource(R.string.passbook_cash_direction_expense)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(expenseChipTestTag),
+            )
+            PrivateSmsFilterChip(
+                selected = selectedDirection == TransactionDirection.CREDIT,
+                onClick = { onSelectDirection(TransactionDirection.CREDIT) },
+                label = { Text(stringResource(R.string.passbook_cash_direction_income)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(incomeChipTestTag),
+            )
+            PrivateSmsFilterChip(
+                selected = selectedDirection == TransactionDirection.NEUTRAL,
+                onClick = { onSelectDirection(TransactionDirection.NEUTRAL) },
+                label = { Text(stringResource(R.string.passbook_cash_direction_transfer)) },
+                role = Role.RadioButton,
+                modifier = Modifier.testTag(transferChipTestTag),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ManualEntryAccountSelectorRow(
+    label: String,
+    selectedLabel: String,
+    buttonTestTag: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SectionHeader(
+            title = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsOutlinedButton(
+            onClick = onClick,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(buttonTestTag),
+        ) {
+            Text(selectedLabel)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualEntryAccountPickerSheet(
+    title: String,
+    options: List<ManualEntryAccountOption>,
+    selectedAccountId: String?,
+    onDismiss: () -> Unit,
+    onSelectOption: (ManualEntryAccountOption) -> Unit,
+) {
+    FlagSecureScreenEffect(enabled = true)
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = PassbookManualCashTestTags.ACCOUNT_PICKER_SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
+        securePolicy = SecureFlagPolicy.SecureOn,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            options.forEach { option ->
+                val isSelected = option.accountId == selectedAccountId
+                val sourceLabel =
+                    when (option.source) {
+                        ManualEntryAccountSource.CASH_WALLET ->
+                            stringResource(R.string.passbook_cash_account_source_cash)
+                        ManualEntryAccountSource.SMS_ACCOUNT ->
+                            stringResource(R.string.passbook_cash_account_source_sms)
+                        ManualEntryAccountSource.MANUAL_NET_WORTH ->
+                            if (option.manualAccountSide == PassbookManualAccountSide.LIABILITY) {
+                                stringResource(R.string.passbook_cash_account_source_manual_liability)
+                            } else {
+                                stringResource(R.string.passbook_cash_account_source_manual_asset)
+                            }
+                    }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(
+                                selected = isSelected,
+                                onClick = { onSelectOption(option) },
+                                role = Role.RadioButton,
+                            ).padding(vertical = 6.dp)
+                            .testTag(PassbookManualCashTestTags.accountPickerOption(option.accountId)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = null,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = option.displayLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = sourceLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun resolveSelectedAccountOption(
+    accountId: String,
+    optionsById: Map<String, ManualEntryAccountOption>,
+    existingExpense: ManualCashExpense?,
+): ManualEntryAccountOption =
+    optionsById[accountId]
+        ?: existingExpense
+            ?.takeIf { it.accountId == accountId }
+            ?.let { existing ->
+                ManualEntryAccountOption(
+                    accountId = existing.accountId,
+                    displayLabel = existing.institution,
+                    institution = existing.institution,
+                    accountKind = existing.accountKind,
+                    last4 = existing.last4,
+                    source =
+                        if (existing.accountId == MANUAL_CASH_ACCOUNT_ID) {
+                            ManualEntryAccountSource.CASH_WALLET
+                        } else {
+                            ManualEntryAccountSource.SMS_ACCOUNT
+                        },
+                )
+            }
+        ?: defaultCashWalletAccountOption()
+
+@Suppress("LongParameterList")
+private fun buildSavedManualEntry(
+    existingExpense: ManualCashExpense?,
+    merchantName: String,
+    amountPaise: Long,
+    categoryKey: PassbookCategoryKey?,
+    occurredAtEpochMillis: Long,
+    note: String,
+    tags: List<String>,
+    state: FinancialTransactionState,
+    direction: TransactionDirection,
+    sourceOption: ManualEntryAccountOption,
+    counterpartyAccountId: String?,
+): ManualCashExpense =
+    if (existingExpense != null) {
+        existingExpense.copy(
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            category = categoryKey?.builtInOrNull,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            note = note,
+            tags = tags,
+            state = state,
+            direction = direction,
+            accountId = sourceOption.accountId,
+            institution = sourceOption.institution,
+            accountKind = sourceOption.accountKind,
+            last4 = sourceOption.last4,
+            counterpartyAccountId = counterpartyAccountId,
+        )
+    } else {
+        ManualCashExpense(
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            category = categoryKey?.builtInOrNull,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            note = note,
+            tags = tags,
+            state = state,
+            direction = direction,
+            accountId = sourceOption.accountId,
+            institution = sourceOption.institution,
+            accountKind = sourceOption.accountKind,
+            last4 = sourceOption.last4,
+            counterpartyAccountId = counterpartyAccountId,
+        )
+    }
 
 @Composable
 internal fun ManualCashDateSelectorField(

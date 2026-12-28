@@ -70,6 +70,7 @@ import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class WaveN904PassbookReceiptVaultUiAndRepoTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -163,7 +164,7 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
     @Test
     fun `deleteAttachmentsForTransaction removes files and rows idempotently`() =
         runTest {
-            val pngBytes = createTinyPngBytes()
+            val pngBytes = tinyPngBytes
             val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
 
             val cashAtt1 =
@@ -222,7 +223,7 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
     @Test
     fun `deleteAttachmentsForTransactions removes batch files and rows idempotently`() =
         runTest {
-            val pngBytes = createTinyPngBytes()
+            val pngBytes = tinyPngBytes
             val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
 
             val csvAtt1 =

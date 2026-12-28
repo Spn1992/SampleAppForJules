@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -71,7 +72,72 @@ data class PassbookManualAccount(
     val isHidden: Boolean = false,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
-)
+) {
+    fun withAdjustedBalance(
+        deltaPaise: Long,
+        updatedAtEpochMillis: Long,
+    ): PassbookManualAccount =
+        copy(
+            currentBalancePaise = (currentBalancePaise + deltaPaise).coerceAtLeast(0L),
+            updatedAtEpochMillis = updatedAtEpochMillis,
+        )
+}
+
+/**
+ * Computes the signed balance delta (in paise) that [entry] applies to a manual Net Worth [account].
+ *
+ * - For [PassbookManualAccountSide.ASSET]: inflows (transfer destination or credit) increase
+ *   balance (`+amountPaise`); outflows (transfer source or debit) decrease balance (`-amountPaise`).
+ * - For [PassbookManualAccountSide.LIABILITY]: repayments (transfer destination or credit) reduce
+ *   owed balance (`-amountPaise`); draws/charges (transfer source or debit) increase owed balance
+ *   (`+amountPaise`).
+ */
+fun computeManualAccountBalanceDeltaPaise(
+    account: PassbookManualAccount,
+    entry: ManualCashExpense,
+): Long {
+    if (entry.amountPaise <= 0L) return 0L
+    val sourceId = entry.accountId.trim()
+    val destId = entry.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
+    if (sourceId == destId) return 0L
+    val signedAssetDelta =
+        when (entry.direction) {
+            TransactionDirection.NEUTRAL ->
+                when (account.accountId) {
+                    destId -> entry.amountPaise
+                    sourceId -> -entry.amountPaise
+                    else -> 0L
+                }
+            TransactionDirection.CREDIT -> if (account.accountId == sourceId) entry.amountPaise else 0L
+            TransactionDirection.DEBIT -> if (account.accountId == sourceId) -entry.amountPaise else 0L
+            TransactionDirection.NOTICE -> 0L
+        }
+    return when (account.side) {
+        PassbookManualAccountSide.ASSET -> signedAssetDelta
+        PassbookManualAccountSide.LIABILITY -> -signedAssetDelta
+    }
+}
+
+/**
+ * Applies opt-in balance adjustments to matching [PassbookManualAccount] rows for [entry].
+ * When [applyAdjustment] is false, returns [manualAccounts] unchanged.
+ */
+fun applyManualEntryBalanceAdjustments(
+    manualAccounts: List<PassbookManualAccount>,
+    entry: ManualCashExpense,
+    applyAdjustment: Boolean,
+    updatedAtEpochMillis: Long = entry.updatedAtEpochMillis,
+): List<PassbookManualAccount> {
+    if (!applyAdjustment || manualAccounts.isEmpty()) return manualAccounts
+    return manualAccounts.map { account ->
+        val delta = computeManualAccountBalanceDeltaPaise(account, entry)
+        if (delta == 0L) {
+            account
+        } else {
+            account.withAdjustedBalance(deltaPaise = delta, updatedAtEpochMillis = updatedAtEpochMillis)
+        }
+    }
+}
 
 data class PassbookNetWorthSnapshot(
     val snapshotId: String,

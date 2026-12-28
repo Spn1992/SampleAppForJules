@@ -711,6 +711,11 @@ data class PassbookManualCashExpenseBackupRecord(
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
     val state: String = "POSTED_EXPENSE",
     val direction: String = "DEBIT",
+    val accountId: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_ACCOUNT_ID,
+    val institution: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_INSTITUTION,
+    val accountKind: String = "WALLET",
+    val last4: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4,
+    val counterpartyAccountId: String? = null,
 )
 
 @Serializable

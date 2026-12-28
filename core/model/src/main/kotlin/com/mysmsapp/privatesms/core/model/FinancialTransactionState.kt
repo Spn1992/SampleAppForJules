@@ -56,6 +56,10 @@ enum class FinancialTransactionState(
         displayLabel = "Internal Transfer",
         countsTowardNetSpend = false,
     ),
+    ;
+
+    val isInternalTransfer: Boolean
+        get() = this == INTERNAL_TRANSFER
 }
 
 /**
@@ -102,4 +106,8 @@ enum class TransactionDirection {
     CREDIT,
     NEUTRAL,
     NOTICE,
+    ;
+
+    val isTransferDirection: Boolean
+        get() = this == NEUTRAL
 }
