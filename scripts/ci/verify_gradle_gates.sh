@@ -453,25 +453,39 @@ run_test_stage() {
 }
 
 run_static_stage() {
-  if [[ "$PR_MODE" == "true" ]]; then
-    run_gradle \
-      lintRelease \
-      lintStandardRelease \
-      detekt \
-      verifyDetektBaseline \
-      spotlessCheck \
-      :app:licensee \
-      generateReleaseCycloneDxSbom
-  else
-    run_gradle \
-      lintRelease \
-      lintStandardRelease \
-      lintOfflineRelease \
-      detekt \
-      verifyDetektBaseline \
-      spotlessCheck \
-      :app:licensee \
-      generateReleaseCycloneDxSbom
+  local -a code_quality_tasks=(
+    lintRelease
+    lintStandardRelease
+  )
+  if [[ "$PR_MODE" != "true" ]]; then
+    code_quality_tasks+=(lintOfflineRelease)
+  fi
+  code_quality_tasks+=(
+    detekt
+    verifyDetektBaseline
+    spotlessCheck
+  )
+
+  local -a supply_chain_tasks=(
+    :app:licensee
+    generateReleaseCycloneDxSbom
+  )
+
+  local quality_rc=0
+  run_gradle "${code_quality_tasks[@]}" || quality_rc=$?
+  if [[ "$quality_rc" -ne 0 ]]; then
+    echo "Static code-quality phase failed (exit ${quality_rc}); continuing with supply-chain phase (Licensee + CycloneDX SBOM)." >&2
+  fi
+
+  local supply_chain_rc=0
+  run_gradle "${supply_chain_tasks[@]}" || supply_chain_rc=$?
+
+  if [[ "$quality_rc" -ne 0 || "$supply_chain_rc" -ne 0 ]]; then
+    echo "Static stage failed (code-quality exit=${quality_rc}, supply-chain exit=${supply_chain_rc})." >&2
+    if [[ "$quality_rc" -ne 0 ]]; then
+      return "$quality_rc"
+    fi
+    return "$supply_chain_rc"
   fi
 }
 

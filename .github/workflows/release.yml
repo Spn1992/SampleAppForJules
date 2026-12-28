@@ -292,11 +292,16 @@ jobs:
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only osv-scanner
 
-      - name: Run release Android Lint, Detekt, Spotless, license reports, CycloneDX SBOM generation, and CVE scan (osv-scanner)
+      - name: Run release Android Lint, Detekt, Spotless, license reports, and CycloneDX SBOM generation
         run: |
           set -euo pipefail
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
+
+      - name: Verify release license reports, CycloneDX SBOMs, and CVE scan (osv-scanner)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
           test -s app/build/reports/licensee/androidStandardRelease/artifacts.json
           test -s app/build/reports/licensee/androidOfflineRelease/artifacts.json
           test -s app/build/reports/sbom/standardRelease.cdx.json
