@@ -5,6 +5,8 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,8 +33,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.io.IOException
 import java.time.ZoneId
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -41,22 +46,100 @@ class MmsNotificationImagePreviewTest {
     private lateinit var db: PrivateSmsDatabase
     private val utc: ZoneId = ZoneId.of("UTC")
 
+    private data class UriPermissionEvent(
+        val packageName: String?,
+        val uri: Uri,
+        val modeFlags: Int,
+    )
+
+    private class UriPermissionSpyContext(
+        base: Context,
+    ) : ContextWrapper(base) {
+        val granted = CopyOnWriteArrayList<UriPermissionEvent>()
+        val revoked = CopyOnWriteArrayList<UriPermissionEvent>()
+
+        override fun grantUriPermission(
+            toPackage: String?,
+            uri: Uri?,
+            modeFlags: Int,
+        ) {
+            if (uri != null) {
+                granted.add(UriPermissionEvent(toPackage, uri, modeFlags))
+            }
+            super.grantUriPermission(toPackage, uri, modeFlags)
+        }
+
+        override fun revokeUriPermission(
+            toPackage: String?,
+            uri: Uri?,
+            modeFlags: Int,
+        ) {
+            if (uri != null) {
+                revoked.add(UriPermissionEvent(toPackage, uri, modeFlags))
+            }
+            super.revokeUriPermission(toPackage, uri, modeFlags)
+        }
+
+        override fun revokeUriPermission(
+            uri: Uri?,
+            modeFlags: Int,
+        ) {
+            if (uri != null) {
+                revoked.add(UriPermissionEvent(null, uri, modeFlags))
+            }
+            super.revokeUriPermission(uri, modeFlags)
+        }
+    }
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        File(context.cacheDir, NotificationThumbnailFileSupport.NOTIFICATION_THUMBNAIL_SUBDIR).deleteRecursively()
     }
 
     @After
     fun tearDown() {
+        File(context.cacheDir, NotificationThumbnailFileSupport.NOTIFICATION_THUMBNAIL_SUBDIR).deleteRecursively()
         db.close()
+    }
+
+    private fun stageFakeThumbnailFile(fileName: String): Pair<Uri, File> {
+        val dir = File(context.cacheDir, NotificationThumbnailFileSupport.NOTIFICATION_THUMBNAIL_SUBDIR).apply { mkdirs() }
+        val file = File(dir, fileName).apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())) }
+        val uri =
+            Uri.parse(
+                "content://${context.packageName}.mmsfileprovider/${NotificationThumbnailFileSupport.NOTIFICATION_THUMBNAIL_SUBDIR}/$fileName",
+            )
+        return uri to file
+    }
+
+    private suspend fun postPhotoMms(
+        dispatcher: AndroidSmsNotificationDispatcher,
+        threadId: Long,
+        sender: String,
+        stagedUri: Uri,
+        subject: String = "Photo",
+    ) {
+        dispatcher.notifyIncomingMmsSuspend(
+            mmsUri = Uri.parse("content://mms/inbox/$threadId"),
+            sender = sender,
+            subject = subject,
+            retryableDownloadPending = false,
+            threadId = threadId,
+            mediaAttachment = NotificationMediaAttachment("image/jpeg", stagedUri),
+        )
     }
 
     private class FakePreviewPreferencesStore(
         initialMode: NotificationPreviewPrivacyMode,
     ) : NotificationPreviewPreferencesStore {
         private val state = MutableStateFlow(initialMode)
+
+        fun setMode(mode: NotificationPreviewPrivacyMode) {
+            state.value = mode
+        }
 
         override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = state
 
@@ -66,6 +149,8 @@ class MmsNotificationImagePreviewTest {
     private fun createDispatcher(
         previewMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        dispatcherContext: Context = context,
+        previewStore: FakePreviewPreferencesStore = FakePreviewPreferencesStore(previewMode),
     ): AndroidSmsNotificationDispatcher {
         val nowMillis = 1_771_000_000_000L
         val privacyFilter =
@@ -78,7 +163,7 @@ class MmsNotificationImagePreviewTest {
                 clockMillis = { nowMillis },
             )
         return AndroidSmsNotificationDispatcher(
-            context = context,
+            context = dispatcherContext,
             privacyFilter = privacyFilter,
             vaultAuthSessionManager = vaultAuthSessionManager,
             routingStores =
@@ -87,7 +172,7 @@ class MmsNotificationImagePreviewTest {
                     appMetadataDao = db.appMetadataDao(),
                     threadTriageStateDao = db.threadTriageStateDao(),
                 ),
-            previewPreferencesStore = FakePreviewPreferencesStore(previewMode),
+            previewPreferencesStore = previewStore,
             clockMillis = { nowMillis },
             zoneIdProvider = { utc },
         )
@@ -101,12 +186,14 @@ class MmsNotificationImagePreviewTest {
     @Test
     fun `eligible incoming photo MMS attaches setData thumbnail while publicVersion stays strictly text-only`() =
         runTest {
-            val dispatcher = createDispatcher(previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
-            val manager = context.getSystemService(NotificationManager::class.java)!!
-            val stagedUri =
-                Uri.parse(
-                    "content://${context.packageName}.mmsfileprovider/mms_notification_thumbs/thumb_0123456789abcdef0123456789abcdef.jpg",
+            val spyContext = UriPermissionSpyContext(context)
+            val dispatcher =
+                createDispatcher(
+                    previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS,
+                    dispatcherContext = spyContext,
                 )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val (stagedUri, stagedFile) = stageFakeThumbnailFile("thumb_0123456789abcdef0123456789abcdef.jpg")
             val providerCalls = AtomicInteger(0)
 
             dispatcher.notifyIncomingMmsSuspend(
@@ -126,28 +213,268 @@ class MmsNotificationImagePreviewTest {
             )
 
             assertEquals(1, providerCalls.get())
+            assertTrue(stagedFile.exists())
             val notificationId = dispatcher.threadNotificationId(401L, "+15551112222")
-            val posted = activeNonSummaryNotification(manager, notificationId)
-            assertNotNull("Expected incoming MMS notification to be posted", posted)
-
-            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted!!)
-            assertNotNull("Expected MessagingStyle on incoming MMS notification", style)
-            val lastMessage = style!!.messages.last()
+            val posted = activeNonSummaryNotification(manager, notificationId)!!
+            val lastMessage =
+                NotificationCompat.MessagingStyle
+                    .extractMessagingStyleFromNotification(posted)!!
+                    .messages
+                    .last()
             assertEquals("image/jpeg", lastMessage.dataMimeType)
             assertEquals(stagedUri, lastMessage.dataUri)
-
-            // publicVersion must remain strictly text-only with no MessagingStyle or media data
-            val publicVersion = posted.publicVersion
-            assertNotNull("Expected redacted publicVersion on lockscreen", publicVersion)
-            assertNull(
-                "publicVersion must never carry MessagingStyle media attachments",
-                NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(publicVersion!!),
+            assertTrue(
+                spyContext.granted.any {
+                    it.packageName == "com.android.systemui" &&
+                        it.uri == stagedUri &&
+                        it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION
+                },
             )
+            val savedDeleteIntent = shadowOf(posted.deleteIntent).savedIntent
+            assertEquals(NotificationActionContract.ACTION_DISMISS_NOTIFICATION, savedDeleteIntent.action)
+            assertEquals(notificationId, savedDeleteIntent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1))
+            assertEquals(NotificationActionContract.ACTION_RECEIVER_CLASS_NAME, savedDeleteIntent.component?.className)
+
+            val publicVersion = posted.publicVersion!!
+            assertNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(publicVersion))
             assertEquals(
                 context.getString(R.string.notification_redacted_new_mms),
                 publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
             )
         }
+
+    @Test
+    fun `missing staged thumbnail file skips grantSystemUiReadPermission and setData on initial and reposted notifications`() =
+        runTest {
+            val spyContext = UriPermissionSpyContext(context)
+            val dispatcher =
+                createDispatcher(
+                    previewMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS,
+                    dispatcherContext = spyContext,
+                )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val (stagedUri, stagedFile) = stageFakeThumbnailFile("thumb_11111111111111111111111111111111.jpg")
+
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/409"),
+                sender = "+15551112230",
+                subject = "First photo",
+                retryableDownloadPending = false,
+                threadId = 409L,
+                senderDisplayName = "Sam",
+                mediaAttachment = NotificationMediaAttachment("image/jpeg", stagedUri),
+            )
+            assertEquals(1, spyContext.granted.size)
+
+            // Delete the staged file on disk and trigger a re-render via a second message in the same thread
+            assertTrue(stagedFile.delete())
+            spyContext.granted.clear()
+
+            dispatcher.notifyIncomingSmsSuspend(
+                messageUri = Uri.parse("content://sms/inbox/410"),
+                sender = "+15551112230",
+                body = "Follow-up text",
+                threadId = 409L,
+                senderDisplayName = "Sam",
+            )
+
+            assertTrue(
+                "Missing staged thumbnail must not re-grant SystemUI read permission",
+                spyContext.granted.isEmpty(),
+            )
+            val notificationId = dispatcher.threadNotificationId(409L, "+15551112230")
+            val posted = activeNonSummaryNotification(manager, notificationId)
+            assertNotNull(posted)
+            val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted!!)
+            assertNotNull(style)
+            assertEquals(2, style!!.messages.size)
+            assertNull("Missing thumbnail must be dropped from rendered message", style.messages[0].dataUri)
+            assertNull("Missing thumbnail MIME must be dropped from rendered message", style.messages[0].dataMimeType)
+        }
+
+    @Test
+    fun `cancelThread, cancelConversation, and cancelAll notifications revoke grants and delete thumbnails`() =
+        runTest {
+            val spyContext = UriPermissionSpyContext(context)
+            val dispatcher = createDispatcher(dispatcherContext = spyContext)
+
+            // 1. cancelThreadNotification
+            val (uri1, file1) = stageFakeThumbnailFile("thumb_22222222222222222222222222222222.jpg")
+            postPhotoMms(dispatcher, threadId = 501L, sender = "+15551115001", stagedUri = uri1)
+            assertTrue(uri1 in dispatcher.activeStagedThumbnailUris())
+            dispatcher.cancelThreadNotification(dispatcher.threadNotificationId(501L, "+15551115001"))
+            assertFalse("cancelThreadNotification must delete staged thumbnail", file1.exists())
+            assertTrue(
+                spyContext.revoked.any {
+                    it.packageName == "com.android.systemui" &&
+                        it.uri == uri1 &&
+                        it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION
+                },
+            )
+            assertFalse(uri1 in dispatcher.activeStagedThumbnailUris())
+
+            // 2. cancelConversationNotifications
+            val (uri2, file2) = stageFakeThumbnailFile("thumb_33333333333333333333333333333333.jpg")
+            postPhotoMms(dispatcher, threadId = 502L, sender = "+15551115002", stagedUri = uri2)
+            dispatcher.cancelConversationNotifications(listOf(502L to "+15551115002"))
+            assertFalse("cancelConversationNotifications must delete staged thumbnail", file2.exists())
+            assertTrue(spyContext.revoked.any { it.uri == uri2 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+
+            // 3. cancelAllActiveNotifications
+            val (uri3, file3) = stageFakeThumbnailFile("thumb_44444444444444444444444444444444.jpg")
+            val (uri4, file4) = stageFakeThumbnailFile("thumb_55555555555555555555555555555555.jpg")
+            postPhotoMms(dispatcher, threadId = 503L, sender = "+15551115003", stagedUri = uri3)
+            postPhotoMms(dispatcher, threadId = 504L, sender = "+15551115004", stagedUri = uri4)
+            dispatcher.cancelAllActiveNotifications()
+            assertFalse("cancelAllActiveNotifications must delete thread 503 thumbnail", file3.exists())
+            assertFalse("cancelAllActiveNotifications must delete thread 504 thumbnail", file4.exists())
+            assertTrue(spyContext.revoked.any { it.uri == uri3 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+            assertTrue(spyContext.revoked.any { it.uri == uri4 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+        }
+
+    @Test
+    fun `lock redaction on incoming dispatch, inline reply, and inline reply failure revokes grants and deletes thumbnails`() =
+        runTest {
+            val spyContext = UriPermissionSpyContext(context)
+            val auth = VaultAuthSessionManager().apply { setAppLockEnabled(true) }
+            auth.unlockAppWithBiometricSuccess()
+            val previewStore = FakePreviewPreferencesStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val dispatcher =
+                createDispatcher(
+                    vaultAuthSessionManager = auth,
+                    dispatcherContext = spyContext,
+                    previewStore = previewStore,
+                )
+
+            // 1. dispatchRedactedIncomingNotificationSuspend under lock
+            val (uri1, file1) = stageFakeThumbnailFile("thumb_66666666666666666666666666666666.jpg")
+            postPhotoMms(dispatcher, threadId = 601L, sender = "+15551116001", stagedUri = uri1)
+            auth.lockSession()
+            dispatcher.notifyIncomingSmsSuspend(
+                messageUri = Uri.parse("content://sms/inbox/601"),
+                sender = "+15551116001",
+                body = "Message after lock",
+                threadId = 601L,
+            )
+            assertFalse("Lock redaction on incoming dispatch must delete thumbnail", file1.exists())
+            assertTrue(spyContext.revoked.any { it.uri == uri1 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+
+            // 2. postInlineReplyNotification lock redaction
+            auth.unlockAppWithBiometricSuccess()
+            val (uri2, file2) = stageFakeThumbnailFile("thumb_77777777777777777777777777777777.jpg")
+            postPhotoMms(dispatcher, threadId = 602L, sender = "+15551116002", stagedUri = uri2)
+            previewStore.setMode(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+            dispatcher.appendInlineReplySuspend(
+                notificationId = dispatcher.threadNotificationId(602L, "+15551116002"),
+                sender = "+15551116002",
+                replyText = "Secret reply",
+                threadId = 602L,
+            )
+            assertFalse("Inline reply redaction must delete thumbnail", file2.exists())
+            assertTrue(spyContext.revoked.any { it.uri == uri2 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+
+            // 3. notifyInlineReplyFailedSuspend
+            previewStore.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            val (uri3, file3) = stageFakeThumbnailFile("thumb_88888888888888888888888888888888.jpg")
+            postPhotoMms(dispatcher, threadId = 603L, sender = "+15551116003", stagedUri = uri3)
+            dispatcher.notifyInlineReplyFailedSuspend(
+                notificationId = dispatcher.threadNotificationId(603L, "+15551116003"),
+                sender = "+15551116003",
+                threadId = 603L,
+                failureReason = "Radio unavailable",
+            )
+            assertFalse("notifyInlineReplyFailedSuspend must delete thumbnail", file3.exists())
+            assertTrue(spyContext.revoked.any { it.uri == uri3 && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+        }
+
+    @Test
+    fun `pruneInactiveThreadStates and history eviction beyond MAX_THREAD_HISTORY_MESSAGES revoke grants and delete thumbnails`() =
+        runTest {
+            val spyContext = UriPermissionSpyContext(context)
+            val dispatcher = createDispatcher(dispatcherContext = spyContext)
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+
+            // 1. pruneInactiveThreadStates when notification is cleared externally from NotificationManager
+            val (inactiveUri, inactiveFile) = stageFakeThumbnailFile("thumb_99999999999999999999999999999999.jpg")
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/701"),
+                sender = "+15551117001",
+                subject = "Externally dismissed photo",
+                retryableDownloadPending = false,
+                threadId = 701L,
+                mediaAttachment = NotificationMediaAttachment("image/jpeg", inactiveUri),
+            )
+            manager.cancel(dispatcher.threadNotificationId(701L, "+15551117001"))
+
+            // Recording another message triggers pruneInactiveThreadStates()
+            dispatcher.notifyIncomingSmsSuspend(
+                messageUri = Uri.parse("content://sms/inbox/702"),
+                sender = "+15551117002",
+                body = "Trigger prune",
+                threadId = 702L,
+            )
+            assertFalse("pruneInactiveThreadStates must delete inactive thread thumbnail", inactiveFile.exists())
+            assertTrue(spyContext.revoked.any { it.uri == inactiveUri && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION })
+
+            // 2. Eviction beyond MAX_THREAD_HISTORY_MESSAGES (20)
+            val (evictedUri, evictedFile) = stageFakeThumbnailFile("thumb_1234567890abcdef1234567890abcdef.jpg")
+            val (retainedUri, retainedFile) = stageFakeThumbnailFile("thumb_fedcba0987654321fedcba0987654321.jpg")
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/703"),
+                sender = "+15551117003",
+                subject = "Oldest photo",
+                retryableDownloadPending = false,
+                threadId = 703L,
+                mediaAttachment = NotificationMediaAttachment("image/jpeg", evictedUri),
+            )
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/704"),
+                sender = "+15551117003",
+                subject = "Second photo",
+                retryableDownloadPending = false,
+                threadId = 703L,
+                mediaAttachment = NotificationMediaAttachment("image/jpeg", retainedUri),
+            )
+            repeat(19) { index ->
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/${800 + index}"),
+                    sender = "+15551117003",
+                    body = "Message #$index",
+                    threadId = 703L,
+                )
+            }
+
+            assertFalse("Evicted history thumbnail must be deleted", evictedFile.exists())
+            assertTrue(
+                "Evicted history thumbnail must revoke SystemUI read permission",
+                spyContext.revoked.any { it.uri == evictedUri && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION },
+            )
+            assertTrue("Retained history thumbnail must remain on disk", retainedFile.exists())
+            assertTrue(retainedUri in dispatcher.activeStagedThumbnailUris())
+        }
+
+    @Test
+    fun `NotificationThumbnailFileSupport enforces strict confinement to cacheDir mms_notification_thumbs`() {
+        val outsideFile = File(context.cacheDir, "outside.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        try {
+            val traversalUri =
+                Uri.parse("content://${context.packageName}.mmsfileprovider/mms_notification_thumbs/..%2Foutside.jpg")
+            val wrongSubdirUri =
+                Uri.parse("content://${context.packageName}.mmsfileprovider/mms_pdu_staging/pdu_0123456789abcdef0123456789abcdef.mms")
+            val wrongAuthorityUri =
+                Uri.parse("content://com.evil.provider/mms_notification_thumbs/thumb_0123456789abcdef0123456789abcdef.jpg")
+            val fileSchemeUri = Uri.fromFile(outsideFile)
+
+            assertNull(NotificationThumbnailFileSupport.resolveConfinedThumbnailFile(context, traversalUri))
+            assertNull(NotificationThumbnailFileSupport.resolveConfinedThumbnailFile(context, wrongSubdirUri))
+            assertNull(NotificationThumbnailFileSupport.resolveConfinedThumbnailFile(context, wrongAuthorityUri))
+            assertNull(NotificationThumbnailFileSupport.resolveConfinedThumbnailFile(context, fileSchemeUri))
+            assertFalse(NotificationThumbnailFileSupport.deleteConfinedThumbnailFile(context, traversalUri))
+            assertTrue("File outside mms_notification_thumbs must never be deleted", outsideFile.exists())
+        } finally {
+            outsideFile.delete()
+        }
+    }
 
     @Test
     fun `HIDE_SENDER_AND_CONTENT skips thumbnail staging and posts redacted text-only notification`() =
