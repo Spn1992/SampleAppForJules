@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -37,25 +40,56 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
 
-internal fun computeThreadSearchMatchIds(
+internal fun computeThreadSearchHits(
     messages: List<EvaluatedSmsMessage>,
     query: String,
-): List<String> {
+    outboundMessageIds: Set<String> = emptySet(),
+    filterBounds: ThreadSearchFilterBounds = ThreadSearchFilterBounds(),
+): List<ThreadSearchResultItem> {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return emptyList()
     val lowerQuery = trimmed.lowercase(Locale.ROOT)
     return messages
         .asSequence()
-        .filter {
-            it.sms.body
+        .filter { message ->
+            val isOutbound = message.sms.messageId in outboundMessageIds
+            message.sms.body
                 .lowercase(Locale.ROOT)
-                .contains(lowerQuery)
-        }.map { it.sms.messageId }
-        .toList()
+                .contains(lowerQuery) &&
+                matchesThreadSearchFilterBounds(
+                    isOutbound = isOutbound,
+                    senderAddress = message.sms.sender,
+                    timestampEpochMs = message.sms.timestampEpochMs,
+                    bounds = filterBounds,
+                )
+        }.map { message ->
+            ThreadSearchResultItem(
+                messageId = message.sms.messageId,
+                timestampEpochMs = message.sms.timestampEpochMs,
+                snippet = buildBoundedThreadSearchSnippet(message.sms.body, trimmed),
+                senderAddress = message.sms.sender,
+                isOutbound = message.sms.messageId in outboundMessageIds,
+            )
+        }.toList()
 }
+
+internal fun computeThreadSearchMatchIds(
+    messages: List<EvaluatedSmsMessage>,
+    query: String,
+    outboundMessageIds: Set<String> = emptySet(),
+    filterBounds: ThreadSearchFilterBounds = ThreadSearchFilterBounds(),
+): List<String> =
+    computeThreadSearchHits(
+        messages = messages,
+        query = query,
+        outboundMessageIds = outboundMessageIds,
+        filterBounds = filterBounds,
+    ).map { it.messageId }
 
 internal fun formatThreadSearchCounter(
     query: String,
@@ -86,6 +120,15 @@ internal fun ConversationThreadSearchTopBar(
     isJumpLoadCapped: Boolean = false,
     onContinueSearchClick: (() -> Unit)? = null,
     onJumpToDateClick: (() -> Unit)? = null,
+    isListView: Boolean = false,
+    onToggleListView: (() -> Unit)? = null,
+    filterState: ThreadSearchFilterState = ThreadSearchFilterState(),
+    isGroupMmsThread: Boolean = false,
+    contactDisplayName: String? = null,
+    groupParticipants: List<GroupParticipantUiModel> = emptyList(),
+    onSelectSenderFilter: ((ThreadSearchSenderFilter) -> Unit)? = null,
+    onSelectDateRangePreset: ((ThreadSearchDateRangePreset) -> Unit)? = null,
+    onOpenCustomDateRangePicker: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val counterLabel = formatThreadSearchCounter(query, matchCount, activeMatchIndex)
@@ -190,6 +233,34 @@ internal fun ConversationThreadSearchTopBar(
                     )
                 }
 
+                if (onToggleListView != null) {
+                    IconButton(
+                        onClick = onToggleListView,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("conversation_thread_search_list_toggle"),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (isListView) {
+                                    Icons.Outlined.ChatBubbleOutline
+                                } else {
+                                    Icons.AutoMirrored.Filled.FormatListBulleted
+                                },
+                            contentDescription =
+                                stringResource(
+                                    if (isListView) {
+                                        R.string.inbox_thread_search_show_in_chat_cd
+                                    } else {
+                                        R.string.inbox_thread_search_show_as_list_cd
+                                    },
+                                ),
+                            tint = if (isListView) colors.primary else colors.onSurface,
+                        )
+                    }
+                }
+
                 if (onJumpToDateClick != null) {
                     IconButton(
                         onClick = onJumpToDateClick,
@@ -205,6 +276,18 @@ internal fun ConversationThreadSearchTopBar(
                         )
                     }
                 }
+            }
+
+            if (onSelectSenderFilter != null || onSelectDateRangePreset != null) {
+                ThreadSearchFilterChipsBar(
+                    filterState = filterState,
+                    isGroupMmsThread = isGroupMmsThread,
+                    contactDisplayName = contactDisplayName,
+                    groupParticipants = groupParticipants,
+                    onSelectSenderFilter = onSelectSenderFilter,
+                    onSelectDateRangePreset = onSelectDateRangePreset,
+                    onOpenCustomDateRangePicker = onOpenCustomDateRangePicker,
+                )
             }
 
             if (isFullHistorySearchSupported) {
@@ -369,6 +452,139 @@ private fun ThreadSearchLoadOlderHintBanner(
                     ),
                 color = colors.primary,
             )
+        }
+    }
+}
+
+@Composable
+private fun ThreadSearchFilterChipsBar(
+    filterState: ThreadSearchFilterState,
+    isGroupMmsThread: Boolean,
+    contactDisplayName: String?,
+    groupParticipants: List<GroupParticipantUiModel>,
+    onSelectSenderFilter: ((ThreadSearchSenderFilter) -> Unit)?,
+    onSelectDateRangePreset: ((ThreadSearchDateRangePreset) -> Unit)?,
+    onOpenCustomDateRangePicker: (() -> Unit)?,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .testTag("conversation_thread_search_filters_bar"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (onSelectSenderFilter != null) {
+            val allLabel = stringResource(R.string.inbox_thread_search_filter_sender_all)
+            val meLabel = stringResource(R.string.inbox_thread_search_filter_sender_me)
+            val contactLabel =
+                contactDisplayName?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.inbox_thread_search_filter_sender_contact)
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 4.dp,
+                groupModifier = Modifier.testTag("conversation_thread_search_sender_chips"),
+            ) {
+                val allCd = stringResource(R.string.inbox_thread_search_filter_sender_cd_format, allLabel)
+                RadioChip(
+                    selected = filterState.senderFilter == ThreadSearchSenderFilter.All,
+                    onClick = { onSelectSenderFilter(ThreadSearchSenderFilter.All) },
+                    label = { Text(allLabel) },
+                    modifier =
+                        Modifier
+                            .semantics { contentDescription = allCd }
+                            .testTag("conversation_thread_search_sender_all"),
+                )
+                val meCd = stringResource(R.string.inbox_thread_search_filter_sender_cd_format, meLabel)
+                RadioChip(
+                    selected = filterState.senderFilter == ThreadSearchSenderFilter.FromMe,
+                    onClick = { onSelectSenderFilter(ThreadSearchSenderFilter.FromMe) },
+                    label = { Text(meLabel) },
+                    modifier =
+                        Modifier
+                            .semantics { contentDescription = meCd }
+                            .testTag("conversation_thread_search_sender_me"),
+                )
+                if (isGroupMmsThread) {
+                    groupParticipants
+                        .filter { !it.isSelf && it.address.isNotBlank() }
+                        .forEachIndexed { index, participant ->
+                            val label = participant.shortFirstName
+                            val participantFilter =
+                                ThreadSearchSenderFilter.Participant(
+                                    address = participant.address,
+                                    displayLabel = label,
+                                )
+                            val participantCd =
+                                stringResource(R.string.inbox_thread_search_filter_sender_cd_format, label)
+                            RadioChip(
+                                selected =
+                                    (filterState.senderFilter as? ThreadSearchSenderFilter.Participant)?.address ==
+                                        participant.address,
+                                onClick = { onSelectSenderFilter(participantFilter) },
+                                label = { Text(label) },
+                                modifier =
+                                    Modifier
+                                        .semantics { contentDescription = participantCd }
+                                        .testTag("conversation_thread_search_sender_participant_$index"),
+                            )
+                        }
+                } else {
+                    val contactCd = stringResource(R.string.inbox_thread_search_filter_sender_cd_format, contactLabel)
+                    RadioChip(
+                        selected = filterState.senderFilter == ThreadSearchSenderFilter.FromContact,
+                        onClick = { onSelectSenderFilter(ThreadSearchSenderFilter.FromContact) },
+                        label = { Text(contactLabel) },
+                        modifier =
+                            Modifier
+                                .semantics { contentDescription = contactCd }
+                                .testTag("conversation_thread_search_sender_contact"),
+                    )
+                }
+            }
+        }
+
+        if (onSelectDateRangePreset != null) {
+            val datePresets =
+                listOf(
+                    ThreadSearchDateRangePreset.ANY to stringResource(R.string.inbox_thread_search_filter_date_any),
+                    ThreadSearchDateRangePreset.LAST_7_DAYS to stringResource(R.string.inbox_thread_search_filter_date_7d),
+                    ThreadSearchDateRangePreset.LAST_30_DAYS to stringResource(R.string.inbox_thread_search_filter_date_30d),
+                    ThreadSearchDateRangePreset.LAST_90_DAYS to stringResource(R.string.inbox_thread_search_filter_date_90d),
+                )
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 6.dp,
+                verticalSpacing = 4.dp,
+                groupModifier = Modifier.testTag("conversation_thread_search_date_chips"),
+            ) {
+                datePresets.forEach { (preset, label) ->
+                    val dateCd = stringResource(R.string.inbox_thread_search_filter_date_cd_format, label)
+                    RadioChip(
+                        selected = filterState.dateRangePreset == preset,
+                        onClick = { onSelectDateRangePreset(preset) },
+                        label = { Text(label) },
+                        modifier =
+                            Modifier
+                                .semantics { contentDescription = dateCd }
+                                .testTag("conversation_thread_search_date_${preset.name.lowercase(Locale.ROOT)}"),
+                    )
+                }
+                if (onOpenCustomDateRangePicker != null) {
+                    val customLabel = stringResource(R.string.inbox_thread_search_filter_date_custom)
+                    val customCd = stringResource(R.string.inbox_thread_search_filter_date_cd_format, customLabel)
+                    RadioChip(
+                        selected = filterState.dateRangePreset == ThreadSearchDateRangePreset.CUSTOM,
+                        onClick = onOpenCustomDateRangePicker,
+                        label = { Text(customLabel) },
+                        modifier =
+                            Modifier
+                                .semantics { contentDescription = customCd }
+                                .testTag("conversation_thread_search_date_custom"),
+                    )
+                }
+            }
         }
     }
 }
