@@ -136,46 +136,81 @@ internal object XmlMmsPartStreamWriter {
             return
         }
 
-        var dataAttrOpened = false
-        try {
-            val stream = openStreamOrNull(opener)
-            if (stream == null) {
+        val stream =
+            try {
+                openStreamOrNull(opener)
+            } catch (_: IOException) {
+                accumulator.recordOmitted()
+                return
+            } catch (_: SecurityException) {
                 accumulator.recordOmitted()
                 return
             }
-            stream.use { input ->
-                currentCoroutineContext().ensureActive()
-                val firstRead = readChunk(input, rawBuffer)
-                if (firstRead <= 0) {
-                    return
+        if (stream == null) {
+            accumulator.recordOmitted()
+            return
+        }
+
+        val firstRead = readInitialChunkOrOmit(stream, rawBuffer, accumulator)
+        if (firstRead <= 0) {
+            return
+        }
+
+        stream.use { input ->
+            serializer.flush()
+            writeBinaryPartOpeningAttributes(rawOut, part)
+            rawOut.write(DATA_ATTR_OPEN_BYTES)
+            streamEncodedChunks(
+                input = input,
+                rawOut = rawOut,
+                rawBuffer = rawBuffer,
+                base64Buffer = base64Buffer,
+                firstRead = firstRead,
+            )
+            rawOut.write(DATA_ATTR_CLOSE_TAG_BYTES)
+            accumulator.recordExported()
+        }
+    }
+
+    private suspend fun readInitialChunkOrOmit(
+        stream: InputStream,
+        rawBuffer: ByteArray,
+        accumulator: XmlMmsMediaAccumulator,
+    ): Int {
+        var keepOpen = false
+        return try {
+            currentCoroutineContext().ensureActive()
+            readChunk(stream, rawBuffer).also { bytesRead ->
+                if (bytesRead > 0) {
+                    keepOpen = true
                 }
-                serializer.flush()
-                writeBinaryPartOpeningAttributes(rawOut, part)
-                rawOut.write(DATA_ATTR_OPEN_BYTES)
-                dataAttrOpened = true
-                streamEncodedChunks(
-                    input = input,
-                    rawOut = rawOut,
-                    rawBuffer = rawBuffer,
-                    base64Buffer = base64Buffer,
-                    firstRead = firstRead,
-                )
-                rawOut.write(DATA_ATTR_CLOSE_TAG_BYTES)
-                dataAttrOpened = false
-                accumulator.recordExported()
             }
         } catch (cancelled: CancellationException) {
+            keepOpen = true
+            closeQuietly(stream)
             throw cancelled
         } catch (_: IOException) {
-            if (dataAttrOpened) {
-                runCatching { rawOut.write(DATA_ATTR_CLOSE_TAG_BYTES) }
-            }
+            keepOpen = true
+            closeQuietly(stream)
             accumulator.recordOmitted()
+            0
         } catch (_: SecurityException) {
-            if (dataAttrOpened) {
-                runCatching { rawOut.write(DATA_ATTR_CLOSE_TAG_BYTES) }
-            }
+            keepOpen = true
+            closeQuietly(stream)
             accumulator.recordOmitted()
+            0
+        } finally {
+            if (!keepOpen) {
+                closeQuietly(stream)
+            }
+        }
+    }
+
+    private fun closeQuietly(stream: InputStream) {
+        try {
+            stream.close()
+        } catch (_: IOException) {
+            // Suppress close failure on a pre-emit input stream so omission or cancellation is not masked.
         }
     }
 
