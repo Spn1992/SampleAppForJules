@@ -239,6 +239,7 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension) {
     }
 
     configureUnitTestRetries()
+    configureUnitTestTimeoutsAndWatchdog()
 
     tasks.withType<KotlinCompile>().configureEach {
         compilerOptions {
