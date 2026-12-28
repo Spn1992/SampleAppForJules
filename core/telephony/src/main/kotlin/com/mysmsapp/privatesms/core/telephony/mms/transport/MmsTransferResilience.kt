@@ -36,6 +36,7 @@ import javax.inject.Singleton
  */
 enum class MmsTransferKind {
     OUTBOUND_SEND,
+    VAULT_OUTBOUND_SEND,
     OUTBOUND_ACK,
     INBOUND_DOWNLOAD,
 }
