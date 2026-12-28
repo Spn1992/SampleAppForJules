@@ -547,6 +547,7 @@ interface VaultTrashDao : VaultedThreadLookupDao {
             sub_id = :subId,
             error_code = 0
         WHERE message_meta_id = :messageMetaId
+          AND sms_type = 5
         """,
     )
     suspend fun resetArchivedSmsForRetryRow(

@@ -209,6 +209,38 @@ class VaultOutboundSmsStorageGuardsTest {
             assertEquals(previousDetails, handler.getRecordedSendFailure(failedUri))
             assertEquals(0, smsProvider.insertCount.get())
             assertEquals(0, smsProvider.updateCount.get())
+            assertTrue(handler.inFlightVaultRetryIds.value.isEmpty())
+        }
+
+    @Test
+    fun retryVaultSmsSuspend_whenAtomicClaimReturnsFalse_skipsDispatchPreservesTrackerAndClearsInFlightIds() =
+        runTest {
+            val faultDao = FaultyVaultDao(realVaultDao)
+            val gateway = RecordingGateway(throwOnSend = true)
+            val handler = createHandler(dao = faultDao, gateway = gateway)
+
+            val initial =
+                handler.sendVaultSmsSuspend(
+                    threadId = 42L,
+                    recipient = "+15551234567",
+                    displayTitle = "Alex Secret",
+                    body = "Lost atomic claim test",
+                    subId = 1,
+                ) as OutboundSmsResult.Failed
+            val failedUri = initial.failedUris.single()
+            val metaId = VaultSmsUriContract.parseMessageMetaId(failedUri)!!
+            val previousDetails = SmsSendFailureDetails(reason = SmsSendFailureReason.NO_SERVICE, resultCode = 4)
+            trackerStore.saveSendFailure(failedUri.toString(), previousDetails)
+
+            faultDao.forceResetRetryResult = false
+            val retryResult = handler.retryVaultSmsSuspend(metaId)
+
+            assertTrue("Expected Failed when claim returns false, got $retryResult", retryResult is OutboundSmsResult.Failed)
+            assertEquals(1, gateway.sendCalls)
+            assertEquals(previousDetails, handler.getRecordedSendFailure(failedUri))
+            assertTrue(handler.inFlightVaultRetryIds.value.isEmpty())
+            assertEquals(0, smsProvider.insertCount.get())
+            assertEquals(0, smsProvider.updateCount.get())
         }
 
     @Test
@@ -224,6 +256,7 @@ class VaultOutboundSmsStorageGuardsTest {
                 caughtCancellation = true
             }
             assertTrue("Expected CancellationException to propagate", caughtCancellation)
+            assertTrue("Expected inFlightVaultRetryIds cleared on cancellation", handler.inFlightVaultRetryIds.value.isEmpty())
         }
 
     private fun createHandler(
@@ -265,6 +298,7 @@ class VaultOutboundSmsStorageGuardsTest {
         var getMetaError: Throwable? = null
         var getArchivedError: Throwable? = null
         var resetRetryError: Throwable? = null
+        var forceResetRetryResult: Boolean? = null
         var updateSendStateError: Throwable? = null
 
         override suspend fun insertVaultOutboundSmsAtomic(
@@ -295,6 +329,7 @@ class VaultOutboundSmsStorageGuardsTest {
             deliveryStatus: Int,
         ): Boolean {
             resetRetryError?.let { throw it }
+            forceResetRetryResult?.let { return it }
             return delegate.resetVaultOutboundSmsForRetry(
                 messageMetaId = messageMetaId,
                 smsType = smsType,
