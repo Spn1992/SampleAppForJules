@@ -268,6 +268,7 @@ class LiveConversationViewModel(
     private val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator? = null,
     private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val injectedPromoOptOutStore: PromoOptOutStore? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -308,6 +309,7 @@ class LiveConversationViewModel(
         customQuickRepliesStore: CustomQuickRepliesStore,
         systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
         draftMmsAttachmentStore: DraftMmsAttachmentStore,
+        promoOptOutStore: PromoOptOutStore,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -348,6 +350,7 @@ class LiveConversationViewModel(
         systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
         draftMmsAttachmentStore = draftMmsAttachmentStore,
         defaultDispatcher = Dispatchers.Default,
+        injectedPromoOptOutStore = promoOptOutStore,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -392,7 +395,8 @@ class LiveConversationViewModel(
     private val inFlightRetryUris: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var inboundHistoryCheckJob: Job? = null
     private var promoOptOutObserveJob: Job? = null
-    private val promoOptOutStore: PromoOptOutStore? = appMetadataDao?.let(::PromoOptOutStore)
+    private val promoOptOutStore: PromoOptOutStore? =
+        injectedPromoOptOutStore ?: appMetadataDao?.let(::PromoOptOutStore)
 
     private data class PendingDelayedReplyPayload(
         val recipient: String,
