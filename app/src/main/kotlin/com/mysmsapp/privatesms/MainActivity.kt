@@ -252,10 +252,14 @@ import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.blocking.BatchBlockSendersResult
+import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingDestination
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
 import com.mysmsapp.privatesms.feature.blocking.BlockingRoute
+import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
+import com.mysmsapp.privatesms.feature.blocking.CompiledTrustedSenders
 import com.mysmsapp.privatesms.feature.blocking.RollbackBlockedSendersResult
+import com.mysmsapp.privatesms.feature.blocking.TrustedSenderMatcher
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeRoute
 import com.mysmsapp.privatesms.feature.compose.ComposeViewModel
@@ -306,6 +310,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -534,6 +541,67 @@ internal data class BulkBlockBannerPresentation(
     val offerUndo: Boolean,
 )
 
+data class InboxBlockedSenderFilter(
+    private val enabledCompactSenders: Set<String> = emptySet(),
+    private val enabledCanonicalSenders: Set<String> = emptySet(),
+    val trustedSenders: List<String> = emptyList(),
+) {
+    private val compiledTrustedSenders: CompiledTrustedSenders =
+        TrustedSenderMatcher.compile(trustedSenders)
+
+    val hasEnabledSenderRules: Boolean
+        get() = enabledCompactSenders.isNotEmpty() || enabledCanonicalSenders.isNotEmpty()
+
+    fun isBlockedSingleSender(senderAddress: String?): Boolean {
+        if (!hasEnabledSenderRules || senderAddress.isNullOrBlank()) return false
+        val trimmed = senderAddress.trim()
+        if (!InboxBulkBlockHelper.isSingleSenderAddress(trimmed)) return false
+        if (compiledTrustedSenders.isTrusted(trimmed)) return false
+        val compact = BlockRuleMatcher.compactSender(trimmed)
+        if (compact.isEmpty()) return false
+        if (compact in enabledCompactSenders) return true
+        val canonical = SenderAddressNormalizer.DEFAULT.normalize(compact)
+        return canonical.isNotEmpty() && canonical in enabledCanonicalSenders
+    }
+
+    fun filterVisibleThreads(threads: List<InboxThreadSummary>): List<InboxThreadSummary> {
+        if (!hasEnabledSenderRules || threads.isEmpty()) return threads
+        return threads.filterNot { isBlockedSingleSender(it.senderAddress) }
+    }
+
+    fun filterVisibleSearchMessages(messages: List<MessageMetaRecord>): List<MessageMetaRecord> {
+        if (!hasEnabledSenderRules || messages.isEmpty()) return messages
+        return messages.filterNot { isBlockedSingleSender(it.address) }
+    }
+
+    companion object {
+        val EMPTY = InboxBlockedSenderFilter()
+
+        fun compile(
+            rules: List<BlockRuleItem>,
+            trustedSenders: List<String>,
+        ): InboxBlockedSenderFilter {
+            val compact = HashSet<String>()
+            val canonical = HashSet<String>()
+            for (rule in rules) {
+                if (!rule.isEnabled || rule.kind != BlockingRuleKind.SENDER) continue
+                val normalized = BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, rule.pattern)
+                if (normalized.isEmpty()) continue
+                compact.add(normalized)
+                val canon = SenderAddressNormalizer.DEFAULT.normalize(normalized)
+                if (canon.isNotEmpty()) {
+                    canonical.add(canon)
+                }
+            }
+            return InboxBlockedSenderFilter(
+                enabledCompactSenders = compact,
+                enabledCanonicalSenders = canonical,
+                trustedSenders = trustedSenders.toList(),
+            )
+        }
+    }
+}
+
 internal object InboxBulkBlockHelper {
     fun extractBlockableSenders(threads: List<InboxThreadSummary>): BulkBlockSenderSelection {
         val uniqueByNormalized = LinkedHashMap<String, String>()
@@ -560,58 +628,150 @@ internal object InboxBulkBlockHelper {
     fun isSingleSenderAddress(trimmedAddress: String): Boolean =
         trimmedAddress.isNotEmpty() && trimmedAddress.indexOf(',') < 0 && trimmedAddress.indexOf(';') < 0
 
+    fun countTrustedSenders(
+        senderAddresses: List<String>,
+        trustedSenders: Collection<String>,
+    ): Int {
+        if (senderAddresses.isEmpty() || trustedSenders.isEmpty()) return 0
+        val compiled = TrustedSenderMatcher.compile(trustedSenders)
+        return senderAddresses.count { compiled.isTrusted(it) }
+    }
+
+    fun formatBlockConfirmBody(
+        resources: Resources,
+        uniqueSenderCount: Int,
+        trustedSenderCount: Int = 0,
+        skippedNonBlockableCount: Int = 0,
+    ): String =
+        buildList {
+            add(
+                resources.getQuantityString(
+                    R.plurals.inbox_block_senders_confirm_body,
+                    uniqueSenderCount,
+                    uniqueSenderCount,
+                ),
+            )
+            if (trustedSenderCount > 0) {
+                add(
+                    resources.getQuantityString(
+                        R.plurals.inbox_block_senders_confirm_trusted_warning,
+                        trustedSenderCount,
+                        trustedSenderCount,
+                    ),
+                )
+            }
+            if (skippedNonBlockableCount > 0) {
+                add(
+                    resources.getQuantityString(
+                        R.plurals.inbox_block_senders_confirm_skipped_groups,
+                        skippedNonBlockableCount,
+                        skippedNonBlockableCount,
+                    ),
+                )
+            }
+        }.joinToString(separator = " ")
+
     fun formatBlockResultBanner(
         resources: Resources,
         result: BatchBlockSendersResult,
+        skippedNonBlockableCount: Int = 0,
     ): BulkBlockBannerPresentation {
-        val newlyActive = result.newlyActiveCount
-        val alreadyBlocked = result.alreadyBlockedCount
-        val offerUndo = newlyActive > 0 && result.canUndo
-        return when {
-            newlyActive > 0 && alreadyBlocked > 0 ->
-                BulkBlockBannerPresentation(
-                    message =
-                        resources.getQuantityString(
-                            R.plurals.inbox_feedback_blocked_senders_with_already,
-                            newlyActive,
-                            newlyActive,
-                            alreadyBlocked,
-                        ),
-                    isError = false,
-                    offerUndo = offerUndo,
-                )
-
-            newlyActive > 0 ->
-                BulkBlockBannerPresentation(
-                    message =
-                        resources.getQuantityString(
-                            R.plurals.inbox_feedback_blocked_senders,
-                            newlyActive,
-                            newlyActive,
-                        ),
-                    isError = false,
-                    offerUndo = offerUndo,
-                )
-
-            alreadyBlocked > 0 ->
-                BulkBlockBannerPresentation(
-                    message =
-                        resources.getQuantityString(
-                            R.plurals.inbox_feedback_senders_already_blocked,
-                            alreadyBlocked,
-                            alreadyBlocked,
-                        ),
-                    isError = false,
-                    offerUndo = false,
-                )
-
-            else ->
-                BulkBlockBannerPresentation(
+        val baseMessage =
+            formatBlockResultBaseMessage(resources, result)
+                ?: return BulkBlockBannerPresentation(
                     message = resources.getString(R.string.inbox_feedback_block_senders_none_blockable),
                     isError = true,
                     offerUndo = false,
                 )
+        val removedTrusted = result.removedTrustedCount
+        val offerUndo = (result.newlyActiveCount > 0 || removedTrusted > 0) && result.canUndo
+        val fullMessage =
+            buildList {
+                add(baseMessage)
+                if (removedTrusted > 0) {
+                    add(
+                        resources.getQuantityString(
+                            R.plurals.inbox_feedback_blocked_senders_untrusted_suffix,
+                            removedTrusted,
+                            removedTrusted,
+                        ),
+                    )
+                }
+                if (skippedNonBlockableCount > 0) {
+                    add(
+                        resources.getQuantityString(
+                            R.plurals.inbox_feedback_blocked_senders_skipped_groups_suffix,
+                            skippedNonBlockableCount,
+                            skippedNonBlockableCount,
+                        ),
+                    )
+                }
+            }.joinToString(separator = " ")
+        return BulkBlockBannerPresentation(
+            message = fullMessage,
+            isError = false,
+            offerUndo = offerUndo,
+        )
+    }
+
+    private fun formatBlockResultBaseMessage(
+        resources: Resources,
+        result: BatchBlockSendersResult,
+    ): String? {
+        val newlyActive = result.newlyActiveCount
+        val alreadyBlocked = result.alreadyBlockedCount
+        return when {
+            newlyActive > 0 && alreadyBlocked > 0 ->
+                resources.getQuantityString(
+                    R.plurals.inbox_feedback_blocked_senders_with_already,
+                    newlyActive,
+                    newlyActive,
+                    alreadyBlocked,
+                )
+
+            newlyActive > 0 ->
+                resources.getQuantityString(
+                    R.plurals.inbox_feedback_blocked_senders,
+                    newlyActive,
+                    newlyActive,
+                )
+
+            alreadyBlocked > 0 ->
+                resources.getQuantityString(
+                    R.plurals.inbox_feedback_senders_already_blocked,
+                    alreadyBlocked,
+                    alreadyBlocked,
+                )
+
+            else -> null
         }
+    }
+
+    fun formatUndoBlockResultMessage(
+        resources: Resources,
+        rollbackResult: RollbackBlockedSendersResult,
+    ): String? {
+        if (!rollbackResult.hasAnyReverted) return null
+        return buildList {
+            if (rollbackResult.revertedCount > 0) {
+                add(
+                    resources.getQuantityString(
+                        R.plurals.inbox_feedback_unblocked_senders,
+                        rollbackResult.revertedCount,
+                        rollbackResult.revertedCount,
+                    ),
+                )
+            }
+            if (rollbackResult.restoredTrustedSenderCount > 0) {
+                add(
+                    resources.getQuantityString(
+                        R.plurals.inbox_feedback_restored_trusted_senders,
+                        rollbackResult.restoredTrustedSenderCount,
+                        rollbackResult.restoredTrustedSenderCount,
+                    ),
+                )
+            }
+        }.joinToString(separator = " ")
     }
 
     suspend fun blockSenders(
@@ -626,11 +786,12 @@ internal object InboxBulkBlockHelper {
     suspend fun rollbackSenders(
         createdRuleIds: List<String>,
         reEnabledRuleIds: List<String>,
-        rollbackAction: suspend (List<String>, List<String>) -> RollbackBlockedSendersResult,
+        removedTrustedSenders: List<String> = emptyList(),
+        rollbackAction: suspend (List<String>, List<String>, List<String>) -> RollbackBlockedSendersResult,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): Result<RollbackBlockedSendersResult> =
         withContext(ioDispatcher) {
-            runCatchingNonCancellation { rollbackAction(createdRuleIds, reEnabledRuleIds) }
+            runCatchingNonCancellation { rollbackAction(createdRuleIds, reEnabledRuleIds, removedTrustedSenders) }
         }
 }
 
@@ -1827,8 +1988,44 @@ class MainActivity : FragmentActivity() {
                                             )
                                         }
 
+                                    val blockedSenderFilter by produceState(
+                                        initialValue = InboxBlockedSenderFilter.EMPTY,
+                                    ) {
+                                        val repo = withContext(Dispatchers.IO) { blockingRepository.get() }
+                                        combine(
+                                            repo.observeRules(),
+                                            repo.observeTrustedSenders(),
+                                        ) { rules, trustedSenders ->
+                                            InboxBlockedSenderFilter.compile(
+                                                rules = rules,
+                                                trustedSenders = trustedSenders,
+                                            )
+                                        }.flowOn(Dispatchers.Default)
+                                            .distinctUntilChanged()
+                                            .collect { nextFilter ->
+                                                if (nextFilter != value) {
+                                                    value = nextFilter
+                                                }
+                                            }
+                                    }
+
+                                    val visibleDisplayThreads by produceState(
+                                        initialValue = displayThreads,
+                                        key1 = displayThreads,
+                                        key2 = blockedSenderFilter,
+                                    ) {
+                                        value =
+                                            if (!blockedSenderFilter.hasEnabledSenderRules || displayThreads.isEmpty()) {
+                                                displayThreads
+                                            } else {
+                                                withContext(Dispatchers.Default) {
+                                                    blockedSenderFilter.filterVisibleThreads(displayThreads)
+                                                }
+                                            }
+                                    }
+
                                     LaunchedEffect(
-                                        displayThreads,
+                                        visibleDisplayThreads,
                                         isAppLockRequired,
                                         isAuthStateHydrated,
                                     ) {
@@ -1837,7 +2034,7 @@ class MainActivity : FragmentActivity() {
                                         }
                                         withContext(Dispatchers.IO) {
                                             syncLauncherShortcutsAndWidget(
-                                                threads = displayThreads,
+                                                threads = visibleDisplayThreads,
                                                 isAppLockEnabled = isAppLockRequired,
                                                 isAuthStateHydrated = isAuthStateHydrated,
                                             )
@@ -1866,16 +2063,16 @@ class MainActivity : FragmentActivity() {
 
                                     val unansweredNudgesByThreadKey =
                                         remember(
-                                            displayThreads,
+                                            visibleDisplayThreads,
                                             unansweredNudgesEnabled,
                                             isRoleHeld,
                                             unansweredNudgeSuppressionsByThreadKey,
                                         ) {
-                                            if (!unansweredNudgesEnabled || !isRoleHeld || displayThreads.isEmpty()) {
+                                            if (!unansweredNudgesEnabled || !isRoleHeld || visibleDisplayThreads.isEmpty()) {
                                                 emptyMap()
                                             } else {
                                                 evaluateInboxUnansweredNudgesFromSummaries(
-                                                    threads = displayThreads,
+                                                    threads = visibleDisplayThreads,
                                                     nudgesEnabled = true,
                                                     nowMillis = System.currentTimeMillis(),
                                                     suppressionsByThreadKey = unansweredNudgeSuppressionsByThreadKey,
@@ -1988,7 +2185,8 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             }
                                         },
-                                        threads = displayThreads,
+                                        threads = visibleDisplayThreads,
+                                        blockedSenderFilter = blockedSenderFilter,
                                         starredMessageIndex = starredMessageIndex,
                                         starredMessages = starredMessages,
                                         pendingUnstarredMessageIds = pendingUnstarredMessageIdsState.value,
@@ -2440,6 +2638,7 @@ class MainActivity : FragmentActivity() {
                                                             InboxBulkBlockHelper.formatBlockResultBanner(
                                                                 resources = resources,
                                                                 result = batchResult,
+                                                                skippedNonBlockableCount = selection.skippedNonBlockableCount,
                                                             )
                                                         val undoCallback: (() -> Unit)? =
                                                             if (presentation.offerUndo) {
@@ -2450,10 +2649,12 @@ class MainActivity : FragmentActivity() {
                                                                             InboxBulkBlockHelper.rollbackSenders(
                                                                                 createdRuleIds = batchResult.createdRuleIds,
                                                                                 reEnabledRuleIds = batchResult.reEnabledRuleIds,
-                                                                                rollbackAction = { created, reEnabled ->
+                                                                                removedTrustedSenders = batchResult.removedTrustedSenders,
+                                                                                rollbackAction = { created, reEnabled, removedTrusted ->
                                                                                     blockingRepository.get().rollbackBlockedSenders(
                                                                                         createdRuleIds = created,
                                                                                         reEnabledRuleIds = reEnabled,
+                                                                                        removedTrustedSenders = removedTrusted,
                                                                                     )
                                                                                 },
                                                                             )
@@ -2466,15 +2667,14 @@ class MainActivity : FragmentActivity() {
                                                                                     ),
                                                                                 isError = true,
                                                                             )
-                                                                        } else if (rollbackResult.revertedCount > 0) {
-                                                                            showInboxStatus(
-                                                                                message =
-                                                                                    resources.getQuantityString(
-                                                                                        R.plurals.inbox_feedback_unblocked_senders,
-                                                                                        rollbackResult.revertedCount,
-                                                                                        rollbackResult.revertedCount,
-                                                                                    ),
-                                                                            )
+                                                                        } else {
+                                                                            InboxBulkBlockHelper
+                                                                                .formatUndoBlockResultMessage(
+                                                                                    resources = resources,
+                                                                                    rollbackResult = rollbackResult,
+                                                                                )?.let { undoMessage ->
+                                                                                    showInboxStatus(message = undoMessage)
+                                                                                }
                                                                         }
                                                                     }
                                                                 }
@@ -4173,6 +4373,7 @@ internal fun MainWorkspaceShell(
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     hideVaultEntryPoints: Boolean = false,
     threads: List<InboxThreadSummary> = emptyList(),
+    blockedSenderFilter: InboxBlockedSenderFilter = InboxBlockedSenderFilter.EMPTY,
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
@@ -4274,6 +4475,7 @@ internal fun MainWorkspaceShell(
                                 isSmsRoleHeld = isSmsRoleHeld,
                                 sortingState = sortingState,
                                 threads = threads,
+                                trustedSenders = blockedSenderFilter.trustedSenders,
                                 starredMessageIndex = starredMessageIndex,
                                 starredMessages = starredMessages,
                                 pendingUnstarredMessageIds = pendingUnstarredMessageIds,
@@ -4361,14 +4563,18 @@ internal fun MainWorkspaceShell(
                             val visibleMessages by visibleInboxMessagesFlow.collectAsStateWithLifecycle(
                                 initialValue = emptyList(),
                             )
+                            val unblockedMessages =
+                                remember(visibleMessages, blockedSenderFilter) {
+                                    blockedSenderFilter.filterVisibleSearchMessages(visibleMessages)
+                                }
                             var query by remember { mutableStateOf("") }
                             val filtered =
-                                remember(visibleMessages, query) {
+                                remember(unblockedMessages, query) {
                                     val trimmed = query.trim()
                                     if (trimmed.isEmpty()) {
-                                        visibleMessages
+                                        unblockedMessages
                                     } else {
-                                        visibleMessages.filter {
+                                        unblockedMessages.filter {
                                             it.displayTitle.contains(trimmed, ignoreCase = true) ||
                                                 it.previewSummary.contains(trimmed, ignoreCase = true) ||
                                                 it.address.contains(trimmed, ignoreCase = true)
@@ -4411,6 +4617,8 @@ fun InboxHomeScreen(
     onOpenSchedulerClick: () -> Unit = {},
     onOpenBlockingClick: () -> Unit = {},
     threads: List<InboxThreadSummary> = emptyList(),
+    trustedSenders: List<String> = emptyList(),
+    blockedSenderFilter: InboxBlockedSenderFilter = InboxBlockedSenderFilter.EMPTY,
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     starredMessages: List<InboxStarredMessageItem> = emptyList(),
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
@@ -4537,11 +4745,15 @@ fun InboxHomeScreen(
         }
     }
 
+    val unblockedThreads =
+        remember(threads, blockedSenderFilter) {
+            blockedSenderFilter.filterVisibleThreads(threads)
+        }
     val effectiveCustomFolders =
-        remember(customFolders, threads) {
+        remember(customFolders, unblockedThreads) {
             val seen = LinkedHashSet<String>()
             val result = mutableListOf<String>()
-            (customFolders + threads.mapNotNull { it.customFolderName }).forEach { raw ->
+            (customFolders + unblockedThreads.mapNotNull { it.customFolderName }).forEach { raw ->
                 val trimmed = raw.trim()
                 if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) {
                     result += trimmed
@@ -4560,8 +4772,8 @@ fun InboxHomeScreen(
     val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
     val simFilteredThreads =
-        remember(threads, activeSimFilterId, availableSims) {
-            threads.filter {
+        remember(unblockedThreads, activeSimFilterId, availableSims) {
+            unblockedThreads.filter {
                 threadMatchesSimFilter(
                     thread = it,
                     selectedSimSubscriptionId = activeSimFilterId,
@@ -4663,11 +4875,11 @@ fun InboxHomeScreen(
     }
     val hasStarredMessages = starredMessages.isNotEmpty()
     val starredThreadLookup =
-        remember(isStarredTabActive, hasStarredMessages, threads) {
+        remember(isStarredTabActive, hasStarredMessages, unblockedThreads) {
             if (!isStarredTabActive || !hasStarredMessages) {
                 StarredThreadLookup.EMPTY
             } else {
-                buildStarredThreadLookup(threads)
+                buildStarredThreadLookup(unblockedThreads)
             }
         }
     val visibleStarredMessages =
@@ -4711,8 +4923,8 @@ fun InboxHomeScreen(
             }
         }
     val threadsByKey =
-        remember(threads) {
-            threads.associateBy { it.threadKey }
+        remember(unblockedThreads) {
+            unblockedThreads.associateBy { it.threadKey }
         }
     val displayedThreads = if (isStarredTabActive) fallbackStarredThreads else visibleThreads
     val isEmptyList =
@@ -5716,9 +5928,31 @@ fun InboxHomeScreen(
             }
         val uniqueSenderCount = blockSelection.uniqueSenderAddresses.size
         if (uniqueSenderCount > 0) {
+            val effectiveTrustedSenders = trustedSenders.ifEmpty { blockedSenderFilter.trustedSenders }
+            val trustedSenderCount =
+                remember(blockSelection.uniqueSenderAddresses, effectiveTrustedSenders) {
+                    InboxBulkBlockHelper.countTrustedSenders(
+                        senderAddresses = blockSelection.uniqueSenderAddresses,
+                        trustedSenders = effectiveTrustedSenders,
+                    )
+                }
+            val confirmBody =
+                remember(
+                    inboxContext.resources,
+                    uniqueSenderCount,
+                    trustedSenderCount,
+                    blockSelection.skippedNonBlockableCount,
+                ) {
+                    InboxBulkBlockHelper.formatBlockConfirmBody(
+                        resources = inboxContext.resources,
+                        uniqueSenderCount = uniqueSenderCount,
+                        trustedSenderCount = trustedSenderCount,
+                        skippedNonBlockableCount = blockSelection.skippedNonBlockableCount,
+                    )
+                }
             InboxConfirmationDialog(
                 title = pluralStringResource(R.plurals.inbox_block_senders_confirm_title, uniqueSenderCount, uniqueSenderCount),
-                body = pluralStringResource(R.plurals.inbox_block_senders_confirm_body, uniqueSenderCount, uniqueSenderCount),
+                body = confirmBody,
                 confirmLabel = stringResource(R.string.inbox_action_block),
                 cancelLabel = stringResource(R.string.action_cancel),
                 dialogTestTag = InboxTestTags.BLOCK_SENDERS_CONFIRM_DIALOG,
