@@ -180,6 +180,8 @@ object RemindersTestTags {
 
     fun overdueBadge(reminderId: String): String = "reminder_overdue_badge_$reminderId"
 
+    fun deliveryStatusBadge(reminderId: String): String = "reminder_delivery_status_badge_$reminderId"
+
     fun completedPassbookProvenanceBadge(reminderId: String): String = "completed_passbook_provenance_$reminderId"
 }
 
@@ -239,6 +241,20 @@ sealed interface ReminderScheduleDisplay {
     ) : ReminderScheduleDisplay
 }
 
+sealed interface DeliveryStatusDisplay {
+    data object OutForDelivery : DeliveryStatusDisplay
+
+    data object ArrivingToday : DeliveryStatusDisplay
+
+    data object ArrivingTomorrow : DeliveryStatusDisplay
+
+    data class ExpectedDate(
+        val formattedDate: String,
+    ) : DeliveryStatusDisplay
+
+    data object Delivered : DeliveryStatusDisplay
+}
+
 data class ReminderCardUiModel(
     val reminderId: String,
     val reminderType: ReminderType,
@@ -247,6 +263,7 @@ data class ReminderCardUiModel(
     val scheduleSummary: String,
     val subtitleDisplay: ReminderSubtitleDisplay? = null,
     val scheduleDisplay: ReminderScheduleDisplay? = null,
+    val deliveryStatusDisplay: DeliveryStatusDisplay? = null,
     val hydratedFromDirectBoot: Boolean = false,
     val providerName: String? = null,
     val amountPaise: Long? = null,
@@ -1672,6 +1689,12 @@ private fun SuggestedReminderCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    item.deliveryStatusDisplay?.let { statusDisplay ->
+                        DeliveryStatusPill(
+                            display = statusDisplay,
+                            modifier = Modifier.testTag(RemindersTestTags.deliveryStatusBadge(item.reminderId)),
+                        )
+                    }
                 }
             }
 
@@ -2113,6 +2136,49 @@ internal fun UnpaidBillsSummaryCard(
 }
 
 @Composable
+private fun DeliveryStatusPill(
+    display: DeliveryStatusDisplay,
+    modifier: Modifier = Modifier,
+) {
+    val label =
+        when (display) {
+            DeliveryStatusDisplay.OutForDelivery ->
+                stringResource(R.string.reminders_delivery_status_out_for_delivery)
+            DeliveryStatusDisplay.ArrivingToday ->
+                stringResource(R.string.reminders_delivery_status_arriving_today)
+            DeliveryStatusDisplay.ArrivingTomorrow ->
+                stringResource(R.string.reminders_delivery_status_arriving_tomorrow)
+            is DeliveryStatusDisplay.ExpectedDate ->
+                stringResource(R.string.reminders_delivery_status_expected_date, display.formattedDate)
+            DeliveryStatusDisplay.Delivered ->
+                stringResource(R.string.reminders_completed_delivered)
+        }
+    val (containerColor, contentColor) =
+        when (display) {
+            DeliveryStatusDisplay.OutForDelivery ->
+                MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+            DeliveryStatusDisplay.ArrivingToday,
+            DeliveryStatusDisplay.ArrivingTomorrow,
+            is DeliveryStatusDisplay.ExpectedDate,
+            DeliveryStatusDisplay.Delivered,
+            ->
+                MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        modifier = modifier,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
 private fun OverdueStatusPill(
     text: String,
     modifier: Modifier = Modifier,
@@ -2235,7 +2301,7 @@ private fun ReminderDetailCard(
             }
 
             val repeatBadgeText = item.repeatLabelRes?.let { stringResource(it) } ?: item.repeatLabel
-            if (item.isOverdue || !repeatBadgeText.isNullOrBlank()) {
+            if (item.isOverdue || item.deliveryStatusDisplay != null || !repeatBadgeText.isNullOrBlank()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2244,6 +2310,12 @@ private fun ReminderDetailCard(
                         OverdueStatusPill(
                             text = stringResource(R.string.reminders_overdue_badge),
                             modifier = Modifier.testTag(RemindersTestTags.overdueBadge(item.reminderId)),
+                        )
+                    }
+                    item.deliveryStatusDisplay?.let { statusDisplay ->
+                        DeliveryStatusPill(
+                            display = statusDisplay,
+                            modifier = Modifier.testTag(RemindersTestTags.deliveryStatusBadge(item.reminderId)),
                         )
                     }
                     if (!repeatBadgeText.isNullOrBlank()) {

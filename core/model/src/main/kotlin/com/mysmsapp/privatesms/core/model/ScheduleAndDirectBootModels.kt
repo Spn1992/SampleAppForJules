@@ -82,6 +82,49 @@ enum class ReminderStatus {
     DISMISSED,
 }
 
+@Serializable
+enum class DeliveryStage {
+    SCHEDULED,
+    OUT_FOR_DELIVERY,
+    DELIVERED,
+}
+
+object DeliveryTitleNormalizer {
+    private val LEGACY_DELIVERY_SUFFIXES =
+        listOf(
+            " · Out for delivery",
+            " · Arriving today",
+            " · Arriving tomorrow",
+        )
+
+    fun normalizeLegacyDeliveryTitle(
+        title: String,
+        userModifiedAtEpochMillis: Long?,
+    ): String {
+        if (userModifiedAtEpochMillis != null) return title
+        val trimmed = title.trim()
+        for (suffix in LEGACY_DELIVERY_SUFFIXES) {
+            if (trimmed.endsWith(suffix, ignoreCase = true)) {
+                val base = trimmed.dropLast(suffix.length).trim()
+                if (base.isNotEmpty()) return base
+            }
+        }
+        return title
+    }
+
+    fun inferLegacyDeliveryStage(
+        title: String,
+        userModifiedAtEpochMillis: Long?,
+    ): DeliveryStage? {
+        if (userModifiedAtEpochMillis != null) return null
+        return if (title.trim().endsWith(" · Out for delivery", ignoreCase = true)) {
+            DeliveryStage.OUT_FOR_DELIVERY
+        } else {
+            null
+        }
+    }
+}
+
 /**
  * Whole-message aggregate lifecycle states (`SPEC.md` Section 4.8 & `docs/DATABASE_SCHEMA.md`).
  */

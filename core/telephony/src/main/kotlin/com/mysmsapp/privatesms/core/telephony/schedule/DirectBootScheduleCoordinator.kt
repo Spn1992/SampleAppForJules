@@ -23,6 +23,8 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
+import com.mysmsapp.privatesms.core.model.DeliveryStage
+import com.mysmsapp.privatesms.core.model.DeliveryTitleNormalizer
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.ExactAlarmDeliveryMode
@@ -85,6 +87,7 @@ data class ExtractedReminderRequest(
     val referenceCode: String? = null,
     val status: ReminderStatus = ReminderStatus.ACTIVE,
     val sourceMessageTimestampEpochMillis: Long? = null,
+    val deliveryStage: DeliveryStage? = null,
 )
 
 data class AutoReconciledBillPayment(
@@ -434,6 +437,7 @@ class DirectBootScheduleCoordinator(
                 recurrenceRule = normalizedRecurrenceRule,
                 createdAtEpochMillis = nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
+                deliveryStage = if (reminderType == ReminderType.DELIVERY) DeliveryStage.SCHEDULED.name else null,
             )
         val schedule =
             ReminderScheduleEntity(
@@ -513,6 +517,7 @@ class DirectBootScheduleCoordinator(
                 recurrenceRule = normalizedRecurrenceRule,
                 createdAtEpochMillis = nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
+                deliveryStage = if (reminderType == ReminderType.DELIVERY) DeliveryStage.SCHEDULED.name else null,
             )
         val schedules = buildDeterministicReminderSchedules(canonicalReminderId, triggers, exactAllowed, nowEpochMillis)
         reminderDao.upsertRemindersWithSchedulesBatch(listOf(reminder), schedules)
@@ -584,6 +589,7 @@ class DirectBootScheduleCoordinator(
                     eligibleReminders.map { reminder ->
                         reminder.copy(
                             status = ReminderStatus.COMPLETED.name,
+                            deliveryStage = DeliveryStage.DELIVERED.name,
                             updatedAtEpochMillis = nowEpochMillis,
                         )
                     }
@@ -867,11 +873,7 @@ class DirectBootScheduleCoordinator(
             }
             val reminderDao = reminderDaoProvider.get()
             val bundle = reminderDao.getReminderWithSchedules(reminderId)
-            reminderDao.reopenReminderByUser(
-                reminderId = reminderId,
-                status = ReminderStatus.ACTIVE.name,
-                updatedAtEpochMillis = nowEpochMillis,
-            )
+            reopenReminderRow(reminderDao, reminderId, bundle?.reminder, nowEpochMillis)
             if (bundle != null && bundle.reminder.eventEpochMillis > nowEpochMillis) {
                 val hasUnfiredFutureSchedule =
                     bundle.schedules.any { it.firedAtEpochMillis == null && it.triggerEpochMillis > nowEpochMillis }
@@ -899,6 +901,38 @@ class DirectBootScheduleCoordinator(
             }
         }
         reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    private suspend fun reopenReminderRow(
+        reminderDao: ReminderScheduleDao,
+        reminderId: String,
+        existingReminder: ReminderEntity?,
+        nowEpochMillis: Long,
+    ) {
+        val cleanedLegacyDeliveryTitle =
+            existingReminder
+                ?.takeIf { it.reminderType == ReminderType.DELIVERY.name }
+                ?.let { reminder ->
+                    DeliveryTitleNormalizer
+                        .normalizeLegacyDeliveryTitle(
+                            title = reminder.title,
+                            userModifiedAtEpochMillis = reminder.userModifiedAtEpochMillis,
+                        ).takeIf { it != reminder.title }
+                }
+        if (cleanedLegacyDeliveryTitle != null) {
+            reminderDao.reopenReminderByUserWithTitle(
+                reminderId = reminderId,
+                title = cleanedLegacyDeliveryTitle,
+                status = ReminderStatus.ACTIVE.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        } else {
+            reminderDao.reopenReminderByUser(
+                reminderId = reminderId,
+                status = ReminderStatus.ACTIVE.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
     }
 
     private suspend fun completeSingleReminderLocked(
@@ -1310,6 +1344,12 @@ class DirectBootScheduleCoordinator(
             userModifiedAtEpochMillis = existing?.userModifiedAtEpochMillis,
             lastReconciledPaymentEpochMillis = existing?.lastReconciledPaymentEpochMillis,
             lastReconciledTransactionId = existing?.lastReconciledTransactionId,
+            deliveryStage =
+                if (request.reminderType == ReminderType.DELIVERY) {
+                    request.deliveryStage?.name ?: existing?.deliveryStage ?: DeliveryStage.SCHEDULED.name
+                } else {
+                    null
+                },
         )
 
     private suspend fun persistExtractedRemindersAtomically(
