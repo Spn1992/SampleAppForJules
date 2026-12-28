@@ -310,7 +310,8 @@ object PassbookForwardCashflowCalculator {
         )
         PassbookManualRecurringForecastSupport.appendManualRecurringDebitBills(
             input = input,
-            dateRange = today..windowEnd,
+            today = today,
+            windowEnd = windowEnd,
             target = bills,
         )
         appendCardDueBills(
