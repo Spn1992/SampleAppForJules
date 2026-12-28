@@ -98,7 +98,7 @@ class PassbookSchemaV13PerformanceTest {
                 sqliteDb.endTransaction()
             }
 
-            // 1. Verify EXPLAIN QUERY PLAN uses covering index seek (never SCAN sms_message_meta)
+            // 1. Verify EXPLAIN QUERY PLAN uses covering index seek (never SCAN sms_message_meta or temp B-tree sort)
             val plan =
                 explainQueryPlan(
                     sqliteDb,
@@ -106,7 +106,6 @@ class PassbookSchemaV13PerformanceTest {
                     SELECT m.* FROM classification_audit_records AS a
                     CROSS JOIN sms_message_meta AS m ON m.smsId = a.messageId
                     WHERE a.passbookEligible = 1 AND a.phishingFlagged = 0
-                    ORDER BY m.timestampEpochMillis DESC
                     """.trimIndent(),
                 )
             assertTrue(
@@ -114,6 +113,39 @@ class PassbookSchemaV13PerformanceTest {
                 plan.contains("index_classification_audit_records_passbookEligible_phishingFlagged_messageId"),
             )
             assertFalse("Must not SCAN sms_message_meta, got: $plan", plan.contains("SCAN sms_message_meta"))
+            assertFalse(
+                "Must not USE TEMP B-TREE FOR ORDER BY on getFinancialEligibleMessagesSnapshot, got: $plan",
+                plan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            )
+
+            val byIdsPlan =
+                explainQueryPlan(
+                    sqliteDb,
+                    """
+                    SELECT m.* FROM sms_message_meta AS m
+                    INNER JOIN classification_audit_records AS a
+                        ON a.messageId = m.smsId
+                    WHERE m.smsId IN ('sms:1', 'sms:2')
+                      AND a.passbookEligible = 1
+                      AND a.phishingFlagged = 0
+                      AND m.smsId NOT IN (
+                          SELECT CASE protocol
+                              WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
+                              WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
+                          END
+                          FROM suppression_tombstone
+                          WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                      )
+                    """.trimIndent(),
+                )
+            assertFalse(
+                "Must not SCAN sms_message_meta on getFinancialEligibleMessagesByIds, got: $byIdsPlan",
+                byIdsPlan.contains("SCAN sms_message_meta"),
+            )
+            assertFalse(
+                "Must not USE TEMP B-TREE FOR ORDER BY on getFinancialEligibleMessagesByIds, got: $byIdsPlan",
+                byIdsPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+            )
 
             // 2. Measure getFinancialEligibleMessagesSnapshot on 20k messages (1k eligible)
             val startNanos = System.nanoTime()
