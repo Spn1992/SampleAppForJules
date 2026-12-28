@@ -9,7 +9,7 @@ import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -310,18 +310,20 @@ object PassbookRecurringCommitmentsEngine {
             else -> PassbookRecurringCadence.IRREGULAR
         }
 
+    @Suppress("LongParameterList")
     fun projectNextDebitEpochMillis(
         lastDebitEpochMillis: Long?,
         cadence: PassbookRecurringCadence,
         openMandateEpochMillis: Long? = null,
         lifecycleState: PassbookCommitmentLifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
         remainingInstallments: Int? = null,
+        zoneId: ZoneId = ZoneId.of("Asia/Kolkata"),
     ): Long? {
         if (lifecycleState != PassbookCommitmentLifecycleState.ACTIVE) return null
         if (remainingInstallments != null && remainingInstallments <= 0) return null
         if (openMandateEpochMillis != null) return openMandateEpochMillis
         val anchor = lastDebitEpochMillis ?: return null
-        val zoned = Instant.ofEpochMilli(anchor).atZone(ZoneOffset.UTC)
+        val zoned = Instant.ofEpochMilli(anchor).atZone(zoneId)
         val nextDate: LocalDate =
             when (cadence) {
                 PassbookRecurringCadence.DAILY -> zoned.toLocalDate().plusDays(1)
@@ -331,7 +333,11 @@ object PassbookRecurringCommitmentsEngine {
                 PassbookRecurringCadence.ANNUAL -> zoned.toLocalDate().plusYears(1)
                 PassbookRecurringCadence.IRREGULAR -> return null
             }
-        return nextDate.atTime(zoned.toLocalTime()).toInstant(ZoneOffset.UTC).toEpochMilli()
+        return nextDate
+            .atTime(zoned.toLocalTime())
+            .atZone(zoneId)
+            .toInstant()
+            .toEpochMilli()
     }
 
     fun detectPriceChange(
