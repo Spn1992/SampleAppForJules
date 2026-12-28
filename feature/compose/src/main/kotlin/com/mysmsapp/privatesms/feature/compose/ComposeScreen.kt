@@ -63,15 +63,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -126,6 +117,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
+import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -5228,14 +5220,11 @@ fun ComposeScreen(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 96.dp)
-                            .let { baseModifier ->
-                                ComposeEnterToSendKeyHandler.apply(
-                                    modifier = baseModifier,
-                                    enabled = enterToSendActive,
-                                    canSend = canTriggerKeyboardSend,
-                                    onSendClick = onSendClick,
-                                )
-                            }.testTag(ComposeTestTags.BODY_INPUT),
+                            .enterToSendKeyEvent(
+                                enabled = enterToSendActive,
+                                canSend = canTriggerKeyboardSend,
+                                onSendClick = onSendClick,
+                            ).testTag(ComposeTestTags.BODY_INPUT),
                     keyboardOptions =
                         if (enterToSendActive) {
                             KeyboardOptions(imeAction = ImeAction.Send)
@@ -5749,29 +5738,3 @@ private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
                 else -> StagedAttachmentKind.FILE
             },
     )
-
-private object ComposeEnterToSendKeyHandler {
-    fun apply(
-        modifier: Modifier,
-        enabled: Boolean,
-        canSend: Boolean,
-        onSendClick: () -> Unit,
-    ): Modifier =
-        if (!enabled) {
-            modifier
-        } else {
-            modifier.onPreviewKeyEvent { event ->
-                val isEnterKey = event.key == Key.Enter || event.key == Key.NumPadEnter
-                val hasModifier =
-                    event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
-                if (!isEnterKey || hasModifier) {
-                    false
-                } else {
-                    if (event.type == KeyEventType.KeyUp && canSend) {
-                        onSendClick()
-                    }
-                    true
-                }
-            }
-        }
-}
