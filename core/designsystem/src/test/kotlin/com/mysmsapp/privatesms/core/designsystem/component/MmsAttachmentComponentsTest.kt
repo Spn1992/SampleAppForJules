@@ -402,6 +402,100 @@ class MmsAttachmentComponentsTest {
         assertNotNull(cache.get(bitmaps[6].first, 192))
     }
 
+    @Test
+    fun decodeSampledLocalImage_usesOpenInputStreamSinglePassAndPreservesContentResolverFallback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pngBytes = createPngBytes(width = 512, height = 512)
+        val draftUri = "privatesms-draft://attachment/test-encrypted-1"
+        val customOpens = AtomicInteger(0)
+        val opener: (String) -> ByteArrayInputStream? = { uri ->
+            if (uri == draftUri) {
+                customOpens.incrementAndGet()
+                ByteArrayInputStream(pngBytes)
+            } else {
+                null
+            }
+        }
+
+        val decodedDraft = decodeSampledLocalImage(context, draftUri, maxDimensionPx = 128, openInputStream = opener)
+        assertNotNull("Custom-scheme draft URI should decode via openInputStream", decodedDraft)
+        assertEquals(128, decodedDraft?.width)
+        assertEquals(128, decodedDraft?.height)
+        assertEquals("Markable custom stream should decrypt only once per cache miss", 1, customOpens.get())
+
+        val cachedDraft = decodeSampledLocalImage(context, draftUri, maxDimensionPx = 128, openInputStream = opener)
+        assertSame(decodedDraft, cachedDraft)
+        assertEquals(1, customOpens.get())
+
+        assertNull(
+            "Missing custom-scheme URI should return null safely",
+            decodeSampledLocalImage(context, "privatesms-draft://attachment/missing", 128, openInputStream = opener),
+        )
+
+        val contentUri = Uri.parse("content://mms/part/fallback_custom_opener_test")
+        val resolverOpens = AtomicInteger(0)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(contentUri) {
+            resolverOpens.incrementAndGet()
+            ByteArrayInputStream(pngBytes)
+        }
+        val decodedFallback =
+            decodeSampledLocalImage(context, contentUri.toString(), maxDimensionPx = 128, openInputStream = opener)
+        assertNotNull("ContentResolver fallback should decode when openInputStream returns null", decodedFallback)
+        assertEquals(128, decodedFallback?.width)
+        assertEquals(2, resolverOpens.get())
+    }
+
+    @Test
+    fun stagedAttachmentStrip_decodesEncryptedDraftThumbnailViaOpenInputStream() {
+        val pngBytes = createPngBytes(width = 256, height = 256)
+        val validDraftUri = "privatesms-draft://attachment/strip-valid-1"
+        val missingDraftUri = "privatesms-draft://attachment/strip-missing-2"
+        val openCounts = AtomicInteger(0)
+        val opener: (String) -> ByteArrayInputStream? = { uri ->
+            if (uri == validDraftUri) {
+                openCounts.incrementAndGet()
+                ByteArrayInputStream(pngBytes)
+            } else {
+                null
+            }
+        }
+        val items =
+            listOf(
+                StagedAttachmentItem(validDraftUri, "encrypted_photo.png", StagedAttachmentKind.IMAGE),
+                StagedAttachmentItem(missingDraftUri, "missing_photo.png", StagedAttachmentKind.IMAGE),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    StagedAttachmentStrip(
+                        attachments = items,
+                        onRemoveAttachment = {},
+                        stripTestTag = "encrypted_draft_strip",
+                        itemTestTag = { index -> "encrypted_draft_item_$index" },
+                        openInputStream = opener,
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            shadowOf(Looper.getMainLooper()).idle()
+            getCachedSampledLocalImage(validDraftUri, maxDimensionPx = 192) != null
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(1, openCounts.get())
+        composeRule.onNodeWithTag("encrypted_draft_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("encrypted_draft_item_0").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("encrypted_photo.png").assertIsDisplayed()
+        composeRule.onNodeWithTag("encrypted_draft_item_1").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("missing_photo.png").assertIsDisplayed()
+
+        val screenshotFile = File("/tmp/mms_encrypted_draft_thumbnail_strip.png")
+        saveRootScreenshot(screenshotFile)
+        assertTrue("Encrypted draft strip screenshot must be non-empty", screenshotFile.exists() && screenshotFile.length() > 1024)
+    }
+
     private fun createPngBytes(
         width: Int,
         height: Int,

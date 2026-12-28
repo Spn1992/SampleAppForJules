@@ -185,6 +185,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
@@ -2816,6 +2817,8 @@ class ComposeViewModel(
         return inspected
     }
 
+    fun openStagedAttachmentInputStream(rawUri: String): InputStream? = draftMmsAttachmentStore?.openInputStream(rawUri)
+
     private fun applyValidatedSharedAttachments(
         current: ComposeUiState,
         validAttachments: List<DraftMmsAttachment>,
@@ -4491,6 +4494,7 @@ fun ComposeRoute(
             )
         },
         onRemoveAttachment = viewModel::onRemoveAttachment,
+        openAttachmentInputStream = viewModel::openStagedAttachmentInputStream,
         onSelectSim = viewModel::onSelectSim,
         onSendSimSelected = viewModel::onSendSimSelected,
         onDismissSendSimPickerSheet = viewModel::onDismissSendSimPickerSheet,
@@ -4714,6 +4718,7 @@ fun ComposeScreen(
     onCommitRecipientQuery: (() -> Unit)? = null,
     onRemoveRecipientChip: ((String) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
+    openAttachmentInputStream: ((String) -> InputStream?)? = null,
     onSelectSim: (Int) -> Unit = {},
     onSendSimSelected: (Int) -> Unit = onSelectSim,
     onDismissSendSimPickerSheet: () -> Unit = {},
@@ -5261,6 +5266,7 @@ fun ComposeScreen(
                         },
                         stripTestTag = ComposeTestTags.ATTACHMENT_STRIP,
                         removeButtonTestTag = { index -> "compose_remove_attachment_$index" },
+                        openInputStream = openAttachmentInputStream,
                     )
                 }
 

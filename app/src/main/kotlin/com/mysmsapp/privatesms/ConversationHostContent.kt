@@ -564,6 +564,7 @@ internal fun ConversationHostContent(
             onAttachDocumentClick = onAttachDocumentClick,
             onAddAttachments = conversationViewModel::onAddAttachments,
             onRemoveAttachment = conversationViewModel::onRemoveAttachment,
+            openAttachmentInputStream = conversationViewModel::openStagedAttachmentInputStream,
             onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
             onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
             onReportMmsStatus = conversationViewModel::onReportMmsStatus,
