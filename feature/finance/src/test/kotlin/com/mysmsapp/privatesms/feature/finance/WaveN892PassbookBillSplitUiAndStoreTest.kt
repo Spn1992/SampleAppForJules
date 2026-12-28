@@ -309,6 +309,18 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
         }
 
     @Test
+    fun `PassbookViewModel reconciles source spend on split IOU principal edit, delete, direction flip, and currency change`() =
+        runTest {
+            verifySplitIouSpendReconciliationOnEditDeleteFlipAndCurrencyChange()
+        }
+
+    @Test
+    fun `PassbookViewModel preserves manual spend annotations when editing or deleting a non-split IOU`() =
+        runTest {
+            verifyNonSplitIouPreservesManualSpendAnnotations()
+        }
+
+    @Test
     fun `SplitBillSheet enforces FLAG_SECURE, supports offline autocomplete, and saves 4-way equal dinner split`() {
         val dinnerTxn = sampleDinnerTransaction()
         var savedMode: PassbookSplitMode? = null
@@ -778,4 +790,189 @@ private fun sampleSettledSplitSummaries(transactionId: String): List<PassbookIou
             settlements = emptyList(),
         ),
     )
+}
+
+private fun createPassbookVmWithDebitSms(
+    smsId: String,
+    amountText: String,
+): Triple<PassbookViewModel, InMemoryPassbookLocalMetadataStore, FinancialTransaction> {
+    val referenceMillis =
+        LocalDate
+            .of(2026, 12, 15)
+            .atTime(12, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+    val metadataStore = InMemoryPassbookLocalMetadataStore()
+    val vm =
+        PassbookViewModel(
+            initialReferenceTimeMillis = referenceMillis,
+            engine = PassbookLedgerEngine(),
+            financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
+            defaultDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = Dispatchers.Unconfined,
+            localMetadataStore = metadataStore,
+            iouStore = InMemoryPassbookIouStore(),
+        )
+    runBlocking {
+        vm.ingestMessages(
+            messages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = smsId,
+                        senderAddress = "VM-HDFCBK",
+                        body = "Rs $amountText debited from A/c XX4321 at URBAN BISTRO on 15-12-2026 via UPI.",
+                        timestampEpochMillis = referenceMillis - 60_000L,
+                    ),
+                ),
+            referenceTimeMillis = referenceMillis,
+            monthLabelOverride = "Dec 2026",
+        )
+    }
+    val txn =
+        vm.uiState.value.summary.allTransactions
+            .first()
+    return Triple(vm, metadataStore, txn)
+}
+
+@Suppress("LongMethod")
+private fun verifySplitIouSpendReconciliationOnEditDeleteFlipAndCurrencyChange() {
+    val (vm, metadataStore, txn) = createPassbookVmWithDebitSms(smsId = "SMS-502", amountText = "1200.00")
+    val preservedCategorySplits =
+        listOf(
+            TransactionCategorySplit(
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+                amountPaise = 70_000L,
+            ),
+            TransactionCategorySplit(
+                categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING),
+                amountPaise = 50_000L,
+            ),
+        )
+    vm.setTransactionAnnotation(
+        transactionId = txn.id,
+        note = "Team dinner",
+        tags = listOf("work", "dinner"),
+        excludedFromSpend = false,
+        personalSharePaise = null,
+        categorySplits = preservedCategorySplits,
+        billedInrOverridePaise = 121_000L,
+    )
+
+    // Save 3-way split: ₹400 self + Aarav ₹400 + Diya ₹400.
+    val saved =
+        vm.saveTransactionBillSplit(
+            transactionId = txn.id,
+            transactionAmountPaise = txn.amountPaise,
+            splitMode = PassbookSplitMode.EQUAL,
+            currencyCode = txn.currencyCode,
+            participants =
+                listOf(
+                    PassbookSplitBatchParticipant(counterpartyName = "Aarav", amountPaise = 40_000L),
+                    PassbookSplitBatchParticipant(counterpartyName = "Diya", amountPaise = 40_000L),
+                ),
+        )
+    assertTrue(saved is PassbookSplitBatchSaveResult.Saved)
+    saved as PassbookSplitBatchSaveResult.Saved
+    val aarav = saved.entries.first { it.counterpartyName == "Aarav" }
+    val diya = saved.entries.first { it.counterpartyName == "Diya" }
+    assertEquals(40_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertEquals(40_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Lower Aarav's principal from ₹400 to ₹250 -> self share rises to ₹550.
+    assertTrue(vm.updateIouEntry(aarav.iouId, aarav.counterpartyName, PassbookIouDirection.LENT, 25_000L))
+    assertEquals(55_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertFalse(metadataStore.annotations.value[txn.id]?.excludedFromSpend ?: false)
+    assertEquals(55_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Raise Aarav's principal to ₹800 (total counterparties ₹1,200) -> self share = 0, excluded from spend.
+    assertTrue(vm.updateIouEntry(aarav.iouId, aarav.counterpartyName, PassbookIouDirection.LENT, 80_000L))
+    assertTrue(metadataStore.annotations.value[txn.id]?.excludedFromSpend == true)
+    assertNull(metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertEquals(0L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Flip Aarav to BORROWED -> only Diya (₹400) remains LENT, so self share becomes ₹800.
+    assertTrue(vm.updateIouEntry(aarav.iouId, aarav.counterpartyName, PassbookIouDirection.BORROWED, 80_000L))
+    assertEquals(80_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertFalse(metadataStore.annotations.value[txn.id]?.excludedFromSpend ?: false)
+    assertEquals(80_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Change Diya's currency to USD -> no matching INR LENT split entries remain, clears split override.
+    assertTrue(vm.updateIouEntry(diya.iouId, diya.counterpartyName, PassbookIouDirection.LENT, 40_000L, currencyCode = "USD"))
+    assertFalse(metadataStore.annotations.value[txn.id]?.excludedFromSpend ?: false)
+    assertNull(metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertEquals(120_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Restore both to INR LENT (₹400 each), attach category splits, then delete Aarav -> self share recalculates to ₹800.
+    assertTrue(vm.updateIouEntry(aarav.iouId, aarav.counterpartyName, PassbookIouDirection.LENT, 40_000L, currencyCode = "INR"))
+    assertTrue(vm.updateIouEntry(diya.iouId, diya.counterpartyName, PassbookIouDirection.LENT, 40_000L, currencyCode = "INR"))
+    assertEquals(40_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    vm.setTransactionAnnotation(
+        transactionId = txn.id,
+        note = "Team dinner",
+        tags = listOf("work", "dinner"),
+        excludedFromSpend = false,
+        personalSharePaise = 40_000L,
+        categorySplits = preservedCategorySplits,
+        billedInrOverridePaise = 121_000L,
+    )
+
+    assertTrue(vm.deleteIouEntry(aarav.iouId))
+    assertEquals(80_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertFalse(metadataStore.annotations.value[txn.id]?.excludedFromSpend ?: false)
+    assertEquals(80_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Delete the last split IOU (Diya) -> clears personalSharePaise & excludedFromSpend, preserves other annotations.
+    assertTrue(vm.deleteIouEntry(diya.iouId))
+    val finalAnnotation = metadataStore.annotations.value[txn.id]
+    assertNotNull(finalAnnotation)
+    assertFalse(finalAnnotation!!.excludedFromSpend)
+    assertNull(finalAnnotation.personalSharePaise)
+    assertEquals("Team dinner", finalAnnotation.note)
+    assertEquals(listOf("work", "dinner"), finalAnnotation.tags)
+    assertEquals(preservedCategorySplits, finalAnnotation.categorySplits)
+    assertEquals(121_000L, finalAnnotation.billedInrOverridePaise)
+    assertEquals(120_000L, vm.uiState.value.activePeriodNetSpendPaise)
+}
+
+private fun verifyNonSplitIouPreservesManualSpendAnnotations() {
+    val (vm, metadataStore, txn) = createPassbookVmWithDebitSms(smsId = "SMS-503", amountText = "1000.00")
+    vm.setTransactionAnnotation(
+        transactionId = txn.id,
+        note = "Manual override",
+        tags = listOf("personal"),
+        excludedFromSpend = false,
+        personalSharePaise = 65_000L,
+    )
+
+    val standaloneIou =
+        vm.createIouEntry(
+            counterpartyName = "Kabir",
+            direction = PassbookIouDirection.LENT,
+            principalAmountPaise = 35_000L,
+            sourceTransactionId = txn.id,
+            currencyCode = txn.currencyCode,
+        )
+    assertNotNull(standaloneIou)
+    assertNull(standaloneIou!!.splitGroupId)
+    assertNull(standaloneIou.splitMode)
+
+    // Updating standalone IOU must not clobber manual personalSharePaise.
+    assertTrue(vm.updateIouEntry(standaloneIou.iouId, "Kabir", PassbookIouDirection.LENT, 20_000L))
+    assertEquals(65_000L, metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertFalse(metadataStore.annotations.value[txn.id]?.excludedFromSpend ?: false)
+    assertEquals(65_000L, vm.uiState.value.activePeriodNetSpendPaise)
+
+    // Deleting standalone IOU must also preserve manual personalSharePaise and excludedFromSpend.
+    vm.setTransactionAnnotation(
+        transactionId = txn.id,
+        note = "Manual override",
+        tags = listOf("personal"),
+        excludedFromSpend = true,
+        personalSharePaise = null,
+    )
+    assertTrue(vm.deleteIouEntry(standaloneIou.iouId))
+    assertTrue(metadataStore.annotations.value[txn.id]?.excludedFromSpend == true)
+    assertNull(metadataStore.annotations.value[txn.id]?.personalSharePaise)
+    assertEquals("Manual override", metadataStore.annotations.value[txn.id]?.note)
 }
