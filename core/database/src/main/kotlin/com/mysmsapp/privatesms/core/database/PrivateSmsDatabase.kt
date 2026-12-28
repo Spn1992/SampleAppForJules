@@ -3671,6 +3671,35 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v65 -> v66: Non-destructive idempotent index migration replacing the 2-column
+     * `(transaction_id, created_at_epoch_millis)` index on `passbook_receipt_attachments` with
+     * `(transaction_id, created_at_epoch_millis, attachment_id)` and adding
+     * `(created_at_epoch_millis, attachment_id)` so `observeAll`, `getAllSnapshot`,
+     * `observeByTransactionId`, and `getByTransactionIdSnapshot` avoid temporary B-tree sorting
+     * while preserving all existing receipt rows intact.
+     */
+    val MIGRATION_65_66: Migration =
+        object : Migration(65, 66) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_passbook_receipt_attachments_transaction_id_created_at_epoch_millis`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_passbook_receipt_attachments_transaction_id_created_at_epoch_millis_attachment_id` " +
+                        "ON `passbook_receipt_attachments` " +
+                        "(`transaction_id`, `created_at_epoch_millis`, `attachment_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_passbook_receipt_attachments_created_at_epoch_millis_attachment_id` " +
+                        "ON `passbook_receipt_attachments` (`created_at_epoch_millis`, `attachment_id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3737,6 +3766,7 @@ object DatabaseMigrations {
             MIGRATION_62_63,
             MIGRATION_63_64,
             MIGRATION_64_65,
+            MIGRATION_65_66,
         )
 }
 
@@ -3794,7 +3824,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 65,
+    version = 66,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
