@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -83,6 +82,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -1280,7 +1280,7 @@ fun PrivateVaultManagementScreen(
             },
             floatingActionButton = {
                 if (canShowNewChatAction) {
-                    ExtendedFloatingActionButton(
+                    PrivateSmsExtendedFloatingActionButton(
                         onClick = {
                             onUserInteraction()
                             showNewChatSheet = true
