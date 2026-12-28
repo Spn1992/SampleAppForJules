@@ -130,7 +130,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -6500,52 +6499,40 @@ internal fun InboxEmptyThreadsCard(
             isArchivedSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.Archive
             else -> Icons.Outlined.Sms
         }
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite },
+    AccessibleStatusBanner(
+        title = titleText,
+        message = subtitleText,
+        severity = AccessibleStatusBannerSeverity.Info,
+        leadingIcon = emptyIcon,
+        liveRegionMode = LiveRegionMode.Polite,
+        statusTextTestTag = "inbox_empty_threads_status",
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        iconTint = MaterialTheme.colorScheme.primary,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = emptyIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
-            Text(
-                text = titleText,
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitleText,
-                style = MaterialTheme.typography.bodySmall,
-                color = LocalPrivateSmsExtendedColors.current.subtleText,
-            )
+        titleTextStyle = MaterialTheme.typography.titleMedium,
+        actionsContent =
             if (showResetButton) {
-                PrivateSmsTonalButton(
-                    onClick = onShowAllClick,
-                    modifier =
-                        Modifier
-                            .padding(top = 4.dp)
-                            .heightIn(min = 48.dp)
-                            .testTag("inbox_empty_view_all_button"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_empty_view_all),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                {
+                    PrivateSmsTonalButton(
+                        onClick = onShowAllClick,
+                        modifier =
+                            Modifier
+                                .padding(top = 4.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("inbox_empty_view_all_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_empty_view_all),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
-            }
-        }
-    }
+            } else {
+                null
+            },
+        modifier = modifier,
+    )
 }
 
 @Composable
