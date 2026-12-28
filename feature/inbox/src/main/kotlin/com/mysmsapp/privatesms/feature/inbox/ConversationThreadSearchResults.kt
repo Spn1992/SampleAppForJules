@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -32,6 +32,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialog
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogCopy
 import com.mysmsapp.privatesms.core.designsystem.component.CustomDateRangeDialogTags
@@ -261,7 +263,7 @@ internal fun ConversationThreadSearchResultsList(
                         .testTag("conversation_thread_search_results_empty"),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                AccessibleInlineStatusText(
                     text = emptyMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
@@ -325,13 +327,17 @@ private fun ThreadSearchResultRow(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val jumpActionLabel = stringResource(R.string.inbox_thread_search_result_jump_action)
     Column(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(onClick = onClick)
-                .semantics(mergeDescendants = true) {}
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = jumpActionLabel,
+                    onClick = onClick,
+                ).semantics(mergeDescendants = true) {}
                 .testTag("conversation_thread_search_result_$messageId"),
     ) {
         Column(
@@ -341,29 +347,27 @@ private fun ThreadSearchResultRow(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = senderLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (formattedTimestamp.isNotEmpty()) {
+            AdaptiveHeaderRow(
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 2.dp,
+                titleContent = { titleModifier ->
                     Text(
-                        text = formattedTimestamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(start = 8.dp),
+                        text = senderLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = titleModifier,
                     )
-                }
-            }
+                },
+                trailingContent = {
+                    if (formattedTimestamp.isNotEmpty()) {
+                        Text(
+                            text = formattedTimestamp,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
             Text(
                 text = highlightedSnippet,
                 style = MaterialTheme.typography.bodyMedium,
