@@ -1785,34 +1785,17 @@ class OutboundSmsCustodyHandler(
         }
 
         val vaultUri = VaultMmsUriContract.buildUri(messageMetaId)
-        return when (
-            val submission =
-                mmsCoordinator.dispatchVaultOutboundPduSuspend(
-                    messageMetaId = messageMetaId,
-                    subscriptionId = effectiveSubId,
-                    transactionId = txId,
-                    encodedBytes = encodedBytes,
-                    partCount = sendReq.parts.size,
-                )
-        ) {
-            is MmsSubmissionResult.InFlight -> {
-                logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
-                OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
-            }
-            is MmsSubmissionResult.Rejected -> {
-                runCatchingNonCancellation {
-                    vaultDao.updateVaultOutboundMmsSendState(
-                        messageMetaId = messageMetaId,
-                        msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
-                        responseStatus = null,
-                        serverMessageId = null,
-                        updatedAtMillis = System.currentTimeMillis(),
-                    )
-                }
-                notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
-                OutboundSmsResult.Failed(listOf(vaultUri), submission.error.userMessage)
-            }
-        }
+        return dispatchVaultOutboundMmsSuspend(
+            mmsCoordinator = mmsCoordinator,
+            vaultDao = vaultDao,
+            messageMetaId = messageMetaId,
+            vaultUri = vaultUri,
+            threadId = threadId,
+            effectiveSubId = effectiveSubId,
+            transactionId = txId,
+            encodedBytes = encodedBytes,
+            partCount = sendReq.parts.size,
+        )
     }
 
     /**
@@ -1926,38 +1909,62 @@ class OutboundSmsCustodyHandler(
                 return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault MMS is no longer eligible for retry")
             }
 
-            return when (
-                val submission =
-                    mmsCoordinator.dispatchVaultOutboundPduSuspend(
-                        messageMetaId = messageMetaId,
-                        subscriptionId = effectiveSubId,
-                        transactionId = txId,
-                        encodedBytes = encodedBytes,
-                        partCount = sendReq.parts.size,
-                    )
-            ) {
-                is MmsSubmissionResult.InFlight -> {
-                    logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
-                    OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
-                }
-                is MmsSubmissionResult.Rejected -> {
-                    runCatchingNonCancellation {
-                        vaultDao.updateVaultOutboundMmsSendState(
-                            messageMetaId = messageMetaId,
-                            msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
-                            responseStatus = null,
-                            serverMessageId = null,
-                            updatedAtMillis = System.currentTimeMillis(),
-                        )
-                    }
-                    notifyDiscreetVaultFailureSuspend(threadId = meta.threadId.takeIf { it > 0L })
-                    OutboundSmsResult.Failed(listOf(vaultUri), submission.error.userMessage)
-                }
-            }
+            return dispatchVaultOutboundMmsSuspend(
+                mmsCoordinator = mmsCoordinator,
+                vaultDao = vaultDao,
+                messageMetaId = messageMetaId,
+                vaultUri = vaultUri,
+                threadId = meta.threadId,
+                effectiveSubId = effectiveSubId,
+                transactionId = txId,
+                encodedBytes = encodedBytes,
+                partCount = sendReq.parts.size,
+            )
         } finally {
             unmarkVaultRetryInFlight(messageMetaId)
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun dispatchVaultOutboundMmsSuspend(
+        mmsCoordinator: MmsTransportCoordinator,
+        vaultDao: VaultTrashDao,
+        messageMetaId: Long,
+        vaultUri: Uri,
+        threadId: Long,
+        effectiveSubId: Int,
+        transactionId: String,
+        encodedBytes: ByteArray,
+        partCount: Int,
+    ): OutboundSmsResult =
+        when (
+            val submission =
+                mmsCoordinator.dispatchVaultOutboundPduSuspend(
+                    messageMetaId = messageMetaId,
+                    subscriptionId = effectiveSubId,
+                    transactionId = transactionId,
+                    encodedBytes = encodedBytes,
+                    partCount = partCount,
+                )
+        ) {
+            is MmsSubmissionResult.InFlight -> {
+                logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
+                OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
+            }
+            is MmsSubmissionResult.Rejected -> {
+                runCatchingNonCancellation {
+                    vaultDao.updateVaultOutboundMmsSendState(
+                        messageMetaId = messageMetaId,
+                        msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                        responseStatus = null,
+                        serverMessageId = null,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                }
+                notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
+                OutboundSmsResult.Failed(listOf(vaultUri), submission.error.userMessage)
+            }
+        }
 
     private fun vaultStorageFailure(
         vaultUri: Uri,
