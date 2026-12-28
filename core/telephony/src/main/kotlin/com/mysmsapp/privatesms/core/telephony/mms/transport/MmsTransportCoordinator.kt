@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony.mms.transport
 
 import android.app.Activity
 import android.app.PendingIntent
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -20,6 +21,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -1303,20 +1305,53 @@ class DefaultMmsTransportCoordinator(
         notificationRow: PersistedMmsTransferRow?,
         onHook: (PendingHookAction) -> Unit,
     ) {
+        val nowMillis = clockEpochMs()
+        val expirySeconds = if (transfer.mmsId > 0L) readNotificationExpirySecondsOrNull(transfer.mmsId) else null
+        val isTerminalNotification =
+            com.mysmsapp.privatesms.core.telephony.MmsNotificationIndVaultPolicy.isTerminalNotificationInd(
+                pduMessageType = notificationRow?.messageType ?: TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND,
+                status =
+                    if (error.canRetry) {
+                        TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE
+                    } else {
+                        TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE
+                    },
+                expirySeconds = expirySeconds,
+                nowMillis = nowMillis,
+            )
+        val effectiveRetryable = error.canRetry && !isTerminalNotification
+        val effectiveError = if (effectiveRetryable == error.canRetry) error else error.copy(canRetry = false)
         if (transfer.mmsId > 0L) {
-            persistenceAdapter.markInboundDownloadFailed(transfer.mmsId, retryable = error.canRetry)
+            persistenceAdapter.markInboundDownloadFailed(transfer.mmsId, retryable = effectiveRetryable)
         }
-        recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+        recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, effectiveError)
         onHook(
             PendingHookAction.InboundDownloadFailed(
-                occurredAtEpochMs = clockEpochMs(),
+                occurredAtEpochMs = nowMillis,
                 notificationMmsId = transfer.mmsId,
                 subscriptionId = transfer.subscriptionId,
-                error = error,
+                error = effectiveError,
                 notificationRow = notificationRow,
             ),
         )
     }
+
+    private fun readNotificationExpirySecondsOrNull(mmsId: Long): Long? =
+        runCatching {
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            context.contentResolver
+                .query(
+                    rowUri,
+                    arrayOf(Telephony.Mms.EXPIRY),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (!cursor.moveToFirst()) return@use null
+                    val idx = cursor.getColumnIndex(Telephony.Mms.EXPIRY)
+                    if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else null
+                }
+        }.getOrNull()
 
     private fun sendQuietNotifyResp(
         transactionId: String,

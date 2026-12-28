@@ -499,6 +499,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val cachedSummariesByThreadKey = HashMap<String, InboxThreadSummary>()
     private val cachedQuarantinedThreadKeys = HashSet<String>()
     private var cachedSnapshotMeta: SummarySnapshotMeta? = null
+    private var lastVaultedMmsFilter: VaultedMmsFilter? = null
+
+    @Volatile
+    private var activePassVaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY
     private var accumulatorVersion: Long = 0L
     private val summaryBuildCounter = AtomicLong(0L)
 
@@ -741,6 +745,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         _draftsByThreadKey.value = emptyMap()
         cachedTriageByThreadKey = emptyMap()
         lastAppliedRulesToken = null
+        lastVaultedMmsFilter = null
+        activePassVaultedMmsFilter = VaultedMmsFilter.EMPTY
         watermarkStore.reset()
     }
 
@@ -752,6 +758,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
             val nowMs = clockMillisProvider()
             val effectivePageSize = batchSize.coerceAtLeast(1)
+            val passHiddenFilters = loadPassHiddenFilters()
+            val vaultedMmsFilter = passHiddenFilters.vaultedMmsFilter
+            val vaultedFilterChanged = lastVaultedMmsFilter != null && lastVaultedMmsFilter != vaultedMmsFilter
+            lastVaultedMmsFilter = vaultedMmsFilter
+            activePassVaultedMmsFilter = vaultedMmsFilter
             val hydrationState = hydratePersistedSummariesIfNeeded()
             val dirtyThreadKeys =
                 synchronized(threadCacheLock) {
@@ -810,7 +821,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 streamCursorPages(
                     startAfterId = watermarkStore.getLastMmsId(),
                     pageSize = effectivePageSize,
-                    queryPage = ::queryMmsPageSafely,
+                    queryPage = { lastSeenId, pageSize -> queryMmsPageSafely(lastSeenId, pageSize) },
                 ) { page, observedTotal ->
                     handleReadOnlyPage(page, observedTotal, watermarkStore::setLastMmsId)
                 }
@@ -824,6 +835,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     nowMs = nowMs,
                     dirtyThreadKeys = dirtyThreadKeys,
                     passResolvedContacts = passResolvedContacts,
+                    vaultedMmsFilter = vaultedMmsFilter,
                 )
             ingestedOrModifiedCount += mmsRefreshOutcome.ingestedCount
             if (mmsRefreshOutcome.passbookEligibleOrUnknown) {
@@ -854,15 +866,29 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         dirtyThreadKeys = dirtyThreadKeys,
                         removedThreadKeys = removedThreadKeys,
                         passResolvedContacts = passResolvedContacts,
+                        vaultedMmsFilter = vaultedMmsFilter,
                     )
                 if (!targetedRefreshed) {
                     rebuildThreadAccumulatorsFromProvider(
                         pageSize = effectivePageSize,
                         nowMs = nowMs,
                         passResolvedContacts = passResolvedContacts,
+                        vaultedMmsFilter = vaultedMmsFilter,
                     )
                     didFullRebuildForDeletion = true
                 }
+                if (!accessGuard.canReadHistoricalTelephony()) {
+                    return@withContext emptyList()
+                }
+            }
+            if (vaultedFilterChanged && !didFullRebuildForDeletion) {
+                rebuildThreadAccumulatorsFromProvider(
+                    pageSize = effectivePageSize,
+                    nowMs = nowMs,
+                    passResolvedContacts = passResolvedContacts,
+                    vaultedMmsFilter = vaultedMmsFilter,
+                )
+                didFullRebuildForDeletion = true
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     return@withContext emptyList()
                 }
@@ -887,7 +913,11 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 batchIngestorLazy.get().finalizePassbookSnapshot()
             }
 
-            val unreadAndDraftResult = refreshUnreadAndDraftsFromProvider(dirtyThreadKeys)
+            val unreadAndDraftResult =
+                refreshUnreadAndDraftsFromProvider(
+                    dirtyThreadKeys = dirtyThreadKeys,
+                    hiddenDraftFilter = passHiddenFilters.hiddenDraftFilter,
+                )
             _draftsByThreadKey.value = synchronized(threadCacheLock) { draftByThreadKey.toMap() }
             dirtyThreadKeys.addAll(unreadAndDraftResult.unreadChangedKeys)
 
@@ -954,6 +984,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
+                vaultedMmsFilter = vaultedMmsFilter,
             )
         }
 
@@ -1369,6 +1400,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         dirtyThreadKeys: MutableSet<String>,
         removedThreadKeys: MutableSet<String>,
         passResolvedContacts: MutableMap<String, ContactSummary?>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ): Boolean {
         if (prunedCount > BULK_DELETION_REBUILD_THRESHOLD || prunedIds.isEmpty()) {
             return false
@@ -1382,7 +1414,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (!accessGuard.canReadHistoricalTelephony()) {
             return false
         }
-        val mmsByThreadId = queryMmsForThreadsSafely(distinctThreadIds) ?: return false
+        val mmsByThreadId = queryMmsForThreadsSafely(distinctThreadIds, vaultedMmsFilter) ?: return false
         val requeriedByThreadKey =
             affectedThreads.mapValuesTo(LinkedHashMap(affectedThreads.size)) { (_, threadId) ->
                 smsByThreadId[threadId].orEmpty() + mmsByThreadId[threadId].orEmpty()
@@ -1575,13 +1607,17 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         )
     }
 
-    private fun queryMmsForThreadsSafely(threadIds: Collection<Long>): Map<Long, List<RawProviderMessage>>? {
+    private fun queryMmsForThreadsSafely(
+        threadIds: Collection<Long>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
+    ): Map<Long, List<RawProviderMessage>>? {
         if (threadIds.isEmpty()) return emptyMap()
-        val distinctThreadIds = threadIds.distinct()
+        val distinctThreadIds = threadIds.distinct().filterNot { vaultedMmsFilter.isVaultedThread(it) }
+        if (distinctThreadIds.isEmpty()) return emptyMap()
         val messagesByThreadId = LinkedHashMap<Long, MutableList<RawProviderMessage>>(distinctThreadIds.size)
         return try {
             for (chunk in distinctThreadIds.chunked(MAX_IN_CLAUSE_CHUNK_SIZE)) {
-                queryMmsThreadChunkInto(chunk, messagesByThreadId)
+                queryMmsThreadChunkInto(chunk, messagesByThreadId, vaultedMmsFilter)
             }
             messagesByThreadId
         } catch (_: SecurityException) {
@@ -1594,10 +1630,13 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun queryMmsThreadChunkInto(
         chunk: List<Long>,
         target: MutableMap<Long, MutableList<RawProviderMessage>>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ) {
-        val chunkSet = chunk.toHashSet()
-        val placeholders = chunk.joinToString(",") { "?" }
-        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        val chunkSet = chunk.filterNot { vaultedMmsFilter.isVaultedThread(it) }.toHashSet()
+        if (chunkSet.isEmpty()) return
+        val allowedChunk = chunk.filter { it in chunkSet }
+        val placeholders = allowedChunk.joinToString(",") { "?" }
+        val selectionArgs = allowedChunk.map { it.toString() }.toTypedArray()
         val cursor =
             context.contentResolver.query(
                 Telephony.Mms.CONTENT_URI,
@@ -1610,13 +1649,13 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             cursor.use { c ->
                 val list = ArrayList<RawMmsHeader>(c.count.coerceAtLeast(0))
                 while (c.moveToNext()) {
-                    val header = readThreadMmsHeaderOrNull(c, chunkSet) ?: continue
+                    val header = readThreadMmsHeaderOrNull(c, chunkSet, vaultedMmsFilter) ?: continue
                     list += header
                 }
                 list
             }
         if (headers.isEmpty()) return
-        for (msg in hydrateMmsHeadersBatch(headers)) {
+        for (msg in filterVaultedMmsMessages(hydrateMmsHeadersBatch(headers), vaultedMmsFilter)) {
             target.getOrPut(msg.threadId) { ArrayList() } += msg
         }
     }
@@ -1624,9 +1663,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun readThreadMmsHeaderOrNull(
         cursor: Cursor,
         allowedThreadIds: Set<Long>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ): RawMmsHeader? {
         val rowThreadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
-        if (rowThreadId !in allowedThreadIds) return null
+        if (rowThreadId !in allowedThreadIds || vaultedMmsFilter.isVaultedThread(rowThreadId)) return null
         val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         if (mmsId <= 0L) return null
         val timestamps = cursor.readMmsTimestamps()
@@ -1662,7 +1702,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         pageSize: Int,
         nowMs: Long,
         passResolvedContacts: MutableMap<String, ContactSummary?>? = null,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ) {
+        activePassVaultedMmsFilter = vaultedMmsFilter
         synchronized(threadCacheLock) {
             threadAccumulators.clear()
             draftByThreadKey.clear()
@@ -1695,7 +1737,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         streamCursorPages(
             startAfterId = 0L,
             pageSize = pageSize,
-            queryPage = ::queryMmsPageSafely,
+            queryPage = { lastSeenId, pageLimit -> queryMmsPageSafely(lastSeenId, pageLimit) },
             onPage = ingestPage,
         )
     }
@@ -1705,6 +1747,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         nowMs: Long,
         dirtyThreadKeys: MutableSet<String>,
         passResolvedContacts: MutableMap<String, ContactSummary?>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ): PageProcessOutcome {
         if (!accessGuard.canReadHistoricalTelephony()) {
             return PageProcessOutcome()
@@ -1730,7 +1773,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             return PageProcessOutcome()
         }
 
-        val refreshedMessages = queryMmsByIdsSafely(pendingByMmsId.keys.toList())
+        val refreshedMessages = queryMmsByIdsSafely(pendingByMmsId.keys.toList(), vaultedMmsFilter)
         if (refreshedMessages.isEmpty()) {
             return PageProcessOutcome()
         }
@@ -1759,7 +1802,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     }
 
     @Suppress("NestedBlockDepth")
-    private fun queryMmsByIdsSafely(mmsIds: List<Long>): List<RawProviderMessage> {
+    private fun queryMmsByIdsSafely(
+        mmsIds: List<Long>,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
+    ): List<RawProviderMessage> {
         if (mmsIds.isEmpty()) return emptyList()
         val results = ArrayList<RawProviderMessage>(mmsIds.size)
         for (chunk in mmsIds.chunked(MMS_REFRESH_CHUNK_SIZE)) {
@@ -1778,36 +1824,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 cursor.use { c ->
                     val headers = ArrayList<RawMmsHeader>(chunk.size)
                     while (c.moveToNext()) {
-                        val mmsId = c.getLongOrDefault(BaseColumns._ID, 0L)
-                        if (mmsId !in chunkSet) continue
-                        val threadId = c.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
-                        val timestamps = c.readMmsTimestamps()
-                        val effectiveDate =
-                            if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
-                        val readFlag = c.getIntOrDefault(Telephony.Mms.READ, 1) != 0
-                        val subId = c.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
-                        val subject = c.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
-                        val messageSize = c.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
-                        val mmsType = c.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
-                        val status = c.getIntOrDefault(Telephony.Mms.STATUS, 0)
-                        val msgBox = c.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-                        headers +=
-                            RawMmsHeader(
-                                mmsId = mmsId,
-                                threadId = threadId,
-                                effectiveDate = effectiveDate,
-                                readFlag = readFlag,
-                                subId = subId,
-                                subject = subject,
-                                messageSize = messageSize,
-                                mmsType = mmsType,
-                                status = status,
-                                isOutbound = isOutboundMmsBox(msgBox),
-                                isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
-                            )
+                        readMmsByIdHeaderOrNull(c, chunkSet, vaultedMmsFilter)?.let { headers += it }
                     }
                     if (headers.isNotEmpty()) {
-                        results += hydrateMmsHeadersBatch(headers)
+                        results += filterVaultedMmsMessages(hydrateMmsHeadersBatch(headers), vaultedMmsFilter)
                     }
                 }
             } catch (_: SecurityException) {
@@ -1819,13 +1839,44 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return results
     }
 
+    private fun readMmsByIdHeaderOrNull(
+        cursor: Cursor,
+        chunkSet: Set<Long>,
+        vaultedMmsFilter: VaultedMmsFilter,
+    ): RawMmsHeader? {
+        val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+        if (mmsId !in chunkSet) return null
+        val threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+        if (vaultedMmsFilter.isVaultedThread(threadId)) return null
+        val timestamps = cursor.readMmsTimestamps()
+        val effectiveDate =
+            if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
+        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+        return RawMmsHeader(
+            mmsId = mmsId,
+            threadId = threadId,
+            effectiveDate = effectiveDate,
+            readFlag = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0,
+            subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
+            subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim(),
+            messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L),
+            mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0),
+            status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0),
+            isOutbound = isOutboundMmsBox(msgBox),
+            isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
+        )
+    }
+
     private data class UnreadAndDraftRefreshResult(
         val unreadChangedKeys: Set<String> = emptySet(),
         val removedDraftOnlyThreads: Boolean = false,
     )
 
     @Suppress("ComplexCondition", "CyclomaticComplexMethod", "LongMethod")
-    private suspend fun refreshUnreadAndDraftsFromProvider(dirtyThreadKeys: MutableSet<String>): UnreadAndDraftRefreshResult {
+    private suspend fun refreshUnreadAndDraftsFromProvider(
+        dirtyThreadKeys: MutableSet<String>,
+        hiddenDraftFilter: HiddenDraftFilter? = null,
+    ): UnreadAndDraftRefreshResult {
         val hasCachedThreads = synchronized(threadCacheLock) { threadAccumulators.isNotEmpty() }
         val hasSmsWatermark = watermarkStore.getLastSmsId() > 0L
         if ((!hasCachedThreads && !hasSmsWatermark) || !accessGuard.canReadHistoricalTelephony()) {
@@ -1834,7 +1885,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val unreadByKey = HashMap<String, Int>()
         val failedByKey = HashMap<String, Int>()
         val latestDraftByKey = LinkedHashMap<String, RawProviderMessage>()
-        val smsQueried = collectUnreadSmsAndDrafts(unreadByKey, failedByKey, latestDraftByKey)
+        val smsQueried = collectUnreadSmsAndDrafts(unreadByKey, failedByKey, latestDraftByKey, hiddenDraftFilter)
         val mmsQueried = if (hasCachedThreads) collectUnreadMmsCounts(unreadByKey, failedByKey) else false
 
         var removedDraftOnlyThreads = false
@@ -1913,6 +1964,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         unreadByKey: MutableMap<String, Int>,
         failedByKey: MutableMap<String, Int>,
         latestDraftByKey: MutableMap<String, RawProviderMessage>,
+        hiddenDraftFilter: HiddenDraftFilter? = null,
     ): Boolean {
         var queried = false
         var hasDraftRows = false
@@ -1943,7 +1995,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }
         }
         if (hasDraftRows) {
-            val draftsQueried = collectDraftSmsMessages(latestDraftByKey)
+            val draftsQueried = collectDraftSmsMessages(latestDraftByKey, hiddenDraftFilter)
             return queried || draftsQueried
         }
         return queried
@@ -2017,34 +2069,91 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         SenderAddressNormalizer.normalizeForGrouping(trimmed).takeIf { it.isNotEmpty() }?.let(target::add)
     }
 
-    private suspend fun loadHiddenDraftFilter(): HiddenDraftFilter {
-        val dao = resolveVaultTrashDaoOrNull() ?: return HiddenDraftFilter.EMPTY
+    private data class VaultedMmsFilter(
+        val vaultedThreadIds: Set<Long> = emptySet(),
+        val vaultedNormalizedAddresses: Set<String> = emptySet(),
+    ) {
+        val isEmpty: Boolean
+            get() = vaultedThreadIds.isEmpty() && vaultedNormalizedAddresses.isEmpty()
+
+        fun isVaultedThread(threadId: Long): Boolean = threadId > 0L && threadId in vaultedThreadIds
+
+        fun isVaultedAddress(address: String): Boolean {
+            if (vaultedNormalizedAddresses.isEmpty() || address.isBlank()) return false
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(address)
+            if (normalized.isNotEmpty() && normalized in vaultedNormalizedAddresses) return true
+            val groupingKey = SenderAddressNormalizer.normalizeForGrouping(address)
+            return groupingKey.isNotEmpty() && groupingKey in vaultedNormalizedAddresses
+        }
+
+        fun isVaulted(
+            threadId: Long,
+            address: String,
+        ): Boolean = isVaultedThread(threadId) || isVaultedAddress(address)
+
+        companion object {
+            val EMPTY = VaultedMmsFilter()
+        }
+    }
+
+    private data class PassHiddenFilters(
+        val hiddenDraftFilter: HiddenDraftFilter = HiddenDraftFilter.EMPTY,
+        val vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
+    ) {
+        companion object {
+            val EMPTY = PassHiddenFilters()
+        }
+    }
+
+    private fun filterVaultedMmsMessages(
+        messages: List<RawProviderMessage>,
+        vaultedMmsFilter: VaultedMmsFilter,
+    ): List<RawProviderMessage> {
+        if (vaultedMmsFilter.isEmpty || messages.isEmpty()) return messages
+        return messages.filterNot { msg -> vaultedMmsFilter.isVaulted(msg.threadId, msg.sender) }
+    }
+
+    private suspend fun loadPassHiddenFilters(): PassHiddenFilters {
+        val dao = resolveVaultTrashDaoOrNull() ?: return PassHiddenFilters.EMPTY
         return try {
-            val hiddenThreadIds = HashSet<Long>()
-            val hiddenAddresses = HashSet<String>()
-            dao.getDistinctVaultOwnedThreadIds().filterTo(hiddenThreadIds) { it > 0L }
-            dao.getDistinctVaultedAddresses().forEach { addNormalizedHiddenAddress(hiddenAddresses, it) }
+            val vaultedThreadIds = HashSet<Long>()
+            val vaultedAddresses = HashSet<String>()
+            dao.getDistinctVaultOwnedThreadIds().filterTo(vaultedThreadIds) { it > 0L }
+            dao.getDistinctVaultedAddresses().forEach { addNormalizedHiddenAddress(vaultedAddresses, it) }
             dao.getAllVaultedThreads().forEach { rule ->
-                if (rule.threadId > 0L) hiddenThreadIds.add(rule.threadId)
-                addNormalizedHiddenAddress(hiddenAddresses, rule.normalizedAddressKey)
+                if (rule.threadId > 0L) vaultedThreadIds.add(rule.threadId)
+                addNormalizedHiddenAddress(vaultedAddresses, rule.normalizedAddressKey)
             }
+            val hiddenThreadIds = HashSet<Long>(vaultedThreadIds)
+            val hiddenAddresses = HashSet<String>(vaultedAddresses)
             dao.getDistinctTrashedThreadAddresses().forEach { trashed ->
                 if (trashed.threadId > 0L) hiddenThreadIds.add(trashed.threadId)
                 addNormalizedHiddenAddress(hiddenAddresses, trashed.address)
             }
-            HiddenDraftFilter(
-                hiddenThreadIds = hiddenThreadIds,
-                hiddenNormalizedAddresses = hiddenAddresses,
+            PassHiddenFilters(
+                hiddenDraftFilter =
+                    HiddenDraftFilter(
+                        hiddenThreadIds = hiddenThreadIds,
+                        hiddenNormalizedAddresses = hiddenAddresses,
+                    ),
+                vaultedMmsFilter =
+                    VaultedMmsFilter(
+                        vaultedThreadIds = vaultedThreadIds,
+                        vaultedNormalizedAddresses = vaultedAddresses,
+                    ),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
-            HiddenDraftFilter.EMPTY
+            PassHiddenFilters.EMPTY
         }
     }
 
-    private suspend fun collectDraftSmsMessages(latestDraftByKey: MutableMap<String, RawProviderMessage>): Boolean {
-        val hiddenFilter = loadHiddenDraftFilter()
+    private suspend fun collectDraftSmsMessages(
+        latestDraftByKey: MutableMap<String, RawProviderMessage>,
+        preloadedHiddenFilter: HiddenDraftFilter? = null,
+    ): Boolean {
+        val hiddenFilter = preloadedHiddenFilter ?: loadPassHiddenFilters().hiddenDraftFilter
         var queried = false
         runCatching {
             context.contentResolver
@@ -2165,6 +2274,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         val restoredOverrideMessageIds: Set<String> = emptySet(),
         val trustedSenders: Set<String> = emptySet(),
+        val vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     )
 
     private data class IncrementalSnapshotPlan(
@@ -2185,6 +2295,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         restoredOverrideMessageIds: Set<String> = emptySet(),
         trustedSenders: Set<String> = emptySet(),
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ): List<InboxThreadSummary> {
         val currentMeta =
             buildCurrentSnapshotMeta(
@@ -2193,6 +2304,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
+                vaultedMmsFilter = vaultedMmsFilter,
             )
         if (!forceFullRebuild && dirtyThreadKeys != null) {
             val incrementalPlan = prepareIncrementalSnapshotPlan(dirtyThreadKeys, currentMeta)
@@ -2203,12 +2315,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return executeFullSnapshot(currentMeta, passResolvedContacts)
     }
 
+    @Suppress("LongParameterList")
     private fun buildCurrentSnapshotMeta(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity>,
         quarantineUnknownSendersMode: UnknownSenderQuarantineMode,
         restoredOverrideMessageIds: Set<String>,
         trustedSenders: Set<String>,
+        vaultedMmsFilter: VaultedMmsFilter,
     ): SummarySnapshotMeta {
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
         val cacheGenerationBefore = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration
@@ -2229,6 +2343,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             quarantineUnknownSendersMode = quarantineUnknownSendersMode,
             restoredOverrideMessageIds = restoredOverrideMessageIds,
             trustedSenders = trustedSenders,
+            vaultedMmsFilter = vaultedMmsFilter,
         )
     }
 
@@ -2275,12 +2390,20 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         currentMeta: SummarySnapshotMeta,
         resolvedBySender: Map<String, ContactSummary?>,
     ): Pair<List<ThreadSnapshotInput>, Set<String>> {
+        val nonVaultedInputs =
+            if (currentMeta.vaultedMmsFilter.isEmpty) {
+                inputs
+            } else {
+                inputs.filterNot { input ->
+                    currentMeta.vaultedMmsFilter.isVaulted(input.threadId, input.rawSender)
+                }
+            }
         if (!currentMeta.quarantineUnknownSendersMode.isEnabled || !currentMeta.hasContactsPermission) {
-            return inputs to emptySet()
+            return nonVaultedInputs to emptySet()
         }
-        val visible = ArrayList<ThreadSnapshotInput>(inputs.size)
+        val visible = ArrayList<ThreadSnapshotInput>(nonVaultedInputs.size)
         val quarantined = HashSet<String>()
-        for (input in inputs) {
+        for (input in nonVaultedInputs) {
             if (shouldQuarantineUnknownSenderInput(input, currentMeta, resolvedBySender)) {
                 quarantined += input.threadKey
             } else {
@@ -2389,6 +2512,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (previousMeta.quarantineUnknownSendersMode != currentMeta.quarantineUnknownSendersMode) return false
         if (previousMeta.restoredOverrideMessageIds != currentMeta.restoredOverrideMessageIds) return false
         if (previousMeta.trustedSenders != currentMeta.trustedSenders) return false
+        if (previousMeta.vaultedMmsFilter != currentMeta.vaultedMmsFilter) return false
         if (previousMeta.hasContactsPermission != currentMeta.hasContactsPermission) return false
         val contactsCompatible =
             !currentMeta.hasContactsPermission ||
@@ -2720,6 +2844,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 return false
             }
             if (pageResult.chunks.isEmpty()) {
+                if (pageResult.hasMorePages && pageResult.maxObservedRowId > lastSeenId) {
+                    lastSeenId = pageResult.maxObservedRowId
+                    continue
+                }
                 return true
             }
             for (chunk in pageResult.chunks) {
@@ -2729,6 +2857,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 if (chunk.isEmpty()) continue
                 onPage(chunk, pageResult.observedTotal)
                 lastSeenId = maxOf(lastSeenId, chunk.maxOf { it.rowId })
+            }
+            if (pageResult.maxObservedRowId > lastSeenId) {
+                lastSeenId = pageResult.maxObservedRowId
             }
             if (!pageResult.hasMorePages) {
                 return true
@@ -2741,6 +2872,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val hasMorePages: Boolean,
         val observedTotal: Int,
         val failed: Boolean = false,
+        val maxObservedRowId: Long = 0L,
     )
 
     private class CursorPageSpec<T>(
@@ -2789,24 +2921,40 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val chunks = ArrayList<List<RawProviderMessage>>()
         var currentBatch = ArrayList<T>(pageSize.coerceAtMost(cursorCount.coerceAtLeast(1)))
         var matchedRows = 0
+        var scannedRows = 0
+        var maxObservedRowId = lastSeenId
 
         while (cursor.moveToNext()) {
+            val rawRowId = cursor.getLongOrDefault(spec.idColumn, 0L)
+            if (rawRowId > maxObservedRowId) {
+                maxObservedRowId = rawRowId
+            }
+            if (rawRowId > lastSeenId) {
+                scannedRows += 1
+            }
             val row = spec.readRow(cursor, lastSeenId) ?: continue
             currentBatch += row
             matchedRows += 1
             if (currentBatch.size >= pageSize) {
-                chunks += spec.mapBatch(currentBatch)
+                val mapped = spec.mapBatch(currentBatch)
+                if (mapped.isNotEmpty()) {
+                    chunks += mapped
+                }
                 currentBatch = ArrayList(pageSize)
             }
         }
         if (currentBatch.isNotEmpty()) {
-            chunks += spec.mapBatch(currentBatch)
+            val mapped = spec.mapBatch(currentBatch)
+            if (mapped.isNotEmpty()) {
+                chunks += mapped
+            }
         }
-        val hasMorePages = !providerIgnoredLimit && matchedRows >= pageSize
+        val hasMorePages = !providerIgnoredLimit && scannedRows >= pageSize
         return CursorPageResult(
             chunks = chunks,
             hasMorePages = hasMorePages,
             observedTotal = if (providerIgnoredLimit) matchedRows else 0,
+            maxObservedRowId = maxObservedRowId,
         )
     }
 
@@ -2882,27 +3030,31 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun queryMmsPageSafely(
         lastSeenId: Long,
         pageSize: Int,
-    ): CursorPageResult =
-        queryCursorPageSafely(
+    ): CursorPageResult {
+        val vaultedMmsFilter = activePassVaultedMmsFilter
+        return queryCursorPageSafely(
             spec =
                 CursorPageSpec(
                     uri = Telephony.Mms.CONTENT_URI,
                     projection = MMS_PROJECTION,
                     idColumn = BaseColumns._ID,
-                    readRow = ::readMmsCursorRow,
-                    mapBatch = ::hydrateMmsHeadersBatch,
+                    readRow = { cursor, seenId -> readMmsCursorRow(cursor, seenId, vaultedMmsFilter) },
+                    mapBatch = { headers -> filterVaultedMmsMessages(hydrateMmsHeadersBatch(headers), vaultedMmsFilter) },
                 ),
             lastSeenId = lastSeenId,
             pageSize = pageSize,
         )
+    }
 
     private fun readMmsCursorRow(
         cursor: Cursor,
         lastSeenId: Long,
+        vaultedMmsFilter: VaultedMmsFilter = VaultedMmsFilter.EMPTY,
     ): RawMmsHeader? {
         val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         if (mmsId <= 0L || mmsId <= lastSeenId) return null
         val threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+        if (vaultedMmsFilter.isVaultedThread(threadId)) return null
         val timestamps = cursor.readMmsTimestamps()
         val effectiveDate =
             if (timestamps.date.value > 0L) {
@@ -3865,6 +4017,7 @@ class DefaultBackgroundInboxSorter(
     private val refreshDebounceMs: Long = DEFAULT_REFRESH_DEBOUNCE_MS,
     private val appMetadataDaoLazy: Lazy<AppMetadataDao?> = Lazy { null },
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
+    private val vaultTrashDaoLazy: Lazy<VaultTrashDao?> = Lazy { null },
 ) : BackgroundInboxSorter {
     @Inject
     constructor(
@@ -3875,6 +4028,7 @@ class DefaultBackgroundInboxSorter(
         threadLoader: TelephonyInboxThreadLoader,
         appMetadataDao: Lazy<AppMetadataDao>,
         contactsResolver: ContactsResolver,
+        vaultTrashDao: Lazy<VaultTrashDao>,
     ) : this(
         onboardingStateStore = onboardingStateStore,
         smsRoleController = smsRoleController,
@@ -3885,6 +4039,7 @@ class DefaultBackgroundInboxSorter(
         refreshDebounceMs = DEFAULT_REFRESH_DEBOUNCE_MS,
         appMetadataDaoLazy = Lazy { appMetadataDao.get() },
         contactsResolver = contactsResolver,
+        vaultTrashDaoLazy = Lazy { vaultTrashDao.get() },
     )
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -3949,8 +4104,10 @@ class DefaultBackgroundInboxSorter(
                 scope = scope,
                 appMetadataDaoLazy = appMetadataDaoLazy,
                 contactsResolver = contactsResolver,
+                vaultTrashDaoLazy = vaultTrashDaoLazy,
                 onQuarantinePreferenceChanged = ::refreshInboxIfAuthorized,
                 onContactsChanged = ::requestDebouncedRefreshIfAuthorized,
+                onVaultedThreadsChanged = ::refreshInboxIfAuthorized,
             )
         }
         synchronized(refreshLock) {
@@ -4178,12 +4335,15 @@ class DefaultBackgroundInboxSorter(
     }
 }
 
+@Suppress("LongParameterList")
 private fun launchDynamicQuarantineAndContactsObservers(
     scope: CoroutineScope,
     appMetadataDaoLazy: Lazy<AppMetadataDao?>,
     contactsResolver: ContactsResolver,
+    vaultTrashDaoLazy: Lazy<VaultTrashDao?>,
     onQuarantinePreferenceChanged: () -> Unit,
     onContactsChanged: () -> Unit,
+    onVaultedThreadsChanged: () -> Unit,
 ) {
     scope.launch {
         runCatching {
@@ -4204,6 +4364,18 @@ private fun launchDynamicQuarantineAndContactsObservers(
                 .drop(1)
                 .collect {
                     onContactsChanged()
+                }
+        }
+    }
+    scope.launch {
+        runCatching {
+            vaultTrashDaoLazy
+                .get()
+                ?.observeAllVaultedThreads()
+                ?.distinctUntilChanged()
+                ?.drop(1)
+                ?.collect {
+                    onVaultedThreadsChanged()
                 }
         }
     }

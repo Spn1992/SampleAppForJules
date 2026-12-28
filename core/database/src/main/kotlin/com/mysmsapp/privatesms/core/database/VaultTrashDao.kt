@@ -1170,6 +1170,9 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
     suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
 
+    @Query("SELECT * FROM vaulted_thread_rule ORDER BY thread_id ASC")
+    fun observeAllVaultedThreads(): Flow<List<VaultedThreadEntity>>
+
     suspend fun isThreadOrNormalizedAddressVaulted(
         threadId: Long?,
         normalizedAddressKey: String?,
@@ -1920,6 +1923,16 @@ internal const val SEARCH_PROVIDER_BACKED_MESSAGES_SQL =
     CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
     WHERE message_search_fts MATCH :ftsQuery
       AND m.storage_state = 'PROVIDER_BACKED'
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule AS vtr
+          WHERE m.thread_id > 0
+            AND vtr.thread_id = m.thread_id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule AS vtr
+          WHERE m.normalized_address != ''
+            AND vtr.normalized_address_key = m.normalized_address
+      )
     ORDER BY m.timestamp_millis DESC
     """
 
@@ -1929,6 +1942,16 @@ internal const val SEARCH_PROVIDER_BACKED_MESSAGES_ASC_SQL =
     CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
     WHERE message_search_fts MATCH :ftsQuery
       AND m.storage_state = 'PROVIDER_BACKED'
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule AS vtr
+          WHERE m.thread_id > 0
+            AND vtr.thread_id = m.thread_id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule AS vtr
+          WHERE m.normalized_address != ''
+            AND vtr.normalized_address_key = m.normalized_address
+      )
     ORDER BY m.timestamp_millis ASC, m.message_meta_id ASC
     """
 

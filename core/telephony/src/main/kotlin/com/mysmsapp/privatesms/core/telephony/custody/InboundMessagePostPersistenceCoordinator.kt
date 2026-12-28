@@ -307,9 +307,16 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         process(request)
     }
 
+    internal suspend fun reconcileTerminalMmsVaultIfNeeded(mmsUri: Uri) {
+        val report = reconcileVaultSafelySuspend(telephonySyncReconcilerProvider, mmsUri)
+        if ((report?.autoVaultedIncomingMessages ?: 0) > 0) {
+            backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+        }
+    }
+
     suspend fun process(request: InboundPostPersistenceRequest) {
         val reconciliationReport =
-            if (shouldSkipVaultReconciliation(context, request)) null else reconcileVaultSafelySuspend(request.messageUri)
+            reconcileVaultSafelySuspend(telephonySyncReconcilerProvider, request.messageUri, context, request)
         val isTombstoneSuppressed =
             reconciliationReport != null && reconciliationReport.suppressedTombstoneMatches > 0
         val isNewlyAutoVaulted =
@@ -379,18 +386,6 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
             )
         }
     }
-
-    private suspend fun reconcileVaultSafelySuspend(messageUri: Uri): SyncReconciliationReport? =
-        telephonySyncReconcilerProvider?.let { provider ->
-            runCatchingNonCancellation {
-                provider.invoke()?.let { reconciler ->
-                    reconciler.reconcileWithProvider(
-                        triggeredUri = messageUri.toString(),
-                        includeHiddenCounts = false,
-                    )
-                }
-            }.getOrNull()
-        }
 
     private suspend fun quarantineUnknownSenderIfNeededSuspend(request: InboundPostPersistenceRequest): Boolean {
         val messageMetaId =
@@ -651,24 +646,52 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     }
 }
 
+private suspend fun reconcileVaultSafelySuspend(
+    reconcilerProvider: (() -> TelephonySyncReconciler?)?,
+    messageUri: Uri,
+    context: Context? = null,
+    request: InboundPostPersistenceRequest? = null,
+): SyncReconciliationReport? =
+    if (request != null && shouldSkipVaultReconciliation(context, request)) {
+        null
+    } else {
+        reconcilerProvider?.let { provider ->
+            runCatchingNonCancellation {
+                provider.invoke()?.let { reconciler ->
+                    reconciler.reconcileWithProvider(
+                        triggeredUri = messageUri.toString(),
+                        includeHiddenCounts = false,
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
 private fun shouldSkipVaultReconciliation(
     context: Context?,
     request: InboundPostPersistenceRequest,
 ): Boolean {
     if (request !is InboundMmsPostPersistenceRequest) return false
-    return request.retryableDownloadPending || isUndownloadedNotificationIndMms(context, request.mmsUri)
+    if (request.retryableDownloadPending) return true
+    val nowMillis = request.receivedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+    return isActiveUndownloadedNotificationIndMms(context, request.mmsUri, nowMillis)
 }
 
-private fun isUndownloadedNotificationIndMms(
+private fun isActiveUndownloadedNotificationIndMms(
     context: Context?,
     mmsUri: Uri,
+    nowMillis: Long,
 ): Boolean {
     val appContext = context ?: return false
     return runCatchingNonCancellation {
         appContext.contentResolver
             .query(
                 mmsUri,
-                arrayOf(Telephony.Mms.MESSAGE_TYPE),
+                arrayOf(
+                    Telephony.Mms.MESSAGE_TYPE,
+                    Telephony.Mms.STATUS,
+                    Telephony.Mms.EXPIRY,
+                ),
                 null,
                 null,
                 null,
@@ -676,7 +699,17 @@ private fun isUndownloadedNotificationIndMms(
                 if (!cursor.moveToFirst()) return@use false
                 val typeIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_TYPE)
                 if (typeIdx < 0 || cursor.isNull(typeIdx)) return@use false
-                cursor.getInt(typeIdx) == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+                val messageType = cursor.getInt(typeIdx)
+                val statusIdx = cursor.getColumnIndex(Telephony.Mms.STATUS)
+                val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else null
+                val expiryIdx = cursor.getColumnIndex(Telephony.Mms.EXPIRY)
+                val expiry = if (expiryIdx >= 0 && !cursor.isNull(expiryIdx)) cursor.getLong(expiryIdx) else null
+                com.mysmsapp.privatesms.core.telephony.MmsNotificationIndVaultPolicy.isActiveUndownloadedNotificationInd(
+                    pduMessageType = messageType,
+                    status = status,
+                    expirySeconds = expiry,
+                    nowMillis = nowMillis,
+                )
             } ?: false
     }.getOrDefault(false)
 }

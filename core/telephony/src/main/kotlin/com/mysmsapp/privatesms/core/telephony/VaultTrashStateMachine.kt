@@ -1158,6 +1158,7 @@ class VaultTrashStateMachine(
                     providerId = providerId,
                     targetState = targetState,
                     mmsRecord = mmsRecord,
+                    nowMillis = now,
                 )
                 val itemEncryptedPaths = mutableListOf<String>()
                 val archivedParts =
@@ -1223,9 +1224,15 @@ class VaultTrashStateMachine(
         providerId: Long,
         targetState: MessageStorageState,
         mmsRecord: ProviderMmsRecord,
+        nowMillis: Long,
     ) {
         if (targetState == MessageStorageState.VAULT_OWNED &&
-            mmsRecord.pdu.pduMessageType == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+            MmsNotificationIndVaultPolicy.isActiveUndownloadedNotificationInd(
+                pduMessageType = mmsRecord.pdu.pduMessageType,
+                status = mmsRecord.pdu.status,
+                expirySeconds = mmsRecord.pdu.expiry,
+                nowMillis = nowMillis,
+            )
         ) {
             throw VaultTrashTransitionException(
                 "MMS PDU $providerId is an undownloaded NotificationInd; refusing premature vault snapshot.",
@@ -2282,3 +2289,38 @@ data class HiddenThreadSelectionKey(
     val threadId: Long,
     val storageState: MessageStorageState,
 )
+
+internal object MmsNotificationIndVaultPolicy {
+    private const val MILLIS_PER_SECOND = 1_000L
+
+    fun isNotificationInd(pduMessageType: Int?): Boolean = pduMessageType == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+
+    fun isTerminalNotificationInd(
+        pduMessageType: Int?,
+        status: Int?,
+        expirySeconds: Long?,
+        nowMillis: Long,
+    ): Boolean {
+        if (!isNotificationInd(pduMessageType)) return false
+        if (status == TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE) return true
+        if (expirySeconds != null && expirySeconds > 0L) {
+            val nowSeconds = nowMillis / MILLIS_PER_SECOND
+            if (expirySeconds <= nowSeconds) return true
+        }
+        return false
+    }
+
+    fun isActiveUndownloadedNotificationInd(
+        pduMessageType: Int?,
+        status: Int?,
+        expirySeconds: Long?,
+        nowMillis: Long,
+    ): Boolean =
+        isNotificationInd(pduMessageType) &&
+            !isTerminalNotificationInd(
+                pduMessageType = pduMessageType,
+                status = status,
+                expirySeconds = expirySeconds,
+                nowMillis = nowMillis,
+            )
+}
