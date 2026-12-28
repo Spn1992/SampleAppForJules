@@ -10,28 +10,41 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.manifest.TelephonyReceiverEntryPoint
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.AndroidMmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferJournal
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.NoOpMmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
 import dagger.hilt.internal.GeneratedComponentManagerHolder
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface DraftAttachmentPruneEntryPoint {
+    fun appMetadataDao(): AppMetadataDao
+}
+
 /**
  * Offline-safe [CoroutineWorker] that sweeps orphaned staged MMS PDU files from
- * `cacheDir/mms_pdu_staging/` and reconciles stale/abandoned in-flight MMS transfers
+ * `cacheDir/mms_pdu_staging/`, orphaned encrypted draft attachments from
+ * `filesDir/draft_mms_attachments/`, and reconciles stale/abandoned in-flight MMS transfers
  * if a carrier `PendingIntent` never returned or the process died mid-transfer.
  *
  * Uses [NetworkType.NOT_REQUIRED] and zero foreground services so it executes identically
@@ -67,10 +80,12 @@ class MmsStagedFilePruneWorker(
                     nowEpochMs = nowMs,
                     activeThumbnailUris = activeThumbnailUris,
                 )
+            val prunedDraftAttachments = pruneOrphanedDraftAttachments(maxAgeMs = maxAgeMs, nowMs = nowMs)
             Result.success(
                 workDataOf(
                     KEY_PRUNED_COUNT to pruned,
                     KEY_RECONCILED_COUNT to reconciled,
+                    KEY_PRUNED_DRAFT_ATTACHMENTS_COUNT to prunedDraftAttachments,
                 ),
             )
         }.getOrElse { throwable ->
@@ -105,6 +120,50 @@ class MmsStagedFilePruneWorker(
                 nowEpochMs = nowMs,
                 storageErrorPolicy = MmsStaleStorageErrorPolicy.PROPAGATE,
             ).totalReconciledCount
+    }
+
+    private suspend fun pruneOrphanedDraftAttachments(
+        maxAgeMs: Long,
+        nowMs: Long,
+    ): Int {
+        val dao = resolveAppMetadataDao() ?: return 0
+        val activeUris = collectActiveDraftAttachmentUris(dao)
+        return DraftMmsAttachmentStore.pruneOrphanedFilesInDirectory(
+            appFilesDir = applicationContext.filesDir,
+            activeAttachmentUris = activeUris,
+            maxAgeMillis = maxAgeMs,
+            nowEpochMs = nowMs,
+        )
+    }
+
+    private suspend fun collectActiveDraftAttachmentUris(dao: AppMetadataDao): Set<String> {
+        val activeUris = HashSet<String>()
+        val packageName = applicationContext.packageName
+        val replyRows = dao.getByKeyPrefix(REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX)
+        for (row in replyRows) {
+            MmsDraftAttachmentCodec
+                .decodeAttachments(row.metadataValue, appPackageName = packageName)
+                .forEach { activeUris += it.uri }
+        }
+        val composeRow = dao.getByKey(COMPOSE_DRAFT_ATTACHMENTS_KEY)
+        if (composeRow != null) {
+            MmsDraftAttachmentCodec
+                .decodeAttachments(composeRow.metadataValue, appPackageName = packageName)
+                .forEach { activeUris += it.uri }
+        }
+        return activeUris
+    }
+
+    private fun resolveAppMetadataDao(): AppMetadataDao? {
+        val overrideDao = testAppMetadataDaoOverride
+        if (overrideDao != null) return overrideDao
+        val app = applicationContext
+        if (app is GeneratedComponentManagerHolder) {
+            return runCatching {
+                EntryPointAccessors.fromApplication(app, DraftAttachmentPruneEntryPoint::class.java).appMetadataDao()
+            }.getOrNull()
+        }
+        return null
     }
 
     private fun resolveActiveThumbnailUris(): Set<Uri> {
@@ -162,7 +221,10 @@ class MmsStagedFilePruneWorker(
         const val KEY_MAX_AGE_MS: String = "max_age_ms"
         const val KEY_PRUNED_COUNT: String = "pruned_count"
         const val KEY_RECONCILED_COUNT: String = "reconciled_count"
+        const val KEY_PRUNED_DRAFT_ATTACHMENTS_COUNT: String = "pruned_draft_attachments_count"
         const val DEFAULT_INITIAL_DELAY_MINUTES: Long = 35L
+        private const val REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX: String = "reply_draft_attachments:"
+        private const val COMPOSE_DRAFT_ATTACHMENTS_KEY: String = "compose_draft_attachments_v1"
 
         @Volatile
         internal var testAccessGuardOverride: TelephonyAccessGuard? = null
@@ -181,6 +243,9 @@ class MmsStagedFilePruneWorker(
 
         @Volatile
         internal var testNotificationDispatcherOverride: SmsNotificationDispatcher? = null
+
+        @Volatile
+        internal var testAppMetadataDaoOverride: AppMetadataDao? = null
     }
 }
 
