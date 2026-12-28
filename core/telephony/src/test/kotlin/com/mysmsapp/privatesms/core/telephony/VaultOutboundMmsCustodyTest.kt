@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -443,6 +444,53 @@ class VaultOutboundMmsCustodyTest {
             assertEquals(0, mmsProvider.deleteCount.get())
         }
 
+    @Test
+    fun retryVaultMessageSuspend_dispatchException_marksFailedUnlinksStagedPduAndNotifiesDiscreetly() =
+        runTest {
+            val coordinator = createCoordinator()
+            val notificationDispatcher = RecordingVaultNotificationDispatcher()
+            val handler =
+                createHandler(
+                    coordinator = coordinator,
+                    notificationDispatcher = notificationDispatcher,
+                )
+
+            // Initial send fails via radio exception so the vault MMS row starts in MESSAGE_BOX_FAILED
+            mmsGateway.throwOnSend = IllegalStateException("Transient carrier outage")
+            val firstAttempt =
+                handler.sendVaultMmsSuspend(
+                    threadId = 88L,
+                    recipient = "+15556667777",
+                    displayTitle = "Casey",
+                    textBody = "Retry rejection test",
+                    attachments = listOf(MmsAttachmentInput("application/pdf", byteArrayOf(4, 5, 6), "retry.pdf")),
+                    subId = 2,
+                )
+            assertTrue("Expected initial Failed result, got $firstAttempt", firstAttempt is OutboundSmsResult.Failed)
+            val metaId = vaultDao.getMessagesByState(MessageStorageState.VAULT_OWNED).single().messageMetaId
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, vaultDao.getArchivedMmsPdu(metaId)!!.msgBox)
+            notificationDispatcher.discreetVaultNotificationThreadIds.clear()
+
+            // Retry triggers a dispatch exception -> Rejected -> MESSAGE_BOX_FAILED + cleanup + discreet notification
+            mmsGateway.throwOnSend = SecurityException("Simulated retry radio failure")
+            val retryResult = handler.retryVaultMessageSuspend(messageMetaId = metaId)
+
+            assertTrue("Expected Failed result on retry radio exception, got $retryResult", retryResult is OutboundSmsResult.Failed)
+            assertEquals(
+                listOf(VaultMmsUriContract.buildUri(metaId)),
+                (retryResult as OutboundSmsResult.Failed).failedUris,
+            )
+            assertTrue("Journal entry must be removed on retry dispatch exception", transferJournal.listAll().isEmpty())
+            val stagingDir = File(context.cacheDir, "mms_pdu_staging")
+            val remainingStagedFiles = stagingDir.listFiles().orEmpty()
+            assertTrue("Staged PDU must be deleted immediately on retry dispatch exception", remainingStagedFiles.isEmpty())
+            assertEquals(Telephony.Mms.MESSAGE_BOX_FAILED, vaultDao.getArchivedMmsPdu(metaId)!!.msgBox)
+            assertEquals(listOf(88L), notificationDispatcher.discreetVaultNotificationThreadIds)
+            assertEquals(0, mmsProvider.insertCount.get())
+            assertEquals(0, mmsProvider.updateCount.get())
+            assertEquals(0, mmsProvider.deleteCount.get())
+        }
+
     private fun createCoordinator(carrierConfig: MmsCarrierConfig = MmsCarrierConfig(subscriptionId = 1)): DefaultMmsTransportCoordinator {
         val accessGuard =
             TelephonyAccessGuard(
@@ -477,11 +525,12 @@ class VaultOutboundMmsCustodyTest {
     private fun createHandler(
         coordinator: DefaultMmsTransportCoordinator,
         carrierConfig: MmsCarrierConfig = MmsCarrierConfig(subscriptionId = 1),
+        notificationDispatcher: SmsNotificationDispatcher = NoOpVaultNotificationDispatcher(),
     ): OutboundSmsCustodyHandler =
         OutboundSmsCustodyHandler(
             context = context,
             smsTransportGateway = NoOpSmsTransportGateway(),
-            notificationDispatcher = NoOpVaultNotificationDispatcher(),
+            notificationDispatcher = notificationDispatcher,
             providerStore =
                 TelephonySmsProviderStore(
                     context,
@@ -630,7 +679,7 @@ private class NoOpSmsTransportGateway : SmsTransportGateway {
     ) = Unit
 }
 
-private class NoOpVaultNotificationDispatcher : SmsNotificationDispatcher {
+private open class NoOpVaultNotificationDispatcher : SmsNotificationDispatcher {
     override fun ensureChannelsRegistered() = Unit
 
     override fun notifyIncomingSms(
@@ -656,6 +705,21 @@ private class NoOpVaultNotificationDispatcher : SmsNotificationDispatcher {
     ) = Unit
 
     override fun cancelThreadNotification(notificationId: Int) = Unit
+}
+
+private class RecordingVaultNotificationDispatcher : NoOpVaultNotificationDispatcher() {
+    val discreetVaultNotificationThreadIds = mutableListOf<Long?>()
+
+    override suspend fun notifyDiscreetVaultMessageSuspend(
+        threadId: Long?,
+        sender: String?,
+        messageUri: Uri?,
+        messageBody: String?,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ): Boolean {
+        discreetVaultNotificationThreadIds.add(threadId)
+        return true
+    }
 }
 
 private object TestNoOpAppLogger : AppLogger {
