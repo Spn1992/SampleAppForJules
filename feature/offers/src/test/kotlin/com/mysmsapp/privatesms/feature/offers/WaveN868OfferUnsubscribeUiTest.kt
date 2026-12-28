@@ -126,10 +126,11 @@ class WaveN868OfferUnsubscribeUiTest {
         offerId: String,
         senderAddress: String,
         merchantDisplayName: String,
+        sourceSmsId: String = "sms:10",
     ): OfferCardItem =
         OfferCardItem(
             offerId = offerId,
-            sourceSmsId = "sms:10",
+            sourceSmsId = sourceSmsId,
             senderAddress = senderAddress,
             merchantNormalized = merchantDisplayName.uppercase(),
             merchantDisplayName = merchantDisplayName,
@@ -179,7 +180,7 @@ class WaveN868OfferUnsubscribeUiTest {
                     onToggleBookmark = {},
                     isSmsRoleHeld = true,
                     activeSimLabel = "SIM 1 · Airtel",
-                    onSendStopSms = {
+                    onSendStopSms = { _, _, _ ->
                         stopSmsSent += 1
                         true
                     },
@@ -268,7 +269,7 @@ class WaveN868OfferUnsubscribeUiTest {
                     onToggleBookmark = {},
                     isSmsRoleHeld = true,
                     activeSimLabel = "SIM 1 · Airtel",
-                    onSendStopSms = { target ->
+                    onSendStopSms = { target, _, _ ->
                         dispatchedStopTargets.add(target)
                         true
                     },
@@ -338,5 +339,85 @@ class WaveN868OfferUnsubscribeUiTest {
             }
             assertNull(promoOptOutStore.getOptOut("56161"))
         }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun offerDetailSheet_secondarySimOffer_displaysResolvedSim2Label_andDispatchesResolvedSubscriptionId() {
+        val sim1Offer =
+            sampleOfferCard(
+                offerId = "offer-sim1",
+                senderAddress = "56160",
+                merchantDisplayName = "Primary Deals",
+                sourceSmsId = "sms:10",
+            )
+        val sim2Offer =
+            sampleOfferCard(
+                offerId = "offer-sim2",
+                senderAddress = "56161",
+                merchantDisplayName = "Deals Club",
+                sourceSmsId = "sms:11",
+            )
+        val dispatchedRequests = mutableListOf<Triple<String, String, Int?>>()
+        var selectedOffer by mutableStateOf(sim1Offer)
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(sim1Offer, sim2Offer),
+                            activeCount = 2,
+                            selectedOffer = selectedOffer,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectBrand = {},
+                    onSelectCategory = {},
+                    onClearFilters = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onToggleBookmark = {},
+                    isSmsRoleHeld = true,
+                    activeSimLabel = "SIM 1 · Airtel",
+                    resolveOfferStopSim = { sourceSmsId ->
+                        when (sourceSmsId) {
+                            "sms:11" -> OfferStopSimTarget(subscriptionId = 2, simLabel = "SIM 2 · Jio")
+                            else -> OfferStopSimTarget(subscriptionId = 1, simLabel = "SIM 1 · Airtel")
+                        }
+                    },
+                    onSendStopSms = { sender, sourceSmsId, subscriptionId ->
+                        dispatchedRequests.add(Triple(sender, sourceSmsId, subscriptionId))
+                        true
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch selected offer to SIM 2 offer and confirm resolved SIM 2 label is shown (no stale SIM 1 label)
+        composeRule.runOnIdle {
+            selectedOffer = sim2Offer
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PromoUnsubscribeDialogTestTags.SIM_SLOT_ROW)
+            .assertIsDisplayed()
+            .assertTextContains("SIM 2 · Jio", substring = true)
+
+        composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_SEND_STOP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(Triple("56161", "sms:11", 2)), dispatchedRequests)
     }
 }

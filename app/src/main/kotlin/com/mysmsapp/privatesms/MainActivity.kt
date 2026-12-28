@@ -3194,12 +3194,31 @@ class MainActivity : FragmentActivity() {
                                         },
                                         isSmsRoleHeld = offersIsSmsRoleHeld,
                                         activeSimLabel = offersActiveSimLabel,
-                                        onSendStopSms = { senderAddress ->
+                                        resolveOfferStopSim = { sourceSmsId ->
+                                            withContext(Dispatchers.IO) {
+                                                val db = privateSmsDatabase.get()
+                                                OfferStopSimResolver(
+                                                    vaultTrashDao = db.vaultTrashDao(),
+                                                    passbookDao = db.passbookDao(),
+                                                    activeSimProvider = activeSimProvider.get(),
+                                                ).resolve(sourceSmsId)
+                                            }
+                                        },
+                                        onSendStopSms = { senderAddress, sourceSmsId, resolvedSubscriptionId ->
                                             if (!smsRoleController.isSmsRoleHeld()) {
                                                 false
                                             } else {
                                                 withContext(Dispatchers.IO) {
-                                                    val subId = activeSimProvider.get().getDefaultSmsSubscriptionId()
+                                                    val db = privateSmsDatabase.get()
+                                                    val subId =
+                                                        OfferStopSimResolver(
+                                                            vaultTrashDao = db.vaultTrashDao(),
+                                                            passbookDao = db.passbookDao(),
+                                                            activeSimProvider = activeSimProvider.get(),
+                                                        ).resolveDispatchSubscriptionId(
+                                                            resolvedSubscriptionId = resolvedSubscriptionId,
+                                                            sourceSmsId = sourceSmsId,
+                                                        )
                                                     val result =
                                                         outboundSmsCustodyHandler.get().sendAndPersistSmsSuspend(
                                                             recipients = listOf(senderAddress),
