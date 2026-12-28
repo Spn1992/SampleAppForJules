@@ -1126,4 +1126,121 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             }
         }
     }
+
+    @Test
+    fun `static code-quality and supply-chain phases are decoupled in verify_gradle_gates and CI or release workflows`() {
+        assertStaticStageDecoupledInVerifyScript()
+        assertCiStaticJobDecouplesOsvScanner()
+        assertReleaseStaticJobDecouplesOsvScanner()
+    }
+
+    private fun assertStaticStageDecoupledInVerifyScript() {
+        val verifyScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        val staticFn = verifyScript.substringAfter("run_static_stage() {").substringBefore("\n}\n")
+        val runGradleCalls = Regex("""\brun_gradle\b""").findAll(staticFn).count()
+        assertEquals(
+            2,
+            runGradleCalls,
+            "run_static_stage must invoke run_gradle separately for code-quality and supply-chain phases",
+        )
+        listOf(
+            "lintRelease",
+            "lintStandardRelease",
+            "lintOfflineRelease",
+            "detekt",
+            "verifyDetektBaseline",
+            "spotlessCheck",
+            ":app:licensee",
+            "generateReleaseCycloneDxSbom",
+        ).forEach { task ->
+            assertTrue(staticFn.contains(task), "run_static_stage must include $task")
+        }
+        assertTrue(
+            staticFn.contains("|| quality_rc=\$?") && staticFn.contains("|| supply_chain_rc=\$?"),
+            "run_static_stage must capture exit codes for both phases safely under set -e",
+        )
+        assertTrue(
+            staticFn.contains("return \"\$quality_rc\"") && staticFn.contains("return \"\$supply_chain_rc\""),
+            "run_static_stage must aggregate and return a non-zero exit code if either phase fails",
+        )
+    }
+
+    private fun assertCiStaticJobDecouplesOsvScanner() {
+        val ciJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/ci.yml"))
+        val staticJob = ciJobs.getValue("static-analysis-and-sbom")
+        val steps = extractWorkflowStepBlocks(staticJob)
+        val staticGateStep =
+            steps.single { it.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2") }
+        assertFalse(
+            staticGateStep.contains("osv-scanner"),
+            "ci.yml static-analysis-and-sbom must not couple osv-scanner inside the fail-fast static Gradle step",
+        )
+
+        val standardScanStep =
+            steps.single { it.contains("osv-scanner") && it.contains("standardRelease.cdx.json") }
+        assertTrue(
+            standardScanStep.contains("if: \${{ !cancelled() }}"),
+            "ci.yml standardRelease osv-scanner step must run under if: \${{ !cancelled() }}",
+        )
+        assertTrue(
+            standardScanStep.contains("app/build/reports/licensee/androidStandardRelease/artifacts.json") &&
+                standardScanStep.contains("app/build/reports/sbom/standardRelease.cdx.json"),
+            "ci.yml standardRelease osv-scanner step must verify licensee and SBOM outputs",
+        )
+
+        val offlineScanStep =
+            steps.single { it.contains("osv-scanner") && it.contains("offlineRelease.cdx.json") }
+        assertTrue(
+            offlineScanStep.contains("!cancelled()") &&
+                offlineScanStep.contains("github.event_name != 'pull_request'"),
+            "ci.yml offlineRelease osv-scanner step must combine !cancelled() with non-PR gating",
+        )
+        assertTrue(
+            offlineScanStep.contains("app/build/reports/licensee/androidOfflineRelease/artifacts.json") &&
+                offlineScanStep.contains("app/build/reports/sbom/offlineRelease.cdx.json"),
+            "ci.yml offlineRelease osv-scanner step must verify licensee and SBOM outputs",
+        )
+
+        val uploadStep = steps.single { it.contains("name: licensee-and-sbom-reports") }
+        assertTrue(
+            uploadStep.contains("if: \${{ !cancelled() }}"),
+            "ci.yml licensee-and-sbom-reports upload must remain guarded with !cancelled()",
+        )
+    }
+
+    private fun assertReleaseStaticJobDecouplesOsvScanner() {
+        val releaseJobs = parseWorkflowJobs(File(repoRoot, ".github/workflows/release.yml"))
+        val verifyStaticJob = releaseJobs.getValue("verify-static-and-sbom")
+        val steps = extractWorkflowStepBlocks(verifyStaticJob)
+        val staticGateStep =
+            steps.single { it.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2") }
+        assertFalse(
+            staticGateStep.contains("osv-scanner"),
+            "release.yml verify-static-and-sbom must not couple osv-scanner inside the fail-fast static Gradle step",
+        )
+
+        val scanSteps = steps.filter { it.contains("\"\$RUNNER_TEMP/security-bin/osv-scanner\"") }
+        assertTrue(
+            scanSteps.isNotEmpty(),
+            "release.yml verify-static-and-sbom must have a dedicated osv-scanner verification step",
+        )
+        scanSteps.forEach { scanStep ->
+            assertTrue(
+                scanStep.contains("if: \${{ !cancelled() }}"),
+                "release.yml osv-scanner step must run under if: \${{ !cancelled() }}",
+            )
+        }
+        val combinedScans = scanSteps.joinToString("\n")
+        assertTrue(
+            combinedScans.contains("standardRelease.cdx.json") &&
+                combinedScans.contains("offlineRelease.cdx.json"),
+            "release.yml osv-scanner verification must scan both standardRelease and offlineRelease SBOMs",
+        )
+
+        val uploadStep = steps.single { it.contains("name: release-sboms") }
+        assertTrue(
+            uploadStep.contains("if-no-files-found: error"),
+            "release.yml release-sboms upload must fail if SBOM files are missing",
+        )
+    }
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
@@ -56,8 +57,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
@@ -95,6 +98,10 @@ private val CALENDAR_WEEKDAYS: List<DayOfWeek> =
         DayOfWeek.SATURDAY,
     )
 
+private val ACTIVITY_HEADER_HORIZONTAL_PADDING = 16.dp
+private val VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH =
+    AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - (ACTIVITY_HEADER_HORIZONTAL_PADDING * 2)
+
 @Composable
 internal fun PassbookActivityViewModeToggle(
     selectedMode: PassbookActivityViewMode,
@@ -103,35 +110,88 @@ internal fun PassbookActivityViewModeToggle(
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val toggleCd = stringResource(R.string.passbook_activity_view_mode_cd)
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, extendedColors.controlBorder),
-        modifier =
-            modifier
-                .semantics { contentDescription = toggleCd }
-                .selectableGroup()
-                .testTag(PassbookActivityCalendarTestTags.MODE_TOGGLE),
-    ) {
-        Row(
-            modifier = Modifier.padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = modifier) {
+        val stackSegments =
+            shouldReflowAdaptiveLayout(
+                maxWidth = maxWidth,
+                fontScale = fontScale,
+                minWidthForInline = VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH,
+                maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+            )
+        val containerShape = if (stackSegments) RoundedCornerShape(20.dp) else CircleShape
+        val segmentShape = if (stackSegments) RoundedCornerShape(16.dp) else CircleShape
+        val surfaceModifier =
+            if (stackSegments) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier
+            }
+        Surface(
+            shape = containerShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, extendedColors.controlBorder),
+            modifier =
+                surfaceModifier
+                    .semantics { contentDescription = toggleCd }
+                    .selectableGroup()
+                    .testTag(PassbookActivityCalendarTestTags.MODE_TOGGLE),
         ) {
-            ActivityViewModeSegment(
-                label = stringResource(R.string.passbook_activity_mode_list),
-                icon = Icons.AutoMirrored.Outlined.ViewList,
-                isSelected = selectedMode == PassbookActivityViewMode.LIST,
-                testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
-                onClick = { onSelectMode(PassbookActivityViewMode.LIST) },
-            )
-            ActivityViewModeSegment(
-                label = stringResource(R.string.passbook_activity_mode_calendar),
-                icon = Icons.Outlined.CalendarMonth,
-                isSelected = selectedMode == PassbookActivityViewMode.CALENDAR,
-                testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
-                onClick = { onSelectMode(PassbookActivityViewMode.CALENDAR) },
-            )
+            if (stackSegments) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ActivityViewModeSegment(
+                        label = stringResource(R.string.passbook_activity_mode_list),
+                        icon = Icons.AutoMirrored.Outlined.ViewList,
+                        isSelected = selectedMode == PassbookActivityViewMode.LIST,
+                        testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
+                        shape = segmentShape,
+                        allowWrap = true,
+                        onClick = { onSelectMode(PassbookActivityViewMode.LIST) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    ActivityViewModeSegment(
+                        label = stringResource(R.string.passbook_activity_mode_calendar),
+                        icon = Icons.Outlined.CalendarMonth,
+                        isSelected = selectedMode == PassbookActivityViewMode.CALENDAR,
+                        testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
+                        shape = segmentShape,
+                        allowWrap = true,
+                        onClick = { onSelectMode(PassbookActivityViewMode.CALENDAR) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ActivityViewModeSegment(
+                        label = stringResource(R.string.passbook_activity_mode_list),
+                        icon = Icons.AutoMirrored.Outlined.ViewList,
+                        isSelected = selectedMode == PassbookActivityViewMode.LIST,
+                        testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
+                        shape = segmentShape,
+                        allowWrap = false,
+                        onClick = { onSelectMode(PassbookActivityViewMode.LIST) },
+                    )
+                    ActivityViewModeSegment(
+                        label = stringResource(R.string.passbook_activity_mode_calendar),
+                        icon = Icons.Outlined.CalendarMonth,
+                        isSelected = selectedMode == PassbookActivityViewMode.CALENDAR,
+                        testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
+                        shape = segmentShape,
+                        allowWrap = false,
+                        onClick = { onSelectMode(PassbookActivityViewMode.CALENDAR) },
+                    )
+                }
+            }
         }
     }
 }
@@ -143,6 +203,9 @@ private fun ActivityViewModeSegment(
     isSelected: Boolean,
     testTag: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    allowWrap: Boolean = false,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val containerColor = if (isSelected) extendedColors.primaryContainerSolid else Color.Transparent
@@ -151,9 +214,9 @@ private fun ActivityViewModeSegment(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier =
-            Modifier
+            modifier
                 .heightIn(min = 48.dp)
-                .clip(CircleShape)
+                .clip(shape)
                 .background(containerColor)
                 .selectable(
                     selected = isSelected,
@@ -175,7 +238,8 @@ private fun ActivityViewModeSegment(
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
             color = contentColor,
-            maxLines = 1,
+            maxLines = if (allowWrap) Int.MAX_VALUE else 1,
+            softWrap = true,
         )
     }
 }

@@ -150,7 +150,9 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
@@ -164,6 +166,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModePrefer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadGrants
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -805,6 +808,7 @@ class ComposeViewModel(
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val recipientSignatureDebounceMs: Long = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
+    private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -849,6 +853,7 @@ class ComposeViewModel(
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         customQuickRepliesStore: CustomQuickRepliesStore,
+        draftMmsAttachmentStore: DraftMmsAttachmentStore,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -872,6 +877,7 @@ class ComposeViewModel(
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         recipientSignatureDebounceMs = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
         customQuickRepliesStore = customQuickRepliesStore,
+        draftMmsAttachmentStore = draftMmsAttachmentStore,
     )
 
     private var contactSearchJob: Job? = null
@@ -905,6 +911,8 @@ class ComposeViewModel(
             appMetadataDao = appMetadataDao,
             telephonyThreadRepository = telephonyThreadRepository,
             ioDispatcher = ioDispatcher,
+            draftMmsAttachmentStore = draftMmsAttachmentStore,
+            mmsAttachmentUriLoader = mmsAttachmentUriLoader,
         )
     private val savedListsStorage =
         ComposeSavedListsStorage(
@@ -2702,6 +2710,7 @@ class ComposeViewModel(
         draftStorage.clear(
             recipientSnapshot = recipientSnapshot,
             roleHeld = smsRoleController.isSmsRoleHeld(),
+            inMemoryAttachments = _uiState.value.pendingAttachments,
         )
     }
 
@@ -2793,11 +2802,23 @@ class ComposeViewModel(
         for (uri in uris) {
             val attachment = inspectDraftAttachmentWithFallback(uri, mmsAttachmentUriLoader)
             when (val validation = ComposeAttachmentValidator.validate(attachment, maxBytes)) {
-                AttachmentValidationResult.Valid -> accepted += attachment
+                AttachmentValidationResult.Valid -> accepted += stageValidatedAttachment(uri, attachment)
                 is AttachmentValidationResult.Invalid -> rejectedErrors += validation.errorText
             }
         }
         return accepted to rejectedErrors
+    }
+
+    private fun stageValidatedAttachment(
+        uri: Uri,
+        inspected: DraftMmsAttachment,
+    ): DraftMmsAttachment {
+        val store = draftMmsAttachmentStore
+        val loader = mmsAttachmentUriLoader
+        if (store != null && loader != null && !MmsDraftAttachmentCodec.isStagedDraftTokenUri(inspected.uri)) {
+            return store.stageFromLoader(uri, loader) ?: inspected
+        }
+        return inspected
     }
 
     private fun applyValidatedSharedAttachments(
@@ -2837,15 +2858,22 @@ class ComposeViewModel(
     fun onRemoveAttachment(uriString: String) {
         if (_uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         var shouldRecalculate = false
+        var changed = false
         _uiState.update { current ->
             val transition = removeDraftAttachmentByUri(current.pendingAttachments, uriString)
             shouldRecalculate = transition.shouldRecalculateBudget
+            changed = transition.changed
             current.copy(
                 pendingAttachments = transition.attachments,
                 mmsBudget = if (transition.attachments.isEmpty()) null else current.mmsBudget,
                 statusMessage = null,
                 statusText = null,
             )
+        }
+        if (changed && draftMmsAttachmentStore != null && MmsDraftAttachmentCodec.isStagedDraftTokenUri(uriString)) {
+            viewModelScope.launch(ioDispatcher) {
+                draftMmsAttachmentStore.deleteStagedAttachment(uriString)
+            }
         }
         if (shouldRecalculate) {
             recalculateMmsBudget()
@@ -4418,6 +4446,7 @@ fun ComposeRoute(
             contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = COMPOSE_MAX_MULTI_MEDIA_ITEMS),
         ) { uris ->
             if (uris.isNotEmpty()) {
+                takeBestEffortPersistableReadGrants(context.contentResolver, uris)
                 viewModel.stageSharedAttachmentUris(uris)
             }
         }
@@ -4427,6 +4456,7 @@ fun ComposeRoute(
             contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
             if (uri != null) {
+                takeBestEffortPersistableReadGrants(context.contentResolver, listOf(uri))
                 viewModel.onAddAttachment(uri)
             }
         }

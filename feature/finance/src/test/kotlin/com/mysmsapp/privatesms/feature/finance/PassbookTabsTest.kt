@@ -563,6 +563,59 @@ class PassbookTabsTest {
         )
     }
 
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun trackersScopeCaption_at320dpAnd200PercentFontScale_wrapsWithoutClippingAndPreservesSemantics() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val expectedText = context.getString(R.string.passbook_trackers_scope_caption)
+        val expectedCd = context.getString(R.string.passbook_trackers_scope_caption_cd)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    PassbookTrackersScopeCaption()
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val captionSurfaceNode =
+            composeRule
+                .onNodeWithTag(PassbookTabTestTags.TRACKERS_SCOPE_CAPTION)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val actualCd =
+            captionSurfaceNode.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertEquals(expectedCd, actualCd)
+
+        val captionTextNode = composeRule.onNodeWithText(expectedText, useUnmergedTree = true)
+        captionTextNode.assertIsDisplayed()
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val action = captionTextNode.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertNotNull("Expected GetTextLayoutResult semantics action for trackers scope caption", action)
+        action?.action?.invoke(layoutResults)
+        assertTrue("Expected non-empty TextLayoutResult for trackers scope caption", layoutResults.isNotEmpty())
+        val layout = layoutResults.first()
+        assertEquals(Int.MAX_VALUE, layout.layoutInput.maxLines)
+        assertTrue("Expected softWrap = true for trackers scope caption", layout.layoutInput.softWrap)
+        val maxLineRight = (0 until layout.lineCount).maxOfOrNull { layout.getLineRight(it) } ?: 0f
+        val ellipsized = (0 until layout.lineCount).any { layout.isLineEllipsized(it) }
+        val hasActualClipping = layout.didOverflowHeight || ellipsized || maxLineRight > layout.size.width + 1f
+        assertFalse(
+            "Expected trackers scope caption not to clip or ellipsize at 320dp / 200% fontScale " +
+                "(lines=${layout.lineCount}, size=${layout.size.width}x${layout.size.height}, " +
+                "maxLineRight=$maxLineRight, wOverflow=${layout.didOverflowWidth}, " +
+                "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
+            hasActualClipping,
+        )
+    }
+
     private fun assertAccountFilterIndicatorSemantics() {
         val indicatorNode = composeRule.onNodeWithTag(PassbookTabTestTags.ACCOUNT_FILTER_INDICATOR).fetchSemanticsNode()
         indicatorNode.assertSubtreeVoiceLabelAndToggleSemantics()

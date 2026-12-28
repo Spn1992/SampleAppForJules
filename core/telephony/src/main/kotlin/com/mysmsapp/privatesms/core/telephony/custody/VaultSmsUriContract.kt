@@ -35,3 +35,35 @@ object VaultSmsUriContract {
         return idSegment.toLongOrNull()?.takeIf { it > 0L }
     }
 }
+
+/**
+ * Internal URI contract for Private Vault outbound MMS messages (`privatevault://mms/<messageMetaId>`).
+ *
+ * Vault-originated outbound MMS messages are persisted strictly in encrypted SQLCipher tables
+ * (`message_meta` + `archived_mms_pdu` + `archived_mms_addr` + `archived_mms_part`) with
+ * `providerMessageId = null` and NEVER written to Android's public `Telephony.Mms` provider.
+ */
+object VaultMmsUriContract {
+    const val SCHEME: String = "privatevault"
+    const val HOST: String = "mms"
+
+    fun buildUri(messageMetaId: Long): Uri {
+        require(messageMetaId > 0L) { "Vault messageMetaId must be positive: $messageMetaId" }
+        return Uri
+            .Builder()
+            .scheme(SCHEME)
+            .authority(HOST)
+            .appendPath(messageMetaId.toString())
+            .build()
+    }
+
+    fun isVaultMmsUri(uri: Uri?): Boolean = parseMessageMetaId(uri) != null
+
+    fun parseMessageMetaId(uri: Uri?): Long? {
+        if (uri == null) return null
+        if (!SCHEME.equals(uri.scheme, ignoreCase = true)) return null
+        if (!HOST.equals(uri.authority, ignoreCase = true)) return null
+        val idSegment = uri.lastPathSegment ?: return null
+        return idSegment.toLongOrNull()?.takeIf { it > 0L }
+    }
+}

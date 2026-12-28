@@ -309,6 +309,66 @@ class WaveN830JsonBackupImportTest {
             assertEquals(1, filteredReport.importedMms)
             assertEquals(0, filteredReport.attachmentsRestored)
             assertTrue(gateway.writtenBinaryParts.isEmpty())
+            val insertedPart =
+                gateway.insertedMms
+                    .single()
+                    .parts
+                    .single()
+            assertEquals("text/plain", insertedPart.contentType)
+            assertEquals("Check this photo", insertedPart.textContent)
+        }
+
+    @Test
+    fun excludedMmsAttachments_omitsBinaryPartsPreservesTextAndAttachmentOnlyAndDeduplicates() =
+        runBlocking {
+            val b64 = Base64.getEncoder().encodeToString(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+            val json =
+                """
+                [
+                  {"sub_id":1,"date":1765000300,"msg_box":1,"m_id":"mms-mixed","backup_type":"MMS",
+                   "addresses":[{"address":"+15551234567","type":137}],
+                   "parts":[{"ct":"text/plain","text":"Caption only","data":null},{"ct":"image/jpeg","name":"pic.jpg","data":"$b64"}]},
+                  {"sub_id":1,"date":1765000400,"msg_box":1,"m_id":"mms-media-only","backup_type":"MMS",
+                   "addresses":[{"address":"+15551234567","type":137}],
+                   "parts":[{"ct":"image/jpeg","name":"solo.jpg","data":"$b64"}]}
+                ]
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+            val gateway = FakeTelephonyProviderGateway()
+            val manager = createRestoreManager(createPersistentStore(gateway, roleHeld = true))
+            val selection = RestoreContentSelection(includeSms = true, includeMmsAttachments = false)
+            val stagingDir = tempFolder.newFolder("excluded-attachments-staging")
+
+            val first =
+                (
+                    manager.importMessageBackupStream(
+                        ByteArrayInputStream(json),
+                        stagingDirectory = stagingDir,
+                        contentSelection = selection,
+                    )
+                        as XmlImportOutcome.Completed
+                ).report
+            assertEquals(2, first.importedMms)
+            assertEquals(0, first.skippedMalformed)
+            assertEquals(0, first.attachmentsRestored)
+            assertTrue(gateway.writtenBinaryParts.isEmpty())
+            assertEquals(2, gateway.insertedMms.size)
+            val mixedPart = gateway.insertedMms[0].parts.single()
+            assertEquals("text/plain", mixedPart.contentType)
+            assertEquals("Caption only", mixedPart.textContent)
+            assertTrue(gateway.insertedMms[1].parts.isEmpty())
+
+            val second =
+                (
+                    manager.importMessageBackupStream(
+                        ByteArrayInputStream(json),
+                        stagingDirectory = stagingDir,
+                        contentSelection = selection,
+                    )
+                        as XmlImportOutcome.Completed
+                ).report
+            assertEquals(0, second.importedMms)
+            assertEquals(2, second.skippedDuplicates)
+            assertEquals(2, gateway.insertedMms.size)
         }
 
     @Test

@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -59,6 +60,9 @@ fun PrivateSmsSearchField(
     }
 
     val hasTrailing = isLoading || value.isNotEmpty() || trailingContent != null
+    val enforceSingleLine =
+        singleLineLabelAndPlaceholder &&
+            LocalDensity.current.fontScale < AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
 
     OutlinedTextField(
         value = value,
@@ -67,7 +71,7 @@ fun PrivateSmsSearchField(
         enabled = enabled,
         singleLine = true,
         label = {
-            if (singleLineLabelAndPlaceholder) {
+            if (enforceSingleLine) {
                 Text(
                     text = label,
                     maxLines = 1,
@@ -80,7 +84,7 @@ fun PrivateSmsSearchField(
         placeholder =
             placeholder?.let { hint ->
                 {
-                    if (singleLineLabelAndPlaceholder) {
+                    if (enforceSingleLine) {
                         Text(
                             text = hint,
                             maxLines = 1,

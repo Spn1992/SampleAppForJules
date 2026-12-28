@@ -32,7 +32,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -463,16 +462,18 @@ private fun RecurringCommitmentRow(
             modifier =
                 primaryModifier
                     .heightIn(min = 48.dp)
+                    .testTag(PassbookAnalyticsTestTags.recurringBillRow(index))
                     .then(
                         if (onClick != null) {
                             Modifier.clickable(role = Role.Button, onClick = onClick)
                         } else {
                             Modifier
                         },
-                    ).semantics(mergeDescendants = false) {
-                        contentDescription = rowCd
-                        selected = isSelected
-                    }.testTag(PassbookAnalyticsTestTags.recurringBillRow(index)),
+                    ).passbookMaskedContainerSemantics(
+                        contentDescription = rowCd,
+                        role = if (onClick != null) Role.Button else null,
+                        selected = isSelected,
+                    ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
@@ -497,7 +498,7 @@ private fun RecurringCommitmentRow(
                 PassbookMaskedText(
                     visualText = amountDisplay.visualText,
                     spokenText = amountDisplay.spokenText,
-                    isMasked = hideBalances && onClick == null,
+                    isMasked = hideBalances,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color =
                         if (isSelected) {

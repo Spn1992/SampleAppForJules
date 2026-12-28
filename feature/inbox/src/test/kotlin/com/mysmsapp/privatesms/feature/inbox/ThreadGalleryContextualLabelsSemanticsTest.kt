@@ -120,6 +120,145 @@ class ThreadGalleryContextualLabelsSemanticsTest {
         assertStarredShowInChatSemantics(2, expectedDescription = null)
     }
 
+    @Test
+    fun threadGalleryLinksTab_contextualizesShowInChatLabelsByDisplayUrlAndFallsBackWhenBlank() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationThreadGalleryDialog(
+                    threadTitle = "Alex",
+                    content = sampleLinksGalleryContent(),
+                    isLoading = false,
+                    initialTab = ThreadGalleryTab.LINKS,
+                    onDismiss = {},
+                    onOpenPhoto = { _, _ -> },
+                    onOpenMediaFile = {},
+                    onOpenLink = {},
+                    onShowInChat = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertShowInChatSemantics(
+            tag = "thread_gallery_link_show_in_chat_0",
+            expectedDescription = "Show in chat, example.com/invoice",
+        )
+        assertShowInChatSemantics(
+            tag = "thread_gallery_link_show_in_chat_1",
+            expectedDescription = null,
+        )
+    }
+
+    @Test
+    fun threadGalleryFilesTab_contextualizesShowInChatLabelsByResolvedDisplayName() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationThreadGalleryDialog(
+                    threadTitle = "Alex",
+                    content = sampleFilesGalleryContent(),
+                    isLoading = false,
+                    initialTab = ThreadGalleryTab.FILES,
+                    onDismiss = {},
+                    onOpenPhoto = { _, _ -> },
+                    onOpenMediaFile = {},
+                    onOpenLink = {},
+                    onShowInChat = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertShowInChatSemantics(
+            tag = "thread_gallery_file_show_in_chat_0",
+            expectedDescription = "Show in chat, quarterly_report.pdf",
+        )
+        assertShowInChatSemantics(
+            tag = "thread_gallery_file_show_in_chat_1",
+            expectedDescription = "Show in chat, Attachment (PDF)",
+        )
+    }
+
+    private fun sampleLinksGalleryContent(): ThreadGalleryContent =
+        ThreadGalleryContent(
+            links =
+                listOf(
+                    ThreadGalleryLinkItem(
+                        messageId = "msg-link-1",
+                        rawUrl = "https://example.com/invoice",
+                        normalizedUrl = "https://example.com/invoice",
+                        displayUrl = "example.com/invoice",
+                        timestampEpochMs = 2_000L,
+                        isOtpMessage = false,
+                        requiresConfirmation = false,
+                    ),
+                    ThreadGalleryLinkItem(
+                        messageId = "msg-link-2",
+                        rawUrl = "https://example.com/blank",
+                        normalizedUrl = "https://example.com/blank",
+                        displayUrl = "   ",
+                        timestampEpochMs = 1_000L,
+                        isOtpMessage = false,
+                        requiresConfirmation = false,
+                    ),
+                ),
+        )
+
+    private fun sampleFilesGalleryContent(): ThreadGalleryContent =
+        ThreadGalleryContent(
+            files =
+                listOf(
+                    ThreadGalleryFileItem(
+                        messageId = "mms-file-1",
+                        part =
+                            ThreadMmsPart(
+                                partId = 101L,
+                                contentType = "application/pdf",
+                                partUri = Uri.parse("content://mms/part/101"),
+                                filename = "quarterly_report.pdf",
+                            ),
+                        timestampEpochMs = 2_000L,
+                        displayName = "quarterly_report.pdf",
+                        typeLabel = "PDF",
+                        sizeBytes = 128_000L,
+                    ),
+                    ThreadGalleryFileItem(
+                        messageId = "mms-file-2",
+                        part =
+                            ThreadMmsPart(
+                                partId = 102L,
+                                contentType = "application/pdf",
+                                partUri = Uri.parse("content://mms/part/102"),
+                                filename = "   ",
+                            ),
+                        timestampEpochMs = 1_000L,
+                        displayName = "",
+                        typeLabel = "PDF",
+                        sizeBytes = 64_000L,
+                    ),
+                ),
+        )
+
+    private fun assertShowInChatSemantics(
+        tag: String,
+        expectedDescription: String?,
+    ) {
+        val node =
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Show in chat"),
+            node.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+        val contentDescription = node.config.getOrNull(SemanticsProperties.ContentDescription)
+        if (expectedDescription == null) {
+            assertNull(contentDescription)
+        } else {
+            assertEquals(listOf(expectedDescription), contentDescription)
+        }
+    }
+
     private fun sampleMediaGalleryContentWithLoadedPhotos(): ThreadGalleryContent {
         val loadedNamedPhotoUri = registerCachedTestPhoto("content://mms/part/loaded_named_photo")
         val loadedUnnamedPhotoUri = registerCachedTestPhoto("content://mms/part/loaded_unnamed_photo")

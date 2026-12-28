@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -37,6 +38,18 @@ fun ArchivedSmsEnvelopeEntity.toVaultSendStatus(): VaultMessageSendStatus =
             } else {
                 VaultMessageSendStatus.SENT
             }
+        else -> VaultMessageSendStatus.SENT
+    }
+
+/**
+ * Maps an encrypted [ArchivedMmsPduEntity] to its user-visible [VaultMessageSendStatus].
+ */
+fun ArchivedMmsPduEntity.toVaultSendStatus(): VaultMessageSendStatus =
+    when (msgBox) {
+        Telephony.Mms.MESSAGE_BOX_INBOX -> VaultMessageSendStatus.INBOUND
+        Telephony.Mms.MESSAGE_BOX_FAILED -> VaultMessageSendStatus.FAILED
+        Telephony.Mms.MESSAGE_BOX_OUTBOX -> VaultMessageSendStatus.SENDING
+        Telephony.Mms.MESSAGE_BOX_SENT -> VaultMessageSendStatus.SENT
         else -> VaultMessageSendStatus.SENT
     }
 

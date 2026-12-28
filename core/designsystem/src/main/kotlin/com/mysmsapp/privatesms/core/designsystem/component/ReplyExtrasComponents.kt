@@ -59,7 +59,8 @@ fun SignaturePreviewRow(
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackAction = onDisableSignatureClick != null && (fontScale >= 1.5f || maxWidth < 360.dp)
+            val reflow = shouldReflowAdaptiveLayout(maxWidth = maxWidth, fontScale = fontScale)
+            val stackAction = onDisableSignatureClick != null && reflow
             if (stackAction) {
                 Column(
                     modifier =
@@ -102,21 +103,26 @@ fun SignaturePreviewRow(
                         Modifier
                             .fillMaxWidth()
                             .padding(contentPadding),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (reflow) Alignment.Top else Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Draw,
                         contentDescription = null,
                         tint = colors.primary,
-                        modifier = Modifier.size(16.dp),
+                        modifier =
+                            if (reflow) {
+                                Modifier.padding(top = 2.dp).size(16.dp)
+                            } else {
+                                Modifier.size(16.dp)
+                            },
                     )
                     Text(
                         text = previewText,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = if (reflow) Int.MAX_VALUE else 2,
+                        overflow = if (reflow) TextOverflow.Clip else TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     if (onDisableSignatureClick != null) {

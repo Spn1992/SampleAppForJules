@@ -10,6 +10,7 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.app.PendingIntentCompat
 import androidx.core.net.toUri
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runBlocking
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -137,6 +139,7 @@ sealed interface InboundWapPushOutcome {
     ) : InboundWapPushOutcome
 }
 
+@Suppress("TooManyFunctions")
 interface MmsTransportCoordinator {
     val transferStates: StateFlow<Map<String, MmsTransferState>>
 
@@ -193,6 +196,22 @@ interface MmsTransportCoordinator {
         }
         return result
     }
+
+    /**
+     * Stages an already-encoded Private Vault outbound `SendReqPdu` into ephemeral FileProvider
+     * storage and dispatches it via [MmsSmsManagerGateway.sendMultimediaMessage] without ever
+     * touching Android's public `Telephony.Mms` provider.
+     */
+    suspend fun dispatchVaultOutboundPduSuspend(
+        messageMetaId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedBytes: ByteArray,
+        partCount: Int,
+    ): MmsSubmissionResult =
+        MmsSubmissionResult.Rejected(
+            MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED),
+        )
 
     fun onPendingIntentResult(
         transferId: String,
@@ -268,6 +287,7 @@ class DefaultMmsTransportCoordinator(
     private val lifecycleHooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
 ) : MmsTransportCoordinator {
     @Inject
     constructor(
@@ -284,6 +304,7 @@ class DefaultMmsTransportCoordinator(
         lifecycleHooks: MmsTransferLifecycleHooks,
         activeSimProvider: ActiveSimProvider,
         preferenceReader: TelephonyMetadataPreferenceReader,
+        vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -300,6 +321,7 @@ class DefaultMmsTransportCoordinator(
         lifecycleHooks = lifecycleHooks,
         activeSimProvider = activeSimProvider,
         preferenceReader = preferenceReader,
+        vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
     )
 
     private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
@@ -467,6 +489,64 @@ class DefaultMmsTransportCoordinator(
                     partCount = prep.partCount,
                     onBeforeRadioDispatch = onBeforeRadioDispatch,
                 )
+        }
+    }
+
+    override suspend fun dispatchVaultOutboundPduSuspend(
+        messageMetaId: Long,
+        subscriptionId: Int,
+        transactionId: String,
+        encodedBytes: ByteArray,
+        partCount: Int,
+    ): MmsSubmissionResult {
+        if (!accessGuard.canReadHistoricalTelephony()) {
+            return MmsSubmissionResult.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
+        }
+        val stagedSlot =
+            try {
+                stagingStore.stageOutboundPdu(encodedBytes)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
+                logger.error(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, throwable = t)
+                return MmsSubmissionResult.Rejected(error)
+            }
+        pruneScheduler.scheduleOrphanPrune()
+
+        val metadata =
+            registerTransfer(
+                kind = MmsTransferKind.VAULT_OUTBOUND_SEND,
+                slotId = stagedSlot.slotId,
+                mmsId = messageMetaId,
+                subscriptionId = subscriptionId,
+                transactionId = transactionId,
+                contentLocation = null,
+                sendAckOnDownload = false,
+            )
+        _transferStates.update { current ->
+            val withoutStaleFailures =
+                current.filterValues { state ->
+                    !(state is MmsTransferState.Failed && state.mmsId == messageMetaId)
+                }
+            withoutStaleFailures + (metadata.transferId to MmsTransferState.Sending(messageMetaId, subscriptionId, stagedSlot.slotId))
+        }
+        return try {
+            dispatchRegisteredOutboundSend(
+                prepared = PreparedOutboundDispatch(stagedSlot = stagedSlot, metadata = metadata),
+                mmsId = messageMetaId,
+                subscriptionId = subscriptionId,
+                partCount = partCount,
+            )
+        } catch (ce: CancellationException) {
+            cleanupFailedDispatch(metadata.transferId, stagedSlot.slotId)
+            throw ce
+        } catch (t: Throwable) {
+            cleanupFailedDispatch(metadata.transferId, stagedSlot.slotId)
+            val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
+            recordFailureState(metadata.transferId, messageMetaId, subscriptionId, error)
+            logger.error(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, throwable = t)
+            MmsSubmissionResult.Rejected(error)
         }
     }
 
@@ -834,6 +914,14 @@ class DefaultMmsTransportCoordinator(
                         httpStatusCode = httpStatusCode,
                         onHook = onHook,
                     )
+                MmsTransferKind.VAULT_OUTBOUND_SEND ->
+                    handleVaultSendCompletion(
+                        transfer = transfer,
+                        resultCode = resultCode,
+                        responseData = responseData,
+                        httpStatusCode = httpStatusCode,
+                        onHook = onHook,
+                    )
                 MmsTransferKind.INBOUND_DOWNLOAD ->
                     handleDownloadCompletion(
                         transfer = transfer,
@@ -1012,6 +1100,80 @@ class DefaultMmsTransportCoordinator(
             ),
         )
         logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_COMPLETED)
+    }
+
+    private fun handleVaultSendCompletion(
+        transfer: ActiveTransfer,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+        onHook: (PendingHookAction) -> Unit,
+    ) {
+        val nowMillis = clockEpochMs()
+        if (resultCode != Activity.RESULT_OK) {
+            val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
+            recordVaultSendFailure(transfer, error, responseStatus = null, updatedAtMillis = nowMillis, onHook = onHook)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.OUTBOUND_MMS_FAILED,
+                mapOf("code" to LogAttributeValue.of(error.code), "platform" to LogAttributeValue.of(resultCode)),
+            )
+            return
+        }
+
+        val sendConf =
+            responseData
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { MmsPduCodec.decode(it, decoderLimits) }
+                ?.let { (it as? MmsDecodeResult.Success)?.pdu as? SendConfPdu }
+
+        if (sendConf != null && !sendConf.responseStatus.isSuccess) {
+            val error = MmsErrorMapper.mapSendConfFailure(sendConf.responseStatus)
+            recordVaultSendFailure(
+                transfer = transfer,
+                error = error,
+                responseStatus = sendConf.responseStatus.wireOctet,
+                updatedAtMillis = nowMillis,
+                onHook = onHook,
+            )
+            logger.warn(LOG_TAG, LogEvent.OUTBOUND_MMS_FAILED, mapOf("status" to LogAttributeValue.of(sendConf.responseStatus)))
+            return
+        }
+
+        _transferStates.update { current ->
+            current + (transfer.transferId to MmsTransferState.Sent(transfer.mmsId, transfer.subscriptionId))
+        }
+        onHook(
+            PendingHookAction.VaultOutboundStatusUpdate(
+                messageMetaId = transfer.mmsId,
+                msgBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                serverMessageId = sendConf?.messageId,
+                responseStatus = sendConf?.responseStatus?.wireOctet,
+                updatedAtMillis = nowMillis,
+                vaultTrashDaoProvider = vaultTrashDaoProvider,
+            ),
+        )
+        logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_COMPLETED)
+    }
+
+    private fun recordVaultSendFailure(
+        transfer: ActiveTransfer,
+        error: MmsUiErrorState,
+        responseStatus: Int?,
+        updatedAtMillis: Long,
+        onHook: (PendingHookAction) -> Unit,
+    ) {
+        recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
+        onHook(
+            PendingHookAction.VaultOutboundStatusUpdate(
+                messageMetaId = transfer.mmsId,
+                msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                serverMessageId = null,
+                responseStatus = responseStatus,
+                updatedAtMillis = updatedAtMillis,
+                vaultTrashDaoProvider = vaultTrashDaoProvider,
+            ),
+        )
     }
 
     private fun handleDownloadCompletion(
@@ -1452,6 +1614,45 @@ private sealed interface PendingHookAction {
                 subscriptionId,
                 error,
             )
+        }
+    }
+
+    data class VaultOutboundStatusUpdate(
+        val messageMetaId: Long,
+        val msgBox: Int,
+        val serverMessageId: String?,
+        val responseStatus: Int?,
+        val updatedAtMillis: Long,
+        val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            runBlocking {
+                dispatchSuspend(persistenceAdapter, lifecycleHooks)
+            }
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            val dao =
+                vaultTrashDaoProvider?.let { provider ->
+                    runCatching { provider.invoke() }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                } ?: return
+            runCatching {
+                dao.updateVaultOutboundMmsSendState(
+                    messageMetaId = messageMetaId,
+                    msgBox = msgBox,
+                    responseStatus = responseStatus,
+                    serverMessageId = serverMessageId,
+                    updatedAtMillis = updatedAtMillis,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
         }
     }
 }

@@ -37,8 +37,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -142,141 +144,156 @@ internal fun ConversationThreadSearchTopBar(
                 .testTag("conversation_thread_search_bar"),
     ) {
         Column(modifier = Modifier.statusBarsPadding()) {
-            Row(
+            AdaptiveHeaderRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                IconButton(
-                    onClick = onCloseClick,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("conversation_thread_search_close"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(R.string.inbox_thread_search_close_cd),
-                        tint = colors.onSurface,
-                    )
-                }
-
-                val searchLabel = stringResource(R.string.inbox_thread_search_placeholder)
-                PrivateSmsSearchField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    label = searchLabel,
-                    placeholder = searchLabel,
-                    clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
-                    clearButtonTestTag = "conversation_thread_search_clear",
-                    onClear = { onQueryChange("") },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors =
-                        OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = colors.onSurface,
-                            unfocusedTextColor = colors.onSurface,
-                            focusedContainerColor = colors.surfaceContainerLowest,
-                            unfocusedContainerColor = colors.surfaceContainerLowest,
-                            focusedBorderColor = colors.primary,
-                            unfocusedBorderColor = colors.outline,
-                        ),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_thread_search_input"),
-                )
-
-                if (counterLabel.isNotEmpty()) {
-                    Text(
-                        text = counterLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = colors.onSurfaceVariant,
-                        modifier =
-                            Modifier
-                                .padding(horizontal = 6.dp)
-                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                .testTag("conversation_thread_search_counter"),
-                    )
-                }
-
-                IconButton(
-                    onClick = onPreviousMatchClick,
-                    enabled = hasMatches,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("conversation_thread_search_prev"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
-                        contentDescription = stringResource(R.string.inbox_thread_search_prev_cd),
-                        tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
-                    )
-                }
-
-                IconButton(
-                    onClick = onNextMatchClick,
-                    enabled = hasMatches,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("conversation_thread_search_next"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.inbox_thread_search_next_cd),
-                        tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
-                    )
-                }
-
-                if (onToggleListView != null) {
-                    IconButton(
-                        onClick = onToggleListView,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("conversation_thread_search_list_toggle"),
+                horizontalSpacing = 2.dp,
+                verticalSpacing = 4.dp,
+                minWidthForInline = 520.dp,
+                titleContent = { titleModifier ->
+                    Row(
+                        modifier = titleModifier,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Icon(
-                            imageVector =
-                                if (isListView) {
-                                    Icons.Outlined.ChatBubbleOutline
-                                } else {
-                                    Icons.AutoMirrored.Filled.FormatListBulleted
-                                },
-                            contentDescription =
-                                stringResource(
-                                    if (isListView) {
-                                        R.string.inbox_thread_search_show_in_chat_cd
-                                    } else {
-                                        R.string.inbox_thread_search_show_as_list_cd
-                                    },
+                        IconButton(
+                            onClick = onCloseClick,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("conversation_thread_search_close"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.inbox_thread_search_close_cd),
+                                tint = colors.onSurface,
+                            )
+                        }
+
+                        val searchLabel = stringResource(R.string.inbox_thread_search_placeholder)
+                        PrivateSmsSearchField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            label = searchLabel,
+                            placeholder = searchLabel,
+                            clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
+                            clearButtonTestTag = "conversation_thread_search_clear",
+                            onClear = { onQueryChange("") },
+                            shape = MaterialTheme.shapes.extraLarge,
+                            colors =
+                                OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = colors.onSurface,
+                                    unfocusedTextColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceContainerLowest,
+                                    unfocusedContainerColor = colors.surfaceContainerLowest,
+                                    focusedBorderColor = colors.primary,
+                                    unfocusedBorderColor = colors.outline,
                                 ),
-                            tint = if (isListView) colors.primary else colors.onSurface,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_thread_search_input"),
                         )
                     }
-                }
-
-                if (onJumpToDateClick != null) {
-                    IconButton(
-                        onClick = onJumpToDateClick,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("conversation_thread_search_date_jump"),
+                },
+                trailingContent = {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DateRange,
-                            contentDescription = stringResource(R.string.inbox_thread_search_jump_to_date_cd),
-                            tint = colors.onSurface,
-                        )
+                        if (counterLabel.isNotEmpty()) {
+                            Text(
+                                text = counterLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = colors.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .padding(horizontal = 6.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite }
+                                        .testTag("conversation_thread_search_counter"),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onPreviousMatchClick,
+                            enabled = hasMatches,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("conversation_thread_search_prev"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowUp,
+                                contentDescription = stringResource(R.string.inbox_thread_search_prev_cd),
+                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onNextMatchClick,
+                            enabled = hasMatches,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("conversation_thread_search_next"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.inbox_thread_search_next_cd),
+                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+                            )
+                        }
+
+                        if (onToggleListView != null) {
+                            IconButton(
+                                onClick = onToggleListView,
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("conversation_thread_search_list_toggle"),
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (isListView) {
+                                            Icons.Outlined.ChatBubbleOutline
+                                        } else {
+                                            Icons.AutoMirrored.Filled.FormatListBulleted
+                                        },
+                                    contentDescription =
+                                        stringResource(
+                                            if (isListView) {
+                                                R.string.inbox_thread_search_show_in_chat_cd
+                                            } else {
+                                                R.string.inbox_thread_search_show_as_list_cd
+                                            },
+                                        ),
+                                    tint = if (isListView) colors.primary else colors.onSurface,
+                                )
+                            }
+                        }
+
+                        if (onJumpToDateClick != null) {
+                            IconButton(
+                                onClick = onJumpToDateClick,
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("conversation_thread_search_date_jump"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DateRange,
+                                    contentDescription = stringResource(R.string.inbox_thread_search_jump_to_date_cd),
+                                    tint = colors.onSurface,
+                                )
+                            }
+                        }
                     }
-                }
-            }
+                },
+            )
 
             if (onSelectSenderFilter != null || onSelectDateRangePreset != null) {
                 ThreadSearchFilterChipsBar(
@@ -428,7 +445,7 @@ private fun ThreadSearchLoadOlderHintBanner(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.inbox_thread_search_loaded_hint),
             style = MaterialTheme.typography.labelSmall,
             color = colors.onSurfaceVariant,

@@ -74,4 +74,54 @@ class MmsDraftAttachmentCodecTest {
             ),
         )
     }
+
+    @Test
+    fun `staged draft token round trips in codec but is blocked for untrusted external intents`() {
+        val token =
+            StagedDraftAttachmentToken(
+                attachmentUuid = "123e4567-e89b-12d3-a456-426614174000",
+                contentType = "image/jpeg",
+                displayName = "holiday photo.jpg",
+                plaintextByteSize = 4_096L,
+                plaintextSha256 = "a".repeat(64),
+                ciphertextSha256 = "b".repeat(64),
+            )
+        val tokenUri = token.toTokenUri()
+
+        assertTrue(MmsDraftAttachmentCodec.isStagedDraftTokenUri(tokenUri))
+        assertTrue(MmsDraftAttachmentCodec.isAllowedPersistedAttachmentUri(tokenUri))
+        assertFalse(MmsDraftAttachmentCodec.isAllowedAttachmentUri(tokenUri))
+        assertEquals(token, StagedDraftAttachmentToken.parse(tokenUri))
+
+        val attachment = DraftMmsAttachment(tokenUri, token.contentType, token.displayName, token.plaintextByteSize)
+        val encoded = MmsDraftAttachmentCodec.encodeAttachments(listOf(attachment))
+        assertEquals(listOf(attachment), MmsDraftAttachmentCodec.decodeAttachments(encoded))
+    }
+
+    @Test
+    fun `decodeAttachments rejects malformed or path traversal staged draft tokens`() {
+        val forgedTokens =
+            listOf(
+                DraftMmsAttachment(
+                    "privatesms-draft://attachment/../etc/passwd?ct=text/plain&dn=x&sz=1&psha=${"a".repeat(64)}&csha=${"b".repeat(64)}",
+                    "text/plain",
+                    "x",
+                    1L,
+                ),
+                DraftMmsAttachment(
+                    "privatesms-draft://attachment/not-a-uuid?ct=image/jpeg&dn=a.jpg&sz=1&psha=${"a".repeat(64)}&csha=${"b".repeat(64)}",
+                    "image/jpeg",
+                    "a.jpg",
+                    1L,
+                ),
+                DraftMmsAttachment(
+                    "privatesms-draft://attachment/123e4567-e89b-12d3-a456-426614174000?ct=image/jpeg&dn=a.jpg&sz=1",
+                    "image/jpeg",
+                    "a.jpg",
+                    1L,
+                ),
+            )
+        val decoded = MmsDraftAttachmentCodec.decodeAttachments(MmsDraftAttachmentCodec.encodeAttachments(forgedTokens))
+        assertTrue(decoded.isEmpty())
+    }
 }

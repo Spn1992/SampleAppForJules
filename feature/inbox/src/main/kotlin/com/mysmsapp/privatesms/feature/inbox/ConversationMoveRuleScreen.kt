@@ -261,6 +261,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsDecision
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadGrants
 import com.mysmsapp.privatesms.feature.compose.MMS_SUBJECT_MAX_LENGTH
 import com.mysmsapp.privatesms.feature.compose.QuickReplyPersistenceError
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
@@ -461,6 +462,7 @@ class ConversationActionBridge(
     val onConfirmSendPromoStop: (() -> Unit)? = null,
     val onConfirmLocalPromoMute: (() -> Unit)? = null,
     val onUndoPromoOptOut: (() -> Unit)? = null,
+    val onConversationMovedToVaultOrTrash: (() -> Unit)? = null,
 )
 
 sealed interface MarkThreadUnreadResult {
@@ -1875,6 +1877,7 @@ fun ConversationMoveRuleScreen(
             ActivityResultContracts.PickMultipleVisualMedia(maxItems = MAX_CONVERSATION_MULTI_PHOTO_ITEMS),
         ) { uris ->
             if (uris.isNotEmpty()) {
+                takeBestEffortPersistableReadGrants(context.contentResolver, uris)
                 onAddAttachments?.invoke(uris)
             }
         }
@@ -2536,13 +2539,18 @@ fun ConversationMoveRuleScreen(
                                 .getOrElse { Result.failure(it) }
                         if (result.isFailure) {
                             reportActionFeedback(vaultLockErrorFallback)
+                        } else {
+                            state.actionBridge?.onConversationMovedToVaultOrTrash?.invoke()
                         }
                     }
                 } else {
-                    runCatching { onLockConversationToVault() }.onFailure { err ->
-                        if (err is CancellationException) throw err
-                        reportActionFeedback(vaultLockErrorFallback)
-                    }
+                    runCatching { onLockConversationToVault() }
+                        .onSuccess {
+                            state.actionBridge?.onConversationMovedToVaultOrTrash?.invoke()
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            reportActionFeedback(vaultLockErrorFallback)
+                        }
                 }
             },
             onDismiss = { showLockToVaultDialog = false },
@@ -2805,7 +2813,10 @@ fun ConversationMoveRuleScreen(
                         onLockConversationToVault = { showLockToVaultDialog = true },
                         onBlockSender = onBlockSender,
                         onReportSpam1909 = onReportSpam1909,
-                        onMoveConversationToTrash = onMoveConversationToTrash,
+                        onMoveConversationToTrash = {
+                            state.actionBridge?.onConversationMovedToVaultOrTrash?.invoke()
+                            onMoveConversationToTrash()
+                        },
                         triageActions =
                             ConversationTopBarTriageActions(
                                 isMuted = effectiveChatMuted,
@@ -3229,7 +3240,10 @@ fun ConversationMoveRuleScreen(
                 onReportSpam1909 = onReportSpam1909,
                 onBlockSenderAddress = onBlockSenderAddress,
                 onReportSpam1909Address = onReportSpam1909Address,
-                onMoveConversationToTrash = onMoveConversationToTrash,
+                onMoveConversationToTrash = {
+                    state.actionBridge?.onConversationMovedToVaultOrTrash?.invoke()
+                    onMoveConversationToTrash()
+                },
                 onRemindMeForMessage = { targetItem ->
                     handleDismissSheet()
                     remindMeTargetMessage = targetItem

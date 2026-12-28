@@ -6,6 +6,105 @@ import java.net.URLEncoder
 import java.util.Locale
 
 /**
+ * Parsed representation of an internal staged MMS draft attachment token persisted in encrypted
+ * `app_metadata`. Never accepted from untrusted external intents via
+ * [MmsDraftAttachmentCodec.isAllowedAttachmentUri].
+ */
+data class StagedDraftAttachmentToken(
+    val attachmentUuid: String,
+    val contentType: String,
+    val displayName: String,
+    val plaintextByteSize: Long,
+    val plaintextSha256: String,
+    val ciphertextSha256: String,
+) {
+    fun toTokenUri(): String {
+        val canonicalUuid = attachmentUuid.trim().lowercase(Locale.ROOT)
+        val encodedContentType = encodeQueryComponent(contentType.ifBlank { DEFAULT_CONTENT_TYPE })
+        val encodedDisplayName = encodeQueryComponent(displayName.ifBlank { DEFAULT_DISPLAY_NAME })
+        val safeSize = plaintextByteSize.coerceAtLeast(0L)
+        val safePlaintextSha = plaintextSha256.trim().lowercase(Locale.ROOT)
+        val safeCiphertextSha = ciphertextSha256.trim().lowercase(Locale.ROOT)
+        return "$SCHEME://$HOST/$canonicalUuid" +
+            "?$PARAM_CONTENT_TYPE=$encodedContentType" +
+            "&$PARAM_DISPLAY_NAME=$encodedDisplayName" +
+            "&$PARAM_SIZE_BYTES=$safeSize" +
+            "&$PARAM_PLAINTEXT_SHA256=$safePlaintextSha" +
+            "&$PARAM_CIPHERTEXT_SHA256=$safeCiphertextSha"
+    }
+
+    companion object {
+        const val SCHEME = "privatesms-draft"
+        const val HOST = "attachment"
+        private const val PARAM_CONTENT_TYPE = "ct"
+        private const val PARAM_DISPLAY_NAME = "dn"
+        private const val PARAM_SIZE_BYTES = "sz"
+        private const val PARAM_PLAINTEXT_SHA256 = "psha"
+        private const val PARAM_CIPHERTEXT_SHA256 = "csha"
+        private const val DEFAULT_DISPLAY_NAME = "attachment"
+        private const val DEFAULT_CONTENT_TYPE = "application/octet-stream"
+        private val CANONICAL_UUID_REGEX =
+            Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-f]{64}$")
+
+        fun parse(rawUri: String): StagedDraftAttachmentToken? {
+            val trimmed = rawUri.trim()
+            if (trimmed.isEmpty()) return null
+            val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            val uuid = extractValidatedUuid(parsed) ?: return null
+            val queryParams = parseQueryParams(parsed.rawQuery.orEmpty())
+            val sizeBytes = queryParams[PARAM_SIZE_BYTES]?.toLongOrNull()?.takeIf { it >= 0L } ?: return null
+            val plaintextSha = queryParams[PARAM_PLAINTEXT_SHA256]?.lowercase(Locale.ROOT) ?: return null
+            val ciphertextSha = queryParams[PARAM_CIPHERTEXT_SHA256]?.lowercase(Locale.ROOT) ?: return null
+            if (!SHA256_HEX_REGEX.matches(plaintextSha) || !SHA256_HEX_REGEX.matches(ciphertextSha)) {
+                return null
+            }
+            val contentType = queryParams[PARAM_CONTENT_TYPE].orEmpty().ifBlank { DEFAULT_CONTENT_TYPE }
+            val displayName = queryParams[PARAM_DISPLAY_NAME].orEmpty().ifBlank { DEFAULT_DISPLAY_NAME }
+            return StagedDraftAttachmentToken(
+                attachmentUuid = uuid,
+                contentType = contentType,
+                displayName = displayName,
+                plaintextByteSize = sizeBytes,
+                plaintextSha256 = plaintextSha,
+                ciphertextSha256 = ciphertextSha,
+            )
+        }
+
+        fun extractAttachmentId(rawUri: String): String? = parse(rawUri)?.attachmentUuid
+
+        private fun extractValidatedUuid(parsed: URI): String? {
+            if (!parsed.scheme.equals(SCHEME, ignoreCase = true)) return null
+            if (!parsed.host.equals(HOST, ignoreCase = true)) return null
+            if (!parsed.rawUserInfo.isNullOrEmpty() || parsed.port != -1) return null
+            val rawPath = parsed.rawPath.orEmpty()
+            if (!rawPath.startsWith("/") || rawPath.contains("..")) return null
+            val uuid = rawPath.removePrefix("/").lowercase(Locale.ROOT)
+            return uuid.takeIf { CANONICAL_UUID_REGEX.matches(it) }
+        }
+
+        private fun parseQueryParams(rawQuery: String): Map<String, String> {
+            if (rawQuery.isBlank()) return emptyMap()
+            val result = LinkedHashMap<String, String>()
+            for (pair in rawQuery.split('&')) {
+                if (pair.isEmpty()) continue
+                val eqIndex = pair.indexOf('=')
+                if (eqIndex <= 0) continue
+                val key = decodeQueryComponent(pair.substring(0, eqIndex))
+                val value = decodeQueryComponent(pair.substring(eqIndex + 1))
+                result[key] = value
+            }
+            return result
+        }
+
+        private fun encodeQueryComponent(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+
+        private fun decodeQueryComponent(value: String): String =
+            runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+    }
+}
+
+/**
  * Shared serialization and URI allowlist validation for persisted [DraftMmsAttachment] drafts.
  * Used by both standalone compose drafts and per-thread conversation reply drafts stored in
  * encrypted `app_metadata`.
@@ -33,6 +132,13 @@ object MmsDraftAttachmentCodec {
             "settings",
             "com.android.settings",
         )
+
+    fun isStagedDraftTokenUri(rawUri: String): Boolean = StagedDraftAttachmentToken.parse(rawUri) != null
+
+    fun isAllowedPersistedAttachmentUri(
+        rawUri: String,
+        appPackageName: String? = null,
+    ): Boolean = isStagedDraftTokenUri(rawUri) || isAllowedAttachmentUri(rawUri, appPackageName)
 
     fun isAllowedAttachmentUri(
         rawUri: String,
@@ -86,7 +192,7 @@ object MmsDraftAttachmentCodec {
         val parts = line.split('\t')
         if (parts.size < MIN_SERIALIZED_PARTS) return null
         val uri = urlDecode(parts[0]).trim()
-        if (uri.isEmpty() || !isAllowedAttachmentUri(uri, appPackageName)) return null
+        if (uri.isEmpty() || !isAllowedPersistedAttachmentUri(uri, appPackageName)) return null
         val displayName = urlDecode(parts[1]).ifBlank { DEFAULT_DISPLAY_NAME }
         val contentType = urlDecode(parts[2]).ifBlank { DEFAULT_CONTENT_TYPE }
         val sizeBytes = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: 0L

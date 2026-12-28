@@ -209,7 +209,6 @@ class WaveO3InboxPerfOrgContrastTest {
             composeRule.waitForIdle()
             composeRule
                 .onNodeWithTag(InboxTestTags.SELECTION_MUTE_BUTTON)
-                .performScrollTo()
                 .assertIsDisplayed()
                 .performClick()
             assertEquals(1, mutedToggleCalls)

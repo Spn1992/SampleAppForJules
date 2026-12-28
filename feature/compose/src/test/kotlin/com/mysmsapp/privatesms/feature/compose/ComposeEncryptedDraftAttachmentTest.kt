@@ -1,0 +1,243 @@
+package com.mysmsapp.privatesms.feature.compose
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.net.toUri
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
+import com.mysmsapp.privatesms.core.telephony.mms.StagedDraftAttachmentToken
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class ComposeEncryptedDraftAttachmentTest {
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var draftStore: DraftMmsAttachmentStore
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        draftStore = DraftMmsAttachmentStore.createForTest(context.filesDir)
+        draftStore.clearAllStagedAttachments()
+    }
+
+    @After
+    fun tearDown() {
+        draftStore.clearAllStagedAttachments()
+        db.close()
+    }
+
+    @Test
+    fun `stages compose draft attachment encrypted at rest and restores after source URI expires`() =
+        runBlocking {
+            val sourceUri = "content://media/external/images/media/701".toUri()
+            val readableUris = mutableSetOf(sourceUri.toString())
+            val loader = createStagedLoader(readableUris, draftStore)
+
+            val vm1 = createComposeViewModel(loader)
+            vm1.stageSharedAttachmentUris(listOf(sourceUri))
+            vm1.persistDraftImmediately()
+
+            val stagedUri =
+                vm1.uiState.value.pendingAttachments
+                    .single()
+                    .uri
+            assertTrue(MmsDraftAttachmentCodec.isStagedDraftTokenUri(stagedUri))
+            assertNotNull(draftStore.inspectStagedToken(stagedUri))
+
+            // Simulate process death & picker URI permission expiration
+            readableUris.clear()
+
+            val vm2 = createComposeViewModel(loader)
+            assertEquals(
+                listOf(stagedUri),
+                vm2.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+            assertNotNull(loader.readAttachmentInput(stagedUri.toUri()))
+        }
+
+    @Test
+    fun `rejects forged internal draft tokens from external share intents`() =
+        runBlocking {
+            val loader = createStagedLoader(emptySet(), draftStore)
+            val vm = createComposeViewModel(loader)
+            val forgedToken =
+                StagedDraftAttachmentToken(
+                    attachmentUuid = "123e4567-e89b-12d3-a456-426614174000",
+                    contentType = "image/jpeg",
+                    displayName = "forged.jpg",
+                    plaintextByteSize = 128L,
+                    plaintextSha256 = "a".repeat(64),
+                    ciphertextSha256 = "b".repeat(64),
+                ).toTokenUri()
+
+            vm.stageSharedAttachmentUriStrings(listOf(forgedToken))
+            assertTrue(
+                vm.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            assertNotNull(vm.uiState.value.attachmentValidationErrorText)
+        }
+
+    @Test
+    fun `deletes staged compose tink files on remove and clear`() =
+        runBlocking {
+            val uriA = "content://media/external/images/media/702".toUri()
+            val uriB = "content://media/external/images/media/703".toUri()
+            val loader = createStagedLoader(setOf(uriA.toString(), uriB.toString()), draftStore)
+            val vm = createComposeViewModel(loader)
+
+            vm.stageSharedAttachmentUris(listOf(uriA, uriB))
+            val (tokenA, tokenB) =
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri }
+
+            vm.onRemoveAttachment(tokenA)
+            assertNull(draftStore.inspectStagedToken(tokenA))
+            assertNotNull(draftStore.inspectStagedToken(tokenB))
+
+            vm.onRemoveAttachment(tokenB)
+            assertNull(draftStore.inspectStagedToken(tokenB))
+        }
+
+    private fun createComposeViewModel(loader: MmsAttachmentUriLoader): ComposeViewModel =
+        ComposeViewModel(
+            savedStateHandle = SavedStateHandle(),
+            outboundSmsCustodyHandler = createOutboundHandler(context),
+            smsRoleController = createSmsRoleController(),
+            mmsAttachmentUriLoader = loader,
+            appMetadataDao = db.appMetadataDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+            draftMmsAttachmentStore = draftStore,
+        )
+}
+
+private fun createStagedLoader(
+    readableUris: Set<String>,
+    draftStore: DraftMmsAttachmentStore,
+): MmsAttachmentUriLoader =
+    object : MmsAttachmentUriLoader {
+        override fun inspectUri(uri: Uri): DraftMmsAttachment {
+            val raw = uri.toString()
+            if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                return draftStore.inspectStagedToken(raw)
+                    ?: DraftMmsAttachment(raw, "application/octet-stream", "missing", 0L)
+            }
+            return DraftMmsAttachment(raw, "image/jpeg", "compose_photo.jpg", 1_024L)
+        }
+
+        override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+            val raw = uri.toString()
+            if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                return draftStore.readStagedAttachmentInput(raw)
+            }
+            return if (raw in readableUris) {
+                MmsAttachmentInput("image/jpeg", byteArrayOf(9, 8, 7, 6), "compose_photo.jpg")
+            } else {
+                null
+            }
+        }
+    }
+
+private fun createSmsRoleController(): SmsRoleController =
+    object : SmsRoleController {
+        override fun isSmsRoleAvailable(): Boolean = true
+
+        override fun isSmsRoleHeld(): Boolean = true
+
+        override fun isNotificationsPermissionGranted(): Boolean = true
+
+        override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent()
+
+        override val packageName: String = "com.mysmsapp.privatesms"
+        override val sdkInt: Int = 34
+    }
+
+private fun createOutboundHandler(context: Context): OutboundSmsCustodyHandler =
+    OutboundSmsCustodyHandler(
+        context = context,
+        smsTransportGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) = Unit
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            },
+        notificationDispatcher =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) = Unit
+            },
+        backgroundInboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+            },
+    )

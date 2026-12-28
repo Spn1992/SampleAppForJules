@@ -9,6 +9,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 
 private val CONVERSATION_DOCUMENT_MIME_TYPES =
     arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf")
@@ -21,17 +22,19 @@ internal data class ConversationAttachmentLaunchers(
 
 /**
  * Registers shared `PickVisualMedia` (`ImageAndVideo`) and `OpenDocument` launchers for
- * conversation screens in both [MainActivity] and [BubbleConversationActivity], forwarding any
- * non-null picked [Uri] to [onAddAttachment].
+ * conversation screens in both [MainActivity] and [BubbleConversationActivity], taking best-effort
+ * persistable read grants before forwarding any non-null picked [Uri] to [onAddAttachment].
  */
 @Composable
 internal fun rememberConversationAttachmentLaunchers(onAddAttachment: (Uri) -> Unit): ConversationAttachmentLaunchers {
+    val context = LocalContext.current
     val currentOnAddAttachment by rememberUpdatedState(onAddAttachment)
     val visualMediaLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia(),
         ) { uri ->
             if (uri != null) {
+                takePersistableReadGrants(context.contentResolver, listOf(uri.toString()))
                 currentOnAddAttachment(uri)
             }
         }
@@ -40,6 +43,7 @@ internal fun rememberConversationAttachmentLaunchers(onAddAttachment: (Uri) -> U
             contract = ActivityResultContracts.OpenDocument(),
         ) { uri ->
             if (uri != null) {
+                takePersistableReadGrants(context.contentResolver, listOf(uri.toString()))
                 currentOnAddAttachment(uri)
             }
         }

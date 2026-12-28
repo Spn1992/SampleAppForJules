@@ -238,6 +238,9 @@ import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -734,6 +737,15 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var outboundSmsCustodyHandler: Lazy<OutboundSmsCustodyHandler>
+
+    @Inject
+    lateinit var mmsAttachmentUriLoader: Lazy<MmsAttachmentUriLoader>
+
+    @Inject
+    lateinit var mmsCarrierConfigResolver: Lazy<MmsCarrierConfigResolver>
+
+    @Inject
+    lateinit var mmsAttachmentPreparer: Lazy<MmsAttachmentPreparer>
 
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
@@ -3087,6 +3099,9 @@ class MainActivity : FragmentActivity() {
                                         outboundSmsCustodyHandler = outboundSmsCustodyHandler.get(),
                                         activeSimProvider = activeSimProvider.get(),
                                         enterKeySendsMessage = vaultExperiencePrefs.enterKeySendsMessage,
+                                        attachmentUriLoader = mmsAttachmentUriLoader.get(),
+                                        carrierConfigResolver = mmsCarrierConfigResolver.get(),
+                                        attachmentPreparer = mmsAttachmentPreparer.get(),
                                     )
                                 }
 
@@ -4790,14 +4805,14 @@ fun InboxHomeScreen(
                     allSelected = allDisplayedSelected,
                     selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
                     bottomContent = {
-                        Row(
+                        FlowRow(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             TextButton(
                                 onClick = {
