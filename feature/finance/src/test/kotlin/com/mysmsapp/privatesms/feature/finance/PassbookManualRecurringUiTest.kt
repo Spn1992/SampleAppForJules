@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -103,7 +104,7 @@ class PassbookManualRecurringUiTest {
         }
 
         composeRule.onNodeWithTag(PassbookManualRecurringTestTags.DUE_PROMPT_CARD).assertIsDisplayed()
-        composeRule.onNodeWithText("House Rent").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("House Rent, Amount hidden", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("₹15,000").assertDoesNotExist()
 
         composeRule.onNodeWithTag(PassbookManualRecurringTestTags.dueConfirmButton(due.occurrenceKey)).performClick()
