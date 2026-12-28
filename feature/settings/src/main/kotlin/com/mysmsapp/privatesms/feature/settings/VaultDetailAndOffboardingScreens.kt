@@ -84,6 +84,7 @@ import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.LauncherIconPreset
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -368,6 +369,7 @@ fun PrivateVaultManagementScreen(
     archivedSearchableTextById: Map<Long, String> = emptyMap(),
     filteredVaultMessages: List<MessageMetaRecord>? = null,
     onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
+    onLoadThreadReaderContent: (suspend (List<MessageMetaRecord>) -> Map<Long, VaultArchivedMessageContent>)? = null,
     onDecodeVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? = null,
     onUserInteraction: () -> Unit = {},
     searchQuery: String? = null,
@@ -440,6 +442,9 @@ fun PrivateVaultManagementScreen(
     var pendingUnvaultTarget by remember { mutableStateOf<PendingPrivateVaultUnvaultTarget?>(null) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val latestOnLoadReaderContent by rememberUpdatedState(onLoadReaderContent)
+    val latestOnLoadThreadReaderContent by rememberUpdatedState(onLoadThreadReaderContent)
+    val latestOnObserveThreadSmsEnvelopes by rememberUpdatedState(onObserveThreadSmsEnvelopes)
     val onToggleVaultThreadSelection =
         remember(selectedIdsState) {
             { messageIds: List<Long> ->
@@ -525,7 +530,7 @@ fun PrivateVaultManagementScreen(
             isReaderLoading = false
             return@LaunchedEffect
         }
-        val loader = onLoadReaderContent
+        val loader = latestOnLoadReaderContent
         if (loader == null) {
             readerContent = null
             isReaderLoading = false
@@ -617,17 +622,24 @@ fun PrivateVaultManagementScreen(
 
     if (activeThread != null) {
         key(activeThread.threadKey) {
+            val hasEnvelopeObserver = onObserveThreadSmsEnvelopes != null
+            val hasBatchLoader = onLoadThreadReaderContent != null
+            val hasSingleLoader = onLoadReaderContent != null
             val smsEnvelopesFlow =
-                remember(activeThread.threadKey, activeThread.threadId, activeThread.normalizedAddress, onObserveThreadSmsEnvelopes) {
-                    onObserveThreadSmsEnvelopes?.invoke(activeThread) ?: flowOf(emptyList())
+                remember(activeThread.threadKey, activeThread.threadId, activeThread.normalizedAddress, hasEnvelopeObserver) {
+                    if (hasEnvelopeObserver) {
+                        latestOnObserveThreadSmsEnvelopes?.invoke(activeThread) ?: flowOf(emptyList())
+                    } else {
+                        flowOf(emptyList())
+                    }
                 }
             val smsEnvelopesState by
                 produceState<List<ArchivedSmsEnvelopeEntity>?>(
-                    initialValue = if (onObserveThreadSmsEnvelopes == null) emptyList() else null,
+                    initialValue = if (hasEnvelopeObserver) null else emptyList(),
                     smsEnvelopesFlow,
-                    onObserveThreadSmsEnvelopes,
+                    hasEnvelopeObserver,
                 ) {
-                    if (onObserveThreadSmsEnvelopes == null) {
+                    if (!hasEnvelopeObserver) {
                         value = emptyList()
                     } else {
                         smsEnvelopesFlow.collect { emitted ->
@@ -641,30 +653,48 @@ fun PrivateVaultManagementScreen(
                 remember(smsEnvelopes) {
                     smsEnvelopes.associateBy { it.messageMetaId }
                 }
+            val messagesNeedingHydration =
+                remember(activeThread.messages, hasBatchLoader, hasEnvelopeObserver) {
+                    if (hasBatchLoader && hasEnvelopeObserver) {
+                        activeThread.messages.filter { it.protocol == MessageProtocol.MMS }
+                    } else {
+                        activeThread.messages
+                    }
+                }
+            val hydrationMessageIds =
+                remember(messagesNeedingHydration) {
+                    messagesNeedingHydration.map { it.messageMetaId }
+                }
             var loadedContentById by
-                remember(activeThread.threadKey, onLoadReaderContent, isRealUnlocked) {
+                remember(activeThread.threadKey, hasBatchLoader, hasSingleLoader, hasEnvelopeObserver, isRealUnlocked) {
                     mutableStateOf<Map<Long, VaultArchivedMessageContent>>(emptyMap())
                 }
             var attemptedContentIds by
-                remember(activeThread.threadKey, onLoadReaderContent, isRealUnlocked) {
+                remember(activeThread.threadKey, hasBatchLoader, hasSingleLoader, hasEnvelopeObserver, isRealUnlocked) {
                     mutableStateOf<Set<Long>>(emptySet())
                 }
             var hasCompletedInitialContentHydration by
-                remember(activeThread.threadKey, onLoadReaderContent, isRealUnlocked) {
-                    mutableStateOf(onLoadReaderContent == null || !isRealUnlocked)
+                remember(activeThread.threadKey, hasBatchLoader, hasSingleLoader, hasEnvelopeObserver, isRealUnlocked) {
+                    mutableStateOf((!hasBatchLoader && !hasSingleLoader) || !isRealUnlocked || hydrationMessageIds.isEmpty())
                 }
-            LaunchedEffect(activeThread.threadKey, activeThread.messages, onLoadReaderContent, isRealUnlocked) {
-                val loader = onLoadReaderContent
-                if (!isRealUnlocked || loader == null) {
+            LaunchedEffect(
+                activeThread.threadKey,
+                hydrationMessageIds,
+                hasBatchLoader,
+                hasSingleLoader,
+                hasEnvelopeObserver,
+                isRealUnlocked,
+            ) {
+                if (!isRealUnlocked || (!hasBatchLoader && !hasSingleLoader)) {
                     loadedContentById = emptyMap()
                     attemptedContentIds = emptySet()
                     hasCompletedInitialContentHydration = true
                     return@LaunchedEffect
                 }
-                val activeIds = activeThread.messages.mapTo(HashSet(activeThread.messages.size)) { it.messageMetaId }
+                val activeIds = hydrationMessageIds.toHashSet()
                 val prunedLoaded = loadedContentById.filterKeys { it in activeIds }
                 val prunedAttempted = attemptedContentIds.filterTo(HashSet()) { it in activeIds }
-                val pendingMessages = activeThread.messages.filter { it.messageMetaId !in prunedAttempted }
+                val pendingMessages = messagesNeedingHydration.filter { it.messageMetaId !in prunedAttempted }
                 if (pendingMessages.isEmpty()) {
                     if (prunedLoaded.size != loadedContentById.size) {
                         loadedContentById = prunedLoaded
@@ -677,12 +707,26 @@ fun PrivateVaultManagementScreen(
                 }
                 val resolved = LinkedHashMap(prunedLoaded)
                 val updatedAttempted = HashSet(prunedAttempted)
-                for (msg in pendingMessages) {
-                    val content = runVaultGuarded { loader(msg) }.getOrNull()
-                    if (content != null) {
-                        resolved[msg.messageMetaId] = content
+                if (hasBatchLoader) {
+                    val batchContent =
+                        runVaultGuarded {
+                            latestOnLoadThreadReaderContent?.invoke(pendingMessages).orEmpty()
+                        }.getOrNull()
+                    if (batchContent != null) {
+                        resolved.putAll(batchContent)
                     }
-                    updatedAttempted.add(msg.messageMetaId)
+                    for (msg in pendingMessages) {
+                        updatedAttempted.add(msg.messageMetaId)
+                    }
+                } else {
+                    val singleLoader = latestOnLoadReaderContent
+                    for (msg in pendingMessages) {
+                        val content = singleLoader?.let { loader -> runVaultGuarded { loader(msg) }.getOrNull() }
+                        if (content != null) {
+                            resolved[msg.messageMetaId] = content
+                        }
+                        updatedAttempted.add(msg.messageMetaId)
+                    }
                 }
                 loadedContentById = resolved
                 attemptedContentIds = updatedAttempted
