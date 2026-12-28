@@ -3,6 +3,11 @@ package com.mysmsapp.privatesms.feature.settings
 import android.net.Uri
 import android.os.Build
 import android.provider.Telephony
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +45,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -51,6 +57,9 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
@@ -66,6 +75,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -980,6 +991,285 @@ class PrivateVaultConversationThreadsUiTest {
         assertEquals(listOf("Hello private vault!"), sentPayloads)
         composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
     }
+
+    @Test
+    fun normalMediaPicking_stagesAttachmentsInvokesHandoffAndComputesMmsBudget() {
+        val pickedUri = Uri.parse("content://media/external/images/media/41")
+        val registryOwner = fakePickerRegistryOwner(pickedVisualMedia = { listOf(pickedUri) })
+        val uriLoader =
+            fakeAttachmentUriLoader(
+                inspectBlock = { uri ->
+                    DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName = "secret_photo.jpg",
+                        sizeBytes = 42_000L,
+                    )
+                },
+            )
+        var handoffBegan = 0
+        var handoffEnded = 0
+
+        composeRule.setContent {
+            RenderVaultManagementWithPicker(
+                registryOwner = registryOwner,
+                vaultMessages = listOf(inboundAlice),
+                uriLoader = uriLoader,
+                onBeginExternalPickerHandoff = { handoffBegan += 1 },
+                onEndExternalPickerHandoff = { handoffEnded += 1 },
+            )
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_composer_attach_media_btn").assertIsDisplayed().performClick()
+        waitForTagDisplayed("vault_composer_attachments_row")
+        waitForTagDisplayed("vault_composer_mms_budget")
+
+        assertEquals(1, handoffBegan)
+        assertEquals(1, handoffEnded)
+        composeRule.onNodeWithText("secret_photo.jpg").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_mms_budget").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled()
+    }
+
+    @Test
+    fun threadDisappearanceWhileAttachmentsAndErrorStaged_clearsComposerForNextThread() {
+        val pickedUri = Uri.parse("content://media/external/images/media/42")
+        val registryOwner = fakePickerRegistryOwner(pickedVisualMedia = { listOf(pickedUri) })
+        val uriLoader =
+            fakeAttachmentUriLoader(
+                inspectBlock = { uri ->
+                    DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName = "alice_private.jpg",
+                        sizeBytes = 32_000L,
+                    )
+                },
+                readBlock = { null },
+            )
+        var vaultMessages by mutableStateOf(listOf(inboundAlice, mmsBob))
+
+        composeRule.setContent {
+            RenderVaultManagementWithPicker(
+                registryOwner = registryOwner,
+                vaultMessages = vaultMessages,
+                uriLoader = uriLoader,
+            )
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
+        waitForTagDisplayed("vault_composer_attachments_row")
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
+        waitForTagDisplayed("vault_composer_attachment_error_banner")
+
+        vaultMessages = listOf(mmsBob)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_composer_attachment_error_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
+        composeRule.onNodeWithText("alice_private.jpg").assertDoesNotExist()
+    }
+
+    @Test
+    fun switchingVaultThreads_clearsStagedAttachmentsAndDraftInNextThread() {
+        val pickedUri = Uri.parse("content://media/external/images/media/43")
+        val registryOwner = fakePickerRegistryOwner(pickedVisualMedia = { listOf(pickedUri) })
+        val uriLoader =
+            fakeAttachmentUriLoader(
+                inspectBlock = { uri ->
+                    DraftMmsAttachment(
+                        uri = uri.toString(),
+                        contentType = "image/jpeg",
+                        displayName = "thread_a_photo.jpg",
+                        sizeBytes = 28_000L,
+                    )
+                },
+            )
+
+        composeRule.setContent {
+            RenderVaultManagementWithPicker(
+                registryOwner = registryOwner,
+                vaultMessages = listOf(inboundAlice, mmsBob),
+                uriLoader = uriLoader,
+            )
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_input").performTextInput("Alice only draft")
+        composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
+        waitForTagDisplayed("vault_composer_attachments_row")
+        composeRule.onNodeWithText("thread_a_photo.jpg").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
+        composeRule.onNodeWithText("thread_a_photo.jpg").assertDoesNotExist()
+        composeRule.onNodeWithText("Alice only draft").assertDoesNotExist()
+    }
+
+    @Test
+    fun vaultLockDuringInFlightAttachmentInspection_cancelsJobAndLeavesZeroStagedAttachments() {
+        assertInFlightInspectionCancelledOnSecurityTransition(enterDecoyMode = false)
+    }
+
+    @Test
+    fun decoyModeDuringInFlightAttachmentInspection_cancelsJobAndLeavesZeroStagedAttachments() {
+        assertInFlightInspectionCancelledOnSecurityTransition(enterDecoyMode = true)
+    }
+
+    private fun assertInFlightInspectionCancelledOnSecurityTransition(enterDecoyMode: Boolean) {
+        val pickedUri = Uri.parse("content://media/external/images/media/44")
+        val registryOwner = fakePickerRegistryOwner(pickedVisualMedia = { listOf(pickedUri) })
+        val inspectionStarted = CountDownLatch(1)
+        val releaseInspection = CountDownLatch(1)
+        val inspectionFinished = CountDownLatch(1)
+        val uriLoader =
+            fakeAttachmentUriLoader(
+                inspectBlock = { uri ->
+                    inspectionStarted.countDown()
+                    releaseInspection.await(5, TimeUnit.SECONDS)
+                    try {
+                        DraftMmsAttachment(
+                            uri = uri.toString(),
+                            contentType = "image/jpeg",
+                            displayName = "delayed_secret.jpg",
+                            sizeBytes = 50_000L,
+                        )
+                    } finally {
+                        inspectionFinished.countDown()
+                    }
+                },
+            )
+        var unlocked by mutableStateOf(true)
+        var decoy by mutableStateOf(false)
+
+        composeRule.setContent {
+            RenderVaultManagementWithPicker(
+                registryOwner = registryOwner,
+                vaultMessages = listOf(inboundAlice),
+                uriLoader = uriLoader,
+                isUnlocked = unlocked,
+                isDecoyMode = decoy,
+            )
+        }
+
+        composeRule.onNodeWithTag("vault_item_101").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_attach_media_btn").performClick()
+        assertTrue("Expected attachment inspection to start", inspectionStarted.await(5, TimeUnit.SECONDS))
+
+        if (enterDecoyMode) {
+            decoy = true
+        } else {
+            unlocked = false
+        }
+        composeRule.waitForIdle()
+        releaseInspection.countDown()
+        assertTrue("Expected in-flight inspection call to finish", inspectionFinished.await(5, TimeUnit.SECONDS))
+        composeRule.waitForIdle()
+
+        unlocked = true
+        decoy = false
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_101").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_composer_attachments_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_composer_mms_budget").assertDoesNotExist()
+        composeRule.onNodeWithText("delayed_secret.jpg").assertDoesNotExist()
+    }
+
+    @Composable
+    private fun RenderVaultManagementWithPicker(
+        registryOwner: ActivityResultRegistryOwner,
+        vaultMessages: List<MessageMetaRecord>,
+        uriLoader: MmsAttachmentUriLoader,
+        isUnlocked: Boolean = true,
+        isDecoyMode: Boolean = false,
+        onBeginExternalPickerHandoff: () -> Unit = {},
+        onEndExternalPickerHandoff: () -> Unit = {},
+    ) {
+        CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = isDecoyMode,
+                    vaultMessages = vaultMessages,
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    attachmentUriLoader = uriLoader,
+                    onBeginExternalPickerHandoff = onBeginExternalPickerHandoff,
+                    onEndExternalPickerHandoff = onEndExternalPickerHandoff,
+                    onSendVaultMmsReply = { _, _, _, subId ->
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://mms/1")), resolvedSubId = subId)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun waitForTagDisplayed(tag: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag(tag).assertIsDisplayed()
+    }
+
+    private fun fakePickerRegistryOwner(
+        pickedVisualMedia: () -> List<Uri>,
+        pickedDocument: () -> Uri? = { null },
+    ): ActivityResultRegistryOwner =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry =
+                object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int,
+                        contract: ActivityResultContract<I, O>,
+                        input: I,
+                        options: ActivityOptionsCompat?,
+                    ) {
+                        when (contract) {
+                            is ActivityResultContracts.PickMultipleVisualMedia -> {
+                                @Suppress("UNCHECKED_CAST")
+                                dispatchResult(requestCode, pickedVisualMedia() as O)
+                            }
+                            is ActivityResultContracts.OpenDocument -> {
+                                @Suppress("UNCHECKED_CAST")
+                                dispatchResult(requestCode, pickedDocument() as O)
+                            }
+                        }
+                    }
+                }
+        }
+
+    private fun fakeAttachmentUriLoader(
+        inspectBlock: (Uri) -> DraftMmsAttachment?,
+        readBlock: (Uri) -> MmsAttachmentInput? = { null },
+    ): MmsAttachmentUriLoader =
+        object : MmsAttachmentUriLoader {
+            override fun inspectUri(uri: Uri): DraftMmsAttachment? = inspectBlock(uri)
+
+            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? = readBlock(uri)
+        }
 
     private class TestLifecycleOwner : LifecycleOwner {
         private val registry = LifecycleRegistry(this)
