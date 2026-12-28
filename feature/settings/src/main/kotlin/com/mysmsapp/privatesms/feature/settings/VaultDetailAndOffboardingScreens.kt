@@ -455,11 +455,7 @@ fun PrivateVaultManagementScreen(
     var activeDraftContact by remember { mutableStateOf<VaultPreRegisteredContact?>(null) }
     var showNewChatSheet by remember { mutableStateOf(false) }
     var isSavingPrivateContact by remember { mutableStateOf(false) }
-    val composerDraftState = remember { mutableStateOf("") }
-    var pendingAttachments by remember { mutableStateOf<List<DraftMmsAttachment>>(emptyList()) }
-    var attachmentErrorMessage by remember { mutableStateOf<String?>(null) }
     var selectedSimSubId by remember { mutableIntStateOf(defaultSmsSubId) }
-    var isSendingReply by remember { mutableStateOf(false) }
     var failureRefreshNonce by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(activeSims, defaultSmsSubId) {
@@ -503,42 +499,6 @@ fun PrivateVaultManagementScreen(
     val latestReplyUnavailableMsg by rememberUpdatedState(replyUnavailableMsg)
     val latestPickerUnavailableMsg by rememberUpdatedState(pickerUnavailableMsg)
 
-    val stagePickedUris: (List<Uri>) -> Unit = { uris ->
-        if (uris.isNotEmpty()) {
-            attachmentErrorMessage = null
-            scope.launch {
-                val inspected =
-                    withContext(Dispatchers.IO) {
-                        uris.map { uri ->
-                            inspectDraftAttachmentWithFallback(uri, latestAttachmentUriLoader)
-                        }
-                    }
-                var updated = pendingAttachments
-                for (item in inspected) {
-                    updated = appendDraftAttachmentIfAbsent(updated, item).attachments
-                }
-                pendingAttachments = updated
-            }
-        }
-    }
-    val visualMediaPickerLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
-        ) { uris ->
-            latestOnEndExternalPickerHandoff()
-            latestOnUserInteraction()
-            stagePickedUris(uris)
-        }
-    val documentPickerLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri ->
-            latestOnEndExternalPickerHandoff()
-            latestOnUserInteraction()
-            if (uri != null) {
-                stagePickedUris(listOf(uri))
-            }
-        }
     val onToggleVaultThreadSelection =
         remember(selectedIdsState) {
             { messageIds: List<Long> ->
@@ -554,12 +514,9 @@ fun PrivateVaultManagementScreen(
             }
         }
     val onOpenVaultThread =
-        remember(composerDraftState) {
+        remember {
             { thread: PrivateVaultThreadSummary ->
                 latestOnUserInteraction()
-                if (activeThreadKey != thread.threadKey) {
-                    composerDraftState.value = ""
-                }
                 activeThreadKey = thread.threadKey
             }
         }
@@ -588,8 +545,6 @@ fun PrivateVaultManagementScreen(
             activeDraftContact = null
             showNewChatSheet = false
             isSavingPrivateContact = false
-            composerDraftState.value = ""
-            isSendingReply = false
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
@@ -679,7 +634,6 @@ fun PrivateVaultManagementScreen(
         if (activeThreadKey != null && activeThread == null) {
             activeThreadKey = null
             activeDraftContact = null
-            composerDraftState.value = ""
         }
     }
 
@@ -748,20 +702,64 @@ fun PrivateVaultManagementScreen(
         onUserInteraction()
         activeThreadKey = null
         activeDraftContact = null
-        composerDraftState.value = ""
-        pendingAttachments = emptyList()
-        attachmentErrorMessage = null
-    }
-
-    LaunchedEffect(isRealUnlocked) {
-        if (!isRealUnlocked) {
-            pendingAttachments = emptyList()
-            attachmentErrorMessage = null
-        }
     }
 
     if (activeThread != null) {
         key(activeThread.threadKey) {
+            // In-memory only (never rememberSaveable) and keyed per thread so thread changes,
+            // disappearance, back navigation, or vault lock/decoy automatically clear composer
+            // state and cancel in-flight attachment inspection.
+            val composerDraftState = remember { mutableStateOf("") }
+            var pendingAttachments by remember { mutableStateOf<List<DraftMmsAttachment>>(emptyList()) }
+            var attachmentErrorMessage by remember { mutableStateOf<String?>(null) }
+            var isSendingReply by remember { mutableStateOf(false) }
+            val attachmentStagingScope = rememberCoroutineScope()
+            val latestIsRealUnlocked by rememberUpdatedState(isRealUnlocked)
+            val stagePickedUris: (List<Uri>) -> Unit = { uris ->
+                if (latestIsRealUnlocked && uris.isNotEmpty()) {
+                    attachmentErrorMessage = null
+                    attachmentStagingScope.launch {
+                        val inspected =
+                            withContext(Dispatchers.IO) {
+                                uris.map { uri ->
+                                    inspectDraftAttachmentWithFallback(uri, latestAttachmentUriLoader)
+                                }
+                            }
+                        if (!latestIsRealUnlocked) {
+                            return@launch
+                        }
+                        var updated = pendingAttachments
+                        for (item in inspected) {
+                            updated = appendDraftAttachmentIfAbsent(updated, item).attachments
+                        }
+                        pendingAttachments = updated
+                    }
+                }
+            }
+            val visualMediaPickerLauncher =
+                rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
+                ) { uris ->
+                    latestOnEndExternalPickerHandoff()
+                    if (!latestIsRealUnlocked) {
+                        return@rememberLauncherForActivityResult
+                    }
+                    latestOnUserInteraction()
+                    stagePickedUris(uris)
+                }
+            val documentPickerLauncher =
+                rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    latestOnEndExternalPickerHandoff()
+                    if (!latestIsRealUnlocked) {
+                        return@rememberLauncherForActivityResult
+                    }
+                    latestOnUserInteraction()
+                    if (uri != null) {
+                        stagePickedUris(listOf(uri))
+                    }
+                }
             val hasEnvelopeObserver = onObserveThreadSmsEnvelopes != null
             val hasMmsPduObserver = onObserveThreadMmsPdus != null
             val hasBatchLoader = onLoadThreadReaderContent != null
@@ -985,7 +983,6 @@ fun PrivateVaultManagementScreen(
                     conversationItems
                 }
 
-            val latestIsRealUnlocked by rememberUpdatedState(isRealUnlocked)
             val latestActiveThread by rememberUpdatedState(activeThread)
             val latestMmsBudget by rememberUpdatedState(mmsBudget)
 
@@ -1209,13 +1206,10 @@ fun PrivateVaultManagementScreen(
                     }
                 }
             val onNavigateBackFromConversation =
-                remember(composerDraftState) {
+                remember {
                     {
                         activeThreadKey = null
                         activeDraftContact = null
-                        composerDraftState.value = ""
-                        pendingAttachments = emptyList()
-                        attachmentErrorMessage = null
                     }
                 }
             val onConversationUserInteraction =
@@ -1544,9 +1538,6 @@ fun PrivateVaultManagementScreen(
                                         allGroupedThreads.firstOrNull {
                                             it.normalizedAddress == contact.normalizedAddress
                                         }
-                                    composerDraftState.value = ""
-                                    pendingAttachments = emptyList()
-                                    attachmentErrorMessage = null
                                     if (existing != null) {
                                         activeDraftContact = null
                                         activeThreadKey = existing.threadKey
@@ -1643,9 +1634,6 @@ fun PrivateVaultManagementScreen(
             onOpenComposerForContact = { saved ->
                 val existing =
                     allGroupedThreads.firstOrNull { it.normalizedAddress == saved.normalizedAddress }
-                composerDraftState.value = ""
-                pendingAttachments = emptyList()
-                attachmentErrorMessage = null
                 if (existing != null) {
                     activeDraftContact = null
                     activeThreadKey = existing.threadKey
