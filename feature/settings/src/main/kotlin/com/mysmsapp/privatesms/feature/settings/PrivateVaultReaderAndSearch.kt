@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
@@ -698,6 +699,7 @@ internal fun PrivateVaultMessageReaderSheet(
     onUserInteraction: () -> Unit = {},
     onCopyText: ((String) -> ClipboardCopyResult)? = null,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
+    onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -873,6 +875,7 @@ internal fun PrivateVaultMessageReaderSheet(
                             attachments = attachments,
                             onUserInteraction = onUserInteraction,
                             onOpenPhotoPreview = onOpenPhotoPreview,
+                            onLoadVaultThumbnail = onLoadVaultThumbnail,
                         )
                     }
                 }
@@ -957,11 +960,13 @@ internal fun PrivateVaultMessageReaderSheet(
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun PrivateVaultReaderAttachmentsSection(
     attachments: List<VaultAttachmentMetadata>,
     onUserInteraction: () -> Unit,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
+    onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
 ) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Text(
@@ -993,6 +998,11 @@ private fun PrivateVaultReaderAttachmentsSection(
             val previewIndex = previewableImages.indexOf(attachment).coerceAtLeast(0)
             val previewActionLabel =
                 stringResource(R.string.private_vault_reader_attachment_preview_cd, name)
+            val thumbnailState =
+                rememberVaultThumbnailState(
+                    metadata = attachment.encryptedAttachment,
+                    onLoadVaultThumbnail = onLoadVaultThumbnail,
+                )
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1008,31 +1018,65 @@ private fun PrivateVaultReaderAttachmentsSection(
                             onOpenPhotoPreview(previewableImages, previewIndex)
                         }.testTag("vault_reader_attachment_$index"),
             ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                if (thumbnailState !is VaultThumbnailLoadState.Failed) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VaultInlinePhotoThumbnailBox(
+                            state = thumbnailState,
+                            imageContentDescription = null,
+                            loadingContentDescription = null,
+                            showExpandBadge = true,
+                            imageTestTag = "vault_reader_attachment_thumbnail_$index",
+                            loadingTestTag = "vault_reader_attachment_loading_$index",
                         )
-                        Text(
-                            text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
                         )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }

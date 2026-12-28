@@ -58,6 +58,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -396,6 +397,7 @@ fun PrivateVaultManagementScreen(
     onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
     onLoadThreadReaderContent: (suspend (List<MessageMetaRecord>) -> Map<Long, VaultArchivedMessageContent>)? = null,
     onDecodeVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? = null,
+    onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
     onUserInteraction: () -> Unit = {},
     searchQuery: String? = null,
     onSearchQueryChange: ((String) -> Unit)? = null,
@@ -531,9 +533,16 @@ fun PrivateVaultManagementScreen(
 
     val isRealUnlocked = isUnlocked && !isDecoyMode
     val isAnyVaultViewOpen = isRealUnlocked || isDecoyMode
+    val latestIsRealUnlocked by rememberUpdatedState(isRealUnlocked)
+    val latestOnLoadVaultThumbnail by rememberUpdatedState(onLoadVaultThumbnail)
+
+    LaunchedEffect(context) {
+        VaultPhotoThumbnailCache.registerMemoryTrimCallbackIfNeeded(context)
+    }
 
     LaunchedEffect(isRealUnlocked) {
         if (!isRealUnlocked) {
+            VaultPhotoThumbnailCache.evictAll()
             if (searchQuery == null) {
                 internalSearchQuery = ""
             } else if (searchQuery.isNotEmpty()) {
@@ -1213,6 +1222,7 @@ fun PrivateVaultManagementScreen(
                     { latestOnUserInteraction() }
                 }
             val hasVaultImageDecoder = onDecodeVaultImage != null
+            val hasVaultThumbnailLoader = onLoadVaultThumbnail != null
             val onOpenConversationPhotoPreview =
                 remember(hasVaultImageDecoder) {
                     if (hasVaultImageDecoder) {
@@ -1220,6 +1230,20 @@ fun PrivateVaultManagementScreen(
                             latestOnUserInteraction()
                             lightboxPhotos = photos
                             lightboxInitialIndex = initialIndex
+                        }
+                    } else {
+                        null
+                    }
+                }
+            val onLoadConversationVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? =
+                remember(hasVaultThumbnailLoader) {
+                    if (hasVaultThumbnailLoader) {
+                        { metadata, maxDimensionPx ->
+                            if (!latestIsRealUnlocked) {
+                                null
+                            } else {
+                                latestOnLoadVaultThumbnail?.invoke(metadata, maxDimensionPx)
+                            }
                         }
                     } else {
                         null
@@ -1252,6 +1276,7 @@ fun PrivateVaultManagementScreen(
                 onNavigateBack = onNavigateBackFromConversation,
                 onUserInteraction = onConversationUserInteraction,
                 onOpenPhotoPreview = onOpenConversationPhotoPreview,
+                onLoadVaultThumbnail = onLoadConversationVaultThumbnail,
                 snackbarHostState = snackbarHostState,
                 modifier = modifier,
             )
@@ -1685,6 +1710,18 @@ fun PrivateVaultManagementScreen(
                         onUserInteraction()
                         lightboxPhotos = photos
                         lightboxInitialIndex = initialIndex
+                    }
+                } else {
+                    null
+                },
+            onLoadVaultThumbnail =
+                if (onLoadVaultThumbnail != null) {
+                    { metadata, maxDimensionPx ->
+                        if (!latestIsRealUnlocked) {
+                            null
+                        } else {
+                            latestOnLoadVaultThumbnail?.invoke(metadata, maxDimensionPx)
+                        }
                     }
                 } else {
                     null

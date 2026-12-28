@@ -253,8 +253,13 @@ fun VaultAndRecycleBinStatefulRoute(
             isVerifyingPin = authCoordinator.isVerifyingPin,
         )
 
+    LaunchedEffect(context) {
+        VaultPhotoThumbnailCache.registerMemoryTrimCallbackIfNeeded(context)
+    }
+
     LaunchedEffect(isVaultUnlocked) {
         if (!isVaultUnlocked) {
+            VaultPhotoThumbnailCache.evictAll()
             authCoordinator.onVaultLocked(
                 hasPinStorageReadError = hasPinStorageReadError,
                 isPinConfigured = isPinConfigured,
@@ -1103,6 +1108,24 @@ private fun VaultDestinationContent(
                                 maxDimensionPx = maxDimensionPx,
                             )
                         }
+                    }
+                },
+                onLoadVaultThumbnail = { metadata, maxDimensionPx ->
+                    if (!authSessionManager.isUnlocked.value) {
+                        null
+                    } else {
+                        VaultPhotoThumbnailCache.getOrLoad(
+                            metadata = metadata,
+                            maxDimensionPx = maxDimensionPx,
+                            isAllowed = { authSessionManager.isUnlocked.value },
+                            decode = { attachmentMetadata, targetDimensionPx ->
+                                decodeEncryptedVaultImage(
+                                    openDecryptingStream = stateMachine::openEncryptedAttachmentInputStream,
+                                    metadata = attachmentMetadata,
+                                    maxDimensionPx = targetDimensionPx,
+                                )
+                            },
+                        )
                     }
                 },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
