@@ -58,9 +58,14 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Full-screen offline receipt viewer supporting decrypted image bitmaps and `PdfRenderer` PDF pages.
@@ -304,7 +309,7 @@ private fun OfflinePdfReceiptViewer(
 
     DisposableEffect(attachmentId) {
         onDispose {
-            sessionHolder.closeAndDeleteTempFile()
+            sessionHolder.closeAsync()
         }
     }
 
@@ -427,56 +432,130 @@ private fun OfflinePdfReceiptViewer(
     }
 }
 
-private data class PdfRenderedPage(
+internal data class PdfRenderedPage(
     val bitmap: Bitmap,
     val pageCount: Int,
 )
 
-private class PdfRendererSessionHolder {
+internal interface PdfDocumentHandle : AutoCloseable {
+    val pageCount: Int
+
+    fun renderPage(pageIndex: Int): Bitmap
+}
+
+private class AndroidPdfDocumentHandle(
+    private val pfd: ParcelFileDescriptor,
+    private val renderer: PdfRenderer,
+) : PdfDocumentHandle {
+    override val pageCount: Int
+        get() = renderer.pageCount
+
+    override fun renderPage(pageIndex: Int): Bitmap =
+        renderer.openPage(pageIndex).use { page ->
+            val targetWidth = (page.width * 2).coerceIn(1, 2048)
+            val targetHeight = (page.height * 2).coerceIn(1, 2896)
+            val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.WHITE)
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            bmp
+        }
+
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { pfd.close() }
+    }
+
+    companion object {
+        fun open(file: File): PdfDocumentHandle {
+            val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            val pdfRenderer =
+                runCatching { PdfRenderer(descriptor) }
+                    .onFailure { runCatching { descriptor.close() } }
+                    .getOrThrow()
+            return AndroidPdfDocumentHandle(pfd = descriptor, renderer = pdfRenderer)
+        }
+    }
+}
+
+internal class PdfRendererSessionHolder(
+    cleanupDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val openDocument: (File) -> PdfDocumentHandle = AndroidPdfDocumentHandle::open,
+) {
     private val lock = Any()
+    private val closed = AtomicBoolean(false)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + cleanupDispatcher)
     private var tempFile: File? = null
-    private var pfd: ParcelFileDescriptor? = null
-    private var renderer: PdfRenderer? = null
+    private var documentHandle: PdfDocumentHandle? = null
 
     fun renderPage(
         cacheDir: File,
         pdfBytes: ByteArray,
         requestedPage: Int,
-    ): PdfRenderedPage? =
-        synchronized(lock) {
+    ): PdfRenderedPage? {
+        if (closed.get()) return null
+        return synchronized(lock) {
+            if (closed.get()) return@synchronized null
             runCatching {
-                val activeRenderer =
-                    renderer ?: run {
-                        val dir = File(cacheDir, "receipt_pdf_viewer").apply { mkdirs() }
-                        val file = File.createTempFile("viewer_", ".pdf", dir)
-                        file.writeBytes(pdfBytes)
-                        tempFile = file
-                        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                        pfd = descriptor
-                        PdfRenderer(descriptor).also { renderer = it }
-                    }
-                val totalPages = activeRenderer.pageCount
+                val activeHandle = openOrGetDocumentLocked(cacheDir, pdfBytes) ?: return@runCatching null
+                val totalPages = activeHandle.pageCount
                 if (totalPages <= 0) return@runCatching null
                 val safePage = requestedPage.coerceIn(0, totalPages - 1)
-                activeRenderer.openPage(safePage).use { page ->
-                    val targetWidth = (page.width * 2).coerceIn(1, 2048)
-                    val targetHeight = (page.height * 2).coerceIn(1, 2896)
-                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    PdfRenderedPage(bitmap = bmp, pageCount = totalPages)
+                val bmp = activeHandle.renderPage(safePage)
+                if (closed.get()) {
+                    runCatching { bmp.recycle() }
+                    releaseResourcesLocked()
+                    return@runCatching null
+                }
+                PdfRenderedPage(bitmap = bmp, pageCount = totalPages)
+            }.onFailure {
+                if (closed.get()) {
+                    releaseResourcesLocked()
                 }
             }.getOrNull()
         }
+    }
+
+    fun closeAsync() {
+        if (!closed.getAndSet(true)) {
+            cleanupScope.launch {
+                closeAndDeleteTempFile()
+            }
+        }
+    }
 
     fun closeAndDeleteTempFile() {
+        closed.set(true)
         synchronized(lock) {
-            runCatching { renderer?.close() }
-            renderer = null
-            runCatching { pfd?.close() }
-            pfd = null
-            runCatching { tempFile?.delete() }
-            tempFile = null
+            releaseResourcesLocked()
         }
+    }
+
+    private fun openOrGetDocumentLocked(
+        cacheDir: File,
+        pdfBytes: ByteArray,
+    ): PdfDocumentHandle? {
+        documentHandle?.let { return it }
+        val dir = File(cacheDir, "receipt_pdf_viewer").apply { mkdirs() }
+        val file = File.createTempFile("viewer_", ".pdf", dir)
+        tempFile = file
+        file.writeBytes(pdfBytes)
+        if (closed.get()) {
+            releaseResourcesLocked()
+            return null
+        }
+        val handle = openDocument(file)
+        documentHandle = handle
+        if (closed.get()) {
+            releaseResourcesLocked()
+            return null
+        }
+        return handle
+    }
+
+    private fun releaseResourcesLocked() {
+        runCatching { documentHandle?.close() }
+        documentHandle = null
+        runCatching { tempFile?.delete() }
+        tempFile = null
     }
 }
