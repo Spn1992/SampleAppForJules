@@ -1218,6 +1218,84 @@ class WaveN16FullHistoryThreadSearchTest {
             assertEquals(0, repo.filteredSearchCalls)
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun benchmark_waveN967OffloadedInMemoryThreadSearchOn1500Messages() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val threadId = 967L
+                val sender = "+919820144120"
+                val vm =
+                    createViewModel(
+                        repo = MultiPageFakeTelephonyRepo(buildBenchmark1500Records(threadId, sender)),
+                        includeDao = false,
+                        ioDispatcher = testDispatcher,
+                        defaultDispatcher = testDispatcher,
+                        threadSearchDebounceMs = LiveConversationViewModel.DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+                        initialPageSize = 1_500,
+                    )
+                vm.bindConversation(senderAddress = sender, threadId = threadId)
+                runCurrent()
+                assertEquals(1_500, vm.uiState.value.messages.size)
+                vm.openThreadSearch()
+
+                val syncKeystrokeNs = measureNanoTime { vm.onThreadSearchQueryChange("invoice") }
+                val immediateState = vm.uiState.value
+                assertTrue(immediateState.threadSearchMatchIds.isEmpty())
+                assertEquals("invoice", immediateState.threadSearchQuery)
+
+                val offloadedScanNs =
+                    measureNanoTime {
+                        advanceTimeBy(LiveConversationViewModel.DEFAULT_IN_MEMORY_THREAD_SEARCH_DEBOUNCE_MS + 10L)
+                        runCurrent()
+                    }
+                val resolvedState = vm.uiState.value
+                assertEquals(50, resolvedState.threadSearchMatchIds.size)
+                assertEquals(50, resolvedState.threadSearchResults.size)
+                assertTrue(
+                    resolvedState.threadSearchResults
+                        .first()
+                        .snippet
+                        .contains("Monthly invoice statement #30 confirmed"),
+                )
+                val syncKeystrokeMs = syncKeystrokeNs / 1_000_000.0
+                val offloadedScanMs = offloadedScanNs / 1_000_000.0
+                println(
+                    "WAVE_N967_BENCHMARK: messages=1500 | matches=${resolvedState.threadSearchMatchIds.size} " +
+                        "| mainThreadKeystrokeMs=${String.format(Locale.US, "%.3f", syncKeystrokeMs)} " +
+                        "| offloadedScanMs=${String.format(Locale.US, "%.3f", offloadedScanMs)}",
+                )
+                assertTrue(syncKeystrokeNs >= 0L && offloadedScanNs > 0L)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    private fun buildBenchmark1500Records(
+        threadId: Long,
+        sender: String,
+    ): List<ThreadSmsRecord> =
+        (1..1_500).map { idx ->
+            val body =
+                if (idx % 30 == 0) {
+                    "Monthly   invoice\n\tstatement   #$idx   confirmed"
+                } else {
+                    "Regular conversation message #$idx with filler text"
+                }
+            ThreadSmsRecord(
+                providerId = idx.toLong(),
+                threadId = threadId,
+                address = sender,
+                body = body,
+                timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                subId = 1,
+                isRead = true,
+            )
+        }
+
     private data class IndexedRowSpec(
         val threadId: Long,
         val address: String,
@@ -1263,6 +1341,7 @@ class WaveN16FullHistoryThreadSearchTest {
         includeDao: Boolean,
         overrideDao: BoundedMessageQueryDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        defaultDispatcher: CoroutineDispatcher = ioDispatcher,
         threadSearchDebounceMs: Long = 0L,
         initialPageSize: Int = 50,
         appContext: Context? = null,
@@ -1303,6 +1382,7 @@ class WaveN16FullHistoryThreadSearchTest {
             threadSearchIndexedPageLimit = threadSearchIndexedPageLimit,
             threadSearchMaxIndexedPages = threadSearchMaxIndexedPages,
             threadSearchMaxTelephonyPages = threadSearchMaxTelephonyPages,
+            defaultDispatcher = defaultDispatcher,
         )
 
     private class CountingBoundedMessageQueryDao(

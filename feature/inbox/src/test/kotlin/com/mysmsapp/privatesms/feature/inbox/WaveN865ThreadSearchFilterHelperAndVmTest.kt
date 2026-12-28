@@ -59,6 +59,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class WaveN865ThreadSearchFilterHelperAndVmTest {
     private lateinit var context: Context
     private lateinit var db: PrivateSmsDatabase
@@ -548,6 +549,134 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
             }
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `viewModel offloads in-memory search onto defaultDispatcher and resets blank query immediately`() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val trackingDefaultDispatcher = TrackingDispatcher(StandardTestDispatcher(testScheduler))
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                val baseTs = 1_766_900_000_000L
+                val threadId = 108L
+                val sender = "+15556660001"
+                val loaded =
+                    listOf(
+                        smsRecord(1L, threadId, sender, "Invoice alpha ready", baseTs + 1_000L, isOutbound = false),
+                        smsRecord(2L, threadId, sender, "Invoice beta ready", baseTs + 2_000L, isOutbound = false),
+                        smsRecord(3L, threadId, sender, "Unrelated note", baseTs + 3_000L, isOutbound = true),
+                    )
+                val vm =
+                    createViewModel(
+                        repo = FakeThreadRepo(records = loaded, hasMoreOlder = false),
+                        dao = null,
+                        ioDispatcher = mainDispatcher,
+                        defaultDispatcher = trackingDefaultDispatcher,
+                        threadSearchDebounceMs = 0L,
+                    )
+
+                vm.bindConversation(senderAddress = sender, threadId = threadId)
+                runCurrent()
+                vm.openThreadSearch()
+
+                vm.onThreadSearchQueryChange("Invoice")
+                assertEquals("Invoice", vm.uiState.value.threadSearchQuery)
+                assertTrue(
+                    vm.uiState.value.threadSearchMatchIds
+                        .isEmpty(),
+                )
+                assertEquals(0, trackingDefaultDispatcher.dispatchCount)
+
+                runCurrent()
+                assertEquals(1, trackingDefaultDispatcher.dispatchCount)
+                assertEquals(listOf("sms:1", "sms:2"), vm.uiState.value.threadSearchMatchIds)
+                assertEquals(2, vm.uiState.value.threadSearchResults.size)
+
+                // Blank query clears matches immediately without waiting for defaultDispatcher
+                vm.onThreadSearchQueryChange("   ")
+                assertTrue(
+                    vm.uiState.value.threadSearchMatchIds
+                        .isEmpty(),
+                )
+                assertTrue(
+                    vm.uiState.value.threadSearchResults
+                        .isEmpty(),
+                )
+                assertEquals(-1, vm.uiState.value.activeThreadSearchMatchIndex)
+                runCurrent()
+                assertEquals(1, trackingDefaultDispatcher.dispatchCount)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `viewModel cancels rapid typing and guards closed search and thread rebind`() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            val trackingDefaultDispatcher = TrackingDispatcher(StandardTestDispatcher(testScheduler))
+            Dispatchers.setMain(mainDispatcher)
+            try {
+                val baseTs = 1_766_950_000_000L
+                val threadId = 109L
+                val sender = "+15556660002"
+                val loaded =
+                    listOf(
+                        smsRecord(1L, threadId, sender, "alpha invoice", baseTs + 1_000L, isOutbound = false),
+                        smsRecord(2L, threadId, sender, "beta receipt", baseTs + 2_000L, isOutbound = false),
+                    )
+                val vm =
+                    createViewModel(
+                        repo = FakeThreadRepo(records = loaded, hasMoreOlder = false),
+                        dao = null,
+                        ioDispatcher = mainDispatcher,
+                        defaultDispatcher = trackingDefaultDispatcher,
+                        threadSearchDebounceMs = LiveConversationViewModel.DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+                    )
+
+                vm.bindConversation(senderAddress = sender, threadId = threadId)
+                runCurrent()
+                vm.openThreadSearch()
+
+                // Rapid typing within in-memory debounce window cancels prior jobs
+                listOf("a", "al", "alpha").forEach { partial ->
+                    vm.onThreadSearchQueryChange(partial)
+                    advanceTimeBy(10L)
+                }
+                runCurrent()
+                assertEquals(0, trackingDefaultDispatcher.dispatchCount)
+
+                advanceTimeBy(LiveConversationViewModel.DEFAULT_IN_MEMORY_THREAD_SEARCH_DEBOUNCE_MS + 5L)
+                runCurrent()
+                assertEquals(1, trackingDefaultDispatcher.dispatchCount)
+                assertEquals(listOf("sms:1"), vm.uiState.value.threadSearchMatchIds)
+
+                // Closing search cancels pending in-memory scan
+                vm.onThreadSearchQueryChange("beta")
+                advanceTimeBy(10L)
+                vm.closeThreadSearch()
+                advanceTimeBy(100L)
+                runCurrent()
+                val closedState = vm.uiState.value
+                assertEquals(1, trackingDefaultDispatcher.dispatchCount)
+                assertFalse(closedState.isThreadSearchOpen)
+                assertTrue(closedState.threadSearchMatchIds.isEmpty())
+
+                // Rebinding to another thread cancels pending search and prevents stale hits
+                vm.openThreadSearch()
+                vm.onThreadSearchQueryChange("beta")
+                vm.bindConversation(senderAddress = "+15559990000", threadId = 202L)
+                advanceTimeBy(100L)
+                runCurrent()
+                val reboundState = vm.uiState.value
+                assertFalse(reboundState.isThreadSearchOpen)
+                assertTrue(reboundState.threadSearchMatchIds.isEmpty())
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
     @Suppress("LongParameterList")
     private suspend fun seedIndexedRow(
         threadId: Long,
@@ -641,10 +770,13 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
             isRead = true,
         )
 
+    @Suppress("LongParameterList")
     private fun createViewModel(
         repo: TelephonyThreadRepository,
-        dao: BoundedMessageQueryDao,
+        dao: BoundedMessageQueryDao?,
         ioDispatcher: CoroutineDispatcher,
+        defaultDispatcher: CoroutineDispatcher = ioDispatcher,
+        threadSearchDebounceMs: Long = 0L,
         indexedPageLimit: Int = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
         maxIndexedPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_INDEXED_PAGES,
     ): LiveConversationViewModel =
@@ -671,11 +803,27 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
             ioDispatcher = ioDispatcher,
             draftSaveDebounceMs = 0L,
             boundedMessageQueryDao = dao,
-            threadSearchDebounceMs = 0L,
+            threadSearchDebounceMs = threadSearchDebounceMs,
             baselineHydrationVerifiedProvider = { true },
             threadSearchIndexedPageLimit = indexedPageLimit,
             threadSearchMaxIndexedPages = maxIndexedPages,
+            defaultDispatcher = defaultDispatcher,
         )
+
+    private class TrackingDispatcher(
+        private val delegate: CoroutineDispatcher,
+    ) : CoroutineDispatcher() {
+        var dispatchCount: Int = 0
+            private set
+
+        override fun dispatch(
+            context: kotlin.coroutines.CoroutineContext,
+            block: Runnable,
+        ) {
+            dispatchCount++
+            delegate.dispatch(context, block)
+        }
+    }
 
     private class SpyBoundedDao(
         private val delegate: BoundedMessageQueryDao,

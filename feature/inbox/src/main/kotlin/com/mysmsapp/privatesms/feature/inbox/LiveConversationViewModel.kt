@@ -267,6 +267,7 @@ class LiveConversationViewModel(
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator? = null,
     private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -346,6 +347,7 @@ class LiveConversationViewModel(
         customQuickRepliesStore = customQuickRepliesStore,
         systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
         draftMmsAttachmentStore = draftMmsAttachmentStore,
+        defaultDispatcher = Dispatchers.Default,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -383,6 +385,7 @@ class LiveConversationViewModel(
     private var galleryLoadJob: Job? = null
     private var gallerySizeEnrichmentJob: Job? = null
     private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
+    private var inMemoryThreadSearchJob: Job? = null
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
     private var batchRetryJob: Job? = null
@@ -1144,6 +1147,7 @@ class LiveConversationViewModel(
         simCarrierConfigJob?.cancel()
         galleryLoadJob?.cancel()
         gallerySizeEnrichmentJob?.cancel()
+        inMemoryThreadSearchJob?.cancel()
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         batchRetryJob?.cancel()
@@ -2360,6 +2364,7 @@ class LiveConversationViewModel(
         isLoadingOlder: Boolean,
     ) {
         captureInitialUnreadBoundaryIfNeeded(threadRecords)
+        var pendingSearchRecompute: PendingThreadSearchRecompute? = null
         _uiState.update { current ->
             val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims, smsFailureDetailsByMessageId)
             val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
@@ -2373,12 +2378,9 @@ class LiveConversationViewModel(
                     threadRecords = threadRecords,
                 )
             val selected = evaluated.firstOrNull { it.sms.messageId == current.selectedMessageId } ?: evaluated.lastOrNull()
-            val nextStatusMessage =
-                resolveGroupMmsStatusMessage(groupState.isGroupMmsThread, groupMmsSupported, current.mmsStatusMessage)
-            val recomputedSearch = recomputeThreadSearchState(current, evaluated, outboundMeta)
-            val evaluatedNudge = resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
+            val recomputedSearch = recomputeThreadSearchState(current, evaluated, outboundMeta.keys)
+            pendingSearchRecompute = recomputedSearch.pendingRecompute
             val resolvedPinnedMessages = resolvePinnedMessagesAfterLoad(current.pinnedMessages, evaluated, hasMoreOlder)
-            val resolvedHasInboundInHistory = resolveHasInboundInHistory(threadRecords, hasMoreOlder, current.hasInboundMessagesInHistory)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -2397,16 +2399,16 @@ class LiveConversationViewModel(
                 pinnedMessages = resolvedPinnedMessages,
                 activePinnedMessageIndex =
                     resolveNextActivePinnedIndex(current.pinnedMessages, current.activePinnedMessageIndex, resolvedPinnedMessages),
-                activeUnansweredNudge = evaluatedNudge,
+                activeUnansweredNudge = resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta),
                 hasMoreOlderMessages = hasMoreOlder,
-                hasInboundMessagesInHistory = resolvedHasInboundInHistory,
+                hasInboundMessagesInHistory = resolveHasInboundInHistory(threadRecords, hasMoreOlder, current.hasInboundMessagesInHistory),
                 isLoadingOlderMessages = isLoadingOlder,
                 isInitialLoading = false,
                 isGroupMmsThread = groupState.isGroupMmsThread,
                 groupParticipants = groupState.participants,
                 senderDisplayNamesByAddress = groupState.senderDisplayNamesByAddress,
                 isGroupMmsSupportedByCarrier = groupMmsSupported,
-                mmsStatusMessage = nextStatusMessage,
+                mmsStatusMessage = resolveGroupMmsStatusMessage(groupState.isGroupMmsThread, groupMmsSupported, current.mmsStatusMessage),
                 threadSearchMatchIds = recomputedSearch.matchIds,
                 threadSearchResults = recomputedSearch.results,
                 activeThreadSearchMatchIndex = recomputedSearch.activeIndex,
@@ -2414,6 +2416,7 @@ class LiveConversationViewModel(
                 unreadMessageCount = initialUnreadMessageCount,
             )
         }
+        pendingSearchRecompute?.let(::launchInMemoryThreadSearchRecompute)
     }
 
     private fun resolveHasInboundInHistory(
@@ -2459,14 +2462,25 @@ class LiveConversationViewModel(
         val results: List<ThreadSearchResultItem>,
         val activeIndex: Int,
         val highlightedId: String?,
+        val pendingRecompute: PendingThreadSearchRecompute? = null,
+    )
+
+    private data class PendingThreadSearchRecompute(
+        val query: String,
+        val filter: ThreadSearchFilterState,
+        val evaluated: List<EvaluatedSmsMessage>,
+        val outboundMessageIds: Set<String>,
     )
 
     private fun recomputeThreadSearchState(
         current: ConversationMoveUiState,
         evaluated: List<EvaluatedSmsMessage>,
-        outboundMeta: Map<String, OutboundMessageMeta>,
+        outboundMessageIds: Set<String>,
     ): RecomputedThreadSearchState {
-        if (!current.isThreadSearchOpen) {
+        val isSearchActive =
+            current.isThreadSearchOpen &&
+                (current.threadSearchQuery.isNotBlank() || current.threadSearchFilter.hasActiveFilters)
+        if (!isSearchActive) {
             return RecomputedThreadSearchState(
                 matchIds = emptyList(),
                 results = emptyList(),
@@ -2474,48 +2488,73 @@ class LiveConversationViewModel(
                 highlightedId = current.highlightedMessageId,
             )
         }
-        val filterBounds = current.threadSearchFilter.toQueryBounds()
-        val inMemoryHits =
-            computeThreadSearchHits(
-                messages = evaluated,
-                query = current.threadSearchQuery,
-                outboundMessageIds = outboundMeta.keys,
-                filterBounds = filterBounds,
-            )
-        val mergedResults = mergeThreadSearchResultLists(current.threadSearchResults, inMemoryHits)
-        val nextSearchMatches =
-            if (mergedResults.isNotEmpty()) {
-                mergedResults.map { it.messageId }
-            } else {
-                mergeLoadedThreadMatchIds(
-                    existingMatchIds = current.threadSearchMatchIds,
-                    evaluatedMessages = evaluated,
-                    query = current.threadSearchQuery,
-                    outboundMessageIds = outboundMeta.keys,
-                    filterBounds = filterBounds,
-                )
-            }
-        val previousActiveMatchId =
-            current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
-        val nextActiveSearchIndex =
-            resolveNextActiveSearchIndex(
-                previousActiveMatchId = previousActiveMatchId,
-                nextMatches = nextSearchMatches,
-            )
-        val isSearchActive =
-            current.threadSearchQuery.isNotBlank() || current.threadSearchFilter.hasActiveFilters
-        val nextHighlightedId =
-            if (isSearchActive) {
-                nextSearchMatches.getOrNull(nextActiveSearchIndex)
-            } else {
-                current.highlightedMessageId
-            }
         return RecomputedThreadSearchState(
-            matchIds = nextSearchMatches,
-            results = mergedResults,
-            activeIndex = nextActiveSearchIndex,
-            highlightedId = nextHighlightedId,
+            matchIds = current.threadSearchMatchIds,
+            results = current.threadSearchResults,
+            activeIndex = current.activeThreadSearchMatchIndex,
+            highlightedId = current.highlightedMessageId,
+            pendingRecompute =
+                PendingThreadSearchRecompute(
+                    query = current.threadSearchQuery,
+                    filter = current.threadSearchFilter,
+                    evaluated = evaluated,
+                    outboundMessageIds = outboundMessageIds,
+                ),
         )
+    }
+
+    private fun launchInMemoryThreadSearchRecompute(recompute: PendingThreadSearchRecompute) {
+        inMemoryThreadSearchJob?.cancel()
+        val expectedGeneration = bindGeneration.get()
+        val filterBounds = recompute.filter.toQueryBounds()
+        inMemoryThreadSearchJob =
+            viewModelScope.launch {
+                val inMemoryHits =
+                    withContext(defaultDispatcher) {
+                        computeThreadSearchHits(
+                            messages = recompute.evaluated,
+                            query = recompute.query,
+                            outboundMessageIds = recompute.outboundMessageIds,
+                            filterBounds = filterBounds,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                _uiState.update { current ->
+                    if (!current.isThreadSearchOpen ||
+                        current.threadSearchQuery != recompute.query ||
+                        current.threadSearchFilter != recompute.filter
+                    ) {
+                        current
+                    } else {
+                        val mergedResults = mergeThreadSearchResultLists(current.threadSearchResults, inMemoryHits)
+                        val nextSearchMatches =
+                            if (mergedResults.isNotEmpty()) {
+                                mergedResults.map { it.messageId }
+                            } else {
+                                current.threadSearchMatchIds
+                            }
+                        val previousActiveMatchId =
+                            current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
+                        val nextActiveSearchIndex =
+                            resolveNextActiveSearchIndex(
+                                previousActiveMatchId = previousActiveMatchId,
+                                nextMatches = nextSearchMatches,
+                            )
+                        val activeMatchId = nextSearchMatches.getOrNull(nextActiveSearchIndex)
+                        val loadedHighlight =
+                            activeMatchId?.takeIf {
+                                hasLoadedRecordWithId(loadedThreadRecords, it) ||
+                                    current.messages.any { msg -> msg.sms.messageId == it }
+                            }
+                        current.copy(
+                            threadSearchMatchIds = nextSearchMatches,
+                            threadSearchResults = mergedResults,
+                            activeThreadSearchMatchIndex = nextActiveSearchIndex,
+                            highlightedMessageId = loadedHighlight,
+                        )
+                    }
+                }
+            }
     }
 
     private data class ResolvedGroupThreadState(
@@ -4438,6 +4477,7 @@ class LiveConversationViewModel(
     }
 
     fun closeThreadSearch() {
+        inMemoryThreadSearchJob?.cancel()
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
@@ -4565,6 +4605,7 @@ class LiveConversationViewModel(
         query: String,
         filter: ThreadSearchFilterState,
     ) {
+        inMemoryThreadSearchJob?.cancel()
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         nextThreadSearchScanCursor = null
@@ -4577,34 +4618,99 @@ class LiveConversationViewModel(
         val shouldSearchHistory =
             !isVaultOwned && isSearchActive && (boundedMessageQueryDao != null || hasMoreOlderMessages)
 
-        _uiState.update { current ->
-            val hits =
-                computeThreadSearchHits(
-                    messages = current.messages,
-                    query = query,
-                    outboundMessageIds = current.outboundMetaByMessageId.keys,
-                    filterBounds = filterBounds,
+        if (!isSearchActive) {
+            _uiState.update { current ->
+                current.copy(
+                    isThreadSearchOpen = true,
+                    threadSearchQuery = query,
+                    threadSearchMatchIds = emptyList(),
+                    threadSearchResults = emptyList(),
+                    activeThreadSearchMatchIndex = -1,
+                    isSearchingThreadHistory = false,
+                    isThreadSearchTruncated = false,
+                    isThreadSearchJumpCapped = false,
+                    threadSearchFilter = filter,
+                    highlightedMessageId = deepLinkHighlightedMessageId,
                 )
-            val matches = hits.map { it.messageId }
-            val activeIndex = if (matches.isNotEmpty()) matches.lastIndex else -1
-            val highlighted = if (isSearchActive) matches.getOrNull(activeIndex) else deepLinkHighlightedMessageId
+            }
+            return
+        }
+
+        _uiState.update { current ->
             current.copy(
                 isThreadSearchOpen = true,
                 threadSearchQuery = query,
-                threadSearchMatchIds = matches,
-                threadSearchResults = hits,
-                activeThreadSearchMatchIndex = activeIndex,
                 isSearchingThreadHistory = shouldSearchHistory,
                 isThreadSearchTruncated = false,
                 isThreadSearchJumpCapped = false,
                 threadSearchFilter = filter,
-                highlightedMessageId = highlighted,
             )
         }
+
+        launchInMemoryThreadSearch(
+            query = query,
+            filter = filter,
+            filterBounds = filterBounds,
+            shouldSearchHistory = shouldSearchHistory,
+        )
 
         if (shouldSearchHistory) {
             launchFullHistoryThreadSearch(query = query, trimmed = trimmed, filter = filter, filterBounds = filterBounds)
         }
+    }
+
+    private fun launchInMemoryThreadSearch(
+        query: String,
+        filter: ThreadSearchFilterState,
+        filterBounds: ThreadSearchFilterBounds,
+        shouldSearchHistory: Boolean,
+    ) {
+        val expectedGeneration = bindGeneration.get()
+        val inMemoryDebounceMs = minOf(threadSearchDebounceMs, DEFAULT_IN_MEMORY_THREAD_SEARCH_DEBOUNCE_MS)
+        inMemoryThreadSearchJob =
+            viewModelScope.launch {
+                if (inMemoryDebounceMs > 0L) {
+                    delay(inMemoryDebounceMs)
+                }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                val snapshot = _uiState.value
+                if (!snapshot.isThreadSearchOpen ||
+                    snapshot.threadSearchQuery != query ||
+                    snapshot.threadSearchFilter != filter
+                ) {
+                    return@launch
+                }
+                val hits =
+                    withContext(defaultDispatcher) {
+                        computeThreadSearchHits(
+                            messages = snapshot.messages,
+                            query = query,
+                            outboundMessageIds = snapshot.outboundMetaByMessageId.keys,
+                            filterBounds = filterBounds,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                val matches = hits.map { it.messageId }
+                val activeIndex = if (matches.isNotEmpty()) matches.lastIndex else -1
+                val highlighted = matches.getOrNull(activeIndex)
+                _uiState.update { current ->
+                    val isSuperseded =
+                        !current.isThreadSearchOpen ||
+                            current.threadSearchQuery != query ||
+                            current.threadSearchFilter != filter ||
+                            (shouldSearchHistory && !current.isSearchingThreadHistory)
+                    if (isSuperseded) {
+                        current
+                    } else {
+                        current.copy(
+                            threadSearchMatchIds = matches,
+                            threadSearchResults = hits,
+                            activeThreadSearchMatchIndex = activeIndex,
+                            highlightedMessageId = highlighted,
+                        )
+                    }
+                }
+            }
     }
 
     private fun launchFullHistoryThreadSearch(
@@ -4674,6 +4780,7 @@ class LiveConversationViewModel(
         filter: ThreadSearchFilterState,
         searchResult: ThreadFullHistorySearchResult,
     ): String? {
+        inMemoryThreadSearchJob?.cancel()
         val mergedMatches = searchResult.matchIds
         val mergedResults = searchResult.hits.map { it.toResultItem() }
         var activeMatchToLoad: String? = null
@@ -10025,6 +10132,7 @@ class LiveConversationViewModel(
 
         internal const val MAX_IN_MEMORY_SEARCH_RECORDS = 1_500
         const val DEFAULT_THREAD_SEARCH_DEBOUNCE_MS = 250L
+        internal const val DEFAULT_IN_MEMORY_THREAD_SEARCH_DEBOUNCE_MS = 30L
 
         internal val CHRONOLOGICAL_RECORD_COMPARATOR: Comparator<ThreadSmsRecord> =
             compareBy<ThreadSmsRecord> { it.timestampEpochMs }
