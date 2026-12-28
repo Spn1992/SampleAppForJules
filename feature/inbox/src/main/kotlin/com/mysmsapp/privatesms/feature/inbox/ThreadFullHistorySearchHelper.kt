@@ -150,11 +150,6 @@ internal object ThreadFullHistorySearchHelper {
         )
     }
 
-    internal fun mergeAndDeduplicateHitsWithTimestamps(vararg hitLists: List<ThreadSearchHit>): Pair<List<String>, Map<String, Long>> {
-        val merged = mergeAndDeduplicateHits(*hitLists)
-        return merged.matchIds to merged.timestampsById
-    }
-
     internal fun mergeAndDeduplicateHits(vararg hitLists: List<ThreadSearchHit>): MergedThreadSearchHits {
         val byId = LinkedHashMap<String, ThreadSearchHit>()
         for (list in hitLists) {
