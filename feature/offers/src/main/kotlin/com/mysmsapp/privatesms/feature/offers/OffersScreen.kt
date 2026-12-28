@@ -107,6 +107,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeConfirmationDialog
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -115,6 +116,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithCo
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -162,6 +166,11 @@ object OffersTestTags {
     const val SHEET_ORIGINAL_SMS_BODY = "offer_sheet_original_sms_body"
     const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
     const val SHEET_EXPIRED_NOTICE = "offer_sheet_expired_notice"
+    const val SHEET_UNSUBSCRIBE_BUTTON = "offer_sheet_unsubscribe"
+    const val SHEET_OPTED_OUT_BANNER = "offer_sheet_opted_out_banner"
+    const val SHEET_OPTED_OUT_BADGE = "offer_sheet_opted_out_badge"
+    const val SHEET_OPT_OUT_UNDO_BUTTON = "offer_sheet_opt_out_undo"
+    const val SHEET_UNSUBSCRIBE_ERROR = "offer_sheet_unsubscribe_error"
     const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
     const val DEAL_LINK_CONFIRM_DESTINATION_HOST = "offer_deal_link_confirm_destination_host"
     const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
@@ -197,6 +206,9 @@ fun OffersRoute(
     modifier: Modifier = Modifier,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
     onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
+    isSmsRoleHeld: Boolean = true,
+    activeSimLabel: String? = null,
+    onSendStopSms: (suspend (senderAddress: String) -> Boolean)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -240,6 +252,11 @@ fun OffersRoute(
         onToggleBookmark = viewModel::toggleBookmark,
         onClearFilters = viewModel::onClearFilters,
         onScheduleExpiryReminder = onScheduleExpiryReminder,
+        isSmsRoleHeld = isSmsRoleHeld,
+        activeSimLabel = activeSimLabel,
+        onSendStopSms = onSendStopSms,
+        onRecordPromoOptOut = viewModel::recordPromoOptOut,
+        onUndoPromoOptOut = viewModel::undoPromoOptOut,
     )
 }
 
@@ -275,6 +292,11 @@ fun OffersScreen(
     nowEpochMillisProvider: () -> Long = { System.currentTimeMillis() },
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     onCopyCodeWithResult: ((String) -> ClipboardCopyResult)? = null,
+    isSmsRoleHeld: Boolean = true,
+    activeSimLabel: String? = null,
+    onSendStopSms: (suspend (senderAddress: String) -> Boolean)? = null,
+    onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)? = null,
+    onUndoPromoOptOut: ((senderAddress: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -473,6 +495,13 @@ fun OffersScreen(
             onScheduleExpiryReminder = onScheduleExpiryReminder,
             nowEpochMillisProvider = nowEpochMillisProvider,
             notificationPermissionGuard = notificationPermissionGuard,
+            optedOutSendersByKey = state.optedOutSendersByKey,
+            isSmsRoleHeld = isSmsRoleHeld,
+            activeSimLabel = activeSimLabel,
+            onSendStopSms = onSendStopSms,
+            onRecordPromoOptOut = onRecordPromoOptOut,
+            onUndoPromoOptOut = onUndoPromoOptOut,
+            onShowSnackbar = showTransientSnackbar,
         )
     }
 
@@ -708,7 +737,7 @@ private fun OffersBodyContent(
 }
 
 @Composable
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 private fun OfferDetailSheetHost(
     selectedOffer: OfferCardItem,
     onSelectOffer: (String?) -> Unit,
@@ -722,6 +751,13 @@ private fun OfferDetailSheetHost(
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
     nowEpochMillisProvider: () -> Long,
     notificationPermissionGuard: NotificationPermissionGuardState,
+    optedOutSendersByKey: Map<String, PromoOptOutRecord>,
+    isSmsRoleHeld: Boolean,
+    activeSimLabel: String?,
+    onSendStopSms: (suspend (senderAddress: String) -> Boolean)?,
+    onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)?,
+    onUndoPromoOptOut: ((senderAddress: String) -> Unit)?,
+    onShowSnackbar: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -732,6 +768,10 @@ private fun OfferDetailSheetHost(
     var reminderPermissionDenied by remember { mutableStateOf(false) }
     var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
     var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
+    var showUnsubscribeConfirmDialog by remember { mutableStateOf(false) }
+    var isUnsubscribing by remember { mutableStateOf(false) }
+    var unsubscribeErrorMessage by remember { mutableStateOf<String?>(null) }
+    var localOptOutOverrides by remember { mutableStateOf<Map<String, PromoOptOutRecord?>>(emptyMap()) }
 
     LaunchedEffect(selectedOffer.offerId) {
         reminderSuccessMessage = null
@@ -740,7 +780,19 @@ private fun OfferDetailSheetHost(
         isSchedulingReminder = false
         pendingDealUrlAssessment = null
         dealLinkErrorMessage = null
+        showUnsubscribeConfirmDialog = false
+        isUnsubscribing = false
+        unsubscribeErrorMessage = null
     }
+    val senderKey = PromoOptOutClassifier.normalizeSenderKey(selectedOffer.senderAddress)
+    val effectiveOptOutRecord =
+        if (onRecordPromoOptOut != null) {
+            optedOutSendersByKey[senderKey]
+        } else if (senderKey in localOptOutOverrides) {
+            localOptOutOverrides[senderKey]
+        } else {
+            optedOutSendersByKey[senderKey]
+        }
     LaunchedEffect(notificationPermissionGuard.canPostNotifications) {
         if (notificationPermissionGuard.canPostNotifications) {
             reminderPermissionDenied = false
@@ -846,7 +898,109 @@ private fun OfferDetailSheetHost(
                 pendingDealUrlAssessment = assessment
             }
         },
+        optOutRecord = effectiveOptOutRecord,
+        unsubscribeErrorMessage = unsubscribeErrorMessage,
+        isUnsubscribing = isUnsubscribing,
+        onRequestUnsubscribe = {
+            unsubscribeErrorMessage = null
+            showUnsubscribeConfirmDialog = true
+        },
+        onUndoUnsubscribe = {
+            unsubscribeErrorMessage = null
+            if (onUndoPromoOptOut != null) {
+                onUndoPromoOptOut(selectedOffer.senderAddress)
+            } else {
+                localOptOutOverrides = localOptOutOverrides + (senderKey to null)
+            }
+            onShowSnackbar(resources.getString(R.string.offers_unsubscribe_undo_snackbar))
+        },
     )
+
+    if (showUnsubscribeConfirmDialog) {
+        PromoUnsubscribeConfirmationDialog(
+            senderAddress = selectedOffer.senderAddress,
+            isSmsRoleHeld = isSmsRoleHeld,
+            simSlotLabel = activeSimLabel,
+            isBusy = isUnsubscribing,
+            onConfirmSendStop = {
+                showUnsubscribeConfirmDialog = false
+                unsubscribeErrorMessage = null
+                val sender = selectedOffer.senderAddress
+                if (onSendStopSms != null) {
+                    isUnsubscribing = true
+                    scope.launch {
+                        val sent =
+                            runCatching { onSendStopSms(sender) }
+                                .getOrElse { throwable ->
+                                    if (throwable is CancellationException) throw throwable
+                                    false
+                                }
+                        isUnsubscribing = false
+                        if (sent) {
+                            if (onRecordPromoOptOut != null) {
+                                onRecordPromoOptOut(sender, PromoOptOutMode.STOP_SMS_SENT)
+                            } else {
+                                localOptOutOverrides =
+                                    localOptOutOverrides +
+                                    (
+                                        senderKey to
+                                            PromoOptOutRecord(
+                                                normalizedSenderKey = senderKey,
+                                                rawSender = sender.trim(),
+                                                mode = PromoOptOutMode.STOP_SMS_SENT,
+                                                optedOutAtEpochMillis = nowEpochMillisProvider(),
+                                            )
+                                    )
+                            }
+                            onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
+                        } else {
+                            unsubscribeErrorMessage =
+                                resources.getString(R.string.offers_unsubscribe_send_failed_error)
+                        }
+                    }
+                } else {
+                    if (onRecordPromoOptOut != null) {
+                        onRecordPromoOptOut(sender, PromoOptOutMode.STOP_SMS_SENT)
+                    } else {
+                        localOptOutOverrides =
+                            localOptOutOverrides +
+                            (
+                                senderKey to
+                                    PromoOptOutRecord(
+                                        normalizedSenderKey = senderKey,
+                                        rawSender = sender.trim(),
+                                        mode = PromoOptOutMode.STOP_SMS_SENT,
+                                        optedOutAtEpochMillis = nowEpochMillisProvider(),
+                                    )
+                            )
+                    }
+                    onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
+                }
+            },
+            onConfirmLocalMute = {
+                showUnsubscribeConfirmDialog = false
+                unsubscribeErrorMessage = null
+                val sender = selectedOffer.senderAddress
+                if (onRecordPromoOptOut != null) {
+                    onRecordPromoOptOut(sender, PromoOptOutMode.LOCAL_PROMO_MUTE)
+                } else {
+                    localOptOutOverrides =
+                        localOptOutOverrides +
+                        (
+                            senderKey to
+                                PromoOptOutRecord(
+                                    normalizedSenderKey = senderKey,
+                                    rawSender = sender.trim(),
+                                    mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                                    optedOutAtEpochMillis = nowEpochMillisProvider(),
+                                )
+                        )
+                }
+                onShowSnackbar(resources.getString(R.string.offers_unsubscribe_local_mute_snackbar))
+            },
+            onDismiss = { showUnsubscribeConfirmDialog = false },
+        )
+    }
 
     val assessmentToConfirm = pendingDealUrlAssessment
     if (assessmentToConfirm != null) {

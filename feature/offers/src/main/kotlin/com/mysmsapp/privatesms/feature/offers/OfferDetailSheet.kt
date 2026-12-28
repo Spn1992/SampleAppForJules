@@ -26,9 +26,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -38,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,10 +73,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissio
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 internal fun OfferDetailSheet(
     offer: OfferCardItem,
     onDismissSheet: () -> Unit,
@@ -92,6 +97,11 @@ internal fun OfferDetailSheet(
     onRemindBeforeExpiry: () -> Unit = {},
     dealLinkErrorMessage: String? = null,
     onRequestOpenDealUrl: (String) -> Unit = {},
+    optOutRecord: PromoOptOutRecord? = null,
+    unsubscribeErrorMessage: String? = null,
+    isUnsubscribing: Boolean = false,
+    onRequestUnsubscribe: () -> Unit = {},
+    onUndoUnsubscribe: () -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -309,11 +319,77 @@ internal fun OfferDetailSheet(
                 )
             }
 
+            if (optOutRecord != null) {
+                val optOutMessage =
+                    when (optOutRecord.mode) {
+                        PromoOptOutMode.STOP_SMS_SENT ->
+                            stringResource(R.string.offers_detail_opted_out_stop_sent, offer.senderAddress)
+                        PromoOptOutMode.LOCAL_PROMO_MUTE ->
+                            stringResource(R.string.offers_detail_opted_out_local_mute, offer.senderAddress)
+                    }
+                AccessibleStatusBanner(
+                    message = optOutMessage,
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    leadingIcon = Icons.Outlined.NotificationsOff,
+                    leadingIconContentDescription = null,
+                    actionsContent = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag(OffersTestTags.SHEET_OPTED_OUT_BADGE),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.offers_detail_opted_out_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                            TextButton(
+                                onClick = onUndoUnsubscribe,
+                                enabled = !isUnsubscribing,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.offers_detail_opt_out_undo),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_OPTED_OUT_BANNER),
+                )
+            }
+
+            if (!unsubscribeErrorMessage.isNullOrBlank()) {
+                AccessibleStatusBanner(
+                    message = unsubscribeErrorMessage,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR),
+                )
+            }
+
             OfferDetailSecondaryActionsRow(
                 offer = offer,
+                isSenderOptedOut = optOutRecord != null,
+                isUnsubscribing = isUnsubscribing,
                 onShareOffer = onShareOffer,
                 onToggleUsed = onToggleUsed,
                 onDismissOffer = onDismissOffer,
+                onRequestUnsubscribe = onRequestUnsubscribe,
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -373,15 +449,20 @@ private fun RemindBeforeExpiryButton(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun OfferDetailSecondaryActionsRow(
     offer: OfferCardItem,
+    isSenderOptedOut: Boolean,
+    isUnsubscribing: Boolean,
     onShareOffer: () -> Unit,
     onToggleUsed: () -> Unit,
     onDismissOffer: () -> Unit,
+    onRequestUnsubscribe: () -> Unit,
 ) {
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val shareCd = stringResource(R.string.offers_share_cd, offer.merchantDisplayName)
+    val unsubscribeCd = stringResource(R.string.offers_detail_unsubscribe_cd, offer.senderAddress)
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -404,6 +485,27 @@ private fun OfferDetailSecondaryActionsRow(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(text = stringResource(R.string.offers_detail_share))
+        }
+        if (offer.senderAddress.isNotBlank() && !isSenderOptedOut) {
+            OutlinedButton(
+                onClick = onRequestUnsubscribe,
+                enabled = !isUnsubscribing,
+                border = BorderStroke(1.dp, controlBorder),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            contentDescription = unsubscribeCd
+                        }.testTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Unsubscribe,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = stringResource(R.string.offers_detail_unsubscribe))
+            }
         }
         if (!offer.isUsed || offer.canRestoreToActive) {
             OutlinedButton(

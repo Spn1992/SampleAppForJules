@@ -9,6 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -137,6 +141,7 @@ data class OffersUiState(
     @StringRes val errorMessageRes: Int? = null,
     val canRetryLastMutation: Boolean = false,
     val hasLoadError: Boolean = false,
+    val optedOutSendersByKey: Map<String, PromoOptOutRecord> = emptyMap(),
 ) {
     val canRetryError: Boolean
         get() = canRetryLastMutation || hasLoadError
@@ -461,11 +466,33 @@ class OffersViewModel
         private val persistAutoRemindBookmarkedOffers: (Boolean) -> Unit = {},
         onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
         onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
+        private val promoOptOutStore: PromoOptOutStore? = null,
     ) : ViewModel() {
+        internal constructor(
+            extractedOfferDao: ExtractedOfferDao,
+            bookmarkStore: OfferBookmarkStore,
+            context: Context,
+        ) : this(
+            extractedOfferDao = extractedOfferDao,
+            clockMillis = { System.currentTimeMillis() },
+            zoneId = { ZoneId.systemDefault() },
+            clockRefreshIntervalMillis = null,
+            computationDispatcher = Dispatchers.Default,
+            ioDispatcher = Dispatchers.IO,
+            mapper = OffersUiStateMapper,
+            bookmarkStore = bookmarkStore,
+            resources = context.resources,
+            initialAutoRemindBookmarkedOffers = true,
+            loadAutoRemindBookmarkedOffers = { readAutoRemindPreference(context) },
+            persistAutoRemindBookmarkedOffers = { enabled -> writeAutoRemindPreference(context, enabled) },
+            promoOptOutStore = null,
+        )
+
         @Inject
         constructor(
             extractedOfferDao: ExtractedOfferDao,
             bookmarkStore: OfferBookmarkStore,
+            promoOptOutStore: PromoOptOutStore,
             @ApplicationContext context: Context,
         ) : this(
             extractedOfferDao = extractedOfferDao,
@@ -480,6 +507,7 @@ class OffersViewModel
             initialAutoRemindBookmarkedOffers = true,
             loadAutoRemindBookmarkedOffers = { readAutoRemindPreference(context) },
             persistAutoRemindBookmarkedOffers = { enabled -> writeAutoRemindPreference(context, enabled) },
+            promoOptOutStore = promoOptOutStore,
         )
 
         private val queryFlow = MutableStateFlow("")
@@ -720,26 +748,85 @@ class OffersViewModel
                 }
             }.distinctUntilChanged()
 
+        private val localOptOutsFlow = MutableStateFlow<Map<String, PromoOptOutRecord>>(emptyMap())
+
+        private val optedOutSendersFlow: Flow<Map<String, PromoOptOutRecord>> =
+            promoOptOutStore?.observeAllOptOuts() ?: localOptOutsFlow
+
         val uiState: StateFlow<OffersUiState> =
             combine(
                 filteredOffersFlow,
                 selectedOfferIdFlow,
                 errorFlow,
                 autoRemindBookmarkedOffersFlow,
-            ) { filteredState, selectedOfferId, errorState, autoRemindEnabled ->
+                optedOutSendersFlow,
+            ) { filteredState, selectedOfferId, errorState, autoRemindEnabled, optedOutSenders ->
                 buildOffersUiState(
                     filteredState = filteredState,
                     selectedOfferId = selectedOfferId,
                     errorState = errorState,
                     autoRemindEnabled = autoRemindEnabled,
                     mapper = mapper,
-                )
+                ).copy(optedOutSendersByKey = optedOutSenders)
             }.distinctUntilChanged()
                 .stateIn(
                     scope = viewModelScope,
                     started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                     initialValue = OffersUiState(isLoading = true),
                 )
+
+        fun recordPromoOptOut(
+            senderAddress: String,
+            mode: PromoOptOutMode,
+        ) {
+            val normalizedKey = PromoOptOutClassifier.normalizeSenderKey(senderAddress)
+            if (normalizedKey.isEmpty()) return
+            val nowMillis = clockMillis()
+            val store = promoOptOutStore
+            if (store == null) {
+                localOptOutsFlow.update { current ->
+                    current +
+                        (
+                            normalizedKey to
+                                PromoOptOutRecord(
+                                    normalizedSenderKey = normalizedKey,
+                                    rawSender = senderAddress.trim(),
+                                    mode = mode,
+                                    optedOutAtEpochMillis = nowMillis,
+                                )
+                        )
+                }
+                return
+            }
+            viewModelScope.launch(ioDispatcher) {
+                runCatching {
+                    store.recordOptOut(
+                        senderAddress = senderAddress,
+                        mode = mode,
+                        nowMillis = nowMillis,
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
+            }
+        }
+
+        fun undoPromoOptOut(senderAddress: String) {
+            val normalizedKey = PromoOptOutClassifier.normalizeSenderKey(senderAddress)
+            if (normalizedKey.isEmpty()) return
+            val store = promoOptOutStore
+            if (store == null) {
+                localOptOutsFlow.update { current -> current - normalizedKey }
+                return
+            }
+            viewModelScope.launch(ioDispatcher) {
+                runCatching {
+                    store.clearOptOut(senderAddress)
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
+            }
+        }
 
         fun onQueryChange(query: String) {
             queryFlow.value = query

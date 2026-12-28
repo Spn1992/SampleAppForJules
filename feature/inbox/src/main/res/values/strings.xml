@@ -528,4 +528,17 @@
         <item quantity="other">Retried %2$d of %3$d messages. %1$d messages still failed to send.</item>
     </plurals>
     <string name="inbox_failed_send_retry_default_role_required">Set this app as your default SMS app to retry failed messages.</string>
+
+    <!-- Promotional SMS opt-out -->
+    <string name="inbox_promo_opt_out_banner_message">Promotional messages from this sender</string>
+    <string name="inbox_promo_opt_out_banner_cta">Unsubscribe</string>
+    <string name="inbox_promo_opted_out_badge">Opted Out</string>
+    <string name="inbox_promo_opted_out_stop_sent_message">Opted out · STOP sent. Future promotions are muted locally.</string>
+    <string name="inbox_promo_opted_out_local_mute_message">Opted out · Future promotions from this sender are muted locally.</string>
+    <string name="inbox_promo_opt_out_undo_cta">Undo</string>
+    <string name="inbox_menu_unsubscribe_promotions">Unsubscribe</string>
+    <string name="inbox_menu_unsubscribe_promotions_opted_out_cd">Unsubscribe, Opted Out</string>
+    <string name="inbox_feedback_promo_stop_sent">STOP sent and promotional alerts muted locally.</string>
+    <string name="inbox_feedback_promo_muted_locally">Promotional alerts from this sender muted locally.</string>
+    <string name="inbox_feedback_promo_opt_out_undone">Promotional opt-out removed.</string>
 </resources>
