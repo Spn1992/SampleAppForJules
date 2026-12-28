@@ -164,12 +164,12 @@ class PassbookActivitySortUnitTest {
             assertSame(firstMandates, secondMandates)
             assertEquals(2, cache.sortedActivityComputeCount.get())
 
-            // visibleActivityTransactions reuses both cached sorted lists without extra sorts
+            // visibleActivityTransactions merges settled + mandate caps and caches the unified sorted list
             val visibleFirst = state.visibleActivityTransactions
             val visibleSecond = state.visibleActivityTransactions
-            assertEquals(firstSettled + firstMandates, visibleFirst)
-            assertEquals(visibleFirst, visibleSecond)
-            assertEquals(2, cache.sortedActivityComputeCount.get())
+            assertEquals(sortPassbookTransactions(firstSettled + firstMandates, sortOrder), visibleFirst)
+            assertSame(visibleFirst, visibleSecond)
+            assertEquals(3, cache.sortedActivityComputeCount.get())
         }
     }
 
@@ -279,6 +279,218 @@ class PassbookActivitySortUnitTest {
         assertTrue(
             "Expected cached repeated reads (${cachedElapsedNanos}ns) to be faster than uncached sorts (${uncachedElapsedNanos}ns)",
             cachedElapsedNanos < uncachedElapsedNanos,
+        )
+    }
+
+    @Test
+    fun visibleActivityTransactions_mergesSettledAndMandateCapsAcrossAllFiveSortModes() {
+        val cache = PassbookDerivedCache()
+        val state = sampleUiStateWithDistinctMandateCaps(cache)
+        state.activityCalendarMonth
+        val initialCalendarComputes = cache.calendarBaseIndexComputeCount.get()
+
+        assertEquals(
+            listOf("day2-mid", "m-mid", "day1-large", "day1-small", "m-old"),
+            state.visibleActivityTransactions.map { it.id },
+        )
+        assertSame(state.visibleActivityTransactions, state.visibleActivityTransactions)
+
+        val oldest = state.copy(activitySortOrder = PassbookActivitySortOrder.OLDEST_FIRST)
+        assertEquals(
+            listOf("m-old", "day1-small", "day1-large", "m-mid", "day2-mid"),
+            oldest.visibleActivityTransactions.map { it.id },
+        )
+
+        val highToLow = state.copy(activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW)
+        assertEquals(
+            listOf("m-old", "day1-large", "day2-mid", "m-mid", "day1-small"),
+            highToLow.visibleActivityTransactions.map { it.id },
+        )
+
+        val lowToHigh = state.copy(activitySortOrder = PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH)
+        assertEquals(
+            listOf("day1-small", "m-mid", "day2-mid", "day1-large", "m-old"),
+            lowToHigh.visibleActivityTransactions.map { it.id },
+        )
+
+        val merchant = state.copy(activitySortOrder = PassbookActivitySortOrder.MERCHANT_A_TO_Z)
+        assertEquals(
+            listOf("day1-large", "m-mid", "day2-mid", "day1-small", "m-old"),
+            merchant.visibleActivityTransactions.map { it.id },
+        )
+
+        merchant.activityCalendarMonth
+        assertEquals(initialCalendarComputes, cache.calendarBaseIndexComputeCount.get())
+    }
+
+    @Test
+    fun sortPassbookTransactions_usesMandateCapAndResolvesFxRatesAndOverridesInInrGroup() {
+        val inrTxn = sampleTxn(id = "inr-2000", occurredAtEpochMillis = DAY_1, amountPaise = 200_000L)
+        val mandateCap =
+            sampleTxn(id = "mandate-5000", occurredAtEpochMillis = DAY_1, amountPaise = 0L)
+                .copy(state = FinancialTransactionState.MANDATE_REGISTRATION, maxMandateCapPaise = 500_000L)
+        val usdConverted = sampleTxn(id = "usd-50", occurredAtEpochMillis = DAY_2, amountPaise = 5_000L, currencyCode = "USD")
+        val eurOverride = sampleTxn(id = "eur-10", occurredAtEpochMillis = DAY_2, amountPaise = 1_000L, currencyCode = "EUR")
+        val inrTie = sampleTxn(id = "inr-3000", occurredAtEpochMillis = DAY_1, amountPaise = 300_000L)
+        val gbpUnconverted = sampleTxn(id = "gbp-90", occurredAtEpochMillis = DAY_2, amountPaise = 9_000L, currencyCode = "GBP")
+        val jpyUnconverted = sampleTxn(id = "jpy-500", occurredAtEpochMillis = DAY_1, amountPaise = 500L, currencyCode = "JPY")
+
+        val annotations = mapOf("eur-10" to TransactionAnnotation(transactionId = "eur-10", billedInrOverridePaise = 300_000L))
+        val fxRates = mapOf("USD" to OfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 84_000_000L))
+        val input = listOf(jpyUnconverted, inrTxn, gbpUnconverted, eurOverride, mandateCap, inrTie, usdConverted)
+
+        assertEquals(
+            listOf("mandate-5000", "usd-50", "eur-10", "inr-3000", "inr-2000", "gbp-90", "jpy-500"),
+            sortPassbookTransactions(input, PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW, annotations, fxRates).map { it.id },
+        )
+        assertEquals(
+            listOf("inr-2000", "eur-10", "inr-3000", "usd-50", "mandate-5000", "gbp-90", "jpy-500"),
+            sortPassbookTransactions(input, PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH, annotations, fxRates).map { it.id },
+        )
+    }
+
+    @Test
+    fun amountRangeFilter_usesMandateCapAndResolvedInrWhenUnfilteredAndRawUnitsWhenForeignSelected() {
+        val inrSmall = sampleTxn(id = "inr-1000", occurredAtEpochMillis = DAY_1, amountPaise = 100_000L)
+        val usdConverted = sampleTxn(id = "usd-50", occurredAtEpochMillis = DAY_2, amountPaise = 5_000L, currencyCode = "USD")
+        val mandateCap =
+            sampleTxn(id = "mandate-3500", occurredAtEpochMillis = DAY_2 - 1_000L, amountPaise = 0L)
+                .copy(state = FinancialTransactionState.MANDATE_REGISTRATION, maxMandateCapPaise = 350_000L)
+        val fxRates = mapOf("USD" to OfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 84_000_000L))
+        val summary =
+            sampleBulkSummary(listOf(usdConverted, inrSmall)).copy(
+                mandateRegistrations = listOf(mandateCap),
+                allTransactions = listOf(usdConverted, mandateCap, inrSmall),
+            )
+        val baseState =
+            PassbookUiState(
+                messages = emptyList(),
+                summary = summary,
+                referenceTimeMillis = DAY_2,
+                offlineFxRates = fxRates,
+                derivedCache = PassbookDerivedCache(),
+            )
+
+        val inrRangeState = baseState.copy(minAmountPaise = 300_000L, maxAmountPaise = 450_000L)
+        assertEquals(
+            listOf("usd-50", "mandate-3500"),
+            inrRangeState.visibleActivityTransactions.map { it.id },
+        )
+
+        val usdRangeState =
+            baseState.copy(
+                selectedCurrencyCode = "USD",
+                minAmountPaise = 4_000L,
+                maxAmountPaise = 6_000L,
+            )
+        assertEquals(
+            listOf("usd-50"),
+            usdRangeState.visibleActivityTransactions.map { it.id },
+        )
+    }
+
+    @Test
+    fun shouldShowPassbookMultiCurrencySortNote_reflectsUnconvertedForeignPresence() {
+        val inrTxn = sampleTxn(id = "inr-1", occurredAtEpochMillis = DAY_1, amountPaise = 100_000L)
+        val usdTxn = sampleTxn(id = "usd-1", occurredAtEpochMillis = DAY_2, amountPaise = 2_500L, currencyCode = "USD")
+        val eurTxn = sampleTxn(id = "eur-1", occurredAtEpochMillis = DAY_2, amountPaise = 1_500L, currencyCode = "EUR")
+        val usdRate = mapOf("USD" to OfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 84_000_000L))
+        val eurOverride = mapOf("eur-1" to TransactionAnnotation(transactionId = "eur-1", billedInrOverridePaise = 135_000L))
+
+        assertFalse(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
+                selectedCurrencyCode = null,
+                visibleTransactions = listOf(inrTxn, usdTxn),
+            ),
+        )
+        assertTrue(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW,
+                selectedCurrencyCode = null,
+                visibleTransactions = listOf(inrTxn, usdTxn),
+            ),
+        )
+        assertFalse(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW,
+                selectedCurrencyCode = null,
+                visibleTransactions = listOf(inrTxn, usdTxn),
+                offlineFxRates = usdRate,
+            ),
+        )
+        assertTrue(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH,
+                selectedCurrencyCode = null,
+                visibleTransactions = listOf(inrTxn, usdTxn, eurTxn),
+                offlineFxRates = usdRate,
+            ),
+        )
+        assertFalse(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH,
+                selectedCurrencyCode = null,
+                visibleTransactions = listOf(inrTxn, usdTxn, eurTxn),
+                transactionAnnotations = eurOverride,
+                offlineFxRates = usdRate,
+            ),
+        )
+        assertFalse(
+            shouldShowPassbookMultiCurrencySortNote(
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW,
+                selectedCurrencyCode = "USD",
+                visibleTransactions = listOf(usdTxn),
+            ),
+        )
+    }
+
+    @Test
+    fun derivedCache_invalidatesAmountSortWhenFxRatesChangeWithoutRecomputingFilterOrCalendar() {
+        val cache = PassbookDerivedCache()
+        val inrTxn = sampleTxn(id = "inr-1", occurredAtEpochMillis = DAY_1, amountPaise = 100_000L)
+        val usdTxn = sampleTxn(id = "usd-1", occurredAtEpochMillis = DAY_2, amountPaise = 2_500L, currencyCode = "USD")
+        val state =
+            PassbookUiState(
+                messages = emptyList(),
+                summary = sampleBulkSummary(listOf(usdTxn, inrTxn)),
+                referenceTimeMillis = DAY_2,
+                activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW,
+                derivedCache = cache,
+            )
+
+        assertEquals(listOf("inr-1", "usd-1"), state.visibleActivityTransactions.map { it.id })
+        val filteredComputesBefore = cache.filteredResultComputeCount.get()
+
+        val withFx =
+            state.copy(
+                offlineFxRates = mapOf("USD" to OfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 84_000_000L)),
+            )
+        assertEquals(listOf("usd-1", "inr-1"), withFx.visibleActivityTransactions.map { it.id })
+        assertEquals(filteredComputesBefore, cache.filteredResultComputeCount.get())
+    }
+
+    private fun sampleUiStateWithDistinctMandateCaps(cache: PassbookDerivedCache): PassbookUiState {
+        val day1Small = sampleTxn(id = "day1-small", occurredAtEpochMillis = DAY_1, merchant = "Zebra", amountPaise = 10_000L)
+        val day1Large = sampleTxn(id = "day1-large", occurredAtEpochMillis = DAY_1 + 1_000L, merchant = "Alpha", amountPaise = 90_000L)
+        val day2Mid = sampleTxn(id = "day2-mid", occurredAtEpochMillis = DAY_2, merchant = "Mango", amountPaise = 50_000L)
+        val mandateOldLargeCap =
+            sampleTxn(id = "m-old", occurredAtEpochMillis = DAY_1 - 1_000L, merchant = "Zeta Mandate", amountPaise = 0L)
+                .copy(state = FinancialTransactionState.MANDATE_REGISTRATION, maxMandateCapPaise = 150_000L)
+        val mandateMidSmallCap =
+            sampleTxn(id = "m-mid", occurredAtEpochMillis = DAY_2 - 1_000L, merchant = "Beta Mandate", amountPaise = 0L)
+                .copy(state = FinancialTransactionState.MANDATE_REGISTRATION, maxMandateCapPaise = 25_000L)
+        val summary =
+            sampleBulkSummary(listOf(day2Mid, day1Large, day1Small)).copy(
+                excludedMandateCapPaise = 175_000L,
+                mandateRegistrations = listOf(mandateMidSmallCap, mandateOldLargeCap),
+                allTransactions = listOf(day2Mid, mandateMidSmallCap, day1Large, day1Small, mandateOldLargeCap),
+            )
+        return PassbookUiState(
+            messages = emptyList(),
+            summary = summary,
+            referenceTimeMillis = DAY_2,
+            derivedCache = cache,
         )
     }
 

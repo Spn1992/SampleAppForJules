@@ -1580,17 +1580,25 @@ fun PassbookScreen(
                 if (effectiveState === state) effectiveState.precomputedAnalytics else null
             val combinedSettledActivity =
                 if (effectiveSelectedTab == PassbookTab.ACTIVITY) {
-                    val filteredSettledActivity = effectiveState.filteredSettledActivity
-                    val filteredMandateCaps = effectiveState.filteredMandateCaps
-                    remember(filteredSettledActivity, filteredMandateCaps) {
-                        if (filteredMandateCaps.isEmpty()) {
-                            filteredSettledActivity
-                        } else {
-                            filteredSettledActivity + filteredMandateCaps
-                        }
-                    }
+                    effectiveState.visibleActivityTransactions
                 } else {
                     emptyList()
+                }
+            val showMultiCurrencySortNote =
+                remember(
+                    effectiveState.activitySortOrder,
+                    effectiveState.selectedCurrencyCode,
+                    combinedSettledActivity,
+                    effectiveState.transactionAnnotations,
+                    effectiveState.offlineFxRates,
+                ) {
+                    shouldShowPassbookMultiCurrencySortNote(
+                        activitySortOrder = effectiveState.activitySortOrder,
+                        selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+                        visibleTransactions = combinedSettledActivity,
+                        transactionAnnotations = effectiveState.transactionAnnotations,
+                        offlineFxRates = effectiveState.offlineFxRates,
+                    )
                 }
             val activeCalendarMonth =
                 if (effectiveSelectedTab == PassbookTab.ACTIVITY &&
@@ -2098,6 +2106,7 @@ fun PassbookScreen(
                                 searchQuery = state.searchQuery,
                                 directionFilter = state.directionFilter,
                                 activitySortOrder = effectiveState.activitySortOrder,
+                                showMultiCurrencySortNote = showMultiCurrencySortNote,
                                 availableCurrencyCodes = effectiveState.availableCurrencyCodes,
                                 selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                                 availableTags = effectiveState.availableTags,

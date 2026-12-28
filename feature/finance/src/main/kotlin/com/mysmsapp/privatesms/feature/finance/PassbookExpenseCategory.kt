@@ -37,10 +37,56 @@ private val PASSBOOK_OLDEST_FIRST_COMPARATOR: Comparator<FinancialTransaction> =
     compareBy<FinancialTransaction> { it.occurredAtEpochMillis }
         .thenBy { it.id }
 
+internal fun effectivePassbookTransactionAmountPaise(txn: FinancialTransaction): Long =
+    if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
+        txn.maxMandateCapPaise ?: txn.amountPaise
+    } else {
+        txn.amountPaise
+    }
+
+internal fun resolveEffectivePassbookInrPaise(
+    txn: FinancialTransaction,
+    annotation: TransactionAnnotation? = null,
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+): Long? {
+    val effectiveAmountPaise = effectivePassbookTransactionAmountPaise(txn)
+    val effectiveTxn =
+        if (effectiveAmountPaise == txn.amountPaise) {
+            txn
+        } else {
+            txn.copy(amountPaise = effectiveAmountPaise)
+        }
+    return PassbookOfflineFxResolver.resolveInrPaise(
+        transaction = effectiveTxn,
+        annotation = annotation,
+        offlineFxRates = offlineFxRates,
+    )
+}
+
+internal fun shouldShowPassbookMultiCurrencySortNote(
+    activitySortOrder: PassbookActivitySortOrder,
+    selectedCurrencyCode: String?,
+    visibleTransactions: List<FinancialTransaction>,
+    transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+): Boolean {
+    if (!activitySortOrder.isAmountSort || selectedCurrencyCode != null || visibleTransactions.isEmpty()) {
+        return false
+    }
+    return visibleTransactions.any { txn ->
+        resolveEffectivePassbookInrPaise(
+            txn = txn,
+            annotation = transactionAnnotations[txn.id],
+            offlineFxRates = offlineFxRates,
+        ) == null
+    }
+}
+
 private class AmountSortEntry(
     val txn: FinancialTransaction,
-    val isInr: Boolean,
+    val hasResolvedInr: Boolean,
     val normalizedCurrencyCode: String,
+    val sortAmountPaise: Long,
 )
 
 private class MerchantSortEntry(
@@ -51,11 +97,11 @@ private class MerchantSortEntry(
 
 private val PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR: Comparator<AmountSortEntry> =
     Comparator { a, b ->
-        val inrCmp = b.isInr.compareTo(a.isInr)
+        val inrCmp = b.hasResolvedInr.compareTo(a.hasResolvedInr)
         if (inrCmp != 0) return@Comparator inrCmp
         val currencyCmp = a.normalizedCurrencyCode.compareTo(b.normalizedCurrencyCode)
         if (currencyCmp != 0) return@Comparator currencyCmp
-        val amountCmp = b.txn.amountPaise.compareTo(a.txn.amountPaise)
+        val amountCmp = b.sortAmountPaise.compareTo(a.sortAmountPaise)
         if (amountCmp != 0) return@Comparator amountCmp
         val timeCmp = b.txn.occurredAtEpochMillis.compareTo(a.txn.occurredAtEpochMillis)
         if (timeCmp != 0) return@Comparator timeCmp
@@ -64,11 +110,11 @@ private val PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR: Comparator<AmountSortE
 
 private val PASSBOOK_AMOUNT_LOW_TO_HIGH_ENTRY_COMPARATOR: Comparator<AmountSortEntry> =
     Comparator { a, b ->
-        val inrCmp = b.isInr.compareTo(a.isInr)
+        val inrCmp = b.hasResolvedInr.compareTo(a.hasResolvedInr)
         if (inrCmp != 0) return@Comparator inrCmp
         val currencyCmp = a.normalizedCurrencyCode.compareTo(b.normalizedCurrencyCode)
         if (currencyCmp != 0) return@Comparator currencyCmp
-        val amountCmp = a.txn.amountPaise.compareTo(b.txn.amountPaise)
+        val amountCmp = a.sortAmountPaise.compareTo(b.sortAmountPaise)
         if (amountCmp != 0) return@Comparator amountCmp
         val timeCmp = b.txn.occurredAtEpochMillis.compareTo(a.txn.occurredAtEpochMillis)
         if (timeCmp != 0) return@Comparator timeCmp
@@ -89,21 +135,31 @@ private val PASSBOOK_MERCHANT_A_TO_Z_ENTRY_COMPARATOR: Comparator<MerchantSortEn
 private fun sortByPrecomputedAmount(
     transactions: List<FinancialTransaction>,
     comparator: Comparator<AmountSortEntry>,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
+    offlineFxRates: Map<String, OfflineFxRate>,
 ): List<FinancialTransaction> {
     val entries =
         Array(transactions.size) { index ->
             val txn = transactions[index]
-            val isInr = txn.isInr
+            val effectiveRawAmountPaise = effectivePassbookTransactionAmountPaise(txn)
+            val resolvedInrPaise =
+                resolveEffectivePassbookInrPaise(
+                    txn = txn,
+                    annotation = transactionAnnotations[txn.id],
+                    offlineFxRates = offlineFxRates,
+                )
+            val hasResolvedInr = resolvedInrPaise != null
             val normalizedCurrencyCode =
-                if (isInr) {
+                if (hasResolvedInr) {
                     FinancialTransaction.DEFAULT_CURRENCY_CODE
                 } else {
                     txn.currencyCode.trim().uppercase(Locale.ROOT)
                 }
             AmountSortEntry(
                 txn = txn,
-                isInr = isInr,
+                hasResolvedInr = hasResolvedInr,
                 normalizedCurrencyCode = normalizedCurrencyCode,
+                sortAmountPaise = resolvedInrPaise ?: effectiveRawAmountPaise,
             )
         }
     entries.sortWith(comparator)
@@ -130,15 +186,27 @@ private fun sortByPrecomputedMerchant(transactions: List<FinancialTransaction>):
 fun sortPassbookTransactions(
     transactions: List<FinancialTransaction>,
     sortOrder: PassbookActivitySortOrder,
+    transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
 ): List<FinancialTransaction> {
     if (transactions.size <= 1) return transactions
     return when (sortOrder) {
         PassbookActivitySortOrder.NEWEST_FIRST -> transactions.sortedWith(PASSBOOK_NEWEST_FIRST_COMPARATOR)
         PassbookActivitySortOrder.OLDEST_FIRST -> transactions.sortedWith(PASSBOOK_OLDEST_FIRST_COMPARATOR)
         PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW ->
-            sortByPrecomputedAmount(transactions, PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR)
+            sortByPrecomputedAmount(
+                transactions = transactions,
+                comparator = PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR,
+                transactionAnnotations = transactionAnnotations,
+                offlineFxRates = offlineFxRates,
+            )
         PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH ->
-            sortByPrecomputedAmount(transactions, PASSBOOK_AMOUNT_LOW_TO_HIGH_ENTRY_COMPARATOR)
+            sortByPrecomputedAmount(
+                transactions = transactions,
+                comparator = PASSBOOK_AMOUNT_LOW_TO_HIGH_ENTRY_COMPARATOR,
+                transactionAnnotations = transactionAnnotations,
+                offlineFxRates = offlineFxRates,
+            )
         PassbookActivitySortOrder.MERCHANT_A_TO_Z -> sortByPrecomputedMerchant(transactions)
     }
 }

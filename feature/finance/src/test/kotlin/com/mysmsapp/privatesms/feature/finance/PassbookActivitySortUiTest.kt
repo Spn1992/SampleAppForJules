@@ -159,6 +159,96 @@ class PassbookActivitySortUiTest {
     }
 
     @Test
+    fun amountSort_resolvesOfflineFxRateIntoInrOrderAndHidesMultiCurrencyNoteWhenAllConverted() {
+        val vm = createViewModel(multiCurrency = true)
+        renderPassbookScreen(vm)
+        openActivityTab()
+
+        composeRule.onNodeWithTag("passbook_activity_sort_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_sort_option_AMOUNT_HIGH_TO_LOW").performClick()
+        composeRule.waitForIdle()
+
+        // Without FX rate: INR rows (Alpha Cafe ₹1,250, Zeta Mart ₹420) appear above unconverted USD (Cloud Host $25).
+        composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertIsDisplayed()
+        assertEquals(
+            listOf("Alpha Cafe", "Zeta Mart", "Cloud Host"),
+            vm.uiState.value.visibleActivityTransactions
+                .map { it.merchantDisplayName },
+        )
+
+        // Configure 1 USD = ₹84.00 -> Cloud Host ($25 = ₹2,100) sorts above Alpha Cafe (₹1,250) and note hides.
+        vm.setOfflineFxRate(currencyCode = "USD", rateMicroInrPerUnit = 84_000_000L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("passbook_sort_multi_currency_note").assertDoesNotExist()
+        assertEquals(
+            listOf("Cloud Host", "Alpha Cafe", "Zeta Mart"),
+            vm.uiState.value.visibleActivityTransactions
+                .map { it.merchantDisplayName },
+        )
+        val cloudTop =
+            composeRule
+                .onNodeWithText("Cloud Host", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val alphaTop =
+            composeRule
+                .onNodeWithText("Alpha Cafe", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertTrue("Expected FX-converted Cloud Host above Alpha Cafe", cloudTop < alphaTop)
+    }
+
+    @Test
+    fun mandateRegistration_interleavesWithSettledRowsAcrossDateMerchantAndAmountSorts() {
+        val vm = createViewModel(multiCurrency = false, includeMandate = true)
+        renderPassbookScreen(vm)
+        openActivityTab()
+
+        // Default NEWEST_FIRST: Zeta Mart (Nov 18), Beta Power mandate (Nov 15), Alpha Cafe (Nov 12).
+        val zetaTop =
+            composeRule
+                .onNodeWithText("Zeta Mart", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val mandateTop =
+            composeRule
+                .onNodeWithText("Beta Power", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val alphaTop =
+            composeRule
+                .onNodeWithText("Alpha Cafe", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertTrue("Expected Beta Power mandate between Zeta Mart and Alpha Cafe", zetaTop < mandateTop && mandateTop < alphaTop)
+
+        // Amount high to low: Beta Power mandate cap (₹15,000) sorts above Alpha Cafe (₹1,250) and Zeta Mart (₹420).
+        composeRule.onNodeWithTag("passbook_activity_sort_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_sort_option_AMOUNT_HIGH_TO_LOW").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf("Beta Power", "Alpha Cafe", "Zeta Mart"),
+            vm.uiState.value.visibleActivityTransactions
+                .map { it.merchantDisplayName },
+        )
+        val mandateTopByAmount =
+            composeRule
+                .onNodeWithText("Beta Power", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        val alphaTopByAmount =
+            composeRule
+                .onNodeWithText("Alpha Cafe", substring = true)
+                .fetchSemanticsNode()
+                .boundsInRoot.top
+        assertTrue("Expected Beta Power mandate above Alpha Cafe by cap amount", mandateTopByAmount < alphaTopByAmount)
+    }
+
+    @Test
     fun hideBalances_keepsSortChipAndMenuLabelsFreeOfAmounts() {
         val vm = createViewModel(multiCurrency = false)
         vm.toggleHideBalances()
@@ -218,41 +308,12 @@ class PassbookActivitySortUiTest {
         composeRule.waitForIdle()
     }
 
-    private fun createViewModel(multiCurrency: Boolean): PassbookViewModel {
-        val nov12 = 1_794_480_000_000L // 2026-11-12T10:40:00Z
+    private fun createViewModel(
+        multiCurrency: Boolean,
+        includeMandate: Boolean = false,
+    ): PassbookViewModel {
         val nov18 = 1_794_998_400_000L // 2026-11-18T10:40:00Z
-        val messages =
-            buildList {
-                add(
-                    PassbookSmsRecord(
-                        smsId = "SMS-ALPHA",
-                        senderAddress = "AX-HDFCBK-S",
-                        body = "Spent Rs.1250.00 on HDFC Bank A/c XX4321 at Alpha Cafe on 12-11-2026 via UPI Ref 777788889991.",
-                        timestampEpochMillis = nov12,
-                        category = "TRANSACTIONS",
-                    ),
-                )
-                add(
-                    PassbookSmsRecord(
-                        smsId = "SMS-ZETA",
-                        senderAddress = "AX-HDFCBK-S",
-                        body = "Spent Rs.420.00 on HDFC Bank A/c XX4321 at Zeta Mart on 18-11-2026 via UPI Ref 777788889992.",
-                        timestampEpochMillis = nov18,
-                        category = "TRANSACTIONS",
-                    ),
-                )
-                if (multiCurrency) {
-                    add(
-                        PassbookSmsRecord(
-                            smsId = "SMS-USD",
-                            senderAddress = "AX-HDFCBK-S",
-                            body = "Spent USD 25.00 on HDFC Bank A/c XX4321 at Cloud Host on 18-11-2026 Ref 777788889993.",
-                            timestampEpochMillis = nov18 - 10_000L,
-                            category = "TRANSACTIONS",
-                        ),
-                    )
-                }
-            }
+        val messages = buildSampleMessages(multiCurrency = multiCurrency, includeMandate = includeMandate)
         val vm =
             PassbookViewModel(
                 repository = repository,
@@ -263,5 +324,58 @@ class PassbookActivitySortUiTest {
             vm.ingestMessages(messages = messages, referenceTimeMillis = nov18 + 86_400_000L)
         }
         return vm
+    }
+
+    private fun buildSampleMessages(
+        multiCurrency: Boolean,
+        includeMandate: Boolean,
+    ): List<PassbookSmsRecord> {
+        val nov12 = 1_794_480_000_000L // 2026-11-12T10:40:00Z
+        val nov15 = 1_794_739_200_000L // 2026-11-15T10:40:00Z
+        val nov18 = 1_794_998_400_000L // 2026-11-18T10:40:00Z
+        return buildList {
+            add(
+                PassbookSmsRecord(
+                    smsId = "SMS-ALPHA",
+                    senderAddress = "AX-HDFCBK-S",
+                    body = "Spent Rs.1250.00 on HDFC Bank A/c XX4321 at Alpha Cafe on 12-11-2026 via UPI Ref 777788889991.",
+                    timestampEpochMillis = nov12,
+                    category = "TRANSACTIONS",
+                ),
+            )
+            if (includeMandate) {
+                add(
+                    PassbookSmsRecord(
+                        smsId = "SMS-MANDATE",
+                        senderAddress = "AD-HDFCBK-T",
+                        body =
+                            "UPI AutoPay mandate registered for Beta Power up to max amount INR 15,000.00 " +
+                                "from HDFC Bank A/c XX4321. UMN: BETA9988@okhdfcbank. Amt not debited now.",
+                        timestampEpochMillis = nov15,
+                        category = "TRANSACTIONS",
+                    ),
+                )
+            }
+            add(
+                PassbookSmsRecord(
+                    smsId = "SMS-ZETA",
+                    senderAddress = "AX-HDFCBK-S",
+                    body = "Spent Rs.420.00 on HDFC Bank A/c XX4321 at Zeta Mart on 18-11-2026 via UPI Ref 777788889992.",
+                    timestampEpochMillis = nov18,
+                    category = "TRANSACTIONS",
+                ),
+            )
+            if (multiCurrency) {
+                add(
+                    PassbookSmsRecord(
+                        smsId = "SMS-USD",
+                        senderAddress = "AX-HDFCBK-S",
+                        body = "Spent USD 25.00 on HDFC Bank A/c XX4321 at Cloud Host on 18-11-2026 Ref 777788889993.",
+                        timestampEpochMillis = nov18 - 10_000L,
+                        category = "TRANSACTIONS",
+                    ),
+                )
+            }
+        }
     }
 }
