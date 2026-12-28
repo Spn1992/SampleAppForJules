@@ -417,9 +417,36 @@ class WaveN450QuarantineFlowDeduplicationTest {
             emitRules(currentRules.filterNot { it.ruleId == ruleId })
         }
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
             val ids = ruleIds.toSet()
+            return currentRules.filter { it.ruleId in ids }
+        }
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            val ids = ruleIds.toSet()
+            var updated = 0
+            emitRules(
+                currentRules.map { existing ->
+                    if (existing.ruleId in ids) {
+                        updated += 1
+                        existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        existing
+                    }
+                },
+            )
+            return updated
+        }
+
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
+            val ids = ruleIds.toSet()
+            val before = currentRules.size
             emitRules(currentRules.filterNot { it.ruleId in ids })
+            return before - currentRules.size
         }
 
         override suspend fun deleteByTypeAndPattern(

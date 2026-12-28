@@ -36,7 +36,6 @@ import com.mysmsapp.privatesms.core.telephony.SystemBlocklistMirrorOutcome
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
-import com.mysmsapp.privatesms.core.telephony.SystemBlocklistWriteResult
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.UnavailableSystemBlockedNumbersProvider
 import com.mysmsapp.privatesms.core.telephony.UnknownSenderQuarantineInput
@@ -573,7 +572,8 @@ class BlockingRepository internal constructor(
                 enabledLocalNumericPatterns = localEnabledNumericPatterns,
                 systemEntries = nonTrustedEntries,
             )
-        val (pushedCount, pushFailedCount, pushFailureReason) = pushMissingLocalNumericRules(numbersToPush)
+        val (pushedCount, pushFailedCount, pushFailureReason) =
+            pushMissingLocalNumericRules(numbersToPush, nonTrustedEntries)
         if (pushFailedCount == 0) {
             val trustedFailure = trustedUnblockOutcome.firstFailureReason
             if (trustedFailure != null) {
@@ -592,22 +592,23 @@ class BlockingRepository internal constructor(
         )
     }
 
-    private suspend fun pushMissingLocalNumericRules(numbersToPush: List<String>): Triple<Int, Int, SystemBlocklistUnavailableReason?> {
-        var pushedCount = 0
-        var pushFailedCount = 0
-        var pushFailureReason: SystemBlocklistUnavailableReason? = null
-        for (number in numbersToPush) {
-            when (val writeResult = systemBlocklistSyncCoordinator.blockNumberDirect(number)) {
-                SystemBlocklistWriteResult.Applied -> pushedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    pushFailedCount++
-                    if (pushFailureReason == null) {
-                        pushFailureReason = writeResult.reason
-                    }
-                }
-            }
+    private suspend fun pushMissingLocalNumericRules(
+        numbersToPush: List<String>,
+        existingSnapshot: List<SystemBlockedNumberEntry>,
+    ): Triple<Int, Int, SystemBlocklistUnavailableReason?> {
+        if (numbersToPush.isEmpty()) {
+            return Triple(0, 0, null)
         }
-        return Triple(pushedCount, pushFailedCount, pushFailureReason)
+        val batchResult =
+            systemBlocklistSyncCoordinator.blockNumbersDirect(
+                numbers = numbersToPush,
+                existingSnapshot = existingSnapshot,
+            )
+        return Triple(
+            batchResult.appliedCount,
+            batchResult.failedCount,
+            batchResult.firstFailureReason,
+        )
     }
 
     private suspend fun unblockLingeringTrustedSystemEntries(
@@ -858,9 +859,13 @@ class BlockingRepository internal constructor(
         val smsIds = uniqueItems.map { it.smsId }
         val ruleIdsToDelete = senderRuleIdsToDelete.toList()
         val deletedNumericSenderRules =
-            ruleIdsToDelete
-                .mapNotNull { blockRuleDao.getRuleById(it) }
-                .filter { it.isEnabled && it.isNumericSenderRule() }
+            if (ruleIdsToDelete.isEmpty()) {
+                emptyList()
+            } else {
+                blockRuleDao
+                    .getRulesByIds(ruleIdsToDelete)
+                    .filter { it.isEnabled && it.isNumericSenderRule() }
+            }
         val db = database
         if (db != null) {
             db.withTransaction {
@@ -1112,7 +1117,7 @@ class BlockingRepository internal constructor(
             )
         }
         val db = database
-        val result =
+        val outcome =
             if (db != null) {
                 db.withTransaction {
                     upsertEnabledSenderRules(
@@ -1128,72 +1133,95 @@ class BlockingRepository internal constructor(
                     nowEpochMillis = nowEpochMillis,
                 )
             }
-        if (result.newlyActiveCount > 0) {
+        if (outcome.result.newlyActiveCount > 0) {
             latestPreviewSnapshot = null
-            val newlyActiveRuleIds = (result.createdRuleIds + result.reEnabledRuleIds).toSet()
-            val numbersToBlock =
-                newlyActiveRuleIds.mapNotNull { ruleId ->
-                    blockRuleDao
-                        .getRuleById(ruleId)
-                        ?.takeIf { it.isEnabled && it.isNumericSenderRule() }
-                        ?.pattern
-                }
-            mirrorSystemChangesIfEnabled(numbersToBlock = numbersToBlock)
+            mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
         }
-        return result
+        return outcome.result
     }
+
+    private data class UpsertEnabledSenderRulesOutcome(
+        val result: BatchBlockSendersResult,
+        val numericSenderPatternsToMirror: List<String>,
+    )
 
     private suspend fun upsertEnabledSenderRules(
         uniqueSenders: Map<String, String>,
         skippedInvalidCount: Int,
         nowEpochMillis: Long,
-    ): BatchBlockSendersResult {
+    ): UpsertEnabledSenderRulesOutcome {
         val existingByNormalized =
             blockRuleDao
                 .getRulesByType(BlockingRuleKind.SENDER.storageType)
                 .associateBy { it.normalizedPattern }
+        val entitiesToUpsert = mutableListOf<BlockRuleEntity>()
         val createdRuleIds = mutableListOf<String>()
         val reEnabledRuleIds = mutableListOf<String>()
+        val numericSenderPatternsToMirror = mutableListOf<String>()
         var alreadyBlockedCount = 0
         for ((normalized, displayPattern) in uniqueSenders) {
             val existing = existingByNormalized[normalized]
             when {
                 existing != null && existing.isEnabled -> alreadyBlockedCount += 1
                 existing != null -> {
-                    blockRuleDao.upsertRule(
+                    val updatedEntity =
                         existing.copy(
                             isEnabled = true,
                             updatedAtEpochMillis = nowEpochMillis,
-                        ),
-                    )
+                        )
+                    entitiesToUpsert.add(updatedEntity)
                     reEnabledRuleIds.add(existing.ruleId)
+                    if (updatedEntity.isNumericSenderRule()) {
+                        numericSenderPatternsToMirror.add(updatedEntity.pattern)
+                    }
                 }
 
                 else -> {
-                    val ruleId = UUID.randomUUID().toString()
-                    blockRuleDao.upsertRule(
-                        BlockRuleEntity(
-                            ruleId = ruleId,
-                            ruleType = BlockingRuleKind.SENDER.storageType,
-                            pattern = displayPattern,
-                            normalizedPattern = normalized,
-                            createdAtEpochMillis = nowEpochMillis,
-                            updatedAtEpochMillis = nowEpochMillis,
-                            isEnabled = true,
-                        ),
-                    )
-                    createdRuleIds.add(ruleId)
+                    val newEntity = buildEnabledSenderRuleEntity(displayPattern, normalized, nowEpochMillis)
+                    entitiesToUpsert.add(newEntity)
+                    createdRuleIds.add(newEntity.ruleId)
+                    if (newEntity.isNumericSenderRule()) {
+                        numericSenderPatternsToMirror.add(newEntity.pattern)
+                    }
                 }
             }
         }
-        return BatchBlockSendersResult(
-            blockedCount = createdRuleIds.size,
-            reEnabledCount = reEnabledRuleIds.size,
-            alreadyBlockedCount = alreadyBlockedCount,
-            skippedInvalidCount = skippedInvalidCount,
-            createdRuleIds = createdRuleIds,
-            reEnabledRuleIds = reEnabledRuleIds,
+        persistSenderRuleEntities(entitiesToUpsert)
+        return UpsertEnabledSenderRulesOutcome(
+            result =
+                BatchBlockSendersResult(
+                    blockedCount = createdRuleIds.size,
+                    reEnabledCount = reEnabledRuleIds.size,
+                    alreadyBlockedCount = alreadyBlockedCount,
+                    skippedInvalidCount = skippedInvalidCount,
+                    createdRuleIds = createdRuleIds,
+                    reEnabledRuleIds = reEnabledRuleIds,
+                ),
+            numericSenderPatternsToMirror = numericSenderPatternsToMirror,
         )
+    }
+
+    private fun buildEnabledSenderRuleEntity(
+        displayPattern: String,
+        normalized: String,
+        nowEpochMillis: Long,
+    ): BlockRuleEntity =
+        BlockRuleEntity(
+            ruleId = UUID.randomUUID().toString(),
+            ruleType = BlockingRuleKind.SENDER.storageType,
+            pattern = displayPattern,
+            normalizedPattern = normalized,
+            createdAtEpochMillis = nowEpochMillis,
+            updatedAtEpochMillis = nowEpochMillis,
+            isEnabled = true,
+        )
+
+    private suspend fun persistSenderRuleEntities(entitiesToUpsert: List<BlockRuleEntity>) {
+        if (entitiesToUpsert.size == 1) {
+            blockRuleDao.upsertRule(entitiesToUpsert.first())
+        } else if (entitiesToUpsert.isNotEmpty()) {
+            blockRuleDao.upsertRules(entitiesToUpsert)
+        }
     }
 
     suspend fun rollbackBlockedSenders(
@@ -1207,8 +1235,8 @@ class BlockingRepository internal constructor(
             return RollbackBlockedSendersResult(deletedRuleCount = 0, disabledRuleCount = 0)
         }
         val rulesToUnblock =
-            (uniqueCreatedIds + uniqueReEnabledIds)
-                .mapNotNull { blockRuleDao.getRuleById(it) }
+            blockRuleDao
+                .getRulesByIds(uniqueCreatedIds + uniqueReEnabledIds)
                 .filter { it.isEnabled && it.isNumericSenderRule() }
         val db = database
         val result =
@@ -1241,27 +1269,22 @@ class BlockingRepository internal constructor(
         reEnabledRuleIds: List<String>,
         nowEpochMillis: Long,
     ): RollbackBlockedSendersResult {
-        var deletedCount = 0
-        if (createdRuleIds.isNotEmpty()) {
-            for (ruleId in createdRuleIds) {
-                if (blockRuleDao.getRuleById(ruleId) != null) {
-                    deletedCount += 1
-                }
+        val deletedCount =
+            if (createdRuleIds.isNotEmpty()) {
+                blockRuleDao.deleteRulesByIds(createdRuleIds)
+            } else {
+                0
             }
-            blockRuleDao.deleteRulesByIds(createdRuleIds)
-        }
-        var disabledCount = 0
-        for (ruleId in reEnabledRuleIds) {
-            val updated =
-                blockRuleDao.updateRuleEnabled(
-                    ruleId = ruleId,
+        val disabledCount =
+            if (reEnabledRuleIds.isNotEmpty()) {
+                blockRuleDao.updateRulesEnabled(
+                    ruleIds = reEnabledRuleIds,
                     isEnabled = false,
                     updatedAtEpochMillis = nowEpochMillis,
                 )
-            if (updated > 0) {
-                disabledCount += 1
+            } else {
+                0
             }
-        }
         return RollbackBlockedSendersResult(
             deletedRuleCount = deletedCount,
             disabledRuleCount = disabledCount,

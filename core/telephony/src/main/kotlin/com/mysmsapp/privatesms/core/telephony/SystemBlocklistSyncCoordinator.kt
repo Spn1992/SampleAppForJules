@@ -62,6 +62,15 @@ class SystemBlocklistSyncCoordinator private constructor(
 
     suspend fun blockNumberDirect(number: String): SystemBlocklistWriteResult = systemBlockedNumbersProvider.blockNumber(number)
 
+    suspend fun blockNumbersDirect(
+        numbers: List<String>,
+        existingSnapshot: List<SystemBlockedNumberEntry>? = null,
+    ): SystemBlocklistBatchWriteResult =
+        systemBlockedNumbersProvider.blockNumbers(
+            numbers = numbers,
+            existingSnapshot = existingSnapshot,
+        )
+
     fun observeSyncEnabled(fallback: Flow<Boolean>? = null): Flow<Boolean> {
         val dao = resolveAppMetadataDao()
         return dao
@@ -158,8 +167,7 @@ class SystemBlocklistSyncCoordinator private constructor(
         numbersToUnblock: List<String>,
         enabledNumericSenderKeys: Set<String>,
     ): SystemBlocklistMirrorOutcome {
-        var attempted = false
-        var firstFailure: SystemBlocklistUnavailableReason? = null
+        val dedupedNumbers = mutableListOf<String>()
         val seenKeys = HashSet<String>()
         for (rawNumber in numbersToUnblock) {
             val targetKeys = extractSenderDedupKeys(rawNumber)
@@ -167,21 +175,23 @@ class SystemBlocklistSyncCoordinator private constructor(
                 if (targetKeys.any { it in enabledNumericSenderKeys || it in seenKeys }) continue
                 seenKeys.addAll(targetKeys)
             }
-            attempted = true
-            val result = systemBlockedNumbersProvider.unblockNumber(rawNumber)
-            if (result is SystemBlocklistWriteResult.Unavailable && firstFailure == null) {
-                firstFailure = result.reason
-            }
+            dedupedNumbers.add(rawNumber)
         }
+        if (dedupedNumbers.isEmpty()) {
+            return SystemBlocklistMirrorOutcome(
+                attemptedAnyWrite = false,
+                firstFailureReason = null,
+            )
+        }
+        val batchResult = systemBlockedNumbersProvider.unblockNumbers(dedupedNumbers)
         return SystemBlocklistMirrorOutcome(
-            attemptedAnyWrite = attempted,
-            firstFailureReason = firstFailure,
+            attemptedAnyWrite = true,
+            firstFailureReason = batchResult.firstFailureReason,
         )
     }
 
     private suspend fun mirrorBlockBatch(numbersToBlock: List<String>): SystemBlocklistMirrorOutcome {
-        var attempted = false
-        var firstFailure: SystemBlocklistUnavailableReason? = null
+        val dedupedNumbers = mutableListOf<String>()
         val seenKeys = HashSet<String>()
         for (rawNumber in numbersToBlock) {
             val targetKeys = extractSenderDedupKeys(rawNumber)
@@ -189,15 +199,18 @@ class SystemBlocklistSyncCoordinator private constructor(
                 if (targetKeys.any { it in seenKeys }) continue
                 seenKeys.addAll(targetKeys)
             }
-            attempted = true
-            val result = systemBlockedNumbersProvider.blockNumber(rawNumber)
-            if (result is SystemBlocklistWriteResult.Unavailable && firstFailure == null) {
-                firstFailure = result.reason
-            }
+            dedupedNumbers.add(rawNumber)
         }
+        if (dedupedNumbers.isEmpty()) {
+            return SystemBlocklistMirrorOutcome(
+                attemptedAnyWrite = false,
+                firstFailureReason = null,
+            )
+        }
+        val batchResult = systemBlockedNumbersProvider.blockNumbers(dedupedNumbers)
         return SystemBlocklistMirrorOutcome(
-            attemptedAnyWrite = attempted,
-            firstFailureReason = firstFailure,
+            attemptedAnyWrite = true,
+            firstFailureReason = batchResult.firstFailureReason,
         )
     }
 

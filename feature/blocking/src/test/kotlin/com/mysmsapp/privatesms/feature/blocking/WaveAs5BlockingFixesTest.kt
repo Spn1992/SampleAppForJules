@@ -233,9 +233,35 @@ class WaveAs5BlockingFixesTest {
             state.value = state.value.filterNot { it.ruleId == ruleId }
         }
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
             val ids = ruleIds.toSet()
+            return state.value.filter { it.ruleId in ids }
+        }
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            val ids = ruleIds.toSet()
+            var updated = 0
+            state.value =
+                state.value.map { existing ->
+                    if (existing.ruleId in ids) {
+                        updated += 1
+                        existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        existing
+                    }
+                }
+            return updated
+        }
+
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
+            val ids = ruleIds.toSet()
+            val before = state.value.size
             state.value = state.value.filterNot { it.ruleId in ids }
+            return before - state.value.size
         }
 
         override suspend fun deleteByTypeAndPattern(

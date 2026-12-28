@@ -227,7 +227,15 @@ class WaveN279RegexBlockRuleMatcherTest {
 
         override suspend fun deleteRuleById(ruleId: String) = Unit
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) = Unit
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> = emptyList()
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int = 0
+
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int = 0
 
         override suspend fun deleteByTypeAndPattern(
             ruleType: String,
