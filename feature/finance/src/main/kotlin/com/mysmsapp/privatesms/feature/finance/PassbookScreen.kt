@@ -127,6 +127,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
@@ -1592,6 +1593,13 @@ fun PassbookScreen(
                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                     )
                 }
+                val compiledMerchantRuleIndex =
+                    remember(effectiveState.merchantCategoryRules, effectiveState.merchantPatternRules) {
+                        CompiledMerchantRuleIndex.compile(
+                            exactRules = effectiveState.merchantCategoryRules,
+                            patternRules = effectiveState.merchantPatternRules,
+                        )
+                    }
                 LazyColumn(
                     state = listState,
                     modifier =
@@ -2028,6 +2036,7 @@ fun PassbookScreen(
                                 manualCashCategories = state.manualCashCategories,
                                 merchantCategoryRules = effectiveState.merchantCategoryRules,
                                 merchantPatternRules = effectiveState.merchantPatternRules,
+                                compiledMerchantRuleIndex = compiledMerchantRuleIndex,
                                 transactionAnnotations = effectiveState.transactionAnnotations,
                                 refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                                 minAmountPaise = effectiveState.minAmountPaise,
@@ -4133,29 +4142,30 @@ private fun ForeignCurrencySpendStrip(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (foreignCurrencySpendByCode.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_foreign_spend_strip_title),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(
-                    onClick = { onOpenOfflineFxRates(foreignCurrencySpendByCode.keys.firstOrNull()) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
-                ) {
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
                     Text(
-                        text = stringResource(R.string.passbook_foreign_spend_set_rate_action),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(R.string.passbook_foreign_spend_strip_title),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = titleModifier,
                     )
-                }
-            }
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = { onOpenOfflineFxRates(foreignCurrencySpendByCode.keys.firstOrNull()) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_foreign_spend_set_rate_action),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                },
+            )
             Text(
                 text = stringResource(R.string.passbook_foreign_spend_excluded_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -4189,30 +4199,30 @@ private fun ForeignCurrencySpendStrip(
                 }
             }
         } else if (convertedForeignCurrencySpendByCode.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_foreign_spend_converted_summary),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = { onOpenOfflineFxRates(null) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
-                ) {
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
                     Text(
-                        text = stringResource(R.string.passbook_foreign_spend_edit_rates_action),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = stringResource(R.string.passbook_foreign_spend_converted_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = titleModifier,
                     )
-                }
-            }
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = { onOpenOfflineFxRates(null) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookOfflineFxTestTags.STRIP_MANAGE_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_foreign_spend_edit_rates_action),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                },
+            )
         }
     }
 }

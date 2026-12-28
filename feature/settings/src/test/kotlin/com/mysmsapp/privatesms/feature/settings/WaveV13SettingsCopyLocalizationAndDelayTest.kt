@@ -366,8 +366,6 @@ class WaveV13SettingsCopyLocalizationAndDelayTest {
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() = Unit
     }
 
     private class FakeInstallSourceDetector : InstallSourceDetector {

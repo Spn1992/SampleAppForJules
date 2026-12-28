@@ -69,6 +69,8 @@ data class ReminderEntity(
     val lastReconciledPaymentEpochMillis: Long? = null,
     @ColumnInfo(name = "last_reconciled_transaction_id")
     val lastReconciledTransactionId: String? = null,
+    @ColumnInfo(name = "delivery_stage")
+    val deliveryStage: String? = null,
 )
 
 @Entity(
@@ -496,6 +498,11 @@ interface ReminderScheduleDao {
         SET title = :title,
             reminder_type = :reminderType,
             event_epoch_millis = :eventEpochMillis,
+            delivery_stage = CASE
+                WHEN :reminderType != 'DELIVERY' THEN NULL
+                WHEN delivery_stage IS NULL THEN 'SCHEDULED'
+                ELSE delivery_stage
+            END,
             updated_at_epoch_millis = :updatedAtEpochMillis,
             user_modified_at_epoch_millis = :updatedAtEpochMillis
         WHERE reminder_id = :reminderId
@@ -711,6 +718,7 @@ interface ReminderScheduleDao {
         UPDATE reminders
         SET status = :status,
             matched_transaction_id = :matchedTransactionId,
+            delivery_stage = CASE WHEN reminder_type = 'DELIVERY' THEN 'DELIVERED' ELSE delivery_stage END,
             updated_at_epoch_millis = :updatedAtEpochMillis
         WHERE reminder_id = :reminderId
         """,
@@ -727,6 +735,7 @@ interface ReminderScheduleDao {
         UPDATE reminders
         SET status = :status,
             matched_transaction_id = NULL,
+            delivery_stage = CASE WHEN reminder_type = 'DELIVERY' THEN 'SCHEDULED' ELSE delivery_stage END,
             updated_at_epoch_millis = :updatedAtEpochMillis,
             user_modified_at_epoch_millis = :updatedAtEpochMillis
         WHERE reminder_id = :reminderId
@@ -734,6 +743,25 @@ interface ReminderScheduleDao {
     )
     suspend fun reopenReminderByUser(
         reminderId: String,
+        status: String,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET title = :title,
+            status = :status,
+            matched_transaction_id = NULL,
+            delivery_stage = CASE WHEN reminder_type = 'DELIVERY' THEN 'SCHEDULED' ELSE delivery_stage END,
+            updated_at_epoch_millis = :updatedAtEpochMillis,
+            user_modified_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun reopenReminderByUserWithTitle(
+        reminderId: String,
+        title: String,
         status: String,
         updatedAtEpochMillis: Long,
     )

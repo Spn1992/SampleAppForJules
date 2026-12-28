@@ -52,10 +52,6 @@ class WaveEOnboardingContactsTest {
             completedCount++
             state.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() {
-            state.value = OnboardingCompletionState.Incomplete
-        }
     }
 
     private class FakeInstallSourceDetector : InstallSourceDetector {

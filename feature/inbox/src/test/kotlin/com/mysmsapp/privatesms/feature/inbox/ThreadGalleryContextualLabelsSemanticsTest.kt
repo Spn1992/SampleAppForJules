@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +93,31 @@ class ThreadGalleryContextualLabelsSemanticsTest {
         assertStarredUnstarDescription(0, "Remove star from message by Alex")
         assertStarredUnstarDescription(1, "Remove star from message by You")
         assertStarredUnstarDescription(2, "Remove star from message")
+    }
+
+    @Test
+    fun threadGalleryStarredTab_contextualizesShowInChatLabelsBySenderAndFallsBackWhenBlank() {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationThreadGalleryDialog(
+                    threadTitle = "Alex",
+                    content = sampleStarredGalleryContent(),
+                    isLoading = false,
+                    initialTab = ThreadGalleryTab.STARRED,
+                    onDismiss = {},
+                    onOpenPhoto = { _, _ -> },
+                    onOpenMediaFile = {},
+                    onOpenLink = {},
+                    onShowInChat = {},
+                    onUnstarMessage = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertStarredShowInChatSemantics(0, expectedDescription = "Show in chat, Alex")
+        assertStarredShowInChatSemantics(1, expectedDescription = "Show in chat, You")
+        assertStarredShowInChatSemantics(2, expectedDescription = null)
     }
 
     private fun sampleMediaGalleryContentWithLoadedPhotos(): ThreadGalleryContent {
@@ -202,6 +228,27 @@ class ThreadGalleryContextualLabelsSemanticsTest {
                     listOf(expectedDescription),
                 ),
             )
+    }
+
+    private fun assertStarredShowInChatSemantics(
+        index: Int,
+        expectedDescription: String?,
+    ) {
+        val node =
+            composeRule
+                .onNodeWithTag("thread_gallery_starred_show_in_chat_$index")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Show in chat"),
+            node.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+        val contentDescription = node.config.getOrNull(SemanticsProperties.ContentDescription)
+        if (expectedDescription == null) {
+            assertNull(contentDescription)
+        } else {
+            assertEquals(listOf(expectedDescription), contentDescription)
+        }
     }
 
     @Suppress("LongParameterList")

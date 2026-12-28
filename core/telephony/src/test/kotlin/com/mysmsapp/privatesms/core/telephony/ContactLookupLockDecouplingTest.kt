@@ -508,8 +508,6 @@ class ContactLookupLockDecouplingTest {
 
                     override suspend fun markOnboardingCompleted() = Unit
 
-                    override suspend fun resetOnboarding() = Unit
-
                     override fun isOnboardingCompletedSync(): Boolean = true
                 },
             smsRoleController =

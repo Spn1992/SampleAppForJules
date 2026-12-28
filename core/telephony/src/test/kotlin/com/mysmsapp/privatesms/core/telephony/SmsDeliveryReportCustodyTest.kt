@@ -144,10 +144,20 @@ class SmsDeliveryReportCustodyTest {
                     .single()
             val okId = ContentUris.parseId(okUri)
 
-            handler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+            handler.onDeliveryStatusResultSuspend(
+                okUri,
+                partIndex = 0,
+                totalParts = 2,
+                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+            )
             assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
 
-            handler.onDeliveryStatusResult(okUri, partIndex = 1, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+            handler.onDeliveryStatusResultSuspend(
+                okUri,
+                partIndex = 1,
+                totalParts = 2,
+                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+            )
             assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
 
             val failUri =
@@ -155,7 +165,12 @@ class SmsDeliveryReportCustodyTest {
                     .messageUris
                     .single()
             val failId = ContentUris.parseId(failUri)
-            handler.onDeliveryStatusResult(failUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_FAILED)
+            handler.onDeliveryStatusResultSuspend(
+                failUri,
+                partIndex = 0,
+                totalParts = 2,
+                providerDeliveryStatus = Telephony.Sms.STATUS_FAILED,
+            )
             assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[failId]?.status)
         }
 
@@ -179,7 +194,7 @@ class SmsDeliveryReportCustodyTest {
                 totalParts = 2,
                 resultCode = Activity.RESULT_OK,
             )
-            firstHandler.onDeliveryStatusResult(
+            firstHandler.onDeliveryStatusResultSuspend(
                 okUri,
                 partIndex = 0,
                 totalParts = 2,
@@ -204,7 +219,7 @@ class SmsDeliveryReportCustodyTest {
             )
             assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[okId]?.type)
 
-            restartedHandler.onDeliveryStatusResult(
+            restartedHandler.onDeliveryStatusResultSuspend(
                 okUri,
                 partIndex = 1,
                 totalParts = 2,
@@ -297,7 +312,7 @@ class SmsDeliveryReportCustodyTest {
                     .single()
             val smsId = ContentUris.parseId(initialUri)
             handler.onSendStatusResultSuspend(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
-            handler.onDeliveryStatusResult(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
+            handler.onDeliveryStatusResultSuspend(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
             assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[smsId]?.status)
 
             transport.capturedDeliveryIntents.clear()
@@ -686,8 +701,6 @@ class SmsDeliveryReportCustodyTest {
                         MutableStateFlow(OnboardingCompletionState.Completed)
 
                     override suspend fun markOnboardingCompleted() = Unit
-
-                    override suspend fun resetOnboarding() = Unit
                 },
             smsRoleController =
                 object : SmsRoleController {

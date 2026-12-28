@@ -238,6 +238,7 @@ import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -454,6 +455,9 @@ class ConversationActionBridge(
     val onMarkThreadAsUnread: (suspend () -> MarkThreadUnreadResult)? = null,
     val onViewFailedMessage: (() -> Unit)? = null,
     val onRetryAllFailedMessages: (() -> Unit)? = null,
+    val onConfirmSendPromoStop: (() -> Unit)? = null,
+    val onConfirmLocalPromoMute: (() -> Unit)? = null,
+    val onUndoPromoOptOut: (() -> Unit)? = null,
 )
 
 sealed interface MarkThreadUnreadResult {
@@ -585,6 +589,7 @@ data class ConversationMoveUiState(
     val isDateJumpLoadCapped: Boolean = false,
     val highlightJumpNonce: Int = 0,
     val failedSendSummary: FailedSendSummaryUiState = FailedSendSummaryUiState(),
+    val promoOptOutRecord: PromoOptOutRecord? = null,
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -2684,6 +2689,12 @@ fun ConversationMoveRuleScreen(
 
     val hasPhishingBanner = activePhishingBanner != null && !state.isMarkedNotSpam && !localDismissedPhishingBanner
     val canEmptySpam = hasPhishingBanner || state.isSpamThread
+    val promoOptOutController =
+        rememberConversationPromoOptOutController(
+            state = state,
+            hasPhishingBanner = hasPhishingBanner,
+            reportActionFeedback = reportActionFeedback,
+        )
     if (showEmptySpamDialog) {
         val spamMessageCount =
             state.messages
@@ -2834,6 +2845,10 @@ fun ConversationMoveRuleScreen(
                             ConversationTopBarTriageActions(
                                 isMuted = effectiveChatMuted,
                                 showEmptySpam = canEmptySpam,
+                                showPromoUnsubscribe = promoOptOutController.showControls,
+                                isPromoOptedOut = promoOptOutController.effectiveOptOutRecord != null,
+                                onRequestPromoUnsubscribe = promoOptOutController.requestUnsubscribe,
+                                onUndoPromoOptOut = promoOptOutController.undoOptOut,
                                 onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
                                 onOpenChatThemePicker = { showChatThemePickerSheet = true },
                                 onOpenNotificationSettings = { showNotificationSettingsSheet = true },
@@ -2966,6 +2981,16 @@ fun ConversationMoveRuleScreen(
                             reportActionFeedback(nudgeSnoozedText)
                         }
                     },
+                )
+            }
+
+            if (promoOptOutController.showControls) {
+                PromotionalOptOutBanner(
+                    optOutRecord = promoOptOutController.effectiveOptOutRecord,
+                    onRequestUnsubscribe = promoOptOutController.requestUnsubscribe,
+                    onUndoOptOut = promoOptOutController.undoOptOut,
+                    isBusy = state.isSendingReply,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
             }
 
@@ -5206,6 +5231,10 @@ private fun resolveTopBarTitleClick(
 internal data class ConversationTopBarTriageActions(
     val isMuted: Boolean = false,
     val showEmptySpam: Boolean = false,
+    val showPromoUnsubscribe: Boolean = false,
+    val isPromoOptedOut: Boolean = false,
+    val onRequestPromoUnsubscribe: () -> Unit = {},
+    val onUndoPromoOptOut: () -> Unit = {},
     val onOpenTextSizeControls: () -> Unit = {},
     val onOpenChatThemePicker: () -> Unit = {},
     val onOpenNotificationSettings: () -> Unit = {},

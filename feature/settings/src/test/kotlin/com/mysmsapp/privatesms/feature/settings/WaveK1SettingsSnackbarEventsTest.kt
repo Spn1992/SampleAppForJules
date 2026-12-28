@@ -340,8 +340,6 @@ class WaveK1SettingsSnackbarEventsTest {
                 override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         val guard = TelephonyAccessGuard(onboardingStore, roleController)
         val sorter =

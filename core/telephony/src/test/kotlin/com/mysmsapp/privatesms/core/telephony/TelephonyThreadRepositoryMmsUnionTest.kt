@@ -56,10 +56,6 @@ class TelephonyThreadRepositoryMmsUnionTest {
                 override suspend fun markOnboardingCompleted() {
                     // No-op in test
                 }
-
-                override suspend fun resetOnboarding() {
-                    // No-op in test
-                }
             }
         val roleController =
             object : SmsRoleController {

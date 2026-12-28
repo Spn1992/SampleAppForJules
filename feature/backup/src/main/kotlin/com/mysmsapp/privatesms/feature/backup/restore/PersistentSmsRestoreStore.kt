@@ -64,6 +64,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.DeliveryStage
+import com.mysmsapp.privatesms.core.model.DeliveryTitleNormalizer
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -2450,6 +2452,39 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             ?: existing?.matchedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
     }
 
+    private fun resolveRestoredDeliveryStage(
+        resolvedType: ReminderType,
+        resolvedStatus: ReminderStatus,
+        record: ReminderRecord,
+        existing: ReminderEntity?,
+        userModifiedAtEpochMillis: Long?,
+    ): String? {
+        if (resolvedType != ReminderType.DELIVERY) return null
+        if (resolvedStatus == ReminderStatus.COMPLETED) return DeliveryStage.DELIVERED.name
+        val incomingStage = parseOpenDeliveryStage(record.deliveryStage)
+        val existingStage = parseOpenDeliveryStage(existing?.deliveryStage)
+        val inferredLegacyStage =
+            DeliveryTitleNormalizer
+                .inferLegacyDeliveryStage(
+                    title = record.title,
+                    userModifiedAtEpochMillis = userModifiedAtEpochMillis,
+                )?.name
+        return incomingStage ?: existingStage ?: inferredLegacyStage ?: DeliveryStage.SCHEDULED.name
+    }
+
+    private fun parseOpenDeliveryStage(rawStage: String?): String? {
+        val parsed =
+            rawStage
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { runCatching { DeliveryStage.valueOf(it) }.getOrNull() }
+                ?: return null
+        return when (parsed) {
+            DeliveryStage.SCHEDULED, DeliveryStage.OUT_FOR_DELIVERY -> parsed.name
+            DeliveryStage.DELIVERED -> DeliveryStage.SCHEDULED.name
+        }
+    }
+
     @Suppress("LongParameterList")
     private fun buildRestoredReminderEntity(
         item: RestorableReminderRecord,
@@ -2461,39 +2496,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ): ReminderEntity {
         val record = item.record
         val resolvedMatchedTransactionId = resolveRestoredMatchedTransactionId(resolvedStatus, record, existing)
+        val resolvedDeliveryStage =
+            resolveRestoredDeliveryStage(
+                resolvedType = resolvedType,
+                resolvedStatus = resolvedStatus,
+                record = record,
+                existing = existing,
+                userModifiedAtEpochMillis = item.userModifiedAtEpochMillis,
+            )
         if (existing != null) {
-            if (keepExistingUserEdit) {
-                return existing.copy(
-                    sourceMessageId = existing.sourceMessageId ?: resolvedSourceMessageId,
-                )
-            }
-            val mergedUserModifiedAt = mergeUserModifiedAt(existing.userModifiedAtEpochMillis, item.userModifiedAtEpochMillis)
-            val mergedCreatedAt =
-                item.createdAtEpochMillis?.let { minOf(existing.createdAtEpochMillis, it) }
-                    ?: existing.createdAtEpochMillis
-            val mergedUpdatedAt =
-                maxOf(
-                    existing.updatedAtEpochMillis,
-                    item.updatedAtEpochMillis ?: record.dueEpochMs,
-                )
-            val (mergedWatermarkEpochMillis, mergedWatermarkTransactionId) =
-                mergeReconciledWatermark(existing, record)
-            return existing.copy(
-                sourceMessageId = resolvedSourceMessageId,
-                reminderType = resolvedType.name,
-                title = record.title,
-                providerName = record.providerName ?: existing.providerName,
-                eventEpochMillis = record.dueEpochMs,
-                amountPaise = record.amountMinorUnits,
-                referenceCode = record.sourceMessageFingerprint ?: existing.referenceCode,
-                status = resolvedStatus.name,
-                recurrenceRule = record.recurrenceRule ?: existing.recurrenceRule,
-                createdAtEpochMillis = mergedCreatedAt,
-                updatedAtEpochMillis = mergedUpdatedAt,
-                userModifiedAtEpochMillis = mergedUserModifiedAt,
-                matchedTransactionId = resolvedMatchedTransactionId,
-                lastReconciledPaymentEpochMillis = mergedWatermarkEpochMillis,
-                lastReconciledTransactionId = mergedWatermarkTransactionId,
+            return mergeRestoredReminderEntity(
+                item = item,
+                existing = existing,
+                resolvedType = resolvedType,
+                resolvedStatus = resolvedStatus,
+                resolvedSourceMessageId = resolvedSourceMessageId,
+                keepExistingUserEdit = keepExistingUserEdit,
+                resolvedMatchedTransactionId = resolvedMatchedTransactionId,
+                resolvedDeliveryStage = resolvedDeliveryStage,
             )
         }
         return ReminderEntity(
@@ -2513,6 +2533,55 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             matchedTransactionId = resolvedMatchedTransactionId,
             lastReconciledPaymentEpochMillis = record.lastReconciledPaymentEpochMillis,
             lastReconciledTransactionId = record.lastReconciledTransactionId,
+            deliveryStage = resolvedDeliveryStage,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun mergeRestoredReminderEntity(
+        item: RestorableReminderRecord,
+        existing: ReminderEntity,
+        resolvedType: ReminderType,
+        resolvedStatus: ReminderStatus,
+        resolvedSourceMessageId: Long?,
+        keepExistingUserEdit: Boolean,
+        resolvedMatchedTransactionId: String?,
+        resolvedDeliveryStage: String?,
+    ): ReminderEntity {
+        if (keepExistingUserEdit) {
+            return existing.copy(
+                sourceMessageId = existing.sourceMessageId ?: resolvedSourceMessageId,
+            )
+        }
+        val record = item.record
+        val mergedUserModifiedAt = mergeUserModifiedAt(existing.userModifiedAtEpochMillis, item.userModifiedAtEpochMillis)
+        val mergedCreatedAt =
+            item.createdAtEpochMillis?.let { minOf(existing.createdAtEpochMillis, it) }
+                ?: existing.createdAtEpochMillis
+        val mergedUpdatedAt =
+            maxOf(
+                existing.updatedAtEpochMillis,
+                item.updatedAtEpochMillis ?: record.dueEpochMs,
+            )
+        val (mergedWatermarkEpochMillis, mergedWatermarkTransactionId) =
+            mergeReconciledWatermark(existing, record)
+        return existing.copy(
+            sourceMessageId = resolvedSourceMessageId,
+            reminderType = resolvedType.name,
+            title = record.title,
+            providerName = record.providerName ?: existing.providerName,
+            eventEpochMillis = record.dueEpochMs,
+            amountPaise = record.amountMinorUnits,
+            referenceCode = record.sourceMessageFingerprint ?: existing.referenceCode,
+            status = resolvedStatus.name,
+            recurrenceRule = record.recurrenceRule ?: existing.recurrenceRule,
+            createdAtEpochMillis = mergedCreatedAt,
+            updatedAtEpochMillis = mergedUpdatedAt,
+            userModifiedAtEpochMillis = mergedUserModifiedAt,
+            matchedTransactionId = resolvedMatchedTransactionId,
+            lastReconciledPaymentEpochMillis = mergedWatermarkEpochMillis,
+            lastReconciledTransactionId = mergedWatermarkTransactionId,
+            deliveryStage = resolvedDeliveryStage,
         )
     }
 

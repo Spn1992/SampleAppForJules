@@ -258,8 +258,6 @@ data class AwayModeSettings(
     fun messageForPreset(preset: AwayModePreset): String =
         presetMessages[preset]?.trim()?.takeIf { it.isNotEmpty() } ?: preset.defaultReplyText
 
-    fun activeReplyText(): String = messageForPreset(activePreset)
-
     fun isExpiredAt(nowEpochMillis: Long): Boolean = expiresAtEpochMillis != null && nowEpochMillis >= expiresAtEpochMillis
 
     fun isSchedulePausedAt(nowEpochMillis: Long): Boolean =

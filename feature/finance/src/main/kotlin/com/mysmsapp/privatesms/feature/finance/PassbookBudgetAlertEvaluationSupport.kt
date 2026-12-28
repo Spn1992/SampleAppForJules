@@ -305,6 +305,11 @@ object PassbookBudgetAlertEvaluationSupport {
                 .toMap()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks)
         val customCategoriesById = customMeta.customCategories.associateBy { it.id }
+        val compiledRuleIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = customMeta.merchantRules,
+                patternRules = customMeta.merchantPatternRules,
+            )
 
         var netSpendPaise = 0L
         val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
@@ -316,9 +321,8 @@ object PassbookBudgetAlertEvaluationSupport {
                 PassbookExpenseCategorizer.categorizeKey(
                     txn = txn,
                     categoryOverrideKey = overrideKey,
-                    merchantRules = customMeta.merchantRules,
+                    compiledRuleIndex = compiledRuleIndex,
                     validCustomCategoryIds = validCustomIds,
-                    merchantPatternRules = customMeta.merchantPatternRules,
                 )
             val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
             val allocations =

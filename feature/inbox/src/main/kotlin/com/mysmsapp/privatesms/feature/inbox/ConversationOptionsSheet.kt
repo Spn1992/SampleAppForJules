@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -361,6 +362,34 @@ private fun ConversationOptionsThreadActionsSection(
             },
         )
     }
+    if (!isGroupMmsThread && triageActions.showPromoUnsubscribe) {
+        val optedOutLabel =
+            if (triageActions.isPromoOptedOut) {
+                stringResource(R.string.inbox_promo_opted_out_badge)
+            } else {
+                null
+            }
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_unsubscribe_promotions),
+            trailingLabel = optedOutLabel,
+            contentDescriptionOverride =
+                if (triageActions.isPromoOptedOut) {
+                    stringResource(R.string.inbox_menu_unsubscribe_promotions_opted_out_cd)
+                } else {
+                    null
+                },
+            icon = Icons.Outlined.Unsubscribe,
+            testTag = "conversation_menu_unsubscribe",
+            onClick = {
+                onDismiss()
+                if (triageActions.isPromoOptedOut) {
+                    triageActions.onUndoPromoOptOut()
+                } else {
+                    triageActions.onRequestPromoUnsubscribe()
+                }
+            },
+        )
+    }
     ConversationOptionsActionRow(
         label = stringResource(R.string.inbox_menu_details_and_privacy),
         icon = Icons.Outlined.Info,
@@ -423,6 +452,34 @@ private fun ConversationOptionsPrivacyActionsSection(
         )
     }
     if (!isGroupMmsThread) {
+        if (triageActions.showPromoUnsubscribe) {
+            val optedOutLabel =
+                if (triageActions.isPromoOptedOut) {
+                    stringResource(R.string.inbox_promo_opted_out_badge)
+                } else {
+                    null
+                }
+            ConversationOptionsActionRow(
+                label = stringResource(R.string.inbox_menu_unsubscribe_promotions),
+                trailingLabel = optedOutLabel,
+                contentDescriptionOverride =
+                    if (triageActions.isPromoOptedOut) {
+                        stringResource(R.string.inbox_menu_unsubscribe_promotions_opted_out_cd)
+                    } else {
+                        null
+                    },
+                icon = Icons.Outlined.Unsubscribe,
+                testTag = "conversation_details_menu_unsubscribe",
+                onClick = {
+                    onDismiss()
+                    if (triageActions.isPromoOptedOut) {
+                        triageActions.onUndoPromoOptOut()
+                    } else {
+                        triageActions.onRequestPromoUnsubscribe()
+                    }
+                },
+            )
+        }
         ConversationOptionsActionRow(
             label = stringResource(R.string.inbox_menu_block_sender),
             icon = Icons.Outlined.Block,

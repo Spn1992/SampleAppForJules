@@ -108,7 +108,6 @@ object TelephonyCustodyContract {
     val SMS_FAILED_CONTENT_URI: Uri = Uri.withAppendedPath(Telephony.Sms.CONTENT_URI, "failed")
 
     const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
-    const val MMS_MESSAGE_TYPE_RETRIEVE_CONF = 132 // 0x84
 
     const val MMS_STATUS_UNSTARTED = 128 // 0x80
     const val MMS_STATUS_DOWNLOADING = 129 // 0x81
@@ -2365,24 +2364,6 @@ class OutboundSmsCustodyHandler(
             totalParts = totalParts,
             providerDeliveryStatus = providerDeliveryStatus,
         )
-    }
-
-    internal fun onDeliveryStatusResult(
-        smsUri: Uri?,
-        partIndex: Int,
-        totalParts: Int,
-        providerDeliveryStatus: Int,
-    ) {
-        if (smsUri == null) return
-        ensureTrackersRestored()
-        runBlocking(Dispatchers.IO) {
-            processDeliveryStatusOutcomeSuspend(
-                smsUri = smsUri,
-                partIndex = partIndex,
-                totalParts = totalParts,
-                providerDeliveryStatus = providerDeliveryStatus,
-            )
-        }
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")

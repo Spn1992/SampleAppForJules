@@ -433,7 +433,7 @@ class WaveN833DeferMmsAutoVaultTest {
                             ),
                         ),
                     dateSeconds = (now + 2_000L) / 1_000L,
-                    pduMessageType = TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+                    pduMessageType = MMS_MESSAGE_TYPE_RETRIEVE_CONF,
                 )
             hooks.onInboundMmsCompletedSuspend(
                 InboundMmsCompletedEvent(
@@ -485,7 +485,7 @@ class WaveN833DeferMmsAutoVaultTest {
                             ),
                         ),
                     dateSeconds = (now + 1_000L) / 1_000L,
-                    pduMessageType = TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+                    pduMessageType = MMS_MESSAGE_TYPE_RETRIEVE_CONF,
                 )
             val threadId = provider.readMmsRecord(notifPduId)!!.pdu.originalThreadId
             database.vaultTrashDao().upsertVaultedThread(
@@ -798,7 +798,7 @@ class WaveN833DeferMmsAutoVaultTest {
                             ),
                         ),
                     dateSeconds = (now + 1_000L) / 1_000L,
-                    pduMessageType = TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+                    pduMessageType = MMS_MESSAGE_TYPE_RETRIEVE_CONF,
                 )
             coordinator.processInboundMms(
                 InboundMmsPostPersistenceRequest(
@@ -1225,5 +1225,9 @@ class WaveN833DeferMmsAutoVaultTest {
         }
 
         override fun getType(uri: Uri): String? = null
+    }
+
+    private companion object {
+        const val MMS_MESSAGE_TYPE_RETRIEVE_CONF = 132
     }
 }

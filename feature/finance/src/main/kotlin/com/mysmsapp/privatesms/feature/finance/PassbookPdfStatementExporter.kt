@@ -222,6 +222,7 @@ private object StatementDataBuilder {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(options.refundLinks)
         val linkedRefundCreditIds = options.refundLinks.mapTo(HashSet()) { it.refundTransactionId }
         val customCategoriesById = options.customCategories.associateBy { it.id }
+        val compiledRuleIndex = CompiledMerchantRuleIndex.compile(options.merchantCategoryRules, options.merchantPatternRules)
 
         val currencyAccumulators = LinkedHashMap<String, MutableCurrencyAccumulator>()
         val categoryAccumulators = LinkedHashMap<Pair<String, PassbookCategoryKey>, MutableCategoryAccumulator>()
@@ -234,7 +235,7 @@ private object StatementDataBuilder {
 
             val annotation = options.annotations[txn.id]
             val rawDebitRefund = refundTotalsByDebitId[txn.id] ?: 0L
-            val resolvedCategory = resolveFallbackCategory(txn, options, customCategoriesById)
+            val resolvedCategory = resolveFallbackCategory(txn, options, customCategoriesById, compiledRuleIndex)
 
             val isIncome = countsTowardPassbookIncome(txn, options.excludedIncomeSmsIds, linkedRefundCreditIds)
             val effectiveSpend = effectiveSpendPaise(txn, annotation, rawDebitRefund)
@@ -289,6 +290,7 @@ private object StatementDataBuilder {
         txn: FinancialTransaction,
         options: PassbookPdfStatementOptions,
         customCategoriesById: Map<String, PassbookCustomCategory>,
+        compiledRuleIndex: CompiledMerchantRuleIndex,
     ): PassbookResolvedCategory {
         val effectiveOverrideKey =
             options.categoryKeyOverrides[txn.id]
@@ -298,9 +300,8 @@ private object StatementDataBuilder {
             PassbookExpenseCategorizer.categorizeKey(
                 txn = txn,
                 categoryOverrideKey = effectiveOverrideKey,
-                merchantRules = options.merchantCategoryRules,
+                compiledRuleIndex = compiledRuleIndex,
                 validCustomCategoryIds = customCategoriesById.keys,
-                merchantPatternRules = options.merchantPatternRules,
             )
         return resolvePassbookCategory(resolvedKey, customCategoriesById)
     }

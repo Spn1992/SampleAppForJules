@@ -347,10 +347,6 @@ class MmsProviderPersistenceUnificationTest {
         override suspend fun markOnboardingCompleted() {
             // no-op
         }
-
-        override suspend fun resetOnboarding() {
-            // no-op
-        }
     }
 
     private class HeldSmsRoleController : SmsRoleController {

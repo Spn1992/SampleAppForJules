@@ -269,8 +269,6 @@ class ActiveSimSlotResolutionTest {
                             override fun completionStateSync(): OnboardingCompletionState = state.value
 
                             override suspend fun markOnboardingCompleted() = Unit
-
-                            override suspend fun resetOnboarding() = Unit
                         },
                     smsRoleController =
                         object : SmsRoleController {

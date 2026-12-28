@@ -2,11 +2,11 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -25,16 +25,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.util.Locale
@@ -115,6 +125,7 @@ internal fun PassbookOfflineFxRatesSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.passbook_offline_fx_sheet_subtitle),
@@ -204,13 +215,14 @@ private fun OfflineFxDetectedCurrenciesSection(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
         ) {
             currencies.forEach { code ->
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = selectedCode == code,
                     onClick = { onSelectCode(code) },
                     label = { Text(code) },
@@ -242,39 +254,66 @@ private fun OfflineFxRateEditorForm(
             stringResource(R.string.passbook_offline_fx_rate_label_generic)
         }
 
+    val currencyError =
+        if (validationErrorRes == R.string.passbook_offline_fx_error_currency) {
+            stringResource(R.string.passbook_offline_fx_error_currency)
+        } else {
+            null
+        }
+    val rateError =
+        if (validationErrorRes == R.string.passbook_offline_fx_error_rate) {
+            stringResource(R.string.passbook_offline_fx_error_rate)
+        } else {
+            null
+        }
+    val fontScale = LocalDensity.current.fontScale
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            PrivateSmsLabeledTextField(
-                value = currencyInput,
-                onValueChange = onCurrencyChange,
-                label = stringResource(R.string.passbook_offline_fx_currency_label),
-                placeholder = "USD",
-                singleLine = true,
-                keyboardOptions =
-                    KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Characters,
-                        autoCorrectEnabled = false,
-                    ),
-                modifier =
-                    Modifier
-                        .weight(0.42f)
-                        .testTag(PassbookOfflineFxTestTags.CURRENCY_INPUT),
-            )
-            PrivateSmsLabeledTextField(
-                value = rateInput,
-                onValueChange = onRateChange,
-                label = rateLabel,
-                placeholder = stringResource(R.string.passbook_offline_fx_rate_placeholder),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier =
-                    Modifier
-                        .weight(0.58f)
-                        .testTag(PassbookOfflineFxTestTags.RATE_INPUT),
-            )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackInputs =
+                shouldReflowAdaptiveLayout(
+                    maxWidth = maxWidth,
+                    fontScale = fontScale,
+                )
+            if (stackInputs) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OfflineFxCurrencyInputField(
+                        currencyInput = currencyInput,
+                        errorMessage = currencyError,
+                        onCurrencyChange = onCurrencyChange,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OfflineFxRateInputField(
+                        rateInput = rateInput,
+                        rateLabel = rateLabel,
+                        errorMessage = rateError,
+                        onRateChange = onRateChange,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OfflineFxCurrencyInputField(
+                        currencyInput = currencyInput,
+                        errorMessage = currencyError,
+                        onCurrencyChange = onCurrencyChange,
+                        modifier = Modifier.weight(0.42f),
+                    )
+                    OfflineFxRateInputField(
+                        rateInput = rateInput,
+                        rateLabel = rateLabel,
+                        errorMessage = rateError,
+                        onRateChange = onRateChange,
+                        modifier = Modifier.weight(0.58f),
+                    )
+                }
+            }
         }
 
         if (normalizedCode != null && parsedMicro != null) {
@@ -291,16 +330,10 @@ private fun OfflineFxRateEditorForm(
                 text = stringResource(R.string.passbook_offline_fx_preview, sampleForeign, sampleInr),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag(PassbookOfflineFxTestTags.PREVIEW_TEXT),
-            )
-        }
-
-        if (validationErrorRes != null) {
-            Text(
-                text = stringResource(validationErrorRes),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag(PassbookOfflineFxTestTags.ERROR_TEXT),
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(PassbookOfflineFxTestTags.PREVIEW_TEXT),
             )
         }
 
@@ -318,6 +351,51 @@ private fun OfflineFxRateEditorForm(
 }
 
 @Composable
+private fun OfflineFxCurrencyInputField(
+    currencyInput: String,
+    errorMessage: String?,
+    onCurrencyChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PrivateSmsLabeledTextField(
+        value = currencyInput,
+        onValueChange = onCurrencyChange,
+        label = stringResource(R.string.passbook_offline_fx_currency_label),
+        placeholder = "USD",
+        errorMessage = errorMessage,
+        errorTestTag = PassbookOfflineFxTestTags.ERROR_TEXT,
+        singleLine = true,
+        keyboardOptions =
+            KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
+            ),
+        modifier = modifier.testTag(PassbookOfflineFxTestTags.CURRENCY_INPUT),
+    )
+}
+
+@Composable
+private fun OfflineFxRateInputField(
+    rateInput: String,
+    rateLabel: String,
+    errorMessage: String?,
+    onRateChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PrivateSmsLabeledTextField(
+        value = rateInput,
+        onValueChange = onRateChange,
+        label = rateLabel,
+        placeholder = stringResource(R.string.passbook_offline_fx_rate_placeholder),
+        errorMessage = errorMessage,
+        errorTestTag = PassbookOfflineFxTestTags.ERROR_TEXT,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = modifier.testTag(PassbookOfflineFxTestTags.RATE_INPUT),
+    )
+}
+
+@Composable
 private fun OfflineFxSavedRatesSection(
     rates: List<OfflineFxRate>,
     onEditRate: (OfflineFxRate) -> Unit,
@@ -329,6 +407,7 @@ private fun OfflineFxSavedRatesSection(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
         )
         if (rates.isEmpty()) {
             Text(
@@ -348,6 +427,7 @@ private fun OfflineFxSavedRatesSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflineFxSavedRateRow(
     rate: OfflineFxRate,
@@ -355,6 +435,8 @@ private fun OfflineFxSavedRateRow(
     onRemove: () -> Unit,
 ) {
     val formattedRate = PassbookOfflineFxResolver.formatRateFromMicroInr(rate.rateMicroInrPerUnit)
+    val editCd = stringResource(R.string.passbook_offline_fx_edit_action_cd, rate.currencyCode)
+    val removeCd = stringResource(R.string.passbook_offline_fx_remove_action_cd, rate.currencyCode)
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -364,55 +446,63 @@ private fun OfflineFxSavedRateRow(
                 .fillMaxWidth()
                 .testTag(PassbookOfflineFxTestTags.rateRow(rate.currencyCode)),
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.passbook_offline_fx_row_rate, rate.currencyCode, formattedRate),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                if (rate.updatedAtEpochMillis > 0L) {
+        AdaptiveHeaderRow(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 4.dp,
+            titleContent = { titleModifier ->
+                Column(modifier = titleModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text =
-                            stringResource(
-                                R.string.passbook_offline_fx_row_updated,
-                                PassbookDateFormatters.formatCashDate(rate.updatedAtEpochMillis),
-                            ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = stringResource(R.string.passbook_offline_fx_row_rate, rate.currencyCode, formattedRate),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (rate.updatedAtEpochMillis > 0L) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.passbook_offline_fx_row_updated,
+                                    PassbookDateFormatters.formatCashDate(rate.updatedAtEpochMillis),
+                                ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }
-            TextButton(
-                onClick = onEdit,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookOfflineFxTestTags.editRateButton(rate.currencyCode)),
-            ) {
-                Text(text = stringResource(R.string.passbook_offline_fx_edit_action))
-            }
-            TextButton(
-                onClick = onRemove,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookOfflineFxTestTags.removeRateButton(rate.currencyCode)),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_offline_fx_remove_action),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
+            },
+            trailingContent = {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onEdit,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = editCd }
+                                .testTag(PassbookOfflineFxTestTags.editRateButton(rate.currencyCode)),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_offline_fx_edit_action))
+                    }
+                    TextButton(
+                        onClick = onRemove,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = removeCd }
+                                .testTag(PassbookOfflineFxTestTags.removeRateButton(rate.currencyCode)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_offline_fx_remove_action),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -444,34 +534,45 @@ internal fun TransactionDetailForeignInrCard(
             annotation = previewAnnotation,
             offlineFxRates = offlineFxRates,
         )
-    val statusText =
+    val (statusVisualText, statusSpokenText) =
         when (resolvedDetail?.source) {
             OfflineInrResolutionSource.TRANSACTION_OVERRIDE -> {
-                val formatted =
+                val amountDisplay =
                     passbookMaskedAmountDisplay(
                         paise = resolvedDetail.amountPaise,
                         hideBalances = isEffectivelyMasked,
-                    ).visualText
-                stringResource(R.string.passbook_detail_foreign_inr_status_override, formatted)
+                    )
+                stringResource(R.string.passbook_detail_foreign_inr_status_override, amountDisplay.visualText) to
+                    stringResource(R.string.passbook_detail_foreign_inr_status_override, amountDisplay.spokenText)
             }
             OfflineInrResolutionSource.CURRENCY_TABLE_RATE -> {
                 val rate = resolvedDetail.appliedRate
                 val rateFormatted =
                     rate?.let { PassbookOfflineFxResolver.formatRateFromMicroInr(it.rateMicroInrPerUnit) }.orEmpty()
-                val converted =
+                val amountDisplay =
                     passbookMaskedAmountDisplay(
                         paise = resolvedDetail.amountPaise,
                         hideBalances = isEffectivelyMasked,
-                    ).visualText
+                    )
                 stringResource(
                     R.string.passbook_detail_foreign_inr_status_rate,
                     currencyCode,
                     rateFormatted,
-                    converted,
-                )
+                    amountDisplay.visualText,
+                ) to
+                    stringResource(
+                        R.string.passbook_detail_foreign_inr_status_rate,
+                        currencyCode,
+                        rateFormatted,
+                        amountDisplay.spokenText,
+                    )
             }
-            else -> stringResource(R.string.passbook_detail_foreign_inr_status_unconverted, currencyCode)
+            else -> {
+                val unconverted = stringResource(R.string.passbook_detail_foreign_inr_status_unconverted, currencyCode)
+                unconverted to unconverted
+            }
         }
+    val hasOverride = parsedBilledInrOverridePaise != null || billedInrOverrideState.text.isNotEmpty()
 
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -491,9 +592,12 @@ internal fun TransactionDetailForeignInrCard(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
-            Text(
-                text = statusText,
+            PassbookMaskedText(
+                visualText = statusVisualText,
+                spokenText = statusSpokenText,
+                isMasked = isEffectivelyMasked,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -507,31 +611,42 @@ internal fun TransactionDetailForeignInrCard(
                 errorMessage = billedInrOverrideError,
                 inputTestTag = PassbookOfflineFxTestTags.DETAIL_OVERRIDE_INPUT,
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (parsedBilledInrOverridePaise != null || billedInrOverrideState.text.isNotEmpty()) {
+            if (hasOverride) {
+                AdaptiveActionRow(
+                    leadingContent = {
+                        TextButton(
+                            onClick = onClearOverride,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookOfflineFxTestTags.DETAIL_OVERRIDE_CLEAR),
+                        ) {
+                            Text(text = stringResource(R.string.passbook_detail_billed_inr_override_clear))
+                        }
+                    },
+                    trailingContent = {
+                        TextButton(
+                            onClick = { onOpenOfflineFxRates(currencyCode) },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookOfflineFxTestTags.DETAIL_SET_RATE_BUTTON),
+                        ) {
+                            Text(text = stringResource(R.string.passbook_detail_set_fx_rate_action, currencyCode))
+                        }
+                    },
+                )
+            } else {
+                AdaptiveActionRow {
                     TextButton(
-                        onClick = onClearOverride,
+                        onClick = { onOpenOfflineFxRates(currencyCode) },
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(PassbookOfflineFxTestTags.DETAIL_OVERRIDE_CLEAR),
+                                .testTag(PassbookOfflineFxTestTags.DETAIL_SET_RATE_BUTTON),
                     ) {
-                        Text(text = stringResource(R.string.passbook_detail_billed_inr_override_clear))
+                        Text(text = stringResource(R.string.passbook_detail_set_fx_rate_action, currencyCode))
                     }
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                TextButton(
-                    onClick = { onOpenOfflineFxRates(currencyCode) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookOfflineFxTestTags.DETAIL_SET_RATE_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.passbook_detail_set_fx_rate_action, currencyCode))
                 }
             }
         }

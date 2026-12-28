@@ -138,4 +138,16 @@
         <item quantity="one">Clear %1$d matching expired offer? Active filters limit this action so hidden expired offers stay untouched.</item>
         <item quantity="other">Clear %1$d matching expired offers? Active filters limit this action so hidden expired offers stay untouched.</item>
     </plurals>
+
+    <!-- Promotional SMS opt-out -->
+    <string name="offers_detail_unsubscribe">Unsubscribe</string>
+    <string name="offers_detail_unsubscribe_cd">Unsubscribe from %1$s promotions</string>
+    <string name="offers_detail_opted_out_badge">Opted Out</string>
+    <string name="offers_detail_opted_out_stop_sent">Opted out · STOP sent to %1$s. Future promotions are muted locally.</string>
+    <string name="offers_detail_opted_out_local_mute">Opted out · Future promotions from %1$s are muted locally.</string>
+    <string name="offers_detail_opt_out_undo">Undo</string>
+    <string name="offers_unsubscribe_stop_sent_snackbar">STOP sent and promotions muted locally.</string>
+    <string name="offers_unsubscribe_local_mute_snackbar">Future promotions muted locally.</string>
+    <string name="offers_unsubscribe_undo_snackbar">Promotional opt-out removed.</string>
+    <string name="offers_unsubscribe_send_failed_error">Could not send STOP SMS. You can retry or mute promotions locally instead.</string>
 </resources>

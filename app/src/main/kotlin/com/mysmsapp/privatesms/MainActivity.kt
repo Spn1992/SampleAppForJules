@@ -3133,6 +3133,18 @@ class MainActivity : FragmentActivity() {
                                 }
 
                                 composable<OffersDestination> {
+                                    val offersIsSmsRoleHeld = smsRoleController.isSmsRoleHeld()
+                                    val offersActiveSimLabel by
+                                        produceState<String?>(initialValue = null, key1 = activeSimProvider) {
+                                            value =
+                                                withContext(Dispatchers.IO) {
+                                                    runCatchingNonCancellation {
+                                                        val sims = activeSimProvider.get().getActiveSims()
+                                                        sims.firstOrNull { it.isDefaultSms }?.chipLabel
+                                                            ?: sims.firstOrNull()?.chipLabel
+                                                    }.getOrNull()
+                                                }
+                                        }
                                     OffersRoute(
                                         onBackClick = { navController.popBackStack() },
                                         onOpenSourceSms = { smsId, senderAddress ->
@@ -3162,6 +3174,24 @@ class MainActivity : FragmentActivity() {
                                             directBootScheduleCoordinator.dismissReminder(
                                                 reminderId = reminderId,
                                             )
+                                        },
+                                        isSmsRoleHeld = offersIsSmsRoleHeld,
+                                        activeSimLabel = offersActiveSimLabel,
+                                        onSendStopSms = { senderAddress ->
+                                            if (!smsRoleController.isSmsRoleHeld()) {
+                                                false
+                                            } else {
+                                                withContext(Dispatchers.IO) {
+                                                    val subId = activeSimProvider.get().getDefaultSmsSubscriptionId()
+                                                    val result =
+                                                        outboundSmsCustodyHandler.get().sendAndPersistSmsSuspend(
+                                                            recipients = listOf(senderAddress),
+                                                            body = com.mysmsapp.privatesms.core.model.PromoOptOutClassifier.STOP_SMS_TEXT,
+                                                            subId = subId,
+                                                        )
+                                                    result is com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent
+                                                }
+                                            }
                                         },
                                     )
                                 }

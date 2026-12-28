@@ -162,6 +162,7 @@ internal fun LazyListScope.settledActivityItems(
     manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    compiledMerchantRuleIndex: CompiledMerchantRuleIndex? = null,
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo> = emptyMap(),
     minAmountPaise: Long? = null,
@@ -353,6 +354,12 @@ internal fun LazyListScope.settledActivityItems(
         val totalCount = combined.size
         val customCategoriesById =
             if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
+        val resolvedRuleIndex =
+            compiledMerchantRuleIndex
+                ?: CompiledMerchantRuleIndex.compile(
+                    exactRules = merchantCategoryRules,
+                    patternRules = merchantPatternRules,
+                )
         itemsIndexed(
             items = combined,
             key = { _, txn -> txn.id },
@@ -368,8 +375,7 @@ internal fun LazyListScope.settledActivityItems(
                 categoryOverrides = categoryOverrides,
                 categoryKeyOverrides = categoryKeyOverrides,
                 manualCashCategories = manualCashCategories,
-                merchantCategoryRules = merchantCategoryRules,
-                merchantPatternRules = merchantPatternRules,
+                compiledMerchantRuleIndex = resolvedRuleIndex,
                 annotation = transactionAnnotations[txn.id],
                 refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
                 selectedCategoryKey = selectedCategoryKey,
@@ -394,8 +400,7 @@ private fun SettledActivityRowSelectionSlot(
     categoryOverrides: Map<String, PassbookExpenseCategory>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
     manualCashCategories: Map<String, PassbookExpenseCategory> = emptyMap(),
-    merchantCategoryRules: Map<String, PassbookCategoryKey>,
-    merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+    compiledMerchantRuleIndex: CompiledMerchantRuleIndex,
     annotation: TransactionAnnotation?,
     refundDisplayInfo: TransactionRefundDisplayInfo?,
     selectedCategoryKey: PassbookCategoryKey?,
@@ -413,13 +418,12 @@ private fun SettledActivityRowSelectionSlot(
             categoryKeyOverrides,
             categoryOverrides,
             manualCashCategories,
-            merchantCategoryRules,
-            merchantPatternRules,
+            compiledMerchantRuleIndex,
         ) {
             categoryKeyOverrides[txn.id]
                 ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
-                ?: resolveMerchantRuleCategoryKeyForRow(txn, merchantCategoryRules, merchantPatternRules)
+                ?: compiledMerchantRuleIndex.resolveCategoryKey(txn)
         }
     val customLabel =
         remember(explicitKey, customCategories) {
@@ -440,8 +444,7 @@ private fun SettledActivityRowSelectionSlot(
             txn,
             annotation,
             explicitKey,
-            merchantCategoryRules,
-            merchantPatternRules,
+            compiledMerchantRuleIndex,
             customCategoriesById,
             refundDisplayInfo,
         ) {
@@ -449,8 +452,7 @@ private fun SettledActivityRowSelectionSlot(
                 val fallbackKey =
                     explicitKey ?: PassbookExpenseCategorizer.categorizeKey(
                         txn = txn,
-                        merchantRules = merchantCategoryRules,
-                        merchantPatternRules = merchantPatternRules,
+                        compiledRuleIndex = compiledMerchantRuleIndex,
                         validCustomCategoryIds = customCategoriesById.keys,
                     )
                 resolveCategoryAllocationsPaise(
@@ -494,18 +496,6 @@ private fun SettledActivityRowSelectionSlot(
         onClick = onClick,
         onLongClick = onLongClick,
     )
-}
-
-private fun resolveMerchantRuleCategoryKeyForRow(
-    txn: FinancialTransaction,
-    merchantCategoryRules: Map<String, PassbookCategoryKey>,
-    merchantPatternRules: List<PassbookMerchantPatternRule>,
-): PassbookCategoryKey? {
-    val canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn)
-    val legacyKey = normalizeMerchantRuleKey(txn.merchantNormalized)
-    return merchantCategoryRules[canonicalKey]
-        ?: merchantCategoryRules[legacyKey]
-        ?: PassbookExpenseCategorizer.findMatchingPatternRule(txn, merchantPatternRules)?.categoryKey
 }
 
 @Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod")

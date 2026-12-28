@@ -181,8 +181,6 @@ class BaselineHydrationCompletionTest {
                     MutableStateFlow(OnboardingCompletionState.Completed)
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         val roleController =
             object : SmsRoleController {

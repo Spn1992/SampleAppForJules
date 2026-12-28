@@ -341,4 +341,19 @@
     <string name="photo_lightbox_pan_up_cd">Pan up</string>
     <string name="photo_lightbox_pan_down_cd">Pan down</string>
     <string name="photo_lightbox_pan_right_cd">Pan right</string>
+
+    <!-- PromoUnsubscribeConfirmationDialog -->
+    <string name="promo_unsubscribe_dialog_title">Unsubscribe from promotions?</string>
+    <string name="promo_unsubscribe_send_stop_body">Send an SMS reply to %1$s to opt out of promotional messages.</string>
+    <string name="promo_unsubscribe_sms_preview_label">Message:</string>
+    <string name="promo_unsubscribe_sim_slot_format">Sending via %1$s</string>
+    <string name="promo_unsubscribe_default_sim_label">Default SIM</string>
+    <string name="promo_unsubscribe_carrier_and_safety_note">Standard carrier SMS rates may apply. Transactional and OTP alerts will not be blocked, and no existing messages will be deleted.</string>
+    <string name="promo_unsubscribe_one_way_alphanumeric_body">%1$s is a one-way alphanumeric sender header that cannot receive SMS replies, so sending STOP is not possible. You can mute future promotional alerts from this sender locally instead.</string>
+    <string name="promo_unsubscribe_not_default_sms_body">MySMSApp is not currently your default SMS app, so it cannot send a STOP SMS to %1$s. You can mute future promotional alerts from this sender locally instead.</string>
+    <string name="promo_unsubscribe_non_replyable_body">%1$s cannot receive SMS replies. You can mute future promotional alerts from this sender locally instead.</string>
+    <string name="promo_unsubscribe_local_mute_safety_note">Future promotional notifications from this sender will stay muted locally. Transactional and OTP alerts remain active, and all messages stay intact.</string>
+    <string name="promo_unsubscribe_send_stop_cta">Send STOP</string>
+    <string name="promo_unsubscribe_mute_locally_instead_cta">Mute locally</string>
+    <string name="promo_unsubscribe_mute_locally_cta">Mute promotions locally</string>
 </resources>

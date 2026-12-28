@@ -31,8 +31,6 @@ interface OnboardingStateStore {
     fun isOnboardingCompletedSync(): Boolean = completionStateSync() == OnboardingCompletionState.Completed
 
     suspend fun markOnboardingCompleted()
-
-    suspend fun resetOnboarding()
 }
 
 @Singleton
@@ -87,15 +85,6 @@ class DataStoreOnboardingStateStore(
                 prefs[KEY_ONBOARDING_COMPLETED] = true
             },
             transformState = { OnboardingCompletionState.Completed },
-        )
-    }
-
-    override suspend fun resetOnboarding() {
-        mirroredStore.edit(
-            transformPreferences = { prefs ->
-                prefs[KEY_ONBOARDING_COMPLETED] = false
-            },
-            transformState = { OnboardingCompletionState.Incomplete },
         )
     }
 

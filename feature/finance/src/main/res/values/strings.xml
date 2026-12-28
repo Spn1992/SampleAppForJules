@@ -1026,6 +1026,7 @@
     <string name="passbook_csv_import_recent_batches_empty">No CSV imports yet. Pick a Passbook export, Bluecoins CSV, or any bank statement CSV.</string>
     <string name="passbook_csv_import_batch_meta">%1$s · %2$d imported · %3$d skipped · %4$d errors</string>
     <string name="passbook_csv_import_undo_batch_cta">Undo</string>
+    <string name="passbook_csv_import_undo_batch_cd">Undo import %1$s</string>
     <string name="passbook_csv_import_undo_confirm_title">Undo import batch?</string>
     <string name="passbook_csv_import_undo_confirm_body">This will permanently remove all %1$d transactions imported from %2$s. Your SMS-derived transactions and other imports will not be touched.</string>
     <string name="passbook_csv_import_undo_confirm_action">Undo batch</string>
@@ -1157,7 +1158,9 @@
     <string name="passbook_offline_fx_row_rate">1 %1$s = ₹%2$s</string>
     <string name="passbook_offline_fx_row_updated">Updated %1$s</string>
     <string name="passbook_offline_fx_edit_action">Edit</string>
+    <string name="passbook_offline_fx_edit_action_cd">Edit %1$s rate</string>
     <string name="passbook_offline_fx_remove_action">Remove</string>
+    <string name="passbook_offline_fx_remove_action_cd">Remove %1$s rate</string>
     <string name="passbook_detail_foreign_inr_title">INR conversion (offline)</string>
     <string name="passbook_detail_foreign_inr_status_override">Included in INR totals using billed INR override (%1$s).</string>
     <string name="passbook_detail_foreign_inr_status_rate">Included in INR totals at 1 %1$s = ₹%2$s (%3$s).</string>

@@ -305,8 +305,6 @@ class OutboundParticipationUnknownSenderQuarantineTest {
         override fun isOnboardingCompletedSync(): Boolean = true
 
         override suspend fun markOnboardingCompleted() = Unit
-
-        override suspend fun resetOnboarding() = Unit
     }
 
     private object HeldSmsRoleController : SmsRoleController {

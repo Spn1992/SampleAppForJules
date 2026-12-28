@@ -5,7 +5,8 @@ import java.time.LocalDate
 internal object PassbookManualRecurringForecastSupport {
     fun appendManualRecurringDebitBills(
         input: PassbookForwardCashflowInput,
-        dateRange: ClosedRange<LocalDate>,
+        today: LocalDate,
+        windowEnd: LocalDate,
         target: MutableList<PassbookForecastBillItem>,
     ) {
         if (!isManualCashAccountInScope(input)) return
@@ -13,12 +14,13 @@ internal object PassbookManualRecurringForecastSupport {
             .asSequence()
             .filter { it.isActive && it.isDebit && it.amountPaise > 0L && it.merchantName.isNotBlank() }
             .forEach { template ->
+                val rangeStart = if (template.startDate.isBefore(today)) template.startDate else today
                 val dates =
                     PassbookManualRecurringScheduleEngine.projectUpcomingDatesInRange(
                         template = template,
                         processedKeys = input.processedOccurrenceKeys,
-                        rangeStart = dateRange.start,
-                        rangeEnd = dateRange.endInclusive,
+                        rangeStart = rangeStart,
+                        rangeEnd = windowEnd,
                     )
                 dates.forEach { dueDate ->
                     target.add(
@@ -30,6 +32,7 @@ internal object PassbookManualRecurringForecastSupport {
                             amountPaise = template.amountPaise,
                             accountId = MANUAL_CASH_ACCOUNT_ID,
                             accountLast4 = MANUAL_CASH_LAST4,
+                            isOverdue = dueDate.isBefore(today),
                         ),
                     )
                 }

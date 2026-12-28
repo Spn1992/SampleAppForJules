@@ -33,6 +33,7 @@ import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatch
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionEntryPoint
 import com.mysmsapp.privatesms.feature.applock.AppLockTestTags
@@ -40,6 +41,7 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingTestTags
 import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -445,7 +447,8 @@ class NotificationDeepLinkNavigationTest {
             if (onboardingCompleted) {
                 onboardingStore.markOnboardingCompleted()
             } else {
-                onboardingStore.resetOnboarding()
+                val hydratedState = onboardingStore.completionState.first { it != OnboardingCompletionState.Loading }
+                assertEquals(OnboardingCompletionState.Incomplete, hydratedState)
             }
             auth.awaitHydration()
         }

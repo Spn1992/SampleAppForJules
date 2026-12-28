@@ -91,7 +91,12 @@
     <string name="reminders_completed_paid">Paid</string>
     <string name="reminders_completed_paid_via_passbook">Paid via Passbook</string>
     <string name="reminders_passbook_provenance_badge">Auto-matched via Passbook</string>
+    <string name="reminders_completed_delivered">Delivered</string>
     <string name="reminders_completed_done">Completed</string>
+    <string name="reminders_delivery_status_out_for_delivery">Out for delivery</string>
+    <string name="reminders_delivery_status_arriving_today">Arriving today</string>
+    <string name="reminders_delivery_status_arriving_tomorrow">Arriving tomorrow</string>
+    <string name="reminders_delivery_status_expected_date">Expected %1$s</string>
     <string name="reminders_subtitle_suggested_format">Detected from SMS · %1$s · Confirm to enable alert</string>
     <string name="reminders_subtitle_private_local">Private local reminder</string>
     <string name="reminders_smart_assist_book_cab">Book Cab</string>

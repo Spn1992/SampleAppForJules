@@ -48,6 +48,7 @@ data class ReminderRecord(
     val lastReconciledPaymentEpochMillis: Long? = null,
     val lastReconciledTransactionId: String? = null,
     val matchedTransactionId: String? = null,
+    val deliveryStage: String? = null,
 )
 
 @Serializable
