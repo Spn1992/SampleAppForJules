@@ -150,6 +150,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.error
@@ -215,6 +216,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRational
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
@@ -5576,9 +5579,10 @@ private fun ConversationHeaderAutoDeleteBadge(
         shape = MaterialTheme.shapes.extraSmall,
         modifier =
             Modifier
-                .semantics(mergeDescendants = true) {
+                .testTag("conversation_header_auto_delete_indicator")
+                .clearAndSetSemantics {
                     contentDescription = accessibilityDescription
-                }.testTag("conversation_header_auto_delete_indicator"),
+                },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
@@ -6900,10 +6904,13 @@ internal fun MmsAudioPlayerPill(
     val pillBg = if (isOutbound) outboundAttachment.container else colors.surfaceContainerLow
     val pillFg = if (isOutbound) outboundAttachment.content else colors.onSurface
     val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
+    val textMaxLines = adaptiveMaxLines()
+    val textOverflow = adaptiveTextOverflow()
+    val pillShape = if (textMaxLines > 1) MaterialTheme.shapes.medium else CircleShape
 
     Surface(
         color = pillBg,
-        shape = CircleShape,
+        shape = pillShape,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
         modifier =
             Modifier
@@ -6951,14 +6958,15 @@ internal fun MmsAudioPlayerPill(
                     text = part.filename ?: stringResource(R.string.inbox_media_voice_note_fallback),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                     color = pillFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = textMaxLines,
+                    overflow = textOverflow,
                 )
                 Text(
                     text = durationLabel ?: stringResource(R.string.inbox_media_audio_clip_fallback),
                     style = MaterialTheme.typography.labelSmall,
                     color = subFg,
-                    maxLines = 1,
+                    maxLines = textMaxLines,
+                    overflow = textOverflow,
                 )
             }
 
@@ -7055,20 +7063,22 @@ private fun MmsAttachmentRowCard(
                         )
                     }
                 }
+                val textMaxLines = adaptiveMaxLines()
+                val textOverflow = adaptiveTextOverflow()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                         color = cardFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = subFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
                     )
                 }
             }

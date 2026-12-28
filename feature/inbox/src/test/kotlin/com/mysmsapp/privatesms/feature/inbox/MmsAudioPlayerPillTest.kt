@@ -3,15 +3,24 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -285,6 +294,68 @@ class MmsAudioPlayerPillTest {
                 true
             }.getOrDefault(false)
         }
+    }
+
+    @Test
+    fun `MmsAudioPlayerPill wraps long filename and duration without clipping at 200 percent font scale`() {
+        val longFilename = "quarterly_family_reunion_voice_recording_final_cut.m4a"
+        val part =
+            ThreadMmsPart(
+                partId = 606L,
+                partUri = Uri.parse("content://mms/part/606"),
+                contentType = "audio/mp4",
+                filename = longFilename,
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        MmsAudioPlayerPill(
+                            part = part,
+                            isOutbound = false,
+                            ioDispatcher = ioDispatcher,
+                            playerFactory = { RecordingMmsAudioMediaPlayer() },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("mms_audio_part_606", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("mms_audio_toggle_606", useUnmergedTree = true).assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithTag("mms_save_part_606", useUnmergedTree = true).assertHeightIsAtLeast(48.dp)
+
+        val filenameLayout = getTextLayoutResult(longFilename)
+        assertTrue("Expected wrapped filename at 200% font scale, got ${filenameLayout.lineCount}", filenameLayout.lineCount > 1)
+        assertFalse("Expected filename without height overflow", filenameLayout.didOverflowHeight)
+        for (line in 0 until filenameLayout.lineCount) {
+            assertFalse("Expected filename line $line not to be ellipsized", filenameLayout.isLineEllipsized(line))
+        }
+
+        val durationFallback = context.getString(R.string.inbox_media_audio_clip_fallback)
+        val durationLayout = getTextLayoutResult(durationFallback)
+        assertFalse("Expected duration label without height overflow", durationLayout.didOverflowHeight)
+        for (line in 0 until durationLayout.lineCount) {
+            assertFalse("Expected duration line $line not to be ellipsized", durationLayout.isLineEllipsized(line))
+        }
+    }
+
+    private fun getTextLayoutResult(text: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val resolved =
+            composeRule
+                .onNodeWithText(text, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(layouts) == true
+        assertTrue("Expected TextLayoutResult for '$text'", resolved && layouts.isNotEmpty())
+        return layouts.first()
     }
 
     private fun assertSingleOffMainCall(calls: List<ThreadCall>) {

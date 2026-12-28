@@ -178,16 +178,20 @@ class ConversationAutoDeleteTimerUiTest {
         composeRule.onNodeWithTag("conversation_auto_delete_sheet").assertIsDisplayed()
         assertAllAutoDeleteOptionsHaveAccessibleTouchTargets()
 
-        // Select 7 days -> sheet closes and header indicator appears with TalkBack description
+        // Select 7 days -> sheet closes and header indicator appears with TalkBack description only
         composeRule.onNodeWithTag("auto_delete_option_days_7").performClick()
         val indicator = composeRule.onNodeWithTag("conversation_header_auto_delete_indicator")
         indicator.assertIsDisplayed()
+        val indicatorNode = indicator.fetchSemanticsNode()
         val indicatorDesc =
-            indicator
-                .fetchSemanticsNode()
+            indicatorNode
                 .config[SemanticsProperties.ContentDescription]
                 .joinToString(" ")
         assertTrue("Expected header indicator TalkBack label for 7 days, got: $indicatorDesc", indicatorDesc.contains("7 days"))
+        assertNull(
+            "Expected header indicator SemanticsProperties.Text to be null so TalkBack does not duplicate shortLabel",
+            indicatorNode.config.getOrNull(SemanticsProperties.Text),
+        )
     }
 
     @Test
