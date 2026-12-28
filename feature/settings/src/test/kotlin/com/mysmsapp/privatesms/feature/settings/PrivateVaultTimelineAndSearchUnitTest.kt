@@ -126,6 +126,35 @@ class PrivateVaultTimelineAndSearchUnitTest {
     }
 
     @Test
+    fun buildVaultTimelineIndexByMessageId_mapsMultiDayMessagesAndExcludesHeadersAndMissingIds() {
+        val olderYear = LocalDate.of(2025, 11, 3)
+        val yesterday = fixedToday.minusDays(1)
+        val messages =
+            listOf(
+                vaultItem(10L, olderYear, 8, "Older note"),
+                vaultItem(20L, yesterday, 9, "Yesterday note"),
+                vaultItem(30L, fixedToday, 10, "Today first"),
+                vaultItem(40L, fixedToday, 15, "Today latest"),
+            )
+
+        val timeline = buildPrivateVaultReversedTimeline(messages, dateConfig)
+        val indexById = buildVaultTimelineIndexByMessageId(timeline)
+
+        // [msg 40 (0), msg 30 (1), Header Today (2), msg 20 (3), Header Yesterday (4), msg 10 (5), Header Older (6)]
+        assertEquals(4, indexById.size)
+        assertEquals(0, indexById[40L])
+        assertEquals(1, indexById[30L])
+        assertEquals(3, indexById[20L])
+        assertEquals(5, indexById[10L])
+        assertEquals(null, indexById[999L])
+        messages.forEach { message ->
+            val id = message.meta.messageMetaId
+            assertEquals(findVaultTimelineIndexForMessage(timeline, id), indexById[id])
+        }
+        assertEquals(emptyMap<Long, Int>(), buildVaultTimelineIndexByMessageId(emptyList()))
+    }
+
+    @Test
     fun computePrivateVaultSearchMatchIds_matchesBodyAndSubjectCaseInsensitively() {
         val messages =
             listOf(

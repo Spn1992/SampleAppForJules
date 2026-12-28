@@ -97,7 +97,11 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
 
@@ -148,6 +152,8 @@ fun PrivateVaultConversationScreen(
     onRemoveAttachment: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     draftTextState: State<String>? = null,
+    searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
+    searchDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val listState = rememberLazyListState()
@@ -173,6 +179,10 @@ fun PrivateVaultConversationScreen(
                     ),
             )
         }
+    val timelineIndexByMessageId =
+        remember(reversedTimeline) {
+            buildVaultTimelineIndexByMessageId(reversedTimeline)
+        }
     val latestMessage = reversedMessages.firstOrNull()
     val latestMessageId = latestMessage?.meta?.messageMetaId
     var previousLatestMessageId by remember(thread.threadKey) { mutableStateOf<Long?>(null) }
@@ -183,12 +193,41 @@ fun PrivateVaultConversationScreen(
     // switching threads, exiting the conversation, or locking the vault clears all state.
     var isSearchOpen by remember(thread.threadKey) { mutableStateOf(false) }
     var searchQuery by remember(thread.threadKey) { mutableStateOf("") }
+    var searchMatchIds by remember(thread.threadKey) { mutableStateOf<List<Long>>(emptyList()) }
     var activeMatchIndex by remember(thread.threadKey) { mutableIntStateOf(-1) }
     var searchJumpNonce by remember(thread.threadKey) { mutableIntStateOf(0) }
-    val searchMatchIds =
-        remember(isSearchOpen, messages, searchQuery) {
-            if (isSearchOpen) computePrivateVaultSearchMatchIds(messages, searchQuery) else emptyList()
+    var completedSearchQuery by remember(thread.threadKey) { mutableStateOf("") }
+    val trimmedSearchQuery = searchQuery.trim()
+    val isSearchPending =
+        isSearchOpen && trimmedSearchQuery.isNotEmpty() && completedSearchQuery != trimmedSearchQuery
+
+    LaunchedEffect(isSearchOpen, thread.threadKey, messages, searchQuery, searchDebounceMs, searchDispatcher) {
+        if (!isSearchOpen || trimmedSearchQuery.isEmpty()) {
+            searchMatchIds = emptyList()
+            activeMatchIndex = -1
+            completedSearchQuery = ""
+            return@LaunchedEffect
         }
+        val queryChanged = completedSearchQuery != trimmedSearchQuery
+        if (searchDebounceMs > 0L) {
+            delay(searchDebounceMs)
+        }
+        val computedMatches =
+            withContext(searchDispatcher) {
+                computePrivateVaultSearchMatchIds(messages, searchQuery)
+            }
+        searchMatchIds = computedMatches
+        completedSearchQuery = trimmedSearchQuery
+        if (computedMatches.isEmpty()) {
+            activeMatchIndex = -1
+        } else if (queryChanged) {
+            activeMatchIndex = computedMatches.lastIndex
+            searchJumpNonce += 1
+        } else if (activeMatchIndex !in computedMatches.indices) {
+            activeMatchIndex = computedMatches.lastIndex
+        }
+    }
+
     val resolvedActiveMatchIndex =
         when {
             !isSearchOpen || searchMatchIds.isEmpty() -> -1
@@ -198,17 +237,10 @@ fun PrivateVaultConversationScreen(
     val activeMatchMessageId =
         if (isSearchOpen) searchMatchIds.getOrNull(resolvedActiveMatchIndex) else null
 
-    LaunchedEffect(isSearchOpen, searchMatchIds.size) {
-        if (!isSearchOpen || searchMatchIds.isEmpty()) {
-            activeMatchIndex = -1
-        } else if (activeMatchIndex !in searchMatchIds.indices) {
-            activeMatchIndex = searchMatchIds.lastIndex
-        }
-    }
-
-    LaunchedEffect(isSearchOpen, activeMatchMessageId, searchJumpNonce, reversedTimeline) {
+    val latestTimelineIndexByMessageId by rememberUpdatedState(timelineIndexByMessageId)
+    LaunchedEffect(isSearchOpen, activeMatchMessageId, searchJumpNonce) {
         if (!isSearchOpen || activeMatchMessageId == null) return@LaunchedEffect
-        val targetIndex = findVaultTimelineIndexForMessage(reversedTimeline, activeMatchMessageId)
+        val targetIndex = latestTimelineIndexByMessageId[activeMatchMessageId] ?: -1
         if (targetIndex >= 0) {
             listState.animateScrollToItem(targetIndex)
         }
@@ -220,13 +252,17 @@ fun PrivateVaultConversationScreen(
         onClearQuery = {
             onUserInteraction()
             searchQuery = ""
+            searchMatchIds = emptyList()
             activeMatchIndex = -1
+            completedSearchQuery = ""
         },
         onClearFilters = {
             onUserInteraction()
             isSearchOpen = false
             searchQuery = ""
+            searchMatchIds = emptyList()
             activeMatchIndex = -1
+            completedSearchQuery = ""
         },
     )
 
@@ -313,18 +349,18 @@ fun PrivateVaultConversationScreen(
                     query = searchQuery,
                     matchCount = searchMatchIds.size,
                     activeMatchIndex = resolvedActiveMatchIndex,
+                    isSearchPending = isSearchPending,
                     onQueryChange = { updated ->
                         onUserInteraction()
                         searchQuery = updated
-                        val updatedMatches = computePrivateVaultSearchMatchIds(messages, updated)
-                        activeMatchIndex = if (updatedMatches.isNotEmpty()) updatedMatches.lastIndex else -1
-                        searchJumpNonce += 1
                     },
                     onCloseClick = {
                         onUserInteraction()
                         isSearchOpen = false
                         searchQuery = ""
+                        searchMatchIds = emptyList()
                         activeMatchIndex = -1
+                        completedSearchQuery = ""
                     },
                     onPreviousMatchClick = {
                         onUserInteraction()
