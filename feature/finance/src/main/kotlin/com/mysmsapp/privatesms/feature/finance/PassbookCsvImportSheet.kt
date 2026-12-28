@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -480,7 +480,7 @@ private fun CsvImportHomeStep(
                                     .testTag(PassbookCsvImportTestTags.undoBatchButton(batch.batchId)),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Undo,
+                                imageVector = Icons.AutoMirrored.Outlined.Undo,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -1294,7 +1294,7 @@ private fun CsvImportResultStep(
                     .testTag(PassbookCsvImportTestTags.undoBatchButton(result.batch.batchId)),
         ) {
             Icon(
-                imageVector = Icons.Outlined.Undo,
+                imageVector = Icons.AutoMirrored.Outlined.Undo,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
             )
