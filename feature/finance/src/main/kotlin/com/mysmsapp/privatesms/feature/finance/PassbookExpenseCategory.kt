@@ -37,40 +37,110 @@ private val PASSBOOK_OLDEST_FIRST_COMPARATOR: Comparator<FinancialTransaction> =
     compareBy<FinancialTransaction> { it.occurredAtEpochMillis }
         .thenBy { it.id }
 
-private val PASSBOOK_AMOUNT_HIGH_TO_LOW_COMPARATOR: Comparator<FinancialTransaction> =
-    compareByDescending<FinancialTransaction> { it.isInr }
-        .thenBy { it.currencyCode.trim().uppercase(Locale.ROOT) }
-        .thenByDescending { it.amountPaise }
-        .thenByDescending { it.occurredAtEpochMillis }
-        .thenBy { it.id }
+private class AmountSortEntry(
+    val txn: FinancialTransaction,
+    val isInr: Boolean,
+    val normalizedCurrencyCode: String,
+)
 
-private val PASSBOOK_AMOUNT_LOW_TO_HIGH_COMPARATOR: Comparator<FinancialTransaction> =
-    compareByDescending<FinancialTransaction> { it.isInr }
-        .thenBy { it.currencyCode.trim().uppercase(Locale.ROOT) }
-        .thenBy { it.amountPaise }
-        .thenByDescending { it.occurredAtEpochMillis }
-        .thenBy { it.id }
+private class MerchantSortEntry(
+    val txn: FinancialTransaction,
+    val isBlankMerchant: Boolean,
+    val normalizedMerchant: String,
+)
 
-private val PASSBOOK_MERCHANT_A_TO_Z_COMPARATOR: Comparator<FinancialTransaction> =
-    compareBy<FinancialTransaction> { it.merchantDisplayName.isBlank() }
-        .thenBy { it.merchantDisplayName.trim().lowercase(Locale.ROOT) }
-        .thenByDescending { it.occurredAtEpochMillis }
-        .thenBy { it.id }
+private val PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR: Comparator<AmountSortEntry> =
+    Comparator { a, b ->
+        val inrCmp = b.isInr.compareTo(a.isInr)
+        if (inrCmp != 0) return@Comparator inrCmp
+        val currencyCmp = a.normalizedCurrencyCode.compareTo(b.normalizedCurrencyCode)
+        if (currencyCmp != 0) return@Comparator currencyCmp
+        val amountCmp = b.txn.amountPaise.compareTo(a.txn.amountPaise)
+        if (amountCmp != 0) return@Comparator amountCmp
+        val timeCmp = b.txn.occurredAtEpochMillis.compareTo(a.txn.occurredAtEpochMillis)
+        if (timeCmp != 0) return@Comparator timeCmp
+        a.txn.id.compareTo(b.txn.id)
+    }
+
+private val PASSBOOK_AMOUNT_LOW_TO_HIGH_ENTRY_COMPARATOR: Comparator<AmountSortEntry> =
+    Comparator { a, b ->
+        val inrCmp = b.isInr.compareTo(a.isInr)
+        if (inrCmp != 0) return@Comparator inrCmp
+        val currencyCmp = a.normalizedCurrencyCode.compareTo(b.normalizedCurrencyCode)
+        if (currencyCmp != 0) return@Comparator currencyCmp
+        val amountCmp = a.txn.amountPaise.compareTo(b.txn.amountPaise)
+        if (amountCmp != 0) return@Comparator amountCmp
+        val timeCmp = b.txn.occurredAtEpochMillis.compareTo(a.txn.occurredAtEpochMillis)
+        if (timeCmp != 0) return@Comparator timeCmp
+        a.txn.id.compareTo(b.txn.id)
+    }
+
+private val PASSBOOK_MERCHANT_A_TO_Z_ENTRY_COMPARATOR: Comparator<MerchantSortEntry> =
+    Comparator { a, b ->
+        val blankCmp = a.isBlankMerchant.compareTo(b.isBlankMerchant)
+        if (blankCmp != 0) return@Comparator blankCmp
+        val merchantCmp = a.normalizedMerchant.compareTo(b.normalizedMerchant)
+        if (merchantCmp != 0) return@Comparator merchantCmp
+        val timeCmp = b.txn.occurredAtEpochMillis.compareTo(a.txn.occurredAtEpochMillis)
+        if (timeCmp != 0) return@Comparator timeCmp
+        a.txn.id.compareTo(b.txn.id)
+    }
+
+private fun sortByPrecomputedAmount(
+    transactions: List<FinancialTransaction>,
+    comparator: Comparator<AmountSortEntry>,
+): List<FinancialTransaction> {
+    val entries =
+        Array(transactions.size) { index ->
+            val txn = transactions[index]
+            val isInr = txn.isInr
+            val normalizedCurrencyCode =
+                if (isInr) {
+                    FinancialTransaction.DEFAULT_CURRENCY_CODE
+                } else {
+                    txn.currencyCode.trim().uppercase(Locale.ROOT)
+                }
+            AmountSortEntry(
+                txn = txn,
+                isInr = isInr,
+                normalizedCurrencyCode = normalizedCurrencyCode,
+            )
+        }
+    entries.sortWith(comparator)
+    return List(entries.size) { entries[it].txn }
+}
+
+private fun sortByPrecomputedMerchant(transactions: List<FinancialTransaction>): List<FinancialTransaction> {
+    val entries =
+        Array(transactions.size) { index ->
+            val txn = transactions[index]
+            val trimmed = txn.merchantDisplayName.trim()
+            val isBlankMerchant = trimmed.isEmpty()
+            val normalizedMerchant = if (isBlankMerchant) "" else trimmed.lowercase(Locale.ROOT)
+            MerchantSortEntry(
+                txn = txn,
+                isBlankMerchant = isBlankMerchant,
+                normalizedMerchant = normalizedMerchant,
+            )
+        }
+    entries.sortWith(PASSBOOK_MERCHANT_A_TO_Z_ENTRY_COMPARATOR)
+    return List(entries.size) { entries[it].txn }
+}
 
 fun sortPassbookTransactions(
     transactions: List<FinancialTransaction>,
     sortOrder: PassbookActivitySortOrder,
 ): List<FinancialTransaction> {
     if (transactions.size <= 1) return transactions
-    val comparator =
-        when (sortOrder) {
-            PassbookActivitySortOrder.NEWEST_FIRST -> PASSBOOK_NEWEST_FIRST_COMPARATOR
-            PassbookActivitySortOrder.OLDEST_FIRST -> PASSBOOK_OLDEST_FIRST_COMPARATOR
-            PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW -> PASSBOOK_AMOUNT_HIGH_TO_LOW_COMPARATOR
-            PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH -> PASSBOOK_AMOUNT_LOW_TO_HIGH_COMPARATOR
-            PassbookActivitySortOrder.MERCHANT_A_TO_Z -> PASSBOOK_MERCHANT_A_TO_Z_COMPARATOR
-        }
-    return transactions.sortedWith(comparator)
+    return when (sortOrder) {
+        PassbookActivitySortOrder.NEWEST_FIRST -> transactions.sortedWith(PASSBOOK_NEWEST_FIRST_COMPARATOR)
+        PassbookActivitySortOrder.OLDEST_FIRST -> transactions.sortedWith(PASSBOOK_OLDEST_FIRST_COMPARATOR)
+        PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW ->
+            sortByPrecomputedAmount(transactions, PASSBOOK_AMOUNT_HIGH_TO_LOW_ENTRY_COMPARATOR)
+        PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH ->
+            sortByPrecomputedAmount(transactions, PASSBOOK_AMOUNT_LOW_TO_HIGH_ENTRY_COMPARATOR)
+        PassbookActivitySortOrder.MERCHANT_A_TO_Z -> sortByPrecomputedMerchant(transactions)
+    }
 }
 
 enum class PassbookExpenseCategory(

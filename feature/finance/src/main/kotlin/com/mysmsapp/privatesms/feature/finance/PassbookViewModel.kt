@@ -560,6 +560,12 @@ class PassbookDerivedCache {
         val summary: PassbookIouLedgerSummary,
     )
 
+    private class SortedActivityEntry(
+        val base: List<FinancialTransaction>,
+        val sortOrder: PassbookActivitySortOrder,
+        val sorted: List<FinancialTransaction>,
+    )
+
     internal val monthMetadataComputeCount = AtomicInteger(0)
     internal val categoryCacheRebuildCount = AtomicInteger(0)
     internal val filteredResultComputeCount = AtomicInteger(0)
@@ -586,6 +592,7 @@ class PassbookDerivedCache {
     internal val iouLedgerSummaryComputeCount = AtomicInteger(0)
     internal val dateFilteredResultComputeCount = AtomicInteger(0)
     internal val dateFilteredResultCacheHitCount = AtomicInteger(0)
+    internal val sortedActivityComputeCount = AtomicInteger(0)
     internal val calendarBaseIndexComputeCount = AtomicInteger(0)
     internal val calendarBaseIndexCacheHitCount = AtomicInteger(0)
     internal val calendarMonthProjectionComputeCount = AtomicInteger(0)
@@ -614,6 +621,12 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedDateFilteredResult: DateFilteredResult? = null
+
+    @Volatile
+    private var cachedSortedSettledActivity: SortedActivityEntry? = null
+
+    @Volatile
+    private var cachedSortedMandateCaps: SortedActivityEntry? = null
 
     @Volatile
     private var cachedCalendarBaseIndex: CalendarBaseIndexResult? = null
@@ -1257,26 +1270,42 @@ class PassbookDerivedCache {
 
     internal fun calendarBaseSettledActivity(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).settled
 
+    private fun filteredSettledActivityBase(state: PassbookUiState): List<FinancialTransaction> =
+        state.selectedCalendarDate?.let { targetDate ->
+            dateFilteredResult(state, targetDate).settled
+        } ?: filteredResult(state).settled
+
+    private fun filteredMandateCapsBase(state: PassbookUiState): List<FinancialTransaction> =
+        state.selectedCalendarDate?.let { targetDate ->
+            dateFilteredResult(state, targetDate).mandateCaps
+        } ?: filteredResult(state).mandateCaps
+
+    internal fun filteredSettledActivityCount(state: PassbookUiState): Int = filteredSettledActivityBase(state).size
+
     internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> {
-        val base =
-            state.selectedCalendarDate?.let { targetDate ->
-                dateFilteredResult(state, targetDate).settled
-            } ?: filteredResult(state).settled
-        if (state.activitySortOrder == PassbookActivitySortOrder.NEWEST_FIRST) {
+        val base = filteredSettledActivityBase(state)
+        val sortOrder = state.activitySortOrder
+        if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
             return base
         }
-        return sortPassbookTransactions(base, state.activitySortOrder)
+        cachedSortedSettledActivity?.takeIf { it.base === base && it.sortOrder == sortOrder }?.let { return it.sorted }
+        sortedActivityComputeCount.incrementAndGet()
+        val sorted = sortPassbookTransactions(base, sortOrder)
+        cachedSortedSettledActivity = SortedActivityEntry(base = base, sortOrder = sortOrder, sorted = sorted)
+        return sorted
     }
 
     internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> {
-        val base =
-            state.selectedCalendarDate?.let { targetDate ->
-                dateFilteredResult(state, targetDate).mandateCaps
-            } ?: filteredResult(state).mandateCaps
-        if (state.activitySortOrder == PassbookActivitySortOrder.NEWEST_FIRST) {
+        val base = filteredMandateCapsBase(state)
+        val sortOrder = state.activitySortOrder
+        if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
             return base
         }
-        return sortPassbookTransactions(base, state.activitySortOrder)
+        cachedSortedMandateCaps?.takeIf { it.base === base && it.sortOrder == sortOrder }?.let { return it.sorted }
+        sortedActivityComputeCount.incrementAndGet()
+        val sorted = sortPassbookTransactions(base, sortOrder)
+        cachedSortedMandateCaps = SortedActivityEntry(base = base, sortOrder = sortOrder, sorted = sorted)
+        return sorted
     }
 
     private fun buildCalendarBaseIndexKey(state: PassbookUiState): CalendarBaseIndexKey =
@@ -2854,6 +2883,9 @@ data class PassbookUiState(
 
     internal val calendarBaseSettledActivity: List<FinancialTransaction>
         get() = derivedCache.calendarBaseSettledActivity(this)
+
+    val filteredSettledActivityCount: Int
+        get() = derivedCache.filteredSettledActivityCount(this)
 
     val filteredSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)

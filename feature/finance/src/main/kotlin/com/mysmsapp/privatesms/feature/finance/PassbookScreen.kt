@@ -2732,7 +2732,7 @@ fun PassbookScreen(
 
         if (showExportCsvDialog && !state.isFinanceLocked) {
             PassbookCsvExportDialog(
-                filteredCount = state.filteredSettledActivity.size,
+                filteredCount = state.filteredSettledActivityCount,
                 fullSettledCount = state.fullSettledExportCount ?: summary.settledActivity.size,
                 onDismiss = {
                     showLocalExportDialog = false
