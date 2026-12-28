@@ -128,7 +128,7 @@ class StreamingBackupEngineTest {
                     count += r
                 }
                 assertEquals(totalBytes, count)
-                with(StreamingBackupEngine) { digest.digest().toHexLower() }
+                digest.digest().toHexString()
             }
 
         assertEquals(summary.plaintextSha256Hex, restoredDigestHex)
@@ -907,9 +907,7 @@ class StreamingBackupEngineTest {
         val chunk2 = "second-suspending-chunk".encodeToByteArray()
         val fullPayload = chunk1 + chunk2
         val expectedSha256Hex =
-            with(StreamingBackupEngine) {
-                MessageDigest.getInstance("SHA-256").digest(fullPayload).toHexLower()
-            }
+            MessageDigest.getInstance("SHA-256").digest(fullPayload).toHexString()
         val progressCallbacks = mutableListOf<Long>()
         val inputOpens = AtomicInteger(0)
         val store =

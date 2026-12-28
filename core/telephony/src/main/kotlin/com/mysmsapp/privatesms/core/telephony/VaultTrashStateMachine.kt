@@ -34,7 +34,6 @@ import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.AttachmentCryptoException
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
-import com.mysmsapp.privatesms.core.security.toHexLower
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -2307,14 +2306,14 @@ class VaultTrashStateMachine(
         fun computeSmsFingerprint(sms: SmsEnvelope): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val payload = "SMS|${sms.address}|${sms.dateMillis}|${sms.smsType}|${sms.body}"
-            return digest.digest(payload.encodeToByteArray()).toHexLower()
+            return digest.digest(payload.encodeToByteArray()).toHexString()
         }
 
         fun computeMmsFingerprint(mms: ProviderMmsRecord): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val addrs = mms.addresses.sortedBy { it.seqOrder }.joinToString(",") { "${it.addrType}:${it.address}" }
             val payload = "MMS|${mms.pdu.dateSeconds}|${mms.pdu.messageIdHeader.orEmpty()}|${mms.pdu.transactionId.orEmpty()}|$addrs"
-            return digest.digest(payload.encodeToByteArray()).toHexLower()
+            return digest.digest(payload.encodeToByteArray()).toHexString()
         }
     }
 }

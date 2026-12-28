@@ -430,7 +430,7 @@ class StreamingBackupEngine(
                     digestingStream.drainToEof()
                     plaintextBytes = digestingStream.bytesRead
                     sha256Bytes = digestingStream.digest()
-                    sha256Hex = sha256Bytes.toHexLower()
+                    sha256Hex = sha256Bytes.toHexString()
                 }
         }
 
@@ -615,7 +615,7 @@ class StreamingBackupEngine(
                         unlockedSlot = opened.unlockedSlot,
                         plaintextByteCount = digestingStream.bytesRead,
                         plaintextSha256 = sha256,
-                        plaintextSha256Hex = sha256.toHexLower(),
+                        plaintextSha256Hex = sha256.toHexString(),
                     )
                 verification to readerOutput
             }
@@ -661,7 +661,7 @@ class StreamingBackupEngine(
                 unlockedSlot = opened.unlockedSlot,
                 plaintextByteCount = totalPlaintextBytes,
                 plaintextSha256 = sha256,
-                plaintextSha256Hex = sha256.toHexLower(),
+                plaintextSha256Hex = sha256.toHexString(),
             )
         } finally {
             SecretMemory.zeroize(buffer)
@@ -914,17 +914,5 @@ class StreamingBackupEngine(
         const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
         const val TMP_SUFFIX = ".tmp"
         private const val SHA256_ALGORITHM = "SHA-256"
-
-        private val HEX_DIGITS = "0123456789abcdef".toCharArray()
-
-        internal fun ByteArray.toHexLower(): String {
-            val chars = CharArray(size * 2)
-            for (i in indices) {
-                val v = this[i].toInt() and 0xFF
-                chars[i * 2] = HEX_DIGITS[v ushr 4]
-                chars[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
-            }
-            return String(chars)
-        }
     }
 }

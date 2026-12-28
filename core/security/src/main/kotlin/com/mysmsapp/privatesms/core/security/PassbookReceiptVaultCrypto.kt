@@ -327,17 +327,7 @@ class PassbookReceiptVaultCrypto
 
             fun isSupportedImageMimeType(mimeType: String): Boolean = mimeType.trim().lowercase(Locale.ROOT) in SUPPORTED_IMAGE_MIME_TYPES
 
-            fun computeSha256Hex(bytes: ByteArray): String {
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                val chars = CharArray(digest.size * 2)
-                val hex = "0123456789abcdef"
-                for (i in digest.indices) {
-                    val v = digest[i].toInt() and 0xFF
-                    chars[i * 2] = hex[v ushr 4]
-                    chars[i * 2 + 1] = hex[v and 0x0F]
-                }
-                return String(chars)
-            }
+            fun computeSha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
             /**
              * Test-only factory that uses an injected [SecretKey] instead of Android Keystore so

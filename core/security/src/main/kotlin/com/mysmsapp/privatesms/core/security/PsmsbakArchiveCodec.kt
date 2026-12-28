@@ -220,10 +220,7 @@ object PsmsbakArchiveCodec {
         }
     }
 
-    fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
-    }
+    fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
     private fun parseSections(archiveBytes: ByteArray): Triple<PsmsbakHeader, ByteArray, ByteArray> {
         if (archiveBytes.size < MAGIC_BYTES.size + 4 + 28) {

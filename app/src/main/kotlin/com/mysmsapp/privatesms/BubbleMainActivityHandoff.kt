@@ -6,7 +6,6 @@ import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import java.security.SecureRandom
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 internal data class PendingBlockingHandoff(
@@ -82,11 +81,7 @@ private class SingleUseHandoffTokenStore(
     private fun generateRandomHexToken(): String {
         val bytes = ByteArray(TOKEN_BYTE_LENGTH)
         secureRandom.nextBytes(bytes)
-        return buildString(TOKEN_BYTE_LENGTH * 2) {
-            for (byte in bytes) {
-                append(String.format(Locale.ROOT, "%02x", byte.toInt() and 0xFF))
-            }
-        }
+        return bytes.toHexString()
     }
 
     companion object {

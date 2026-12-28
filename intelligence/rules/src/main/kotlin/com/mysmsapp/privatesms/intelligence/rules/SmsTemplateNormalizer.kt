@@ -11,7 +11,6 @@ import java.util.Locale
  */
 @Suppress("TooManyFunctions", "CyclomaticComplexMethod")
 object SmsTemplateNormalizer {
-    private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val SHA256_DIGEST = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
 
     // Ordered to preserve exact alternation precedence (e.g. "com" before "co").
@@ -238,14 +237,7 @@ object SmsTemplateNormalizer {
     private fun sha256Hex(input: String): String {
         val digest = SHA256_DIGEST.get() ?: MessageDigest.getInstance("SHA-256")
         digest.reset()
-        val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
-        val chars = CharArray(bytes.size * 2)
-        for (i in bytes.indices) {
-            val unsigned = bytes[i].toInt() and 0xFF
-            chars[i * 2] = HEX_CHARS[unsigned ushr 4]
-            chars[i * 2 + 1] = HEX_CHARS[unsigned and 0x0F]
-        }
-        return String(chars)
+        return digest.digest(input.toByteArray(Charsets.UTF_8)).toHexString()
     }
 
     private fun matchHttpUrl(

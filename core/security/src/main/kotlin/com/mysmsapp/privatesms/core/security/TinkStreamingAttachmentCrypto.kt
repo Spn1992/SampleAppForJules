@@ -216,7 +216,7 @@ class TinkStreamingAttachmentCrypto(
             throw AttachmentCryptoException("StreamingAead decryption failed for ${metadata.relativeFilePath}.", e)
         }
 
-        val actualPlaintextSha256 = digest.digest().toHexLower()
+        val actualPlaintextSha256 = digest.digest().toHexString()
         if (totalWritten != metadata.plaintextByteSize || actualPlaintextSha256 != metadata.plaintextSha256) {
             throw AttachmentCryptoException(
                 "Decrypted attachment checksum mismatch for ${metadata.relativeFilePath}.",
@@ -288,7 +288,7 @@ class TinkStreamingAttachmentCrypto(
                 if (read > 0) digest.update(buffer, 0, read)
             }
         }
-        return digest.digest().toHexLower()
+        return digest.digest().toHexString()
     }
 
     companion object {
@@ -327,7 +327,7 @@ private fun writeEncryptedStagingFile(
         // Force underlying file descriptor sync to physical storage after Tink finalizes GCM tag
         diskFlushHook.syncAndFlush(rawFos, rawFos.fd, totalPlaintextBytes)
     }
-    return totalPlaintextBytes to plaintextDigest.digest().toHexLower()
+    return totalPlaintextBytes to plaintextDigest.digest().toHexString()
 }
 
 private fun nonClosingOutputStream(target: OutputStream): OutputStream =
@@ -390,15 +390,10 @@ private fun verifyDecryptedPlaintext(
                 copyAndDigestStream(decryptingIn, destination = null, digest = verifyDigest)
             }
         }
-    val actualPlaintextSha256 = verifyDigest.digest().toHexLower()
+    val actualPlaintextSha256 = verifyDigest.digest().toHexString()
     if (verifiedBytes != expectedBytes || actualPlaintextSha256 != expectedSha256) {
         throw AttachmentCryptoException(
             "Post-encryption checksum verification failed for attachment $attachmentFileStem.",
         )
     }
 }
-
-fun ByteArray.toHexLower(): String =
-    joinToString(separator = "") { b ->
-        "%02x".format(b.toInt() and 0xFF)
-    }

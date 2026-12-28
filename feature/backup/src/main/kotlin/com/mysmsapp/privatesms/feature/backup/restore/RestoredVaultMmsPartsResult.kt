@@ -608,5 +608,5 @@ private fun hashProviderPartStream(
                 }
             }
         }
-        digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } to total
+        digest.digest().toHexString() to total
     }.getOrDefault(null to 0L)

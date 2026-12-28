@@ -1476,7 +1476,7 @@ class OkHttpGoogleDriveSyncClient(
             MessageDigest
                 .getInstance("SHA-256")
                 .digest(accessToken.toByteArray(Charsets.UTF_8))
-        return digest.take(TOKEN_FINGERPRINT_BYTES).joinToString("") { "%02x".format(it) }
+        return digest.toHexString(startIndex = 0, endIndex = TOKEN_FINGERPRINT_BYTES)
     }
 
     internal suspend fun rotateRemoteArchives(
