@@ -77,6 +77,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
@@ -2049,6 +2050,8 @@ private fun PrivateVaultThreadRowSelectionSlot(
         actions =
             if (!isSelectionMode) {
                 {
+                    val unvaultLabel = stringResource(R.string.vault_detail_unvault_cta)
+                    val trashLabel = stringResource(R.string.vault_detail_trash_cta)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2058,19 +2061,27 @@ private fun PrivateVaultThreadRowSelectionSlot(
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("unvault_btn_${latestItem.messageMetaId}"),
+                                    .testTag("unvault_btn_${latestItem.messageMetaId}")
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = unvaultLabel,
+                                        supplementalContext = thread.displayTitle,
+                                    ),
                         ) {
-                            Text(text = stringResource(R.string.vault_detail_unvault_cta))
+                            Text(text = unvaultLabel)
                         }
                         TextButton(
                             onClick = { onMoveThreadToTrash(threadMessageIds) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("trash_vault_btn_${latestItem.messageMetaId}"),
+                                    .testTag("trash_vault_btn_${latestItem.messageMetaId}")
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = trashLabel,
+                                        supplementalContext = thread.displayTitle,
+                                    ),
                         ) {
                             Text(
-                                text = stringResource(R.string.vault_detail_trash_cta),
+                                text = trashLabel,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                         }
@@ -2171,6 +2182,9 @@ private fun RecycleBinMessageRowSelectionSlot(
         actions =
             if (!isSelectionMode) {
                 {
+                    val restoreInboxLabel = stringResource(R.string.bin_detail_restore_inbox_cta)
+                    val restoreVaultLabel = stringResource(R.string.bin_detail_restore_vault_cta)
+                    val deleteForeverLabel = stringResource(R.string.recycle_bin_delete_forever_cta)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2183,10 +2197,14 @@ private fun RecycleBinMessageRowSelectionSlot(
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                    .testTag("restore_inbox_btn_${item.messageMetaId}")
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = restoreInboxLabel,
+                                        supplementalContext = item.displayTitle,
+                                    ),
                         ) {
                             Text(
-                                text = stringResource(R.string.bin_detail_restore_inbox_cta),
+                                text = restoreInboxLabel,
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
@@ -2196,10 +2214,14 @@ private fun RecycleBinMessageRowSelectionSlot(
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("restore_vault_btn_${item.messageMetaId}"),
+                                    .testTag("restore_vault_btn_${item.messageMetaId}")
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = restoreVaultLabel,
+                                        supplementalContext = item.displayTitle,
+                                    ),
                         ) {
                             Text(
-                                text = stringResource(R.string.bin_detail_restore_vault_cta),
+                                text = restoreVaultLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
@@ -2210,10 +2232,14 @@ private fun RecycleBinMessageRowSelectionSlot(
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("delete_forever_btn_${item.messageMetaId}"),
+                                    .testTag("delete_forever_btn_${item.messageMetaId}")
+                                    .accessibleLabelWithContext(
+                                        visibleLabel = deleteForeverLabel,
+                                        supplementalContext = item.displayTitle,
+                                    ),
                         ) {
                             Text(
-                                text = stringResource(R.string.recycle_bin_delete_forever_cta),
+                                text = deleteForeverLabel,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.error,
                             )
