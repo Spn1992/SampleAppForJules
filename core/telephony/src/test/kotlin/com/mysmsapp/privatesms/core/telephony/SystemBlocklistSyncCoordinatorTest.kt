@@ -123,10 +123,33 @@ class SystemBlocklistSyncCoordinatorTest {
             assertEquals(listOf("+15550002222"), provider.blockedNumbers)
         }
 
+    @Test
+    fun mirrorChangesIfEnabled_routesBatchesThroughSingleBatchProviderCalls() =
+        runTest {
+            coordinator.setSyncEnabled(true)
+            val fiftyBlocks = (1..50).map { i -> "+1555700${i.toString().padStart(4, '0')}" }
+            val fiftyUnblocks = (1..50).map { i -> "+1555800${i.toString().padStart(4, '0')}" }
+
+            val outcome =
+                coordinator.mirrorChangesIfEnabled(
+                    numbersToBlock = fiftyBlocks,
+                    numbersToUnblock = fiftyUnblocks,
+                )
+
+            assertTrue(outcome.attemptedAnyWrite)
+            assertNull(outcome.firstFailureReason)
+            assertEquals(1, provider.batchBlockCalls)
+            assertEquals(1, provider.batchUnblockCalls)
+            assertEquals(50, provider.blockedNumbers.size)
+            assertEquals(50, provider.unblockedNumbers.size)
+        }
+
     private class FakeSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
         val blockedNumbers = mutableListOf<String>()
         val unblockedNumbers = mutableListOf<String>()
         val blockResults = mutableMapOf<String, SystemBlocklistWriteResult>()
+        var batchBlockCalls = 0
+        var batchUnblockCalls = 0
 
         override fun isAvailable(): Boolean = true
 
@@ -143,6 +166,19 @@ class SystemBlocklistSyncCoordinatorTest {
         override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult {
             unblockedNumbers.add(number)
             return SystemBlocklistWriteResult.Applied
+        }
+
+        override suspend fun blockNumbers(
+            numbers: List<String>,
+            existingSnapshot: List<SystemBlockedNumberEntry>?,
+        ): SystemBlocklistBatchWriteResult {
+            batchBlockCalls++
+            return super.blockNumbers(numbers, existingSnapshot)
+        }
+
+        override suspend fun unblockNumbers(numbers: List<String>): SystemBlocklistBatchWriteResult {
+            batchUnblockCalls++
+            return super.unblockNumbers(numbers)
         }
     }
 }

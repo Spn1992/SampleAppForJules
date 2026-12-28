@@ -103,6 +103,22 @@ interface BlockRuleDao {
     @Query("SELECT * FROM block_rules WHERE rule_id = :ruleId LIMIT 1")
     suspend fun getRuleById(ruleId: String): BlockRuleEntity?
 
+    @Query("SELECT * FROM block_rules WHERE rule_id IN (:ruleIds)")
+    suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity>
+
+    suspend fun getRulesByIds(ruleIds: List<String>): List<BlockRuleEntity> {
+        if (ruleIds.isEmpty()) return emptyList()
+        val distinctIds = ruleIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return getRulesByIdsChunk(distinctIds)
+        }
+        val results = ArrayList<BlockRuleEntity>(distinctIds.size)
+        for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            results.addAll(getRulesByIdsChunk(chunk))
+        }
+        return results
+    }
+
     @Query(
         "UPDATE block_rules SET is_enabled = :isEnabled, updated_at_epoch_millis = :updatedAtEpochMillis " +
             "WHERE rule_id = :ruleId",
@@ -112,6 +128,42 @@ interface BlockRuleDao {
         isEnabled: Boolean,
         updatedAtEpochMillis: Long,
     ): Int
+
+    @Query(
+        "UPDATE block_rules SET is_enabled = :isEnabled, updated_at_epoch_millis = :updatedAtEpochMillis " +
+            "WHERE rule_id IN (:ruleIds)",
+    )
+    suspend fun updateRulesEnabledChunk(
+        ruleIds: List<String>,
+        isEnabled: Boolean,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    suspend fun updateRulesEnabled(
+        ruleIds: List<String>,
+        isEnabled: Boolean,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        if (ruleIds.isEmpty()) return 0
+        val distinctIds = ruleIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return updateRulesEnabledChunk(
+                ruleIds = distinctIds,
+                isEnabled = isEnabled,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+        var updatedCount = 0
+        for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            updatedCount +=
+                updateRulesEnabledChunk(
+                    ruleIds = chunk,
+                    isEnabled = isEnabled,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        return updatedCount
+    }
 
     @Query(
         "UPDATE block_rules SET rule_type = :ruleType, pattern = :pattern, " +
@@ -159,18 +211,19 @@ interface BlockRuleDao {
     suspend fun deleteRuleById(ruleId: String)
 
     @Query("DELETE FROM block_rules WHERE rule_id IN (:ruleIds)")
-    suspend fun deleteRulesByIdsChunk(ruleIds: List<String>)
+    suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int
 
-    suspend fun deleteRulesByIds(ruleIds: List<String>) {
-        if (ruleIds.isEmpty()) return
+    suspend fun deleteRulesByIds(ruleIds: List<String>): Int {
+        if (ruleIds.isEmpty()) return 0
         val distinctIds = ruleIds.distinct()
         if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
-            deleteRulesByIdsChunk(distinctIds)
-            return
+            return deleteRulesByIdsChunk(distinctIds)
         }
+        var deletedCount = 0
         for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
-            deleteRulesByIdsChunk(chunk)
+            deletedCount += deleteRulesByIdsChunk(chunk)
         }
+        return deletedCount
     }
 
     @Query("DELETE FROM block_rules WHERE rule_type = :ruleType AND normalized_pattern = :normalizedPattern")

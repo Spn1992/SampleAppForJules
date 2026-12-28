@@ -107,9 +107,35 @@ class WaveN99QuarantineSearchDebounceTest {
             rulesFlow.value = rulesFlow.value.filterNot { it.ruleId == ruleId }
         }
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
             val ids = ruleIds.toSet()
+            return rulesFlow.value.filter { it.ruleId in ids }
+        }
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            val ids = ruleIds.toSet()
+            var updated = 0
+            rulesFlow.value =
+                rulesFlow.value.map { existing ->
+                    if (existing.ruleId in ids) {
+                        updated += 1
+                        existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        existing
+                    }
+                }
+            return updated
+        }
+
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
+            val ids = ruleIds.toSet()
+            val before = rulesFlow.value.size
             rulesFlow.value = rulesFlow.value.filterNot { it.ruleId in ids }
+            return before - rulesFlow.value.size
         }
 
         override suspend fun deleteByTypeAndPattern(
