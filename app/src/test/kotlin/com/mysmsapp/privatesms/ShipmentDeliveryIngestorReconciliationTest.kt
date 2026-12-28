@@ -8,8 +8,11 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.DeliveryStage
+import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -20,6 +23,11 @@ import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordin
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import com.mysmsapp.privatesms.intelligence.extractors.DeliveryReminderReconciler
+import com.mysmsapp.privatesms.intelligence.extractors.DeliveryReminderReconciliationMatch
+import com.mysmsapp.privatesms.intelligence.extractors.DeliverySmsCandidate
+import com.mysmsapp.privatesms.intelligence.extractors.OpenDeliveryReminderCandidate
+import com.mysmsapp.privatesms.intelligence.extractors.ParsedDeliveryConfirmation
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -51,7 +59,9 @@ class ShipmentDeliveryIngestorReconciliationTest {
     private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
     private lateinit var coordinator: DirectBootScheduleCoordinator
     private lateinit var passbookRepo: OfflinePassbookRepository
+    private lateinit var scopedInboxRepo: ScopedInboxRepository
     private lateinit var ingestor: SqlCipherTelephonySmsBatchIngestor
+    private var openDeliveryQueryCount: Int = 0
     private val istZone = ZoneId.of("Asia/Kolkata")
     private val dayMs = 24L * 60L * 60L * 1000L
     private var currentTimeMillis: Long =
@@ -82,6 +92,8 @@ class ShipmentDeliveryIngestorReconciliationTest {
                     },
             )
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        openDeliveryQueryCount = 0
+        val countingReminderDao = createCountingReminderDao()
         coordinator =
             DirectBootScheduleCoordinator(
                 context = app,
@@ -106,7 +118,7 @@ class ShipmentDeliveryIngestorReconciliationTest {
 
                         override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
                     },
-                reminderDaoProvider = Provider { database.reminderScheduleDao() },
+                reminderDaoProvider = Provider { countingReminderDao },
                 ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
                 radioDispatcherProvider = Provider { error("Not used in delivery reconciliation tests") },
                 ioDispatcher = UnconfinedTestDispatcher(),
@@ -114,7 +126,7 @@ class ShipmentDeliveryIngestorReconciliationTest {
             )
         passbookRepo = OfflinePassbookRepository(database.passbookDao())
         val ledgerEngine = PassbookLedgerEngine()
-        val scopedInboxRepo =
+        scopedInboxRepo =
             ScopedInboxRepository(
                 database = database,
                 passbookLedgerEngine = ledgerEngine,
@@ -284,6 +296,181 @@ class ShipmentDeliveryIngestorReconciliationTest {
             assertTrue(afterBoth.all { it.reminder.status == ReminderStatus.COMPLETED.name })
             assertTrue(directBootIndexStore.readEntries().isEmpty())
         }
+
+    @Test
+    fun `reconcileDeliveredPackageReminders parses each message at most once per batch and completes matching reminder`() =
+        runTest {
+            val smsTs = currentTimeMillis
+            ingestor.ingestBatch(
+                listOf(sms("sms:4001", 40L, "VM-AMAZON-S", "Amazon: Your package is arriving tomorrow. Tracking AWB444444.", smsTs)),
+            )
+            openDeliveryQueryCount = 0
+
+            val delTs = smsTs + dayMs
+            val incomingBatch =
+                (1..19).map { idx ->
+                    IncomingSms(
+                        messageId = "sms:41%02d".format(idx),
+                        sender = "AX-NOTICE-S",
+                        body = "General service alert #$idx for your account.",
+                        timestampEpochMs = delTs - 1_000L * idx,
+                        formattedTime = "11 Dec",
+                    )
+                } +
+                    IncomingSms(
+                        messageId = "sms:4120",
+                        sender = "VM-AMAZON-S",
+                        body = "Amazon: Your package Tracking AWB444444 has been delivered and left at doorstep.",
+                        timestampEpochMs = delTs,
+                        formattedTime = "11 Dec",
+                    )
+            val evaluated =
+                scopedInboxRepo.evaluateAndPersistBatch(
+                    messages = incomingBatch,
+                    nowEpochMs = delTs + 60_000L,
+                    persistDerivedLedger = false,
+                )
+            val countingReconciler = CountingDeliveryReminderReconciler()
+
+            reconcileDeliveredPackageReminders(
+                coordinator = coordinator,
+                offlinePassbookRepository = passbookRepo,
+                deliveryReminderReconciler = countingReconciler,
+                evaluated = evaluated,
+                nowMs = delTs + 60_000L,
+            )
+
+            assertEquals(incomingBatch.size, countingReconciler.totalParseCalls)
+            assertEquals(incomingBatch.size, countingReconciler.parseCallsBySmsId.size)
+            assertTrue(countingReconciler.parseCallsBySmsId.values.all { it == 1 })
+            assertEquals(1, countingReconciler.parseBatchCalls)
+            assertEquals(1, countingReconciler.reconcileParsedCalls)
+            assertEquals(0, countingReconciler.hasPotentialCalls)
+            assertEquals(0, countingReconciler.reconcileCalls)
+            assertEquals(1, openDeliveryQueryCount)
+
+            val reminder =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .single()
+                    .reminder
+            assertEquals(ReminderStatus.COMPLETED.name, reminder.status)
+            assertEquals(DeliveryStage.DELIVERED.name, reminder.deliveryStage)
+        }
+
+    @Test
+    fun `reconcileDeliveredPackageReminders skips open-reminder Room query when batch has no delivery confirmations`() =
+        runTest {
+            val smsTs = currentTimeMillis
+            ingestor.ingestBatch(
+                listOf(sms("sms:5001", 50L, "VM-AMAZON-S", "Amazon: Your package is arriving tomorrow. Tracking AWB555555.", smsTs)),
+            )
+            openDeliveryQueryCount = 0
+
+            val nextTs = smsTs + 3_600_000L
+            val nonDeliveryBatch =
+                listOf(
+                    IncomingSms(
+                        messageId = "sms:5002",
+                        sender = "AX-HDFCBK-S",
+                        body = "Your OTP for login is 849201. Do not share with anyone.",
+                        timestampEpochMs = nextTs,
+                        formattedTime = "10 Dec",
+                    ),
+                    IncomingSms(
+                        messageId = "sms:5003",
+                        sender = "VM-AMAZON-S",
+                        body = "Amazon: Your package AWB555555 is out for delivery today by 06:00 PM.",
+                        timestampEpochMs = nextTs + 5_000L,
+                        formattedTime = "10 Dec",
+                    ),
+                )
+            val evaluated =
+                scopedInboxRepo.evaluateAndPersistBatch(
+                    messages = nonDeliveryBatch,
+                    nowEpochMs = nextTs + 10_000L,
+                    persistDerivedLedger = false,
+                )
+            val countingReconciler = CountingDeliveryReminderReconciler()
+
+            reconcileDeliveredPackageReminders(
+                coordinator = coordinator,
+                offlinePassbookRepository = passbookRepo,
+                deliveryReminderReconciler = countingReconciler,
+                evaluated = evaluated,
+                nowMs = nextTs + 10_000L,
+            )
+
+            assertEquals(0, openDeliveryQueryCount)
+            assertEquals(nonDeliveryBatch.size, countingReconciler.totalParseCalls)
+            assertTrue(countingReconciler.parseCallsBySmsId.values.all { it == 1 })
+            assertEquals(1, countingReconciler.parseBatchCalls)
+            assertEquals(0, countingReconciler.reconcileParsedCalls)
+            assertEquals(0, countingReconciler.hasPotentialCalls)
+            assertEquals(0, countingReconciler.reconcileCalls)
+
+            val reminder =
+                database
+                    .reminderScheduleDao()
+                    .observeAllRemindersWithSchedules()
+                    .first()
+                    .single()
+                    .reminder
+            assertEquals(ReminderStatus.ACTIVE.name, reminder.status)
+        }
+
+    private class CountingDeliveryReminderReconciler : DeliveryReminderReconciler() {
+        val parseCallsBySmsId = mutableMapOf<String, Int>()
+        var totalParseCalls: Int = 0
+        var hasPotentialCalls: Int = 0
+        var parseBatchCalls: Int = 0
+        var reconcileCalls: Int = 0
+        var reconcileParsedCalls: Int = 0
+
+        override fun hasPotentialDeliveryConfirmation(messages: List<DeliverySmsCandidate>): Boolean {
+            hasPotentialCalls += 1
+            return super.hasPotentialDeliveryConfirmation(messages)
+        }
+
+        override fun parseDeliveredConfirmations(messages: List<DeliverySmsCandidate>): List<ParsedDeliveryConfirmation> {
+            parseBatchCalls += 1
+            return super.parseDeliveredConfirmations(messages)
+        }
+
+        override fun reconcile(
+            openReminders: List<OpenDeliveryReminderCandidate>,
+            messages: List<DeliverySmsCandidate>,
+        ): List<DeliveryReminderReconciliationMatch> {
+            reconcileCalls += 1
+            return super.reconcile(openReminders, messages)
+        }
+
+        override fun reconcileParsed(
+            openReminders: List<OpenDeliveryReminderCandidate>,
+            confirmations: List<ParsedDeliveryConfirmation>,
+        ): List<DeliveryReminderReconciliationMatch> {
+            reconcileParsedCalls += 1
+            return super.reconcileParsed(openReminders, confirmations)
+        }
+
+        override fun parseDeliveredConfirmation(candidate: DeliverySmsCandidate): ParsedDeliveryConfirmation? {
+            totalParseCalls += 1
+            parseCallsBySmsId[candidate.smsId] = (parseCallsBySmsId[candidate.smsId] ?: 0) + 1
+            return super.parseDeliveredConfirmation(candidate)
+        }
+    }
+
+    private fun createCountingReminderDao(): ReminderScheduleDao {
+        val delegateReminderDao = database.reminderScheduleDao()
+        return object : ReminderScheduleDao by delegateReminderDao {
+            override suspend fun getOpenDeliveryReminders(): List<ReminderEntity> {
+                openDeliveryQueryCount += 1
+                return delegateReminderDao.getOpenDeliveryReminders()
+            }
+        }
+    }
 
     private fun sms(
         smsId: String,
