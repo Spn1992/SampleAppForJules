@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.max
@@ -93,6 +94,7 @@ fun StagedAttachmentStrip(
     removeButtonTestTag: (Int) -> String = { index -> "remove_attachment_$index" },
     itemTestTag: ((Int) -> String)? = null,
     showImageThumbnails: Boolean = true,
+    openInputStream: ((String) -> InputStream?)? = null,
 ) {
     val rowModifier =
         modifier
@@ -117,6 +119,7 @@ fun StagedAttachmentStrip(
                     removeButtonTag = removeButtonTestTag(index),
                     onRemove = onRemove,
                     modifier = itemTagModifier,
+                    openInputStream = openInputStream,
                 )
             } else {
                 StagedAttachmentChip(
@@ -136,6 +139,7 @@ private fun StagedImageAttachmentTile(
     removeButtonTag: String,
     onRemove: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    openInputStream: ((String) -> InputStream?)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier = Modifier.size(56.dp).then(modifier)) {
@@ -143,6 +147,7 @@ private fun StagedImageAttachmentTile(
             uriString = attachment.uri,
             contentDescription = attachment.displayName,
             maxDimensionPx = 192,
+            openInputStream = openInputStream,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -273,6 +278,7 @@ fun SampledLocalImageThumbnail(
     modifier: Modifier = Modifier,
     maxDimensionPx: Int = 192,
     placeholderIconSize: Dp = 22.dp,
+    openInputStream: ((String) -> InputStream?)? = null,
 ) {
     val context = LocalContext.current
     val cachedBitmap =
@@ -283,6 +289,7 @@ fun SampledLocalImageThumbnail(
         initialValue = cachedBitmap,
         key1 = uriString,
         key2 = maxDimensionPx,
+        key3 = openInputStream,
     ) {
         if (cachedBitmap != null) {
             value = cachedBitmap
@@ -291,7 +298,12 @@ fun SampledLocalImageThumbnail(
         value = null
         value =
             withContext(Dispatchers.IO) {
-                decodeSampledLocalImage(context, uriString, maxDimensionPx)
+                decodeSampledLocalImage(
+                    context = context,
+                    uriString = uriString,
+                    maxDimensionPx = maxDimensionPx,
+                    openInputStream = openInputStream,
+                )
             }
     }
 
@@ -453,47 +465,125 @@ fun clearSampledLocalImageCache() {
 /**
  * Decodes a local URI into an [ImageBitmap] using two-pass [BitmapFactory] power-of-two sampling
  * bounded by [maxDimensionPx]. Safe to invoke off the main thread; returns `null` if decoding fails.
+ *
+ * When [openInputStream] is supplied and returns a non-null stream for [uriString], it is tried
+ * before falling back to [Context.getContentResolver]. If the custom stream supports
+ * [InputStream.markSupported], it is marked before bounds inspection and reset before pixel
+ * decoding so encrypted streams decrypt only once per cache miss.
  */
 fun decodeSampledLocalImage(
     context: Context,
     uriString: String,
     maxDimensionPx: Int,
+    openInputStream: ((String) -> InputStream?)? = null,
 ): ImageBitmap? {
     registerMemoryTrimCallbackIfNeeded(context)
     val safeMaxDimensionPx = max(1, maxDimensionPx)
     sampledLocalImageCache.get(uriString, safeMaxDimensionPx)?.let { return it }
 
-    val uri = runCatching { uriString.toUri() }.getOrNull() ?: return null
-    val resolver = context.contentResolver
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    val boundsOk =
-        runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            }
-            bounds.outWidth > 0 && bounds.outHeight > 0
-        }.getOrDefault(false)
-    if (!boundsOk) return null
-
-    var sampleSize = 1
-    while (bounds.outWidth / (sampleSize * 2) >= safeMaxDimensionPx &&
-        bounds.outHeight / (sampleSize * 2) >= safeMaxDimensionPx
-    ) {
-        sampleSize *= 2
-    }
-
-    val decodeOpts =
-        BitmapFactory.Options().apply {
-            inSampleSize = max(1, sampleSize)
-        }
+    val customStream = openInputStream?.let { opener -> runCatching { opener(uriString) }.getOrNull() }
     val decoded =
-        runCatching {
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
-            }
-        }.getOrNull()
+        if (customStream != null) {
+            SampledImageStreamDecoder.decodeFromCustomStream(
+                initialStream = customStream,
+                reopenStream = { runCatching { openInputStream.invoke(uriString) }.getOrNull() },
+                safeMaxDimensionPx = safeMaxDimensionPx,
+            )
+        } else {
+            SampledImageStreamDecoder.decodeFromContentResolver(
+                context = context,
+                uriString = uriString,
+                safeMaxDimensionPx = safeMaxDimensionPx,
+            )
+        }
     if (decoded != null) {
         sampledLocalImageCache.put(uriString, safeMaxDimensionPx, decoded)
     }
     return decoded
+}
+
+private object SampledImageStreamDecoder {
+    fun calculateSampleSize(
+        outWidth: Int,
+        outHeight: Int,
+        safeMaxDimensionPx: Int,
+    ): Int {
+        var sampleSize = 1
+        while (outWidth / (sampleSize * 2) >= safeMaxDimensionPx &&
+            outHeight / (sampleSize * 2) >= safeMaxDimensionPx
+        ) {
+            sampleSize *= 2
+        }
+        return max(1, sampleSize)
+    }
+
+    fun decodeFromCustomStream(
+        initialStream: InputStream,
+        reopenStream: () -> InputStream?,
+        safeMaxDimensionPx: Int,
+    ): ImageBitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (initialStream.markSupported()) {
+            return runCatching {
+                initialStream.use { stream ->
+                    stream.mark(Int.MAX_VALUE)
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+                    stream.reset()
+                    val decodeOpts =
+                        BitmapFactory.Options().apply {
+                            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, safeMaxDimensionPx)
+                        }
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+
+        val boundsOk =
+            runCatching {
+                initialStream.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                bounds.outWidth > 0 && bounds.outHeight > 0
+            }.getOrDefault(false)
+        if (!boundsOk) return null
+
+        val decodeOpts =
+            BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, safeMaxDimensionPx)
+            }
+        return runCatching {
+            reopenStream()?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+
+    fun decodeFromContentResolver(
+        context: Context,
+        uriString: String,
+        safeMaxDimensionPx: Int,
+    ): ImageBitmap? {
+        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return null
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val boundsOk =
+            runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                bounds.outWidth > 0 && bounds.outHeight > 0
+            }.getOrDefault(false)
+        if (!boundsOk) return null
+
+        val decodeOpts =
+            BitmapFactory.Options().apply {
+                inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, safeMaxDimensionPx)
+            }
+        return runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
+            }
+        }.getOrNull()
+    }
 }

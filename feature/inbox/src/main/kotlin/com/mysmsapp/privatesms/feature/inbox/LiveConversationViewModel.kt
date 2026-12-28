@@ -170,6 +170,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import java.io.InputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -4241,6 +4242,8 @@ class LiveConversationViewModel(
     fun onAddAttachment(uri: Uri) {
         onAddAttachments(listOf(uri))
     }
+
+    fun openStagedAttachmentInputStream(rawUri: String): InputStream? = draftMmsAttachmentStore?.openInputStream(rawUri)
 
     fun onAddAttachments(uris: List<Uri>) {
         val distinctUris = uris.distinctBy { it.toString() }

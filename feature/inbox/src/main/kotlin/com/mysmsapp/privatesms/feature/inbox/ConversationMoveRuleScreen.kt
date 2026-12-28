@@ -279,6 +279,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -722,6 +723,7 @@ fun ConversationMoveRuleScreen(
     onAttachDocumentClick: (() -> Unit)? = null,
     onAddAttachments: ((List<Uri>) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
+    openAttachmentInputStream: ((String) -> InputStream?)? = null,
     onDismissMmsStatus: () -> Unit = {},
     onReportMmsStatus: (String) -> Unit = {},
     onLaunchMmsMedia: ((ThreadMmsPart, MmsMediaAction) -> Unit)? = null,
@@ -3126,6 +3128,7 @@ fun ConversationMoveRuleScreen(
                 onInsertContactTextClick = effectiveInsertContactTextClick,
                 onAttachDocumentClick = onAttachDocumentClick,
                 onRemoveAttachment = onRemoveAttachment,
+                openAttachmentInputStream = openAttachmentInputStream,
                 onSelectSim = onSelectSim,
                 onRequestSimPermissionRationale = onRequestSimPermissionRationale,
                 onInsertQuickReplyTemplate = onInsertQuickReplyTemplate,
@@ -8106,6 +8109,7 @@ private fun ConversationReplyBar(
     onInsertContactTextClick: (() -> Unit)? = null,
     onAttachDocumentClick: (() -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit,
+    openAttachmentInputStream: ((String) -> InputStream?)? = null,
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
@@ -8327,6 +8331,7 @@ private fun ConversationReplyBar(
                         onRemoveAttachment = onRemoveAttachment,
                         stripTestTag = "conversation_attachment_strip",
                         removeButtonTestTag = { index -> "remove_attachment_$index" },
+                        openInputStream = openAttachmentInputStream,
                     )
                 }
 

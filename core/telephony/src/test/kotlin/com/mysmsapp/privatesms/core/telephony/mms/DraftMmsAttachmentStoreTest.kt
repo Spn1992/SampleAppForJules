@@ -305,4 +305,37 @@ class DraftMmsAttachmentStoreTest {
         assertEquals(90_000, budget.estimatedAttachmentsBytes)
         assertEquals(90_002, budget.estimatedTotalBytes)
     }
+
+    @Test
+    fun `openInputStream returns markable plaintext stream for valid draft and null for tampered or missing`() {
+        val rootDir = tempFolder.newFolder("draft_open_stream")
+        val store = DraftMmsAttachmentStore.createForTest(rootDir)
+        val payload = "ENCRYPTED_DRAFT_THUMBNAIL_BYTES".toByteArray(Charsets.UTF_8)
+        val staged = store.stageAttachmentInput(MmsAttachmentInput("image/png", payload, "thumb.png"))!!
+
+        val stream = store.openInputStream(staged.uri)
+        assertNotNull(stream)
+        stream!!.use { input ->
+            assertTrue("openInputStream must return a markable stream", input.markSupported())
+            input.mark(Int.MAX_VALUE)
+            assertArrayEquals(payload, input.readBytes())
+            input.reset()
+            assertArrayEquals(payload, input.readBytes())
+        }
+
+        assertNull(store.openInputStream("content://media/external/images/1"))
+        assertNull(store.openInputStream("privatesms-draft://attachment/nonexistent"))
+
+        // Tamper ciphertext file on disk -> openInputStream returns null
+        val uuid = StagedDraftAttachmentToken.extractAttachmentId(staged.uri)!!
+        val cipherFile = File(rootDir, DraftMmsAttachmentStore.buildRelativeFilePath(uuid))
+        val bytes = cipherFile.readBytes()
+        bytes[bytes.lastIndex] = (bytes[bytes.lastIndex].toInt() xor 0xFF).toByte()
+        cipherFile.writeBytes(bytes)
+        assertNull(store.openInputStream(staged.uri))
+
+        // Delete ciphertext file -> openInputStream returns null
+        assertTrue(cipherFile.delete())
+        assertNull(store.openInputStream(staged.uri))
+    }
 }

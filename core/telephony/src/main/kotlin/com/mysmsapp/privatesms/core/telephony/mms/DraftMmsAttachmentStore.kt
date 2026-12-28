@@ -17,6 +17,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
@@ -55,6 +56,7 @@ fun takeBestEffortPersistableReadGrants(
  *   data erasure.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class DraftMmsAttachmentStore internal constructor(
     private val appFilesDir: File,
     private val attachmentCrypto: TinkStreamingAttachmentCrypto,
@@ -181,6 +183,16 @@ class DraftMmsAttachmentStore internal constructor(
             null
         }
     }
+
+    /**
+     * Decrypts and verifies a staged `privatesms-draft://` attachment in memory and returns a
+     * markable [ByteArrayInputStream] over the verified plaintext bytes without writing plaintext
+     * to disk. Returns `null` if [rawUri] is not a valid staged token or verification fails.
+     */
+    fun openInputStream(rawUri: String): InputStream? =
+        readStagedAttachmentInput(rawUri)?.let { input ->
+            ByteArrayInputStream(input.bytes)
+        }
 
     fun deleteStagedAttachment(rawUri: String): Boolean {
         val attachmentUuid = StagedDraftAttachmentToken.extractAttachmentId(rawUri) ?: return false
