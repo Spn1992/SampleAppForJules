@@ -4,7 +4,6 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,9 +19,7 @@ import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -104,22 +101,13 @@ internal fun AppLockSecurityGateHost(
             wholeAppFlagSecureEnabled = wholeAppFlagSecureEnabled,
             incognitoKeyboardEnabled = incognitoKeyboardEnabled,
         )
-    val activityLifecycleOwner = LocalLifecycleOwner.current
     val currentOnResumeTimeoutCheck by rememberUpdatedState(onResumeTimeoutCheck)
 
     // Check Whole-App Lock (and optional caller-specific) inactivity timeouts on ON_RESUME.
-    DisposableEffect(activityLifecycleOwner, authSessionManager) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    authSessionManager.checkAutoLockOnTimeout()
-                    currentOnResumeTimeoutCheck?.invoke()
-                }
-            }
-        activityLifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            activityLifecycleOwner.lifecycle.removeObserver(observer)
-        }
+    LifecycleResumeEffect(authSessionManager) {
+        authSessionManager.checkAutoLockOnTimeout()
+        currentOnResumeTimeoutCheck?.invoke()
+        onPauseOrDispose { }
     }
 
     // Foreground inactivity deadline timer while Whole-App Lock (or an extra session such as Vault) is unlocked.
