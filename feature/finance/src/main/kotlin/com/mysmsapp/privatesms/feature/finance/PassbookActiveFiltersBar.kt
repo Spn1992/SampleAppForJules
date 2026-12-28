@@ -62,6 +62,7 @@ internal fun ActiveFiltersSummaryRow(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
     selectedCurrencyCode: String? = null,
+    availableCurrencyCodes: List<String> = emptyList(),
     selectedTag: String? = null,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
@@ -182,7 +183,18 @@ internal fun ActiveFiltersSummaryRow(
             )
         }
         if (minAmountPaise != null || maxAmountPaise != null) {
-            val labels = passbookAmountFilterChipLabels(minAmountPaise, maxAmountPaise, hideBalances)
+            val amountFilterCurrencyCode =
+                resolvePassbookAmountFilterCurrencyCode(
+                    selectedCurrencyCode = selectedCurrencyCode,
+                    availableCurrencyCodes = availableCurrencyCodes,
+                )
+            val labels =
+                passbookAmountFilterChipLabels(
+                    minAmountPaise = minAmountPaise,
+                    maxAmountPaise = maxAmountPaise,
+                    hideBalances = hideBalances,
+                    currencyCode = amountFilterCurrencyCode,
+                )
             ActiveFilterDismissChip(
                 label = labels.visualLabel,
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, labels.spokenLabel),

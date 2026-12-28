@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
@@ -244,6 +245,7 @@ internal fun LazyListScope.settledActivityItems(
                 searchQuery = searchQuery,
                 directionFilter = directionFilter,
                 selectedCurrencyCode = selectedCurrencyCode,
+                availableCurrencyCodes = availableCurrencyCodes,
                 selectedTag = selectedTag,
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
@@ -596,7 +598,18 @@ internal fun PassbookActivityFiltersBar(
                 }
                 if (onOpenAmountFilterClick != null) {
                     val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
-                    val labels = passbookAmountFilterChipLabels(minAmountPaise, maxAmountPaise, hideBalances)
+                    val amountFilterCurrencyCode =
+                        resolvePassbookAmountFilterCurrencyCode(
+                            selectedCurrencyCode = selectedCurrencyCode,
+                            availableCurrencyCodes = availableCurrencyCodes,
+                        )
+                    val labels =
+                        passbookAmountFilterChipLabels(
+                            minAmountPaise = minAmountPaise,
+                            maxAmountPaise = maxAmountPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = amountFilterCurrencyCode,
+                        )
                     val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
                     PrivateSmsFilterChip(
                         selected = hasAmountFilter,
@@ -604,6 +617,7 @@ internal fun PassbookActivityFiltersBar(
                         label = { Text(labels.visualLabel) },
                         modifier =
                             Modifier
+                                .heightIn(min = 48.dp)
                                 .semantics {
                                     contentDescription = "$amountChipCd: ${labels.spokenLabel}"
                                 }.testTag("passbook_amount_filter_chip"),
@@ -748,6 +762,7 @@ private fun PassbookActivitySortChip(
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookAmountFilterDialog(
     initialMinPaise: Long?,
@@ -755,22 +770,56 @@ internal fun PassbookAmountFilterDialog(
     onDismiss: () -> Unit,
     onApply: (minPaise: Long?, maxPaise: Long?) -> Unit,
     hideBalances: Boolean = false,
+    selectedCurrencyCode: String? = null,
+    availableCurrencyCodes: List<String> = emptyList(),
+    onApplyWithCurrency: ((minPaise: Long?, maxPaise: Long?, currencyCode: String?) -> Unit)? = null,
 ) {
+    val normalizedSelectedCurrency = normalizeOptionalCurrencyCode(selectedCurrencyCode)
+    val normalizedAvailableCurrencies =
+        remember(availableCurrencyCodes) {
+            availableCurrencyCodes.mapNotNull(::normalizeOptionalCurrencyCode).distinct()
+        }
+    val requiresCurrencySelection = normalizedSelectedCurrency == null && normalizedAvailableCurrencies.size > 1
+    val initialCurrencyCode =
+        normalizedSelectedCurrency
+            ?: normalizedAvailableCurrencies.firstOrNull()
+            ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+    var chosenCurrencyCode by remember(initialCurrencyCode, normalizedSelectedCurrency, normalizedAvailableCurrencies) {
+        mutableStateOf(initialCurrencyCode)
+    }
+    val activeCurrencyCode = normalizedSelectedCurrency ?: chosenCurrencyCode
+    val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(activeCurrencyCode).trim()
+
     val minState =
         rememberPassbookPrivacyAmountState(
             savedPaise = initialMinPaise,
             hideBalances = hideBalances,
+            currencyCode = activeCurrencyCode,
         )
     val maxState =
         rememberPassbookPrivacyAmountState(
             savedPaise = initialMaxPaise,
             hideBalances = hideBalances,
+            currencyCode = activeCurrencyCode,
         )
-    var errorResId by remember(initialMinPaise, initialMaxPaise, hideBalances) { mutableStateOf<Int?>(null) }
+    var errorResId by remember(initialMinPaise, initialMaxPaise, hideBalances, activeCurrencyCode) {
+        mutableStateOf<Int?>(null)
+    }
 
-    val hasExistingFilter = initialMinPaise != null || initialMaxPaise != null
-    val hasDraftInput = minState.text.isNotBlank() || maxState.text.isNotBlank()
-    val showClearAction = hasExistingFilter || hasDraftInput
+    val applySelection: (Long?, Long?, String?) -> Unit = { minPaise, maxPaise, currencyCode ->
+        if (onApplyWithCurrency != null) {
+            onApplyWithCurrency(minPaise, maxPaise, currencyCode)
+        } else {
+            onApply(minPaise, maxPaise)
+        }
+    }
+    val showClearAction =
+        hasClearableAmountFilterInput(
+            initialMinPaise = initialMinPaise,
+            initialMaxPaise = initialMaxPaise,
+            minText = minState.text,
+            maxText = maxState.text,
+        )
 
     PrivateSmsAlertDialog(
         modifier =
@@ -786,9 +835,19 @@ internal fun PassbookAmountFilterDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (requiresCurrencySelection) {
+                    AmountFilterCurrencySelector(
+                        currencyCodes = normalizedAvailableCurrencies,
+                        selectedCurrencyCode = activeCurrencyCode,
+                        onSelectCurrencyCode = { code ->
+                            chosenCurrencyCode = code
+                            errorResId = null
+                        },
+                    )
+                }
                 PassbookPrivacyAmountField(
                     state = minState,
-                    label = stringResource(R.string.passbook_amount_filter_min_label),
+                    label = stringResource(R.string.passbook_amount_filter_min_label, currencyLabel),
                     placeholder = stringResource(R.string.passbook_amount_filter_min_placeholder),
                     privacyHint = stringResource(R.string.passbook_amount_filter_min_privacy_hint),
                     revealContentDescription = stringResource(R.string.passbook_amount_filter_min_privacy_reveal_cd),
@@ -801,7 +860,7 @@ internal fun PassbookAmountFilterDialog(
                 )
                 PassbookPrivacyAmountField(
                     state = maxState,
-                    label = stringResource(R.string.passbook_amount_filter_max_label),
+                    label = stringResource(R.string.passbook_amount_filter_max_label, currencyLabel),
                     placeholder = stringResource(R.string.passbook_amount_filter_max_placeholder),
                     privacyHint = stringResource(R.string.passbook_amount_filter_max_privacy_hint),
                     revealContentDescription = stringResource(R.string.passbook_amount_filter_max_privacy_reveal_cd),
@@ -812,10 +871,9 @@ internal fun PassbookAmountFilterDialog(
                     hintTestTag = "passbook_amount_max_privacy_hint",
                     modifier = Modifier.fillMaxWidth(),
                 )
-                val activeErrorRes = errorResId
-                if (activeErrorRes != null) {
+                errorResId?.let { activeErrorRes ->
                     Text(
-                        text = stringResource(activeErrorRes),
+                        text = amountFilterErrorText(activeErrorRes, activeCurrencyCode),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier =
@@ -831,7 +889,7 @@ internal fun PassbookAmountFilterDialog(
                 {
                     TextButton(
                         onClick = {
-                            onApply(null, null)
+                            applySelection(null, null, null)
                             onDismiss()
                         },
                         modifier =
@@ -863,7 +921,9 @@ internal fun PassbookAmountFilterDialog(
                     if (result.errorResId != null) {
                         errorResId = result.errorResId
                     } else {
-                        onApply(result.minPaise, result.maxPaise)
+                        val hasBounds = result.minPaise != null || result.maxPaise != null
+                        val currencyToApply = if (requiresCurrencySelection && hasBounds) activeCurrencyCode else null
+                        applySelection(result.minPaise, result.maxPaise, currencyToApply)
                         onDismiss()
                     }
                 },
@@ -876,6 +936,72 @@ internal fun PassbookAmountFilterDialog(
             }
         },
     )
+}
+
+private fun hasClearableAmountFilterInput(
+    initialMinPaise: Long?,
+    initialMaxPaise: Long?,
+    minText: String,
+    maxText: String,
+): Boolean = initialMinPaise != null || initialMaxPaise != null || minText.isNotBlank() || maxText.isNotBlank()
+
+private fun normalizeOptionalCurrencyCode(currencyCode: String?): String? =
+    currencyCode
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let(InrCurrencyFormatter::normalizeCurrencyCode)
+
+@Composable
+private fun amountFilterErrorText(
+    errorResId: Int,
+    activeCurrencyCode: String,
+): String =
+    if (errorResId == R.string.passbook_amount_filter_error_invalid) {
+        stringResource(errorResId, activeCurrencyCode)
+    } else {
+        stringResource(errorResId)
+    }
+
+@Composable
+private fun AmountFilterCurrencySelector(
+    currencyCodes: List<String>,
+    selectedCurrencyCode: String,
+    onSelectCurrencyCode: (String) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("passbook_amount_filter_currency_selector"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_amount_filter_currency_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            currencyCodes.forEach { code ->
+                val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                val chipCd = stringResource(R.string.passbook_amount_filter_currency_option_cd, code)
+                RadioChip(
+                    selected = isSelected,
+                    onClick = { onSelectCurrencyCode(code) },
+                    label = { Text(code) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = chipCd
+                            }.testTag("passbook_amount_filter_currency_$code"),
+                )
+            }
+        }
+    }
 }
 
 private data class AmountFilterValidationResult(
