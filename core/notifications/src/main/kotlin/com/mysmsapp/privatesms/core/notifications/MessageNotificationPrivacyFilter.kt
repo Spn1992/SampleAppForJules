@@ -143,6 +143,13 @@ class MessageNotificationPrivacyFilter private constructor(
         get() = threadTriageStateDao != null
 
     /**
+     * Whether this filter is configured with a [BlockRuleMatcher] to evaluate blocklist rules
+     * during [shouldPostIncomingNotification] and [shouldPostDiscreetVaultNotification].
+     */
+    val checksBlockRules: Boolean
+        get() = blockRuleMatcher != null
+
+    /**
      * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
      * [senderAddress], [providerMessageUri], and optional [messageBody]. Suppresses notifications
      * for any vaulted thread, muted thread, matching block rule, active suppression tombstone, or
