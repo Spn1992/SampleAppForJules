@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -71,6 +72,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveTopBarWithBadge
 import com.mysmsapp.privatesms.core.designsystem.component.LauncherIconPreview
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
@@ -1243,6 +1245,8 @@ private fun InactivityTimeoutSelectorCard(
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
+                            val relaxLineCaps =
+                                LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelLarge,
@@ -1252,7 +1256,7 @@ private fun InactivityTimeoutSelectorCard(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                maxLines = 1,
+                                maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                             )
                         }
                     }
