@@ -20,10 +20,12 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -170,8 +172,10 @@ class OffersAutoAlertsAndExpiredTabTest {
 
             val scheduled = CopyOnWriteArrayList<OfferExpiryReminderRequest>()
             val persistedFlags = CopyOnWriteArrayList<Boolean>()
+            val ioDispatcher = StandardTestDispatcher()
             val viewModel =
                 createViewModel(
+                    ioDispatcher = ioDispatcher,
                     persistAutoRemind = { persistedFlags.add(it) },
                     onSchedule = { scheduled.add(it) },
                 )
@@ -196,6 +200,7 @@ class OffersAutoAlertsAndExpiredTabTest {
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) { !viewModel.uiState.value.autoRemindBookmarkedOffers }
+            ioDispatcher.scheduler.advanceUntilIdle()
             assertEquals(listOf(false), persistedFlags.toList())
 
             // Bookmarking while opted out must NOT auto-schedule
@@ -321,6 +326,7 @@ class OffersAutoAlertsAndExpiredTabTest {
         }
 
     private fun createViewModel(
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         persistAutoRemind: (Boolean) -> Unit = {},
         onSchedule: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
         onCancel: (suspend (String) -> Unit)? = null,
@@ -330,6 +336,7 @@ class OffersAutoAlertsAndExpiredTabTest {
             clockMillis = { anchorNowMillis },
             zoneId = { ZoneId.of("UTC") },
             clockRefreshIntervalMillis = Long.MAX_VALUE,
+            ioDispatcher = ioDispatcher,
             bookmarkStore = InMemoryOfferBookmarkStore(),
             persistAutoRemindBookmarkedOffers = persistAutoRemind,
             onScheduleExpiryReminder = onSchedule,
