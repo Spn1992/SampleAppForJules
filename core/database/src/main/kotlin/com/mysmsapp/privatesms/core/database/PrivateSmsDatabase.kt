@@ -135,6 +135,43 @@ interface AppMetadataDao {
             .filter { it.metadataKey.startsWith(prefix) }
     }
 
+    suspend fun getByKeyAndTwoPrefixRanges(
+        exactKey: String,
+        prefix1Start: String,
+        prefix1End: String,
+        prefix2Start: String,
+        prefix2End: String,
+    ): List<AppMetadataEntity> {
+        val result = ArrayList<AppMetadataEntity>()
+        getByKey(exactKey)?.let(result::add)
+        result.addAll(getByKeyPrefixRange(prefixStart = prefix1Start, prefixEnd = prefix1End))
+        result.addAll(getByKeyPrefixRange(prefixStart = prefix2Start, prefixEnd = prefix2End))
+        return result.distinctBy { it.metadataKey }
+    }
+
+    suspend fun getByKeyAndTwoPrefixes(
+        exactKey: String,
+        prefix1: String,
+        prefix2: String,
+    ): List<AppMetadataEntity> {
+        require(prefix1.isNotEmpty() && prefix2.isNotEmpty()) {
+            "Metadata key prefixes must not be empty."
+        }
+        val prefix1End = computeMetadataPrefixUpperBound(prefix1)
+        val prefix2End = computeMetadataPrefixUpperBound(prefix2)
+        return getByKeyAndTwoPrefixRanges(
+            exactKey = exactKey,
+            prefix1Start = prefix1,
+            prefix1End = prefix1End,
+            prefix2Start = prefix2,
+            prefix2End = prefix2End,
+        ).filter { entity ->
+            entity.metadataKey == exactKey ||
+                entity.metadataKey.startsWith(prefix1) ||
+                entity.metadataKey.startsWith(prefix2)
+        }
+    }
+
     fun observeByKeyPrefixIndexed(prefix: String): Flow<List<AppMetadataEntity>> {
         if (prefix.isEmpty()) return flowOf(emptyList())
         val prefixEnd = computeMetadataPrefixUpperBound(prefix)
@@ -222,6 +259,23 @@ internal interface RoomAppMetadataDao : AppMetadataDao {
     @Query(
         """
         SELECT * FROM app_metadata
+        WHERE metadata_key = :exactKey
+           OR (metadata_key >= :prefix1Start AND metadata_key < :prefix1End)
+           OR (metadata_key >= :prefix2Start AND metadata_key < :prefix2End)
+        ORDER BY metadata_key ASC
+        """,
+    )
+    abstract override suspend fun getByKeyAndTwoPrefixRanges(
+        exactKey: String,
+        prefix1Start: String,
+        prefix1End: String,
+        prefix2Start: String,
+        prefix2End: String,
+    ): List<AppMetadataEntity>
+
+    @Query(
+        """
+        SELECT * FROM app_metadata
         WHERE metadata_key >= :prefixStart AND metadata_key < :prefixEnd
         ORDER BY metadata_key ASC
         """,
@@ -270,6 +324,21 @@ private class DeduplicatingAppMetadataDao(
         prefixStart: String,
         prefixEnd: String,
     ): List<AppMetadataEntity> = delegate.getByKeyPrefixRange(prefixStart, prefixEnd)
+
+    override suspend fun getByKeyAndTwoPrefixRanges(
+        exactKey: String,
+        prefix1Start: String,
+        prefix1End: String,
+        prefix2Start: String,
+        prefix2End: String,
+    ): List<AppMetadataEntity> =
+        delegate.getByKeyAndTwoPrefixRanges(
+            exactKey = exactKey,
+            prefix1Start = prefix1Start,
+            prefix1End = prefix1End,
+            prefix2Start = prefix2Start,
+            prefix2End = prefix2End,
+        )
 
     override fun observeByKeyPrefixRange(
         prefixStart: String,

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
@@ -17,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -174,5 +176,120 @@ class PreRegisteredVaultNotificationIsolationTest {
                     ),
                 )
             assertEquals(listOf(false), batchDecisions)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `batched evaluation consolidates pre-registered, snooze, and mode metadata in one query and fails closed`() =
+        runTest {
+            val nowMillis = 2_000_000L
+            assertTrue(
+                preRegisteredStore
+                    .registerContact(
+                        rawAddress = "+15550100001",
+                        displayName = "Confidential Contact",
+                        nowMillis = nowMillis,
+                    ).isSuccess,
+            )
+            database.appMetadataDao().upsertValue(
+                key = "${PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX}thread_701",
+                value = (nowMillis + 60_000L).toString(),
+                nowMillis = nowMillis,
+            )
+            database.appMetadataDao().upsertValue(
+                key = "${PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX}thread:702",
+                value = "MUTED",
+                nowMillis = nowMillis,
+            )
+            database.appMetadataDao().upsertValue(
+                key = "chat_theme_color:thread:703",
+                value = "OCEAN",
+                nowMillis = nowMillis,
+            )
+
+            val appMetadataQueryCount = AtomicInteger(0)
+            val realMetaDao = database.appMetadataDao()
+            val countingMetaDao =
+                object : AppMetadataDao by realMetaDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        appMetadataQueryCount.incrementAndGet()
+                        return realMetaDao.getByKey(key)
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+                        appMetadataQueryCount.incrementAndGet()
+                        return realMetaDao.getByKeys(keys)
+                    }
+
+                    override suspend fun getByKeyPrefixRange(
+                        prefixStart: String,
+                        prefixEnd: String,
+                    ): List<AppMetadataEntity> {
+                        appMetadataQueryCount.incrementAndGet()
+                        return realMetaDao.getByKeyPrefixRange(prefixStart, prefixEnd)
+                    }
+
+                    override suspend fun getByKeyAndTwoPrefixes(
+                        exactKey: String,
+                        prefix1: String,
+                        prefix2: String,
+                    ): List<AppMetadataEntity> {
+                        appMetadataQueryCount.incrementAndGet()
+                        return realMetaDao.getByKeyAndTwoPrefixes(
+                            exactKey = exactKey,
+                            prefix1 = prefix1,
+                            prefix2 = prefix2,
+                        )
+                    }
+                }
+            val countingFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleMatcher = null,
+                    conversationNotificationPreferenceDao = null,
+                    appMetadataDao = countingMetaDao,
+                    clockMillis = { nowMillis },
+                )
+
+            val decisions =
+                countingFilter.evaluateIncomingNotifications(
+                    listOf(
+                        IncomingNotificationCandidate(threadId = 700L, senderAddress = "+1 (555) 010-0001"),
+                        IncomingNotificationCandidate(threadId = 701L, senderAddress = "+15550100701"),
+                        IncomingNotificationCandidate(threadId = 702L, senderAddress = "+15550100702"),
+                        IncomingNotificationCandidate(threadId = 703L, senderAddress = "+15550100703"),
+                    ),
+                )
+            assertEquals(listOf(false, false, false, true), decisions)
+            assertEquals(
+                "Batched privacy evaluation must query app_metadata exactly once",
+                1,
+                appMetadataQueryCount.get(),
+            )
+
+            val failingMetaDao =
+                object : AppMetadataDao by realMetaDao {
+                    override suspend fun getByKeyAndTwoPrefixes(
+                        exactKey: String,
+                        prefix1: String,
+                        prefix2: String,
+                    ): List<AppMetadataEntity> = throw IllegalStateException("metadata read failed")
+                }
+            val failingFilter =
+                MessageNotificationPrivacyFilter(
+                    dao = database.vaultTrashDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    blockRuleMatcher = null,
+                    conversationNotificationPreferenceDao = null,
+                    appMetadataDao = failingMetaDao,
+                    clockMillis = { nowMillis },
+                )
+            assertEquals(
+                listOf(false),
+                failingFilter.evaluateIncomingNotifications(
+                    listOf(IncomingNotificationCandidate(threadId = 703L, senderAddress = "+15550100703")),
+                ),
+            )
         }
 }

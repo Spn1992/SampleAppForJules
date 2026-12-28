@@ -217,6 +217,22 @@ class VaultMembershipResolver private constructor(
     }
 
     /**
+     * Loads `vaulted_thread_rule` once and unions it with pre-registered Private Vault contact
+     * addresses decoded strictly from an already-fetched `app_metadata` JSON string, avoiding
+     * duplicate `app_metadata` queries during batched privacy evaluation.
+     * Throws on database or JSON decode errors so callers can fail closed.
+     */
+    suspend fun loadSnapshotWithPreloadedPreRegisteredJson(preloadedRawJson: String?): VaultMembershipSnapshot {
+        val vaultedThreads = vaultTrashDao.getAllVaultedThreads()
+        val preRegisteredAddresses =
+            VaultPreRegisteredContactsStore.decodeNormalizedAddressesStrict(preloadedRawJson)
+        return buildSnapshot(
+            vaultedThreads = vaultedThreads,
+            preRegisteredAddresses = preRegisteredAddresses,
+        )
+    }
+
+    /**
      * Reactive stream emitting updated [VaultMembershipSnapshot] instances whenever either
      * `vaulted_thread_rule` or pre-registered contacts change.
      */

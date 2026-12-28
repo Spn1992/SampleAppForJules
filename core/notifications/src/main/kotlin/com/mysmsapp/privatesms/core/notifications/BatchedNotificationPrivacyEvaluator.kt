@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceD
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -38,9 +39,10 @@ internal class BatchedNotificationPrivacyEvaluator(
     }
 
     private suspend fun preloadPrivacyState(prepared: List<PreparedCandidate>): PreloadedPrivacyState {
-        val vaultState = preloadVaultState()
+        val metadataSnapshot = preloadMetadataSnapshot()
+        val vaultState = preloadVaultState(metadataSnapshot)
         val blockRuleSnapshot = blockRuleMatcher?.loadCompiledSnapshot()
-        val muteState = preloadMuteState(prepared)
+        val muteState = preloadMuteState(prepared, metadataSnapshot)
         val messageLookup = preloadMessageLookups(prepared)
         return PreloadedPrivacyState(
             vaultState = vaultState,
@@ -51,13 +53,63 @@ internal class BatchedNotificationPrivacyEvaluator(
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun preloadVaultState(): VaultLookupState =
-        try {
-            val snapshot =
+    private suspend fun preloadMetadataSnapshot(): PreloadedMetadataSnapshot {
+        val metadataDao = appMetadataDao ?: return PreloadedMetadataSnapshot.EMPTY
+        val rows =
+            try {
+                metadataDao.getByKeyAndTwoPrefixes(
+                    exactKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    prefix1 = PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX,
+                    prefix2 = PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return PreloadedMetadataSnapshot.LOAD_FAILED
+            }
+        var preRegisteredContactsRawJson: String? = null
+        val snoozeUntilByKey = HashMap<String, Long>()
+        val notifModeByKey = HashMap<String, String>()
+        for (entry in rows) {
+            val key = entry.metadataKey
+            when {
+                key == VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS ->
+                    preRegisteredContactsRawJson = entry.metadataValue
+                key.startsWith(PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX) ->
+                    entry.metadataValue
+                        .trim()
+                        .toLongOrNull()
+                        ?.let { snoozeUntilByKey[key] = it }
+                key.startsWith(PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX) ->
+                    notifModeByKey[key] = entry.metadataValue
+            }
+        }
+        return PreloadedMetadataSnapshot(
+            preRegisteredContactsRawJson = preRegisteredContactsRawJson,
+            snoozeUntilByKey = snoozeUntilByKey,
+            notifModeByKey = notifModeByKey,
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun preloadVaultState(metadataSnapshot: PreloadedMetadataSnapshot): VaultLookupState {
+        if (metadataSnapshot.loadFailed) {
+            return VaultLookupState.FAIL_CLOSED
+        }
+        return try {
+            val resolver =
                 VaultMembershipResolver(
                     vaultTrashDao = dao,
                     appMetadataDao = appMetadataDao,
-                ).loadSnapshot()
+                )
+            val snapshot =
+                if (appMetadataDao == null) {
+                    resolver.loadSnapshot()
+                } else {
+                    resolver.loadSnapshotWithPreloadedPreRegisteredJson(
+                        preloadedRawJson = metadataSnapshot.preRegisteredContactsRawJson,
+                    )
+                }
             VaultLookupState(
                 vaultedThreadIds = snapshot.vaultedThreadIds,
                 vaultedNormalizedAddresses = snapshot.vaultedNormalizedAddresses,
@@ -68,25 +120,17 @@ internal class BatchedNotificationPrivacyEvaluator(
         } catch (_: Throwable) {
             VaultLookupState.FAIL_CLOSED
         }
+    }
 
-    private suspend fun preloadMuteState(prepared: List<PreparedCandidate>): MuteLookupState {
+    private suspend fun preloadMuteState(
+        prepared: List<PreparedCandidate>,
+        metadataSnapshot: PreloadedMetadataSnapshot,
+    ): MuteLookupState {
         val mutedTriageRows = threadTriageStateDao?.getMutedStates()?.toMutableList() ?: mutableListOf()
         val mutedTriageKeys =
             mutedTriageRows
                 .filter { it.isMuted }
                 .mapTo(HashSet(mutedTriageRows.size)) { it.threadKey }
-
-        val snoozeUntilByKey =
-            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX)
-                .mapNotNull { entry ->
-                    entry.metadataValue
-                        .trim()
-                        .toLongOrNull()
-                        ?.let { entry.metadataKey to it }
-                }.toMap(HashMap())
-        val notifModeByKey =
-            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX)
-                .associate { it.metadataKey to it.metadataValue }
 
         val allCandidateKeys = prepared.flatMapTo(LinkedHashSet()) { it.candidateKeys }.toList()
         val nowMillis = clockMillis()
@@ -102,22 +146,14 @@ internal class BatchedNotificationPrivacyEvaluator(
             }
         }
         return MuteLookupState(
-            snoozeUntilByKey = snoozeUntilByKey,
-            notifModeByKey = notifModeByKey,
+            snoozeUntilByKey = metadataSnapshot.snoozeUntilByKey,
+            notifModeByKey = metadataSnapshot.notifModeByKey,
             mutedPreferenceKeys = mutedPreferenceKeys,
             expiredTimedPrefKeys = expiredTimedPrefKeys,
             mutedTriageKeys = mutedTriageKeys,
             mutedTriageRows = mutedTriageRows,
         )
     }
-
-    private suspend fun loadMetadataByPrefix(prefix: String) =
-        appMetadataDao?.let { metadataDao ->
-            runCatching { metadataDao.getByKeyPrefix(prefix) }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrDefault(emptyList())
-        } ?: emptyList()
 
     private suspend fun preloadMessageLookups(prepared: List<PreparedCandidate>): MessageLookupState {
         val smsIds = LinkedHashSet<Long>()
@@ -350,6 +386,31 @@ private class MuteLookupState(
                 mutedTriageKeys.remove(row.threadKey)
             }
         }
+    }
+}
+
+private class PreloadedMetadataSnapshot(
+    val preRegisteredContactsRawJson: String?,
+    val snoozeUntilByKey: MutableMap<String, Long>,
+    val notifModeByKey: Map<String, String>,
+    val loadFailed: Boolean = false,
+) {
+    companion object {
+        val EMPTY =
+            PreloadedMetadataSnapshot(
+                preRegisteredContactsRawJson = null,
+                snoozeUntilByKey = HashMap(),
+                notifModeByKey = emptyMap(),
+                loadFailed = false,
+            )
+
+        val LOAD_FAILED =
+            PreloadedMetadataSnapshot(
+                preRegisteredContactsRawJson = null,
+                snoozeUntilByKey = HashMap(),
+                notifModeByKey = emptyMap(),
+                loadFailed = true,
+            )
     }
 }
 
