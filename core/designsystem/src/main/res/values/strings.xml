@@ -356,4 +356,10 @@
     <string name="promo_unsubscribe_send_stop_cta">Send STOP</string>
     <string name="promo_unsubscribe_mute_locally_instead_cta">Mute locally</string>
     <string name="promo_unsubscribe_mute_locally_cta">Mute promotions locally</string>
+
+    <!-- JumpToLatestButton -->
+    <plurals name="jump_to_latest_unread_announcement">
+        <item quantity="one">%1$d new unread message</item>
+        <item quantity="other">%1$d new unread messages</item>
+    </plurals>
 </resources>
