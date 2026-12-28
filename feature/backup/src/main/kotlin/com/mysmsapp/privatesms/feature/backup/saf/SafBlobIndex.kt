@@ -49,6 +49,9 @@ internal class AndroidSafBlobIndex(
     private val pendingMutations = LinkedHashMap<String, Uri?>()
     private var pendingDirUri: Uri? = null
 
+    @Volatile
+    internal var onCoalescedRefreshJoin: (() -> Unit)? = null
+
     init {
         refreshIndex()
     }
@@ -248,6 +251,7 @@ internal class AndroidSafBlobIndex(
             }
         }
         existingFuture?.let {
+            onCoalescedRefreshJoin?.invoke()
             awaitRefreshFuture(it)
             return
         }

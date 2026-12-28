@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.AndroidSafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -289,11 +290,14 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
 
         val queryEntered = CountDownLatch(1)
         val releaseQuery = CountDownLatch(1)
+        val retry2Coalesced = CountDownLatch(1)
+        val androidIndex = index as AndroidSafBlobIndex
         provider.resetCounters()
         provider.onBlobsChildQuery = {
             queryEntered.countDown()
             assertTrue("Timed out waiting to release paused refresh query", releaseQuery.await(10, TimeUnit.SECONDS))
         }
+        androidIndex.onCoalescedRefreshJoin = { retry2Coalesced.countDown() }
 
         val executor = Executors.newFixedThreadPool(3)
         try {
@@ -317,11 +321,13 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
                 }
             assertArrayEquals(validPayload, readerResult.get(3, TimeUnit.SECONDS))
 
+            assertTrue("Second stale retry did not coalesce in time", retry2Coalesced.await(5, TimeUnit.SECONDS))
             releaseQuery.countDown()
             assertTrue(retry1.get(5, TimeUnit.SECONDS) && retry2.get(5, TimeUnit.SECONDS))
             assertEquals("Concurrent stale-URI retries must coalesce into one query", 1, provider.blobsChildQueryCount.get())
             assertTrue(index.contains(validSha) && !index.contains(staleSha1) && !index.contains(staleSha2))
         } finally {
+            androidIndex.onCoalescedRefreshJoin = null
             provider.onBlobsChildQuery = null
             releaseQuery.countDown()
             executor.shutdownNow()
