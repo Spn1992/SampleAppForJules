@@ -162,9 +162,6 @@ interface ConversationNotificationPreferenceDao {
     @Upsert
     suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>)
 
-    @Query("DELETE FROM conversation_notification_preferences")
-    suspend fun clearAll()
-
     companion object {
         const val DEFAULT_PAGE_LIMIT: Int = 500
         private const val SQLITE_IN_CHUNK_SIZE: Int = 500

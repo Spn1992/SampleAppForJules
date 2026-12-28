@@ -768,7 +768,6 @@ private class FakeDatabaseRecoveryController : DatabaseRecoveryController {
         return DatabaseResetResult.Success(
             removedDatabaseFiles = listOf("privatesms_encrypted.db"),
             newWrappingKeyVersion = 2,
-            newWrappingKeyAlias = DatabaseMasterKeyPolicy.wrappingKeyAliasForVersion(2),
         )
     }
 }

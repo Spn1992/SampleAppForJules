@@ -196,7 +196,7 @@ class WaveAp2DatabaseTest {
             assertEquals(2, overrideDao.observeAll().first().size)
             overrideDao.deleteByTransactionIds(listOf("txn-1"))
             assertEquals(listOf("txn-2"), overrideDao.getAllSnapshot().map { it.transactionId })
-            overrideDao.clearAll()
+            db.clearAllTables()
             assertTrue(overrideDao.getAllSnapshot().isEmpty())
 
             val budgetDao = db.passbookMonthlyBudgetDao()

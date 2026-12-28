@@ -46,7 +46,6 @@ sealed interface LegacyImportResult {
         val scopedMoveRuleCount: Int,
         val singleMessageOverrideCount: Int,
         val classificationAuditCount: Int,
-        val deletedLegacyFiles: List<String>,
     ) : LegacyImportResult
 }
 
@@ -272,13 +271,12 @@ class LegacyDatabaseImporter(
 
             markImportCompleted(now = clockMillis())
 
-            val deletedFiles = mutableListOf<String>()
             if (hasRupeeVault) {
-                deletedFiles += deleteDatabaseAndSidecars(rupeeVaultFile)
+                deleteDatabaseAndSidecars(rupeeVaultFile)
                 keyCleanup.cleanupLegacyKeys()
             }
             if (hasIntelligence) {
-                deletedFiles += deleteDatabaseAndSidecars(intelligenceFile)
+                deleteDatabaseAndSidecars(intelligenceFile)
             }
 
             logger.info(
@@ -295,7 +293,6 @@ class LegacyDatabaseImporter(
                 scopedMoveRuleCount = snapshot.moveRules.size,
                 singleMessageOverrideCount = snapshot.singleMessageOverrides.size,
                 classificationAuditCount = snapshot.auditRecords.size,
-                deletedLegacyFiles = deletedFiles,
             )
         }
 
@@ -610,8 +607,7 @@ class LegacyDatabaseImporter(
         return rows
     }
 
-    private fun deleteDatabaseAndSidecars(dbFile: File): List<String> {
-        val deleted = mutableListOf<String>()
+    private fun deleteDatabaseAndSidecars(dbFile: File) {
         val candidates =
             listOf(
                 dbFile,
@@ -620,11 +616,10 @@ class LegacyDatabaseImporter(
                 File("${dbFile.absolutePath}-journal"),
             )
         for (file in candidates) {
-            if (file.exists() && file.delete()) {
-                deleted += file.name
+            if (file.exists()) {
+                file.delete()
             }
         }
-        return deleted
     }
 
     private fun Cursor.str(col: String): String = getString(getColumnIndexOrThrow(col))

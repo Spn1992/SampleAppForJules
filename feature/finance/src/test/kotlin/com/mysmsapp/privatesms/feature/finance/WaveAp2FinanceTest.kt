@@ -131,7 +131,7 @@ class WaveAp2FinanceTest {
             assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, reloaded.overrides.value["txn-room-2"])
 
             // Clearing Room + triggering erasure notifier clears in-memory caches immediately
-            database.passbookCategoryOverrideDao().clearAll()
+            database.clearAllTables()
             DatabaseDataErasureNotifier.notifyAllAppDataErased()
             assertTrue(store.overrides.value.isEmpty())
             assertTrue(reloaded.overrides.value.isEmpty())
@@ -465,7 +465,7 @@ class WaveAp2FinanceTest {
             ).assertIsDisplayed()
 
         // Full erasure clears Room & in-memory budget cache immediately
-        runBlocking { database.passbookMonthlyBudgetDao().clearAll() }
+        database.clearAllTables()
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
         composeRule.waitForIdle()
         assertTrue(budgetStore.budgets.value.isEmpty())

@@ -1129,8 +1129,6 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM scheduled_messages WHERE provider_mms_id = :providerMmsId LIMIT 1")
     suspend fun getWithPartsByProviderMmsId(providerMmsId: Long): ScheduledMessageWithParts?
 
-    suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? = getWithParts(scheduleUuid)
-
     @Query(
         """
         SELECT * FROM scheduled_messages
