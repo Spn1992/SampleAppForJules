@@ -279,15 +279,6 @@ internal object PassbookCustomCategoryCodec {
             validCustomCategoryIds = validCustomCategoryIds,
         ).rules
 
-    fun decodeMerchantRuleLabels(
-        rawJson: String?,
-        validCustomCategoryIds: Set<String>? = null,
-    ): Map<String, String> =
-        decodeExactMerchantRulesWithMetadata(
-            rawJson = rawJson,
-            validCustomCategoryIds = validCustomCategoryIds,
-        ).labels
-
     private data class DecodedExactMerchantRules(
         val rules: Map<String, PassbookCategoryKey> = emptyMap(),
         val labels: Map<String, String> = emptyMap(),

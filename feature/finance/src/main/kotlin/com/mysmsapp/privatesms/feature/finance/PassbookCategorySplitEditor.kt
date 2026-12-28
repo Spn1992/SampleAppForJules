@@ -65,7 +65,6 @@ internal enum class PassbookCategorySplitValidationError {
 
 internal data class PassbookCategorySplitValidationResult(
     val resolvedSplits: List<TransactionCategorySplit>,
-    val allocatedPaise: Long,
     val remainingPaise: Long,
     val error: PassbookCategorySplitValidationError?,
 ) {
@@ -81,7 +80,6 @@ internal fun validateCategorySplitDraft(
     if (!isSplitModeActive) {
         return PassbookCategorySplitValidationResult(
             resolvedSplits = emptyList(),
-            allocatedPaise = 0L,
             remainingPaise = 0L,
             error = null,
         )
@@ -114,7 +112,6 @@ internal fun validateCategorySplitDraft(
         }
     return PassbookCategorySplitValidationResult(
         resolvedSplits = if (error == null) resolved else emptyList(),
-        allocatedPaise = allocated,
         remainingPaise = remaining,
         error = error,
     )
