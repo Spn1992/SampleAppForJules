@@ -38,12 +38,7 @@ object ConversationBubbleSupport {
             MessageDigest
                 .getInstance("SHA-256")
                 .digest(canonicalKey.trim().lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
-        val hex =
-            buildString(SHORTCUT_HASH_HEX_LENGTH) {
-                for (i in 0 until SHORTCUT_HASH_HEX_LENGTH / 2) {
-                    append(String.format(Locale.ROOT, "%02x", digest[i].toInt() and 0xFF))
-                }
-            }
+        val hex = digest.toHexString(startIndex = 0, endIndex = SHORTCUT_HASH_HEX_LENGTH / 2)
         return "$SHORTCUT_PREFIX$hex"
     }
 

@@ -902,7 +902,6 @@ private suspend fun deleteExpiredSnoozeKeys(
 }
 
 private const val CHANNEL_HASH_HEX_LENGTH: Int = 16
-private const val CHANNEL_HEX_DIGITS: String = "0123456789abcdef"
 
 private fun baseChannelIdForThreadKey(threadKey: String): String {
     val normalized = threadKey.trim().lowercase(Locale.ROOT)
@@ -910,16 +909,8 @@ private fun baseChannelIdForThreadKey(threadKey: String): String {
         MessageDigest
             .getInstance("SHA-256")
             .digest(normalized.toByteArray(Charsets.UTF_8))
-    val prefix = PerThreadNotificationChannelManager.CHANNEL_PREFIX
-    val chars = CharArray(prefix.length + CHANNEL_HASH_HEX_LENGTH)
-    prefix.toCharArray(chars, destinationOffset = 0)
-    var outIndex = prefix.length
-    for (i in 0 until CHANNEL_HASH_HEX_LENGTH / 2) {
-        val value = digest[i].toInt() and 0xFF
-        chars[outIndex++] = CHANNEL_HEX_DIGITS[value ushr 4]
-        chars[outIndex++] = CHANNEL_HEX_DIGITS[value and 0x0F]
-    }
-    return String(chars)
+    val hex = digest.toHexString(startIndex = 0, endIndex = CHANNEL_HASH_HEX_LENGTH / 2)
+    return "${PerThreadNotificationChannelManager.CHANNEL_PREFIX}$hex"
 }
 
 private object PerThreadChannelRotationSupport {

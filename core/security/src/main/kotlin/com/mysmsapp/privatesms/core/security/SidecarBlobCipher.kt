@@ -51,7 +51,6 @@ object SidecarBlobCipher {
     private const val STREAM_BUFFER_SIZE_BYTES = 64 * 1024
     private const val AAD_PREFIX = "PSMSBLOB01"
     private const val KEY_TAG_DOMAIN = "PSMSBLOB01-KEYTAG"
-    private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
     init {
         TinkInitializer.ensureRegistered()
@@ -77,7 +76,7 @@ object SidecarBlobCipher {
                 val digest = MessageDigest.getInstance("SHA-256")
                 digest.update("$KEY_TAG_DOMAIN:$canonicalHash:$originBackupId:".toByteArray(Charsets.UTF_8))
                 digest.update(keyBytes)
-                digest.digest().toHexLower().substring(0, KEY_TAG_HEX_LENGTH)
+                digest.digest().toHexString(startIndex = 0, endIndex = KEY_TAG_HEX_LENGTH / 2)
             } finally {
                 SecretMemory.zeroize(keyBytes)
             }
@@ -226,7 +225,7 @@ object SidecarBlobCipher {
                 digest = digest,
             )
 
-        val actualHash = digest.digest().toHexLower()
+        val actualHash = digest.digest().toHexString()
         if (!SecretMemory.constantTimeEquals(
                 canonicalHash.toByteArray(Charsets.US_ASCII),
                 actualHash.toByteArray(Charsets.US_ASCII),
@@ -361,7 +360,7 @@ object SidecarBlobCipher {
                 SecretMemory.zeroize(buffer)
             }
 
-        val actualHash = digest.digest().toHexLower()
+        val actualHash = digest.digest().toHexString()
         if (!SecretMemory.constantTimeEquals(
                 canonicalHash.toByteArray(Charsets.US_ASCII),
                 actualHash.toByteArray(Charsets.US_ASCII),
@@ -450,14 +449,4 @@ object SidecarBlobCipher {
         value: String,
         expectedLength: Int,
     ): Boolean = value.length == expectedLength && value.all { it in '0'..'9' || it in 'a'..'f' }
-
-    private fun ByteArray.toHexLower(): String {
-        val chars = CharArray(size * 2)
-        for (i in indices) {
-            val v = this[i].toInt() and 0xFF
-            chars[i * 2] = HEX_DIGITS[v ushr 4]
-            chars[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
-        }
-        return String(chars)
-    }
 }
