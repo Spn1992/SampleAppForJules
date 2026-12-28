@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -489,8 +490,11 @@ class PassbookRecurringCommitmentsTest {
             .performScrollTo()
             .assertTextContains("••••", substring = true)
         composeRule
-            .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge("merchant-1"))
-            .performScrollTo()
+            .onNodeWithTag(
+                PassbookRecurringCommitmentsTestTags.recurringBillPriceChangeBadge("merchant-1"),
+                useUnmergedTree = true,
+            ).performScrollTo()
+            .onChild()
             .assertTextContains("Price up")
 
         composeRule
@@ -498,7 +502,7 @@ class PassbookRecurringCommitmentsTest {
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()
-        composeRule.onNodeWithText("Merchant 10").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Merchant 10", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         composeRule
             .onNodeWithTag(PassbookRecurringCommitmentsTestTags.recurringGroupFilterChip(PassbookCommitmentKind.EMI))

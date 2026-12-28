@@ -471,12 +471,13 @@ private fun BankAccountCarouselCard(
                 Modifier
                     .widthIn(min = 168.dp, max = 260.dp)
                     .heightIn(min = 128.dp)
+                    .testTag("account_card_${account.accountId}")
                     .clickable(onClick = onClick)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        selected = isSelected
-                        contentDescription = cardDescription
-                    }.testTag("account_card_${account.accountId}"),
+                    .passbookMaskedContainerSemantics(
+                        contentDescription = cardDescription,
+                        role = Role.Button,
+                        selected = isSelected,
+                    ),
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -702,12 +703,13 @@ private fun CreditCardCarouselCard(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            .testTag("account_card_${account.accountId}")
                             .clickable(onClick = onClick)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                selected = isSelected
-                                contentDescription = cardDescription
-                            }.testTag("account_card_${account.accountId}"),
+                            .passbookMaskedContainerSemantics(
+                                contentDescription = cardDescription,
+                                role = Role.Button,
+                                selected = isSelected,
+                            ),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -1065,12 +1067,13 @@ private fun WalletAccountStrip(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .testTag("account_card_${wallet.accountId}")
                 .clickable(onClick = onClick)
-                .semantics(mergeDescendants = true) {
-                    role = Role.Button
-                    selected = isSelected
-                    contentDescription = cardDescription
-                }.testTag("account_card_${wallet.accountId}"),
+                .passbookMaskedContainerSemantics(
+                    contentDescription = cardDescription,
+                    role = Role.Button,
+                    selected = isSelected,
+                ),
     ) {
         FlowRow(
             modifier =
