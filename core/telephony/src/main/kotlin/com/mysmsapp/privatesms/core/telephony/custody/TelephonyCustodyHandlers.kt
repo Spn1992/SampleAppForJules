@@ -693,6 +693,59 @@ class InboundMmsPersistenceHandler
             runCatching { context.contentResolver.update(rowUri, update, null, null) }
         }
 
+        private suspend fun handleFallbackDownloadFailureSuspend(
+            mmsId: Long,
+            receivedAtEpochMs: Long?,
+        ) {
+            if (mmsId <= 0L) return
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val nowMillis = receivedAtEpochMs ?: System.currentTimeMillis()
+            if (isTerminalNotificationIndRow(rowUri, nowMillis)) {
+                val update =
+                    contentValuesOf(
+                        Telephony.Mms.STATUS to TelephonyCustodyContract.MMS_STATUS_PERMANENT_FAILURE,
+                    )
+                runCatching { context.contentResolver.update(rowUri, update, null, null) }
+                postPersistenceCoordinator.reconcileTerminalMmsVaultIfNeeded(rowUri)
+            } else {
+                markMmsDownloadRetryable(mmsId)
+            }
+        }
+
+        private fun isTerminalNotificationIndRow(
+            rowUri: Uri,
+            nowMillis: Long,
+        ): Boolean =
+            runCatching {
+                context.contentResolver
+                    .query(
+                        rowUri,
+                        arrayOf(
+                            Telephony.Mms.MESSAGE_TYPE,
+                            Telephony.Mms.STATUS,
+                            Telephony.Mms.EXPIRY,
+                        ),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use false
+                        val typeIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_TYPE)
+                        if (typeIdx < 0 || cursor.isNull(typeIdx)) return@use false
+                        val messageType = cursor.getInt(typeIdx)
+                        val statusIdx = cursor.getColumnIndex(Telephony.Mms.STATUS)
+                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else null
+                        val expiryIdx = cursor.getColumnIndex(Telephony.Mms.EXPIRY)
+                        val expiry = if (expiryIdx >= 0 && !cursor.isNull(expiryIdx)) cursor.getLong(expiryIdx) else null
+                        com.mysmsapp.privatesms.core.telephony.MmsNotificationIndVaultPolicy.isTerminalNotificationInd(
+                            pduMessageType = messageType,
+                            status = status,
+                            expirySeconds = expiry,
+                            nowMillis = nowMillis,
+                        )
+                    } ?: false
+            }.getOrDefault(false)
+
         @Suppress("ReturnCount")
         internal suspend fun markMmsDownloadCompletedSuspend(
             mmsId: Long,
@@ -702,7 +755,7 @@ class InboundMmsPersistenceHandler
         ): Boolean {
             if (mmsId <= 0L) return false
             if (stagingUri == null) {
-                markMmsDownloadRetryable(mmsId)
+                handleFallbackDownloadFailureSuspend(mmsId, receivedAtEpochMs)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
                 return false
             }
@@ -710,21 +763,21 @@ class InboundMmsPersistenceHandler
             val limits = MmsDecoderLimits()
             val downloadedBytes = readBoundedStagingBytes(stagingUri, limits.maxPduBytes)
             if (downloadedBytes == null || downloadedBytes.isEmpty()) {
-                markMmsDownloadRetryable(mmsId)
+                handleFallbackDownloadFailureSuspend(mmsId, receivedAtEpochMs)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
                 return false
             }
 
             val retrieveConf = decodeRetrieveConfOrNull(downloadedBytes, limits)
             if (retrieveConf == null) {
-                markMmsDownloadRetryable(mmsId)
+                handleFallbackDownloadFailureSuspend(mmsId, receivedAtEpochMs)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
                 return false
             }
 
             val persistResult = persistFallbackRetrieveConf(mmsId = mmsId, pdu = retrieveConf)
             if (persistResult == null) {
-                markMmsDownloadRetryable(mmsId)
+                handleFallbackDownloadFailureSuspend(mmsId, receivedAtEpochMs)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
                 return false
             }

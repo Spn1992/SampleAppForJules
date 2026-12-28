@@ -1438,8 +1438,23 @@ interface BoundedMessageQueryDao {
           )
             """
 
+        private const val PROVIDER_BACKED_VAULT_EXCLUSION_SQL =
+            """
+          AND NOT EXISTS (
+              SELECT 1 FROM vaulted_thread_rule AS vtr
+              WHERE m.thread_id > 0
+                AND vtr.thread_id = m.thread_id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM vaulted_thread_rule AS vtr
+              WHERE m.normalized_address != ''
+                AND vtr.normalized_address_key = m.normalized_address
+          )
+            """
+
         private const val PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL =
             """
+$PROVIDER_BACKED_VAULT_EXCLUSION_SQL
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
           AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
           AND (
