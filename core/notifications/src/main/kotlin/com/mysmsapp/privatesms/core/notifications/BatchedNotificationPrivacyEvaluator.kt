@@ -17,6 +17,8 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
+private const val CHAT_METADATA_SHARED_PREFIX = "chat_"
+
 internal class BatchedNotificationPrivacyEvaluator(
     private val dao: VaultTrashDao,
     private val threadTriageStateDao: ThreadTriageStateDao?,
@@ -76,8 +78,11 @@ internal class BatchedNotificationPrivacyEvaluator(
                 .filter { it.isMuted }
                 .mapTo(HashSet(mutedTriageRows.size)) { it.threadKey }
 
+        val chatMetadata = loadMetadataByPrefix(CHAT_METADATA_SHARED_PREFIX)
         val snoozeUntilByKey =
-            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX)
+            chatMetadata
+                .asSequence()
+                .filter { it.metadataKey.startsWith(PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX) }
                 .mapNotNull { entry ->
                     entry.metadataValue
                         .trim()
@@ -85,7 +90,9 @@ internal class BatchedNotificationPrivacyEvaluator(
                         ?.let { entry.metadataKey to it }
                 }.toMap(HashMap())
         val notifModeByKey =
-            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX)
+            chatMetadata
+                .asSequence()
+                .filter { it.metadataKey.startsWith(PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX) }
                 .associate { it.metadataKey to it.metadataValue }
 
         val allCandidateKeys = prepared.flatMapTo(LinkedHashSet()) { it.candidateKeys }.toList()
