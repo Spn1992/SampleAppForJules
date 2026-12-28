@@ -87,6 +87,7 @@ internal fun PassbookCategoryRadioSelector(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookSheetActionFooter(
     primaryLabel: String,
@@ -96,6 +97,8 @@ internal fun PassbookSheetActionFooter(
     primaryButtonTestTag: String,
     modifier: Modifier = Modifier,
     cancelLabel: String = stringResource(R.string.passbook_cancel),
+    primaryEnabled: Boolean = true,
+    leadingAction: (@Composable () -> Unit)? = null,
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
@@ -103,6 +106,7 @@ internal fun PassbookSheetActionFooter(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
+        leadingAction?.invoke()
         TextButton(
             onClick = onDismiss,
             modifier =
@@ -114,6 +118,7 @@ internal fun PassbookSheetActionFooter(
         }
         Button(
             onClick = onPrimaryClick,
+            enabled = primaryEnabled,
             modifier =
                 Modifier
                     .heightIn(min = 48.dp)
