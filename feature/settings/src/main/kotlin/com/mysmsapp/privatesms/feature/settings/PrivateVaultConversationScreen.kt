@@ -751,11 +751,7 @@ private fun PrivateVaultConversationBubble(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .semantics {
-                    if (activeMatchStateLabel != null) {
-                        stateDescription = activeMatchStateLabel
-                    }
-                }.testTag("vault_thread_msg_${item.meta.messageMetaId}"),
+                .testTag("vault_thread_msg_${item.meta.messageMetaId}"),
         horizontalAlignment = if (isOutbound) Alignment.End else Alignment.Start,
     ) {
         Surface(
@@ -775,7 +771,14 @@ private fun PrivateVaultConversationBubble(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .semantics(mergeDescendants = true) {
+                                    if (activeMatchStateLabel != null) {
+                                        stateDescription = activeMatchStateLabel
+                                    }
+                                },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (!item.subject.isNullOrBlank()) {

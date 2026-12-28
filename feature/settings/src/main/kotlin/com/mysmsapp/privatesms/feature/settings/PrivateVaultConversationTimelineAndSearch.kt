@@ -1,26 +1,11 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,13 +14,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsThreadSearchTopBar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalDate
@@ -250,7 +233,10 @@ internal fun PrivateVaultDateHeaderPill(
             color = colors.surfaceContainerHigh,
             shape = CircleShape,
             border = BorderStroke(1.dp, controlBorder),
-            modifier = Modifier.testTag("vault_thread_date_header_$dateKey"),
+            modifier =
+                Modifier
+                    .semantics(mergeDescendants = true) { heading() }
+                    .testTag("vault_thread_date_header_$dateKey"),
         ) {
             Text(
                 text = label,
@@ -274,137 +260,28 @@ internal fun PrivateVaultConversationSearchTopBar(
     modifier: Modifier = Modifier,
     isSearchPending: Boolean = false,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val counterLabel =
-        if (isSearchPending && matchCount == 0) {
-            ""
-        } else {
-            formatPrivateVaultSearchCounter(
-                query = query,
-                matchCount = matchCount,
-                activeMatchIndex = activeMatchIndex,
-            )
-        }
-    val hasMatches = matchCount > 0
-
-    Surface(
-        color = colors.surfaceContainerLow,
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("vault_thread_search_bar"),
-    ) {
-        Column(modifier = Modifier.statusBarsPadding()) {
-            AdaptiveHeaderRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                horizontalSpacing = 2.dp,
-                verticalSpacing = 4.dp,
-                minWidthForInline = 520.dp,
-                titleContent = { titleModifier ->
-                    Row(
-                        modifier = titleModifier,
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        IconButton(
-                            onClick = onCloseClick,
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("vault_thread_search_close"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(R.string.private_vault_thread_search_close_cd),
-                                tint = colors.onSurface,
-                            )
-                        }
-
-                        PrivateSmsSearchField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            label = stringResource(R.string.private_vault_thread_search_label),
-                            placeholder = stringResource(R.string.private_vault_thread_search_placeholder),
-                            clearButtonContentDescription = stringResource(R.string.private_vault_thread_search_clear_cd),
-                            clearButtonTestTag = "vault_thread_search_clear",
-                            onClear = { onQueryChange("") },
-                            shape = MaterialTheme.shapes.extraLarge,
-                            colors =
-                                OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = colors.onSurface,
-                                    unfocusedTextColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceContainerLowest,
-                                    unfocusedContainerColor = colors.surfaceContainerLowest,
-                                    focusedBorderColor = colors.primary,
-                                    unfocusedBorderColor = colors.outline,
-                                ),
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("vault_thread_search_input"),
-                        )
-                    }
-                },
-                trailingContent = {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (counterLabel.isNotEmpty()) {
-                            Text(
-                                text = counterLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = colors.onSurfaceVariant,
-                                modifier =
-                                    Modifier
-                                        .padding(horizontal = 6.dp)
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .testTag("vault_thread_search_counter"),
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onPreviousMatchClick,
-                            enabled = hasMatches,
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("vault_thread_search_prev"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowUp,
-                                contentDescription = stringResource(R.string.private_vault_thread_search_prev_cd),
-                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onNextMatchClick,
-                            enabled = hasMatches,
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("vault_thread_search_next"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = stringResource(R.string.private_vault_thread_search_next_cd),
-                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
-                            )
-                        }
-                    }
-                },
-            )
-
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = LocalPrivateSmsExtendedColors.current.cardBorder,
-            )
-        }
-    }
+    PrivateSmsThreadSearchTopBar(
+        query = query,
+        matchCount = matchCount,
+        activeMatchIndex = activeMatchIndex,
+        onQueryChange = onQueryChange,
+        onCloseClick = onCloseClick,
+        onPreviousMatchClick = onPreviousMatchClick,
+        onNextMatchClick = onNextMatchClick,
+        searchLabel = stringResource(R.string.private_vault_thread_search_label),
+        searchPlaceholder = stringResource(R.string.private_vault_thread_search_placeholder),
+        closeContentDescription = stringResource(R.string.private_vault_thread_search_close_cd),
+        clearContentDescription = stringResource(R.string.private_vault_thread_search_clear_cd),
+        previousMatchContentDescription = stringResource(R.string.private_vault_thread_search_prev_cd),
+        nextMatchContentDescription = stringResource(R.string.private_vault_thread_search_next_cd),
+        barTestTag = "vault_thread_search_bar",
+        closeTestTag = "vault_thread_search_close",
+        inputTestTag = "vault_thread_search_input",
+        clearTestTag = "vault_thread_search_clear",
+        counterTestTag = "vault_thread_search_counter",
+        previousTestTag = "vault_thread_search_prev",
+        nextTestTag = "vault_thread_search_next",
+        showCounter = query.isNotBlank() && !(isSearchPending && matchCount == 0),
+        modifier = modifier,
+    )
 }

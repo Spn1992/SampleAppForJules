@@ -124,6 +124,10 @@
     <string name="search_field_loading_cd">Searching</string>
     <string name="search_field_clear_cd">Clear search</string>
 
+    <!-- PrivateSmsThreadSearchTopBar -->
+    <string name="thread_search_counter_no_matches_cd">No matches</string>
+    <string name="thread_search_counter_match_cd_format">Match %1$d of %2$d</string>
+
     <!-- ScreenTopBar -->
     <string name="screen_top_bar_back_cd">Back</string>
 
