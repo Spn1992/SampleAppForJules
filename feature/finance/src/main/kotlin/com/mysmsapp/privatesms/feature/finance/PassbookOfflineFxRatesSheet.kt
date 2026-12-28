@@ -75,7 +75,7 @@ internal fun PassbookOfflineFxRatesSheet(
 ) {
     val initialNormalized = remember(initialCurrencyCode) { PassbookOfflineFxResolver.normalizeCurrencyCode(initialCurrencyCode) }
     var currencyInput by remember(initialNormalized) { mutableStateOf(initialNormalized.orEmpty()) }
-    var rateInput by remember(initialNormalized, offlineFxRates) {
+    var rateInput by remember(initialNormalized) {
         mutableStateOf(
             initialNormalized
                 ?.let { offlineFxRates[it] }
@@ -278,7 +278,7 @@ private fun OfflineFxRateEditorForm(
         }
 
         if (normalizedCode != null && parsedMicro != null) {
-            val sampleMinorUnits = 100L
+            val sampleMinorUnits = offlineFxPreviewSampleMinorUnits(normalizedCode)
             val sampleForeign = InrCurrencyFormatter.formatAmount(sampleMinorUnits, normalizedCode)
             val sampleInrPaise =
                 PassbookOfflineFxResolver.convertMinorUnitsToInrPaise(
@@ -416,6 +416,9 @@ private fun OfflineFxSavedRateRow(
     }
 }
 
+internal fun offlineFxPreviewSampleMinorUnits(currencyCode: String): Long =
+    if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) 1L else 100L
+
 @Suppress("LongParameterList")
 @Composable
 internal fun TransactionDetailForeignInrCard(
@@ -427,6 +430,7 @@ internal fun TransactionDetailForeignInrCard(
     isEffectivelyMasked: Boolean,
     onClearOverride: () -> Unit,
     onOpenOfflineFxRates: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(transaction.currencyCode)
     val previewAnnotation =
@@ -474,7 +478,7 @@ internal fun TransactionDetailForeignInrCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
-            Modifier
+            modifier
                 .fillMaxWidth()
                 .testTag(PassbookOfflineFxTestTags.DETAIL_CARD),
     ) {

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -234,5 +235,36 @@ class PassbookOfflineFxResolverAndAnalyticsTest {
         store.removeOfflineFxRate("USD")
         assertNull(store.offlineFxRates.value["USD"])
         assertNotNull(store.annotations.value["txn-usd-1"])
+    }
+
+    @Test
+    fun `offlineFxPreviewSampleMinorUnits scales 1 major unit for zero-decimal and two-decimal currencies`() {
+        assertEquals(1L, offlineFxPreviewSampleMinorUnits("JPY"))
+        assertEquals(1L, offlineFxPreviewSampleMinorUnits("KRW"))
+        assertEquals(1L, offlineFxPreviewSampleMinorUnits("VND"))
+        assertEquals(100L, offlineFxPreviewSampleMinorUnits("USD"))
+        assertEquals(100L, offlineFxPreviewSampleMinorUnits("EUR"))
+
+        val jpySample = offlineFxPreviewSampleMinorUnits("JPY")
+        assertEquals("¥1", InrCurrencyFormatter.formatAmount(jpySample, "JPY"))
+        assertEquals(
+            56L,
+            PassbookOfflineFxResolver.convertMinorUnitsToInrPaise(
+                amountMinorUnits = jpySample,
+                currencyCode = "JPY",
+                rateMicroInrPerUnit = 562_500L,
+            ),
+        )
+
+        val usdSample = offlineFxPreviewSampleMinorUnits("USD")
+        assertEquals("$1.00", InrCurrencyFormatter.formatAmount(usdSample, "USD"))
+        assertEquals(
+            8_350L,
+            PassbookOfflineFxResolver.convertMinorUnitsToInrPaise(
+                amountMinorUnits = usdSample,
+                currencyCode = "USD",
+                rateMicroInrPerUnit = 83_500_000L,
+            ),
+        )
     }
 }

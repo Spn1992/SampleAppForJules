@@ -331,6 +331,7 @@
     <string name="passbook_detail_unsaved_issue_personal_share_invalid">Your share: Enter a valid positive amount.</string>
     <string name="passbook_detail_unsaved_issue_personal_share_exceeds">Your share: Cannot exceed the transaction amount.</string>
     <string name="passbook_detail_unsaved_issue_amount_override">Transaction amount: Enter a valid positive amount.</string>
+    <string name="passbook_detail_unsaved_issue_billed_inr_override">Billed INR override: Enter a positive INR amount or leave blank.</string>
     <string name="passbook_detail_unsaved_save">Save changes</string>
     <string name="passbook_detail_unsaved_discard">Discard</string>
     <string name="passbook_insights_recurring_title">Recurring Commitments</string>

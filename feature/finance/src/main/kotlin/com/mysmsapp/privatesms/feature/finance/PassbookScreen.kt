@@ -4845,6 +4845,7 @@ private sealed interface PendingDetailUnsavedAction {
 }
 
 private enum class DetailValidationScrollTarget {
+    BILLED_INR_OVERRIDE,
     CATEGORY_SPLITS,
     PERSONAL_SHARE,
     AMOUNT_OVERRIDE,
@@ -5183,6 +5184,9 @@ private fun TransactionDetailOverlay(
             !canSaveDetailChanges
     val unsavedValidationIssues =
         buildList {
+            if (billedInrOverrideError != null) {
+                add(stringResource(R.string.passbook_detail_unsaved_issue_billed_inr_override))
+            }
             when (splitValidation.error) {
                 PassbookCategorySplitValidationError.MIN_LEGS ->
                     add(stringResource(R.string.passbook_detail_unsaved_issue_split_min_legs))
@@ -5318,6 +5322,7 @@ private fun TransactionDetailOverlay(
         )
 
     val detailScrollState = rememberScrollState()
+    val billedInrOverrideBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
     val splitsBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
     val personalShareBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
     val amountOverrideBringIntoViewRequester = remember(transaction.id) { BringIntoViewRequester() }
@@ -5335,6 +5340,7 @@ private fun TransactionDetailOverlay(
         }
         withFrameNanos {}
         when (target) {
+            DetailValidationScrollTarget.BILLED_INR_OVERRIDE -> billedInrOverrideBringIntoViewRequester.bringIntoView()
             DetailValidationScrollTarget.CATEGORY_SPLITS -> splitsBringIntoViewRequester.bringIntoView()
             DetailValidationScrollTarget.PERSONAL_SHARE -> personalShareBringIntoViewRequester.bringIntoView()
             DetailValidationScrollTarget.AMOUNT_OVERRIDE -> amountOverrideBringIntoViewRequester.bringIntoView()
@@ -5393,6 +5399,7 @@ private fun TransactionDetailOverlay(
                         isEffectivelyMasked = isEffectivelyMasked,
                         onClearOverride = { billedInrOverrideState.onValueChange("") },
                         onOpenOfflineFxRates = { code -> onOpenOfflineFxRates?.invoke(code) },
+                        modifier = Modifier.bringIntoViewRequester(billedInrOverrideBringIntoViewRequester),
                     )
                 }
 
@@ -5633,6 +5640,7 @@ private fun TransactionDetailOverlay(
                 if (!canSaveDetailChanges) {
                     val target =
                         when {
+                            billedInrOverrideError != null -> DetailValidationScrollTarget.BILLED_INR_OVERRIDE
                             !splitValidation.isValid -> DetailValidationScrollTarget.CATEGORY_SPLITS
                             personalShareError != null -> DetailValidationScrollTarget.PERSONAL_SHARE
                             amountOverrideError != null -> DetailValidationScrollTarget.AMOUNT_OVERRIDE
