@@ -765,6 +765,7 @@ class MainActivity : FragmentActivity() {
         telephonySyncReconciler = { telephonySyncReconciler },
         backgroundInboxSorter = { backgroundInboxSorter },
         smsNotificationDispatcher = { smsNotificationDispatcher },
+        telephonyThreadRepository = { telephonyThreadRepository },
     )
 
     private data class ConversationDeepLinkPayload(

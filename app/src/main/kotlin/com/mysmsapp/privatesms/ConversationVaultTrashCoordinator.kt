@@ -8,9 +8,11 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import dagger.Lazy
 import kotlinx.coroutines.Deferred
+import java.util.Locale
 
 /**
  * Shared internal coordinator for vault-lock, trash, batch-trash, and undo-restore transitions
@@ -21,6 +23,7 @@ import kotlinx.coroutines.Deferred
  * shortcuts immediately after successful vault-lock or full-thread trash transitions, and refreshes
  * the inbox in a consistent order.
  */
+@Suppress("LongParameterList")
 internal class ConversationVaultTrashCoordinator(
     private val context: Context,
     private val privateSmsDatabase: Lazy<PrivateSmsDatabase>,
@@ -28,6 +31,7 @@ internal class ConversationVaultTrashCoordinator(
     private val telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val smsNotificationDispatcher: Lazy<SmsNotificationDispatcher>? = null,
+    private val telephonyThreadRepository: Lazy<TelephonyThreadRepository>? = null,
 ) {
     suspend fun transitionThreadsInVaultTrash(
         threads: List<InboxThreadSummary>,
@@ -194,6 +198,11 @@ internal class ConversationVaultTrashCoordinator(
                     ?.cancelConversationNotifications(conversationsToCancel)
             }
         }
+        clearPersistedDraftsForConversations(
+            privateSmsDatabase = privateSmsDatabase,
+            telephonyThreadRepository = telephonyThreadRepository,
+            conversations = conversationsToCancel,
+        )
         clearPinnedMessagesForThreads(threadIds)
         if (clearAutoDeleteTimers) {
             clearThreadAutoDeleteTimers(privateSmsDatabase, autoDeleteCandidateKeys)
@@ -215,6 +224,11 @@ internal class ConversationVaultTrashCoordinator(
                 ?.get()
                 ?.cancelConversationNotification(threadId = threadId, sender = senderAddress)
         }
+        clearPersistedDraftsForConversations(
+            privateSmsDatabase = privateSmsDatabase,
+            telephonyThreadRepository = telephonyThreadRepository,
+            conversations = listOf(threadId to senderAddress),
+        )
         clearPinnedMessagesForThreads(listOfNotNull(threadId))
         if (clearAutoDeleteTimer) {
             clearThreadAutoDeleteTimers(
@@ -253,10 +267,72 @@ private suspend fun clearThreadAutoDeleteTimers(
     }
 }
 
+private suspend fun clearPersistedDraftsForConversations(
+    privateSmsDatabase: Lazy<PrivateSmsDatabase>,
+    telephonyThreadRepository: Lazy<TelephonyThreadRepository>?,
+    conversations: Collection<Pair<Long?, String?>>,
+) {
+    if (conversations.isEmpty()) return
+    val threadRepository =
+        telephonyThreadRepository?.let { lazyRepo ->
+            runSuspendCatching { lazyRepo.get() }.getOrNull()
+        }
+    if (threadRepository != null) {
+        for ((threadId, senderAddress) in conversations) {
+            val validThreadId = threadId?.takeIf { it > 0L }
+            val trimmedSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() }
+            if (validThreadId == null && trimmedSender == null) continue
+            runSuspendCatching {
+                threadRepository.clearDraft(
+                    threadId = validThreadId ?: -1L,
+                    fallbackAddress = trimmedSender,
+                )
+            }
+        }
+    }
+    val metadataDraftKeys = buildReplyDraftMetadataKeys(conversations)
+    if (metadataDraftKeys.isNotEmpty()) {
+        runSuspendCatching {
+            privateSmsDatabase.get().appMetadataDao().deleteByKeys(metadataDraftKeys)
+        }
+    }
+}
+
+private val REPLY_DRAFT_METADATA_PREFIXES =
+    listOf(
+        "reply_draft:",
+        "reply_draft_subject:",
+        "reply_draft_attachments:",
+    )
+
+private fun buildReplyDraftMetadataKeys(conversations: Collection<Pair<Long?, String?>>): List<String> {
+    val keys = LinkedHashSet<String>()
+    for ((threadId, senderAddress) in conversations) {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        if (validThreadId != null) {
+            for (prefix in REPLY_DRAFT_METADATA_PREFIXES) {
+                keys.add("${prefix}thread:$validThreadId")
+            }
+        }
+        val trimmedSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        val rawLower = trimmedSender.lowercase(Locale.ROOT)
+        for (prefix in REPLY_DRAFT_METADATA_PREFIXES) {
+            keys.add("${prefix}addr:$rawLower")
+        }
+        val normalizedLower = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender).lowercase(Locale.ROOT)
+        if (normalizedLower.isNotEmpty() && normalizedLower != rawLower) {
+            for (prefix in REPLY_DRAFT_METADATA_PREFIXES) {
+                keys.add("${prefix}addr:$normalizedLower")
+            }
+        }
+    }
+    return keys.toList()
+}
+
 /**
  * Shared internal factory for lazily constructing [ConversationVaultTrashCoordinator] across
- * activity hosts ([MainActivity] and [BubbleConversationActivity]), preserving the six-argument
- * wiring and safely guarding against an uninitialized `smsNotificationDispatcher` `lateinit` field.
+ * activity hosts ([MainActivity] and [BubbleConversationActivity]), preserving wiring and safely
+ * guarding against uninitialized `lateinit` fields.
  */
 @Suppress("LongParameterList")
 internal fun Context.lazyConversationVaultTrashCoordinator(
@@ -265,11 +341,18 @@ internal fun Context.lazyConversationVaultTrashCoordinator(
     telephonySyncReconciler: () -> Lazy<TelephonySyncReconciler>,
     backgroundInboxSorter: () -> BackgroundInboxSorter,
     smsNotificationDispatcher: () -> Lazy<SmsNotificationDispatcher>?,
+    telephonyThreadRepository: () -> Lazy<TelephonyThreadRepository>? = { null },
 ): kotlin.Lazy<ConversationVaultTrashCoordinator> =
     lazy {
         val resolvedDispatcher =
             try {
                 smsNotificationDispatcher()
+            } catch (_: UninitializedPropertyAccessException) {
+                null
+            }
+        val resolvedThreadRepository =
+            try {
+                telephonyThreadRepository()
             } catch (_: UninitializedPropertyAccessException) {
                 null
             }
@@ -280,5 +363,6 @@ internal fun Context.lazyConversationVaultTrashCoordinator(
             telephonySyncReconciler = telephonySyncReconciler(),
             backgroundInboxSorter = backgroundInboxSorter(),
             smsNotificationDispatcher = resolvedDispatcher,
+            telephonyThreadRepository = resolvedThreadRepository,
         )
     }
