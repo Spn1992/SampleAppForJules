@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -877,22 +878,15 @@ private fun VaultDestinationContent(
                         .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID),
                 )
             }
-            val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner, roleController, activeSimProvider) {
-                val observer =
-                    LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_RESUME) {
-                            isDefaultSmsApp =
-                                runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false)
-                            activeSims =
-                                runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
-                            defaultSmsSubId =
-                                runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
-                                    .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-                        }
-                    }
-                lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            LifecycleResumeEffect(roleController, activeSimProvider) {
+                isDefaultSmsApp =
+                    runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false)
+                activeSims =
+                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
+                defaultSmsSubId =
+                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
+                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                onPauseOrDispose { }
             }
             val retryingMessageIds =
                 outboundSmsCustodyHandler
