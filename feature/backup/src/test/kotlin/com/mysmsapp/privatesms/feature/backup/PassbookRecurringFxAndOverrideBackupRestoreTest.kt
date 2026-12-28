@@ -11,16 +11,27 @@ import com.mysmsapp.privatesms.core.database.PassbookManualRecurringTemplateEnti
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
+import com.mysmsapp.privatesms.core.model.SafFolderConfig
+import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
+import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -432,6 +443,128 @@ class PassbookRecurringFxAndOverrideBackupRestoreTest {
             assertNull(restoredAnn.billedInrOverridePaise)
         }
 
+    @Test
+    fun `date-scoped backup exports full occurrence history for included templates`() =
+        runBlocking {
+            val nowMs = istEpochMillis(2026, 11, 14)
+            seedDateScopedRecurringFixtures(sourceDb, preWindowMs = istEpochMillis(2026, 10, 1), inWindowMs = istEpochMillis(2026, 11, 1))
+            val safDir = tempFolder.newFolder("scoped_recurring_saf")
+            val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(SCOPED_TREE_URI) }
+            val configRepo = DeviceDbBackupConfigRepository(passphrase) { ts -> createDataSource(sourceDb, ts) }
+            val orchestrator = createTestOrchestrator(configRepo, gateway)
+
+            configRepo.updateContentSelection(BackupContentSelection(dateRangePreset = BackupDateRangePreset.LAST_30_DAYS))
+            val scopedReport = orchestrator.runBackupNow(nowMs)
+            val outcome = restoreFromGateway(targetDb, gateway, scopedReport.safResult.writtenEntry.name)
+            assertTrue("Expected Completed but got $outcome", outcome is RestoreOutcome.Completed)
+
+            val restoredTemplates = targetDb.passbookManualRecurringTemplateDao().getAllTemplatesSnapshot().associateBy { it.id }
+            assertEquals(setOf("mrt_rent_scoped", "mrt_edited_scoped"), restoredTemplates.keys)
+            val restoredOccurrences =
+                targetDb.passbookManualRecurringTemplateDao().getAllOccurrencesSnapshot().associateBy { it.occurrenceKey }
+            assertEquals(
+                setOf(
+                    "mrt_rent_scoped:2026-09-01",
+                    "mrt_rent_scoped:2026-10-01",
+                    "mrt_rent_scoped:2026-11-01",
+                    "mrt_edited_scoped:2026-08-01",
+                    "mrt_edited_scoped:2026-09-01",
+                ),
+                restoredOccurrences.keys,
+            )
+            assertEquals("POSTED", restoredOccurrences["mrt_rent_scoped:2026-09-01"]?.status)
+            assertEquals("manual_cash_rec_mrt_rent_scoped_2026-09-01", restoredOccurrences["mrt_rent_scoped:2026-09-01"]?.postedExpenseId)
+        }
+
+    @Test
+    fun `thread-filtered backup excludes manual recurring templates and occurrences`() =
+        runBlocking {
+            val nowMs = istEpochMillis(2026, 11, 14)
+            seedDateScopedRecurringFixtures(sourceDb, preWindowMs = istEpochMillis(2026, 10, 1), inWindowMs = istEpochMillis(2026, 11, 1))
+            val safDir = tempFolder.newFolder("thread_scoped_recurring_saf")
+            val gateway = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(SCOPED_TREE_URI) }
+            val configRepo = DeviceDbBackupConfigRepository(passphrase) { ts -> createDataSource(sourceDb, ts) }
+            val orchestrator = createTestOrchestrator(configRepo, gateway)
+
+            configRepo.updateContentSelection(
+                BackupContentSelection(dateRangePreset = BackupDateRangePreset.LAST_30_DAYS, includedThreadIds = setOf(10L)),
+            )
+            val threadScopedReport = orchestrator.runBackupNow(nowMs)
+            val outcome = restoreFromGateway(targetDb, gateway, threadScopedReport.safResult.writtenEntry.name)
+            assertTrue("Expected Completed but got $outcome", outcome is RestoreOutcome.Completed)
+            assertTrue(targetDb.passbookManualRecurringTemplateDao().getAllTemplatesSnapshot().isEmpty())
+            assertTrue(targetDb.passbookManualRecurringTemplateDao().getAllOccurrencesSnapshot().isEmpty())
+        }
+
+    private fun createTestOrchestrator(
+        configRepo: BackupConfigRepository,
+        gateway: DirectoryBackedSafTreeGateway,
+    ): BackupOrchestrator =
+        BackupOrchestrator(
+            configRepository = configRepo,
+            safStorage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger()),
+            driveSyncClient = NoOpDriveSyncClient,
+            logger = PrivacySafeLogger(),
+            argon2Config = fastArgon2,
+        )
+
+    private suspend fun restoreFromGateway(
+        db: PrivateSmsDatabase,
+        gateway: DirectoryBackedSafTreeGateway,
+        archiveName: String,
+    ): RestoreOutcome =
+        createRestoreManager(db).restoreFromArchiveStream(
+            openArchiveStream = { gateway.openArchiveInputStream(SCOPED_TREE_URI, archiveName) },
+            credential = CoreBackupUnlockCredential.Passphrase(passphrase.copyOf()),
+            conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+            contentSelection = RestoreContentSelection(includeFinance = true),
+        )
+
+    @Test
+    fun `legacy partial date-scoped archive reconciles missing pre-window occurrences without clobbering local history`() =
+        runBlocking {
+            val windowStartMs = istEpochMillis(2026, 10, 15)
+            val nowMs = istEpochMillis(2026, 11, 14)
+            val localPosted =
+                PassbookManualRecurringOccurrenceEntity(
+                    occurrenceKey = "mrt_partial_local:2026-08-20",
+                    templateId = "mrt_partial_local",
+                    dueLocalDateIso = "2026-08-20",
+                    status = "POSTED",
+                    postedExpenseId = "manual_cash_rec_mrt_partial_local_2026-08-20",
+                    processedAtEpochMillis = istEpochMillis(2026, 8, 20),
+                )
+            targetDb.passbookManualRecurringTemplateDao().upsertOccurrences(listOf(localPosted))
+
+            val archiveFile = tempFolder.newFile("passbook_legacy_partial_scoped.psmsbak")
+            writeEncryptedNdjson(archiveFile, nowMs) { writer ->
+                writeLegacyPartialScopedFixture(writer, windowStartMs = windowStartMs, nowMs = nowMs)
+            }
+
+            val completed = restoreFinanceArchive(archiveFile)
+            assertEquals(2, completed.organizationCounts.passbookManualRecurringTemplatesRestored)
+            assertEquals(1, completed.organizationCounts.passbookManualRecurringOccurrencesRestored)
+
+            val restoredTemplates = targetDb.passbookManualRecurringTemplateDao().getAllTemplatesSnapshot().associateBy { it.id }
+            assertEquals(8, restoredTemplates["mrt_partial_rent"]?.remainingCount)
+            assertEquals("2026-11-01", restoredTemplates["mrt_partial_rent"]?.lastProcessedDueDateIso)
+            assertNull(targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES))
+
+            val restoredOccurrences =
+                targetDb.passbookManualRecurringTemplateDao().getAllOccurrencesSnapshot().associateBy { it.occurrenceKey }
+            for (preWindowKey in listOf("mrt_partial_rent:2026-08-01", "mrt_partial_rent:2026-09-01", "mrt_partial_rent:2026-10-01")) {
+                val row = restoredOccurrences[preWindowKey]
+                assertNotNull("Expected reconciled row for $preWindowKey", row)
+                assertEquals("SKIPPED", row?.status)
+                assertNull(row?.postedExpenseId)
+                assertEquals(0L, row?.processedAtEpochMillis)
+            }
+            assertEquals("POSTED", restoredOccurrences["mrt_partial_rent:2026-11-01"]?.status)
+            assertEquals(localPosted, restoredOccurrences["mrt_partial_local:2026-08-20"])
+            assertEquals("SKIPPED", restoredOccurrences["mrt_partial_local:2026-09-20"]?.status)
+            assertNull("In-window gap must not be auto-filled", restoredOccurrences["mrt_partial_local:2026-10-20"])
+        }
+
     private suspend fun seedSourceDatabase(
         now: Long,
         templates: List<PassbookManualRecurringTemplateEntity>,
@@ -535,4 +668,231 @@ class PassbookRecurringFxAndOverrideBackupRestoreTest {
             postedExpenseId = null,
             processedAtEpochMillis = now - 2_000L,
         )
+}
+
+private const val SCOPED_TREE_URI = "content://test/scoped-recurring"
+
+private fun istEpochMillis(
+    year: Int,
+    month: Int,
+    day: Int,
+): Long =
+    java.time.LocalDate
+        .of(year, month, day)
+        .atTime(12, 0)
+        .atZone(java.time.ZoneId.of("Asia/Kolkata"))
+        .toInstant()
+        .toEpochMilli()
+
+private suspend fun seedDateScopedRecurringFixtures(
+    db: PrivateSmsDatabase,
+    preWindowMs: Long,
+    inWindowMs: Long,
+) {
+    val dao = db.passbookManualRecurringTemplateDao()
+    dao.upsertTemplates(dateScopedRecurringTemplates(preWindowMs, inWindowMs))
+    dao.upsertOccurrences(dateScopedRecurringOccurrences(preWindowMs, inWindowMs))
+}
+
+private fun dateScopedRecurringTemplates(
+    preWindowMs: Long,
+    inWindowMs: Long,
+): List<PassbookManualRecurringTemplateEntity> =
+    listOf(
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_rent_scoped",
+            direction = "DEBIT",
+            merchantName = "House Rent",
+            amountPaise = 2_500_000L,
+            cadence = "MONTHLY",
+            startDateIso = "2026-09-01",
+            remainingCount = 12,
+            postingMode = "AUTO_POST",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-11-01",
+            createdAtEpochMillis = preWindowMs,
+            updatedAtEpochMillis = preWindowMs,
+        ),
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_old_scoped",
+            direction = "DEBIT",
+            merchantName = "Old Subscription",
+            amountPaise = 50_000L,
+            cadence = "MONTHLY",
+            startDateIso = "2026-01-01",
+            postingMode = "AUTO_POST",
+            lifecycleState = "PAUSED",
+            lastProcessedDueDateIso = "2026-01-01",
+            createdAtEpochMillis = preWindowMs,
+            updatedAtEpochMillis = preWindowMs,
+        ),
+        PassbookManualRecurringTemplateEntity(
+            id = "mrt_edited_scoped",
+            direction = "DEBIT",
+            merchantName = "Broadband",
+            amountPaise = 99_900L,
+            cadence = "MONTHLY",
+            startDateIso = "2026-08-01",
+            postingMode = "CONFIRM_ON_DUE",
+            lifecycleState = "ACTIVE",
+            lastProcessedDueDateIso = "2026-09-01",
+            createdAtEpochMillis = preWindowMs,
+            updatedAtEpochMillis = inWindowMs,
+        ),
+    )
+
+private fun dateScopedRecurringOccurrences(
+    preWindowMs: Long,
+    inWindowMs: Long,
+): List<PassbookManualRecurringOccurrenceEntity> =
+    listOf(
+        postedOccurrenceEntity("mrt_rent_scoped", "2026-09-01", preWindowMs),
+        postedOccurrenceEntity("mrt_rent_scoped", "2026-10-01", preWindowMs),
+        postedOccurrenceEntity("mrt_rent_scoped", "2026-11-01", inWindowMs),
+        postedOccurrenceEntity("mrt_old_scoped", "2026-01-01", preWindowMs),
+        postedOccurrenceEntity("mrt_edited_scoped", "2026-08-01", preWindowMs),
+        PassbookManualRecurringOccurrenceEntity(
+            occurrenceKey = "mrt_edited_scoped:2026-09-01",
+            templateId = "mrt_edited_scoped",
+            dueLocalDateIso = "2026-09-01",
+            status = "SKIPPED",
+            postedExpenseId = null,
+            processedAtEpochMillis = preWindowMs,
+        ),
+    )
+
+private fun postedOccurrenceEntity(
+    templateId: String,
+    dueDateIso: String,
+    processedAtMs: Long,
+): PassbookManualRecurringOccurrenceEntity =
+    PassbookManualRecurringOccurrenceEntity(
+        occurrenceKey = "$templateId:$dueDateIso",
+        templateId = templateId,
+        dueLocalDateIso = dueDateIso,
+        status = "POSTED",
+        postedExpenseId = "manual_cash_rec_${templateId}_$dueDateIso",
+        processedAtEpochMillis = processedAtMs,
+    )
+
+private fun writeLegacyPartialScopedFixture(
+    writer: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+    windowStartMs: Long,
+    nowMs: Long,
+) {
+    writer.writeRecord(
+        NdjsonArchiveRecord.Header(
+            schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+            backupId = UUID.randomUUID().toString(),
+            createdAtEpochMs = nowMs,
+            scopeSummary = BackupArchiveScopeSummary("LAST_30_DAYS", startEpochMs = windowStartMs, endEpochMs = nowMs),
+        ),
+    )
+    legacyPartialScopedTemplates(windowStartMs, nowMs).forEach { writer.writeRecord(it) }
+    writer.writeRecord(
+        NdjsonArchiveRecord.PassbookManualRecurringOccurrence(
+            PassbookManualRecurringOccurrenceBackupRecord(
+                occurrenceKey = "mrt_partial_rent:2026-11-01",
+                templateId = "mrt_partial_rent",
+                dueLocalDateIso = "2026-11-01",
+                status = "POSTED",
+                postedExpenseId = "manual_cash_rec_mrt_partial_rent_2026-11-01",
+                processedAtEpochMillis = nowMs - 1_000L,
+            ),
+        ),
+    )
+}
+
+private fun legacyPartialScopedTemplates(
+    windowStartMs: Long,
+    nowMs: Long,
+): List<NdjsonArchiveRecord> =
+    listOf(
+        NdjsonArchiveRecord.PassbookManualRecurringTemplate(
+            PassbookManualRecurringTemplateBackupRecord(
+                id = "mrt_partial_rent",
+                merchantName = "House Rent",
+                amountPaise = 2_500_000L,
+                cadence = "MONTHLY",
+                startDateIso = "2026-08-01",
+                remainingCount = 8,
+                postingMode = "AUTO_POST",
+                lifecycleState = "ACTIVE",
+                lastProcessedDueDateIso = "2026-11-01",
+                createdAtEpochMillis = windowStartMs - 10_000L,
+                updatedAtEpochMillis = nowMs,
+            ),
+        ),
+        NdjsonArchiveRecord.PassbookManualRecurringTemplate(
+            PassbookManualRecurringTemplateBackupRecord(
+                id = "mrt_partial_local",
+                merchantName = "Gym",
+                amountPaise = 150_000L,
+                cadence = "MONTHLY",
+                startDateIso = "2026-08-20",
+                postingMode = "CONFIRM_ON_DUE",
+                lifecycleState = "ACTIVE",
+                lastProcessedDueDateIso = "2026-11-20",
+                createdAtEpochMillis = windowStartMs - 10_000L,
+                updatedAtEpochMillis = nowMs,
+            ),
+        ),
+    )
+
+private class DeviceDbBackupConfigRepository(
+    private val passphrase: CharArray,
+    private val dataSourceProvider: (Long) -> StreamingBackupDataSource,
+) : BackupConfigRepository {
+    private var safConfig: SafFolderConfig? =
+        SafFolderConfig(
+            treeUri = "content://test/scoped-recurring",
+            displayPath = "Documents/ScopedRecurring",
+            providerType = SafProviderType.LOCAL_STORAGE,
+            hasPersistedReadWritePermission = true,
+        )
+    private var driveStatus = DriveSyncStatus()
+    private var scheduleConfig = BackupScheduleConfig(keepLastN = 5)
+    private var contentSelection = BackupContentSelection()
+    private val recoveryKey = RecoveryKey.generate().printableCode
+
+    override fun getSafFolderConfig(): SafFolderConfig? = safConfig
+
+    override fun updateSafFolderConfig(config: SafFolderConfig?) {
+        safConfig = config
+    }
+
+    override fun getDriveSyncStatus(): DriveSyncStatus = driveStatus
+
+    override fun updateDriveSyncStatus(status: DriveSyncStatus) {
+        driveStatus = status
+    }
+
+    override fun getScheduleConfig(): BackupScheduleConfig = scheduleConfig
+
+    override fun updateScheduleConfig(config: BackupScheduleConfig) {
+        scheduleConfig = config
+    }
+
+    override fun getContentSelection(): BackupContentSelection = contentSelection
+
+    override fun updateContentSelection(selection: BackupContentSelection) {
+        contentSelection = selection
+    }
+
+    override fun getPassphraseChars(): CharArray = passphrase.copyOf()
+
+    override fun getPrintableRecoveryKey(): String = recoveryKey
+
+    override fun getDriveAccessToken(): String? = null
+
+    override fun updateDriveAccessToken(token: String?) = Unit
+
+    override fun isUnmeteredWifiConnected(): Boolean = false
+
+    override fun isNetworkAvailable(): Boolean = false
+
+    override suspend fun collectCurrentPayload(nowEpochMs: Long): BackupPayload =
+        BackupPayload(createdAtEpochMs = nowEpochMs, messages = emptyList())
+
+    override suspend fun openStreamingBackupSource(nowEpochMs: Long): StreamingBackupDataSource = dataSourceProvider(nowEpochMs)
 }

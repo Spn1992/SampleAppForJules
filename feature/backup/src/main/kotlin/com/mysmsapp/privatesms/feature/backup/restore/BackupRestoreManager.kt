@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
+import com.mysmsapp.privatesms.feature.backup.BackupArchiveScopeSummary
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
@@ -700,6 +701,11 @@ interface SmsRestoreStore {
     suspend fun restorePassbookManualRecurringTemplatesBatch(templates: List<PassbookManualRecurringTemplateBackupRecord>): Int = 0
 
     suspend fun restorePassbookManualRecurringOccurrencesBatch(occurrences: List<PassbookManualRecurringOccurrenceBackupRecord>): Int = 0
+
+    suspend fun reconcileDateScopedPassbookManualRecurringHistory(
+        restoredTemplates: List<PassbookManualRecurringTemplateBackupRecord>,
+        scopeSummary: BackupArchiveScopeSummary,
+    ): Int = 0
 
     suspend fun restorePassbookSavingsGoalsBatch(goals: List<PassbookSavingsGoalBackupRecord>): Int = 0
 
@@ -2122,6 +2128,7 @@ private fun accumulateSimpleStreamingRecord(
 ): Boolean =
     when (record) {
         is NdjsonArchiveRecord.Header -> {
+            acc.archiveScopeSummary = record.scopeSummary
             if (record.simSubscriptions.isNotEmpty()) {
                 acc.configureSimRemapper(record.simSubscriptions)
             }
@@ -2531,6 +2538,7 @@ private class StreamingApplyAccumulator(
         private set
     var sourceSimSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
         private set
+    var archiveScopeSummary: BackupArchiveScopeSummary? = null
 
     fun configureSimRemapper(sourceSims: List<SimSubscriptionBackupRecord>) {
         sourceSimSubscriptions = sourceSims
@@ -3130,6 +3138,7 @@ private suspend fun flushPassbookManualRecurringBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
 ) {
+    val templateSnapshot = acc.passbookManualRecurringTemplateBuffer.toList()
     acc.passbookManualRecurringTemplatesRestored +=
         flushChunkedOrgBuffer(acc.passbookManualRecurringTemplateBuffer) { chunk ->
             store.restorePassbookManualRecurringTemplatesBatch(chunk)
@@ -3138,6 +3147,13 @@ private suspend fun flushPassbookManualRecurringBuffers(
         flushChunkedOrgBuffer(acc.passbookManualRecurringOccurrenceBuffer) { chunk ->
             store.restorePassbookManualRecurringOccurrencesBatch(chunk)
         }
+    val scopeSummary = acc.archiveScopeSummary
+    if (templateSnapshot.isNotEmpty() && scopeSummary?.startEpochMs != null) {
+        store.reconcileDateScopedPassbookManualRecurringHistory(
+            restoredTemplates = templateSnapshot,
+            scopeSummary = scopeSummary,
+        )
+    }
 }
 
 private suspend fun flushPassbookSavingsGoalBuffers(

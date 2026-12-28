@@ -310,7 +310,7 @@ class WaveN854SinglePassBackupExportTest {
             assertEquals(1, csvCollections.get())
             assertEquals(1_000, records.count { it is NdjsonArchiveRecord.Sms })
             assertEquals(500, records.count { it is NdjsonArchiveRecord.Finance })
-            assertEquals(250, records.count { it is NdjsonArchiveRecord.PassbookManualRecurringOccurrence })
+            assertEquals(500, records.count { it is NdjsonArchiveRecord.PassbookManualRecurringOccurrence })
             assertEquals(250, records.count { it is NdjsonArchiveRecord.PassbookCsvImportedTransaction })
             assertTrue("Expected non-negative benchmark latency, got ${elapsedMs}ms", elapsedMs >= 0L)
         }

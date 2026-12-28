@@ -1551,12 +1551,12 @@ private object PassbookManualRecurringBackupExporter {
             return
         }
         val requiredTemplateIds = HashSet<String>()
-        val matchingOccurrences = ArrayList<PassbookManualRecurringOccurrenceBackupRecord>()
+        val allOccurrences = ArrayList<PassbookManualRecurringOccurrenceBackupRecord>()
         dataSource.passbookManualRecurringOccurrences().collect { occurrence ->
             currentCoroutineContext().ensureActive()
+            allOccurrences.add(occurrence)
             if (scopeFilter.matchesTimestamp(occurrence.processedAtEpochMillis)) {
                 requiredTemplateIds.add(occurrence.templateId)
-                matchingOccurrences.add(occurrence)
             }
         }
         val emittedTemplateIds = HashSet<String>()
@@ -1567,7 +1567,7 @@ private object PassbookManualRecurringBackupExporter {
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringTemplate(template))
             }
         }
-        for (occurrence in matchingOccurrences) {
+        for (occurrence in allOccurrences) {
             currentCoroutineContext().ensureActive()
             if (occurrence.templateId in emittedTemplateIds) {
                 ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookManualRecurringOccurrence(occurrence))
