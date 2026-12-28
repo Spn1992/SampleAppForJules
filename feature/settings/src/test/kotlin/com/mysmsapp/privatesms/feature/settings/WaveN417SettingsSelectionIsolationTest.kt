@@ -245,7 +245,6 @@ class WaveN417SettingsSelectionIsolationTest {
                     HiddenThreadSummary(
                         threadId = 1L,
                         displayTitle = "Trash Thread A",
-                        addressSummary = "+15550001",
                         storageState = MessageStorageState.TRASH_OWNED,
                         messageIds = listOf(11L, 12L),
                         messageCount = 2,
@@ -256,7 +255,6 @@ class WaveN417SettingsSelectionIsolationTest {
                     HiddenThreadSummary(
                         threadId = 2L,
                         displayTitle = "Trash Thread B",
-                        addressSummary = "+15550002",
                         storageState = MessageStorageState.TRASH_OWNED,
                         messageIds = listOf(21L, 22L),
                         messageCount = 2,
@@ -267,7 +265,6 @@ class WaveN417SettingsSelectionIsolationTest {
                     HiddenThreadSummary(
                         threadId = 3L,
                         displayTitle = "Locked Vault Thread",
-                        addressSummary = "+15550003",
                         storageState = MessageStorageState.VAULT_OWNED,
                         messageIds = listOf(31L, 32L),
                         messageCount = 2,

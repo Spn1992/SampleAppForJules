@@ -104,8 +104,6 @@ class WaveN301OffboardingFilteredQueryTest {
             assertEquals(0, countingDao.getMessagesByStateCalls.get())
             assertEquals(2, countingDao.filteredCalls.size)
             assertEquals(3, outcome.restoredMessageCount)
-            assertEquals(2, outcome.restoredThreadCount)
-            assertEquals(2, outcome.remainingHiddenMessageCount)
 
             val restoredSms = provider.listAllSmsEnvelopes().sortedBy { it.originalProviderId }
             assertEquals(listOf("vault-early", "trash-mid", "vault-late"), restoredSms.map { it.body })
@@ -153,8 +151,6 @@ class WaveN301OffboardingFilteredQueryTest {
             assertEquals(0, countingDao.getMessagesByStateCalls.get())
             assertEquals(2, countingDao.chunkCalls.get())
             assertEquals(550, outcome.restoredMessageCount)
-            assertEquals(550, outcome.restoredThreadCount)
-            assertEquals(1, outcome.remainingHiddenMessageCount)
         }
 
     @Test
@@ -188,8 +184,6 @@ class WaveN301OffboardingFilteredQueryTest {
 
             val emptyOutcome = stateMachine.restoreHiddenThreadsForOffboarding(emptySet())
             assertEquals(0, emptyOutcome.restoredMessageCount)
-            assertEquals(0, emptyOutcome.restoredThreadCount)
-            assertEquals(2, emptyOutcome.remainingHiddenMessageCount)
             assertEquals(0, countingDao.filteredCalls.size)
 
             countingDao.beforeNextGetMessageMetasByIds = {
@@ -202,8 +196,6 @@ class WaveN301OffboardingFilteredQueryTest {
                     setOf(HiddenThreadSelectionKey(threadId = 10L, storageState = MessageStorageState.VAULT_OWNED)),
                 )
             assertEquals(1, outcome.restoredMessageCount)
-            assertEquals(1, outcome.restoredThreadCount)
-            assertEquals(0, outcome.remainingHiddenMessageCount)
             assertEquals(listOf("still-vault-owned"), provider.listAllSmsEnvelopes().map { it.body })
         }
 

@@ -128,7 +128,6 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         HiddenThreadSummary(
                             threadId = 1L,
                             displayTitle = "Dr. Sharma Cardiology",
-                            addressSummary = "+919811122233",
                             storageState = MessageStorageState.VAULT_OWNED,
                             messageIds = listOf(1L, 2L),
                             messageCount = 2,
@@ -138,7 +137,6 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         HiddenThreadSummary(
                             threadId = 2L,
                             displayTitle = "Clinic Lab Report (MMS)",
-                            addressSummary = "+919844455566",
                             storageState = MessageStorageState.TRASH_OWNED,
                             messageIds = listOf(3L),
                             messageCount = 1,

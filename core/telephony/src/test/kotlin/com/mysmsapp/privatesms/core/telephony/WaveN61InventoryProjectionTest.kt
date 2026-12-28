@@ -146,7 +146,6 @@ class WaveN61InventoryProjectionTest {
                 HiddenThreadSummary(
                     threadId = 20L,
                     displayTitle = "Parcel Photo",
-                    addressSummary = "+15550000020",
                     storageState = MessageStorageState.TRASH_OWNED,
                     messageIds = listOf(inboxTrashMmsId),
                     messageCount = 1,
@@ -159,7 +158,6 @@ class WaveN61InventoryProjectionTest {
                     HiddenThreadSummary(
                         threadId = 30L,
                         displayTitle = "Secret Lawyer",
-                        addressSummary = "+15550000030",
                         storageState = MessageStorageState.TRASH_OWNED,
                         messageIds = listOf(vaultTrashSmsId),
                         messageCount = 1,
@@ -171,7 +169,6 @@ class WaveN61InventoryProjectionTest {
                     HiddenThreadSummary(
                         threadId = 10L,
                         displayTitle = "Alice Latest",
-                        addressSummary = "+15550000010",
                         storageState = MessageStorageState.VAULT_OWNED,
                         messageIds = listOf(vaultMmsId, vaultSmsId),
                         messageCount = 2,
