@@ -73,6 +73,7 @@ class PassbookPrivacySheetsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -83,6 +84,7 @@ class PassbookPrivacySheetsTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -554,7 +556,7 @@ class PassbookPrivacySheetsTest {
                 customCategoryStore = InMemoryPassbookCustomCategoryStore(),
                 budgetStore = InMemoryPassbookBudgetStore(),
                 localMetadataStore = InMemoryPassbookLocalMetadataStore(),
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = smsRecords,

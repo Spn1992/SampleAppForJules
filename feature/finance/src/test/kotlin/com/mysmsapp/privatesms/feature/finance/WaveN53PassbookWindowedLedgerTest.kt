@@ -66,6 +66,8 @@ class WaveN53PassbookWindowedLedgerTest {
             .toInstant()
             .toEpochMilli()
 
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
+
     private fun createViewModel(
         referenceTimeMillis: Long,
         repository: OfflinePassbookRepository,
@@ -84,7 +86,7 @@ class WaveN53PassbookWindowedLedgerTest {
             defaultDispatcher = dispatcher,
             ioDispatcher = dispatcher,
             ledgerDebounceMillis = debounceMillis,
-        )
+        ).also(viewModelTeardown::track)
 
     @Test
     fun defaultMonthObservation_usesWindowedQueryNeverFullTableScan() {
@@ -109,6 +111,7 @@ class WaveN53PassbookWindowedLedgerTest {
 
             assertEquals(0, countingDao.fullObserveCalls.get())
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -145,6 +148,7 @@ class WaveN53PassbookWindowedLedgerTest {
             assertTrue(vm.uiState.value.summary.netSpendPaise > 0L)
             assertEquals(0, countingDao.fullObserveCalls.get())
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -176,6 +180,7 @@ class WaveN53PassbookWindowedLedgerTest {
             assertEquals("sms_$oldTxnId", state.loadedSelectedSourceSms?.smsId)
             assertTrue(countingDao.getByIdCalls.get() >= 1)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -219,6 +224,7 @@ class WaveN53PassbookWindowedLedgerTest {
                     .merchantDisplayName,
             )
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -252,6 +258,7 @@ class WaveN53PassbookWindowedLedgerTest {
                     "rebuilds=${countingEngine.persistedBuildCount.get()}",
             )
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -304,6 +311,7 @@ class WaveN53PassbookWindowedLedgerTest {
             )
             assertEquals("Must never call unbounded observeTransactions()", 0, countingDao.fullObserveCalls.get())
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -341,7 +349,7 @@ class WaveN53PassbookWindowedLedgerTest {
                     budgetStore = InMemoryPassbookBudgetStore(),
                     defaultDispatcher = Dispatchers.Unconfined,
                     ioDispatcher = Dispatchers.Unconfined,
-                )
+                ).also(viewModelTeardown::track)
             ShadowLooper.idleMainLooper()
 
             // 24 seeded bank txns - 1 overridden to UPCOMING_MANDATE + 1 manual cash (hidden account excluded) = 24
@@ -361,6 +369,7 @@ class WaveN53PassbookWindowedLedgerTest {
             assertFalse("Transaction overridden to UPCOMING_MANDATE must be excluded", csv.contains("DemotedMandateMerchant"))
             assertEquals("Must never call unbounded observeTransactions()", 0, countingDao.fullObserveCalls.get())
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -391,7 +400,7 @@ class WaveN53PassbookWindowedLedgerTest {
                     budgetStore = InMemoryPassbookBudgetStore(),
                     defaultDispatcher = Dispatchers.Unconfined,
                     ioDispatcher = Dispatchers.Unconfined,
-                )
+                ).also(viewModelTeardown::track)
             ShadowLooper.idleMainLooper()
             assertFalse(vm.uiState.value.isFinanceLocked)
 
@@ -409,6 +418,7 @@ class WaveN53PassbookWindowedLedgerTest {
             assertEquals("No CSV bytes should be written when aborted", 0, out.size())
             assertEquals(0, countingDao.fullObserveCalls.get())
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }

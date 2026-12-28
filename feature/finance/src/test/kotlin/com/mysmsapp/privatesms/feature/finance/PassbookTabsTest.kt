@@ -80,6 +80,7 @@ class PassbookTabsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -90,6 +91,7 @@ class PassbookTabsTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -150,7 +152,7 @@ class PassbookTabsTest {
         )
 
     private fun createSeededViewModel(): PassbookViewModel {
-        val vm = PassbookViewModel(repository = repository, engine = engine)
+        val vm = PassbookViewModel(repository = repository, engine = engine).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = seededSmsRecords(),
@@ -447,7 +449,7 @@ class PassbookTabsTest {
     @Test
     @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
     fun tabBar_at320dpAnd200PercentFontScale_keeps48dpTouchTargetsWithoutOverlap() {
-        val vm = PassbookViewModel(repository = repository, engine = engine)
+        val vm = PassbookViewModel(repository = repository, engine = engine).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = SamplePassbookCorpus.fifteenSmsBenchmarkCorpus(),

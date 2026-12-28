@@ -68,6 +68,7 @@ class WaveAp2FinanceTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -78,6 +79,7 @@ class WaveAp2FinanceTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -525,7 +527,7 @@ class WaveAp2FinanceTest {
                 engine = engine,
                 financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
                 budgetStore = budgetStore,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,

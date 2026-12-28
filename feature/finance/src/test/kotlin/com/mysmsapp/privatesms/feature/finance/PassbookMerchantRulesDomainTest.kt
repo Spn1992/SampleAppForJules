@@ -35,6 +35,7 @@ class PassbookMerchantRulesDomainTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -45,6 +46,7 @@ class PassbookMerchantRulesDomainTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -542,7 +544,7 @@ class PassbookMerchantRulesDomainTest {
                 budgetStore = InMemoryPassbookBudgetStore(),
                 localMetadataStore = InMemoryPassbookLocalMetadataStore(),
                 defaultDispatcher = Dispatchers.Unconfined,
-            )
+            ).also(viewModelTeardown::track)
         vm.ingestMessages(
             messages = listOf(sms),
             referenceTimeMillis = referenceMillis,

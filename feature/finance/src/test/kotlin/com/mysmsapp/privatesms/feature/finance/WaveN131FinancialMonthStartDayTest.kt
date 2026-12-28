@@ -46,6 +46,7 @@ class WaveN131FinancialMonthStartDayTest {
     private lateinit var app: Application
     private lateinit var database: PrivateSmsDatabase
     private lateinit var originalLocale: Locale
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -57,6 +58,7 @@ class WaveN131FinancialMonthStartDayTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
         Locale.setDefault(originalLocale)
     }
@@ -146,7 +148,7 @@ class WaveN131FinancialMonthStartDayTest {
                     ioDispatcher = Dispatchers.Unconfined,
                     budgetStore = budgetStore,
                     localMetadataStore = localMetadataStore,
-                )
+                ).also(viewModelTeardown::track)
 
             val messages =
                 listOf(
@@ -252,7 +254,7 @@ class WaveN131FinancialMonthStartDayTest {
                 defaultDispatcher = Dispatchers.Unconfined,
                 ioDispatcher = Dispatchers.Unconfined,
                 localMetadataStore = localMetadataStore,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages =

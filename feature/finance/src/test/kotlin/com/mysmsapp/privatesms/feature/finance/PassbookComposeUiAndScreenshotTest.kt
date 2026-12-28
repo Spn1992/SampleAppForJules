@@ -107,6 +107,7 @@ class PassbookComposeUiAndScreenshotTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -118,6 +119,7 @@ class PassbookComposeUiAndScreenshotTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -131,7 +133,7 @@ class PassbookComposeUiAndScreenshotTest {
                 repository = repository,
                 engine = engine,
                 financeAuthSessionManager = authSessionManager,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,
@@ -253,7 +255,7 @@ class PassbookComposeUiAndScreenshotTest {
         composeRule.waitForIdle()
 
         // Instantiate a brand-new PassbookViewModel against the same repository/database
-        val restartedViewModel = PassbookViewModel(repository = repository, engine = engine)
+        val restartedViewModel = PassbookViewModel(repository = repository, engine = engine).also(viewModelTeardown::track)
         restartedViewModel.setReferenceTime(
             epochMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
             monthLabelOverride = "Nov 2026",
@@ -537,7 +539,7 @@ class PassbookComposeUiAndScreenshotTest {
                 repository = repository,
                 engine = engine,
                 financeAuthSessionManager = authSession,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             viewModel.ingestMessages(
                 messages = buildSixAccountMessages(),

@@ -68,6 +68,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -78,6 +79,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -88,7 +90,7 @@ class WaveN538BudgetGlobalScopeGuardsTest {
                 ioDispatcher = Dispatchers.Unconfined,
             )
         PassbookBudgetStoreRegistry.register(context, budgetStore)
-        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore)
+        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,
@@ -397,29 +399,33 @@ class WaveN538BudgetGlobalScopeGuardsTest {
                     dao = database.passbookMonthlyBudgetDao(),
                     ioDispatcher = Dispatchers.Unconfined,
                 )
-            val vm =
-                PassbookViewModel(
-                    engine = engine,
-                    budgetStore = budgetStore,
-                    defaultDispatcher = testDispatcher,
-                    ioDispatcher = testDispatcher,
+            try {
+                val vm =
+                    PassbookViewModel(
+                        engine = engine,
+                        budgetStore = budgetStore,
+                        defaultDispatcher = testDispatcher,
+                        ioDispatcher = testDispatcher,
+                    ).also(viewModelTeardown::track)
+                assertNull(vm.uiState.value.selectedYearMonth)
+                vm.setBudgetForCategoryKey(categoryKey = null, limitPaise = 200_000L, monthOnly = false)
+
+                vm.dismissBudgetAlert(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                    level = BudgetAlertLevel.EXCEEDED_100,
                 )
-            assertNull(vm.uiState.value.selectedYearMonth)
-            vm.setBudgetForCategoryKey(categoryKey = null, limitPaise = 200_000L, monthOnly = false)
 
-            vm.dismissBudgetAlert(
-                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
-                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
-                level = BudgetAlertLevel.EXCEEDED_100,
-            )
-
-            val persisted =
-                database
-                    .passbookMonthlyBudgetDao()
-                    .getAllSnapshot()
-                    .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
-            assertEquals(BudgetAlertLevel.EXCEEDED_100.name, persisted.dismissedAlertLevel)
-            assertNull(persisted.dismissedYearMonth)
+                val persisted =
+                    database
+                        .passbookMonthlyBudgetDao()
+                        .getAllSnapshot()
+                        .first { it.scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+                assertEquals(BudgetAlertLevel.EXCEEDED_100.name, persisted.dismissedAlertLevel)
+                assertNull(persisted.dismissedYearMonth)
+            } finally {
+                viewModelTeardown.cancelAndJoinAll { testDispatcher.scheduler.runCurrent() }
+            }
         }
 
     @Test

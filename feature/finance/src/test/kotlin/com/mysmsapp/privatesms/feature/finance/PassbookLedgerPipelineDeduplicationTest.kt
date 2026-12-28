@@ -64,6 +64,8 @@ class PassbookLedgerPipelineDeduplicationTest {
             .toInstant()
             .toEpochMilli()
 
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
+
     private fun createViewModel(
         referenceTimeMillis: Long,
         repository: OfflinePassbookRepository,
@@ -81,7 +83,7 @@ class PassbookLedgerPipelineDeduplicationTest {
             defaultDispatcher = Dispatchers.IO,
             ioDispatcher = Dispatchers.IO,
             ledgerDebounceMillis = debounceMillis,
-        )
+        ).also(viewModelTeardown::track)
 
     @Test
     fun identicalDaoEmissions_triggerSingleComputeBaseLedgerStateInvocation() {
@@ -117,6 +119,7 @@ class PassbookLedgerPipelineDeduplicationTest {
                 countingEngine.persistedBuildCount.get(),
             )
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -144,6 +147,7 @@ class PassbookLedgerPipelineDeduplicationTest {
             verifyVisibleDataMutationsPropagate(vm, streams)
             verifyNavigationBypassesDebounce(db, refTime)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -291,6 +295,7 @@ class PassbookLedgerPipelineDeduplicationTest {
                 buildsDuringBurst,
             )
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }

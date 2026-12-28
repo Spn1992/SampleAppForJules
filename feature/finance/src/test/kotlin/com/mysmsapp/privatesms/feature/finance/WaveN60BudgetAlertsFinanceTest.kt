@@ -51,6 +51,7 @@ class WaveN60BudgetAlertsFinanceTest {
 
     private lateinit var app: Application
     private lateinit var database: PrivateSmsDatabase
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -60,6 +61,7 @@ class WaveN60BudgetAlertsFinanceTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -495,7 +497,7 @@ class WaveN60BudgetAlertsFinanceTest {
                         ),
                     ),
             )
-        val viewModel = PassbookViewModel(budgetStore = store)
+        val viewModel = PassbookViewModel(budgetStore = store).also(viewModelTeardown::track)
         viewModel.setBudgetAlertNotificationsEnabled(false)
         assertFalse(viewModel.uiState.value.budgetAlertNotificationsEnabled)
         val computed =

@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class PassbookBulkActionsUnitTest {
     private lateinit var context: Context
     private lateinit var database: PrivateSmsDatabase
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -39,6 +40,7 @@ class PassbookBulkActionsUnitTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -575,7 +577,7 @@ class PassbookBulkActionsUnitTest {
             localMetadataStore = localMetadataStore,
             defaultDispatcher = Dispatchers.Unconfined,
             ioDispatcher = Dispatchers.Unconfined,
-        ).apply {
+        ).also(viewModelTeardown::track).apply {
             runBlocking {
                 ingestMessages(
                     messages = messages,

@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class WaveN257PassbookStoreHardeningTest {
     private lateinit var context: Context
     private lateinit var database: PrivateSmsDatabase
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -47,6 +48,7 @@ class WaveN257PassbookStoreHardeningTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -434,7 +436,7 @@ class WaveN257PassbookStoreHardeningTest {
                     budgetStore = budgetStore,
                     localMetadataStore = InMemoryPassbookLocalMetadataStore(),
                     defaultDispatcher = Dispatchers.Unconfined,
-                )
+                ).also(viewModelTeardown::track)
 
             // Delete custom category BEFORE hydration finishes
             viewModel.deleteCustomCategory(pets.id)

@@ -241,6 +241,7 @@ class BudgetRolloverHistoryResolverTest {
     @Test
     fun viewModel_accountFilter_preservesUnfilteredRolloverCarryoverForOverallAndCategoryBudgets() {
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val repo = OfflinePassbookRepository(db.passbookDao())
             val budgetStore = InMemoryPassbookBudgetStore()
@@ -294,7 +295,7 @@ class BudgetRolloverHistoryResolverTest {
                     defaultDispatcher = Dispatchers.IO,
                     ioDispatcher = Dispatchers.IO,
                     ledgerDebounceMillis = 10L,
-                )
+                ).also(viewModelTeardown::track)
 
             waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.budgetSummary.overallProgress != null }
 
@@ -328,6 +329,7 @@ class BudgetRolloverHistoryResolverTest {
             assertEquals(unfilteredFood.carriedOverPaise, filteredFood.carriedOverPaise)
             assertEquals(unfilteredFood.effectiveLimitPaise, filteredFood.effectiveLimitPaise)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -337,6 +339,7 @@ class BudgetRolloverHistoryResolverTest {
     fun nullStartRollover_expandsUiWindowTo12CyclesAndMatchesAlertEvaluatorExactly() =
         runTest {
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val viewModelTeardown = PassbookViewModelTeardownTracker()
             try {
                 val repo = OfflinePassbookRepository(db.passbookDao())
                 val budgetStore = InMemoryPassbookBudgetStore()
@@ -391,7 +394,7 @@ class BudgetRolloverHistoryResolverTest {
                         defaultDispatcher = Dispatchers.IO,
                         ioDispatcher = Dispatchers.IO,
                         ledgerDebounceMillis = 10L,
-                    )
+                    ).also(viewModelTeardown::track)
 
                 val expected12MonthStart =
                     SmsDateFormatter
@@ -434,6 +437,7 @@ class BudgetRolloverHistoryResolverTest {
                 assertEquals(alertOverall.effectiveLimitPaise, uiOverall.effectiveLimitPaise)
                 assertEquals(alertOverall.spentPaise, uiOverall.spentPaise)
             } finally {
+                viewModelTeardown.cancelAndJoinAll()
                 db.close()
             }
         }
@@ -442,6 +446,7 @@ class BudgetRolloverHistoryResolverTest {
     @Test
     fun nonRolloverBudget_keeps5MonthWindowAndEditorPreviewNeverEmitsPhantomCarryoverForUnloadedMonths() {
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val repo = OfflinePassbookRepository(db.passbookDao())
             val budgetStore = InMemoryPassbookBudgetStore()
@@ -494,7 +499,7 @@ class BudgetRolloverHistoryResolverTest {
                     defaultDispatcher = Dispatchers.IO,
                     ioDispatcher = Dispatchers.IO,
                     ledgerDebounceMillis = 10L,
-                )
+                ).also(viewModelTeardown::track)
 
             waitUntil { !vm.uiState.value.isLoading && vm.uiState.value.loadedLedgerWindowBounds != null }
 
@@ -528,6 +533,7 @@ class BudgetRolloverHistoryResolverTest {
                 )
             assertEquals(0L, previewCarryWithUnloadedStart)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }

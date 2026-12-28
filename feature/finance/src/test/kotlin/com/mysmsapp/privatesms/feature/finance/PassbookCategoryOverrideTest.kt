@@ -70,6 +70,7 @@ class PassbookCategoryOverrideTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -80,6 +81,7 @@ class PassbookCategoryOverrideTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -276,7 +278,7 @@ class PassbookCategoryOverrideTest {
                 engine = engine,
                 financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
                 categoryOverrideStore = store,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,

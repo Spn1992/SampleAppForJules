@@ -712,12 +712,13 @@ class PassbookActivityCalendarTest {
         runBlocking {
             val app = ApplicationProvider.getApplicationContext<Application>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(app)
+            val viewModelTeardown = PassbookViewModelTeardownTracker()
             try {
                 val vm =
                     PassbookViewModel(
                         repository = OfflinePassbookRepository(db.passbookDao()),
                         defaultDispatcher = Dispatchers.Unconfined,
-                    )
+                    ).also(viewModelTeardown::track)
                 vm.ingestMessages(sampleViewModelSms(), referenceTimeMillis = istNoon(2026, 3, 20), monthLabelOverride = "Mar 2026")
 
                 assertEquals(PassbookActivityViewMode.LIST, vm.uiState.value.activityViewMode)
@@ -754,6 +755,7 @@ class PassbookActivityCalendarTest {
                 vm.setActivityViewMode(PassbookActivityViewMode.LIST)
                 assertNull(vm.uiState.value.selectedCalendarDate)
             } finally {
+                viewModelTeardown.cancelAndJoinAll()
                 db.close()
             }
         }
