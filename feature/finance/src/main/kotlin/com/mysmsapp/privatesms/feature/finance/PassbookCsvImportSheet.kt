@@ -3,16 +3,13 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -53,11 +50,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -340,44 +340,34 @@ private fun CsvImportFeedbackBanner(
             feedback is CsvImportFeedback.FileTooLarge ||
             feedback is CsvImportFeedback.EmptyFile ||
             feedback is CsvImportFeedback.CommitFailed
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color =
-            if (isError) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.secondaryContainer
-            },
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                .testTag(PassbookCsvImportTestTags.FEEDBACK_BANNER),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color =
-                    if (isError) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    },
-                modifier = Modifier.weight(1f),
-            )
+    val severity =
+        if (isError) {
+            AccessibleStatusBannerSeverity.Error
+        } else {
+            AccessibleStatusBannerSeverity.Info
+        }
+    val dismissTextColor =
+        if (isError) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    AccessibleStatusBanner(
+        message = message,
+        severity = severity,
+        modifier = Modifier.testTag(PassbookCsvImportTestTags.FEEDBACK_BANNER),
+        trailingContent = {
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text(stringResource(R.string.passbook_dismiss))
+                Text(
+                    text = stringResource(R.string.passbook_dismiss),
+                    color = dismissTextColor,
+                )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -464,8 +454,6 @@ private fun CsvImportHomeStep(
                             Text(
                                 text = batch.fileName,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text =
@@ -480,12 +468,15 @@ private fun CsvImportHomeStep(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        val undoBatchCd =
+                            stringResource(R.string.passbook_csv_import_undo_batch_cd, batch.fileName)
                         TextButton(
                             onClick = { onRequestUndoBatch(batch) },
                             enabled = !isBusy,
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = undoBatchCd }
                                     .testTag(PassbookCsvImportTestTags.undoBatchButton(batch.batchId)),
                         ) {
                             Icon(
@@ -587,12 +578,13 @@ private fun CsvImportColumnMappingStep(
             text = stringResource(R.string.passbook_csv_import_mapping_date_order_label),
             style = MaterialTheme.typography.labelMedium,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
         ) {
             CsvDateOrder.entries.forEach { order ->
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = mapping.dateOrder == order,
                     onClick = { onUpdateMapping(mapping.copy(dateOrder = order)) },
                     label = { Text(stringResource(order.labelResId)) },
@@ -614,16 +606,17 @@ private fun CsvImportColumnMappingStep(
             text = stringResource(R.string.passbook_csv_import_mapping_amount_mode_label),
             style = MaterialTheme.typography.labelMedium,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
         ) {
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = mapping.amountMode == CsvAmountMode.SINGLE_SIGNED,
                 onClick = { onUpdateMapping(mapping.copy(amountMode = CsvAmountMode.SINGLE_SIGNED)) },
                 label = { Text(stringResource(R.string.passbook_csv_import_mapping_amount_mode_single)) },
             )
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = mapping.amountMode == CsvAmountMode.SEPARATE_DEBIT_CREDIT,
                 onClick = {
                     onUpdateMapping(
@@ -777,13 +770,13 @@ private fun CsvColumnPickerRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 6.dp,
+            verticalSpacing = 6.dp,
         ) {
             if (allowNone) {
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = selectedIndex == null,
                     onClick = { onSelect(null) },
                     label = { Text(stringResource(R.string.passbook_csv_import_mapping_none)) },
@@ -795,7 +788,7 @@ private fun CsvColumnPickerRow(
                     header.ifBlank {
                         stringResource(R.string.passbook_csv_import_column_fallback, index + 1)
                     }
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = selectedIndex == index,
                     onClick = { onSelect(index) },
                     label = { Text(chipLabel) },
@@ -978,8 +971,6 @@ private fun CsvImportPreviewStep(
                             Text(
                                 text = titleText,
                                 style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier =
                                     if (hideBalances) {
                                         Modifier.semantics { contentDescription = titleText }
@@ -1140,8 +1131,6 @@ private fun CsvPreviewReadyRow(
                     text = candidate.merchantDisplayName,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text =
@@ -1152,8 +1141,6 @@ private fun CsvPreviewReadyRow(
                         ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             PassbookMaskedAmountText(
@@ -1294,6 +1281,8 @@ private fun CsvImportResultStep(
             }
         }
 
+        val undoBatchCd =
+            stringResource(R.string.passbook_csv_import_undo_batch_cd, result.batch.fileName)
         OutlinedButton(
             onClick = onRequestUndoBatch,
             enabled = !isBusy,
@@ -1301,6 +1290,7 @@ private fun CsvImportResultStep(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .semantics { contentDescription = undoBatchCd }
                     .testTag(PassbookCsvImportTestTags.undoBatchButton(result.batch.batchId)),
         ) {
             Icon(

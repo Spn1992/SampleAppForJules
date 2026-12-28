@@ -12,8 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -29,6 +31,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -1198,6 +1201,553 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
             .performClick()
         assertEquals(CsvAmountMode.SEPARATE_DEBIT_CREDIT, currentMapping.amountMode)
         assertFalse(currentMapping.invertSign)
+    }
+
+    @Test
+    fun composeUi_feedbackBanner_isolatesLiveRegionFromDismissAndUsesAssertiveErrorPoliteInfo() {
+        var currentFeedback by mutableStateOf<CsvImportFeedback?>(CsvImportFeedback.ReadFileFailed)
+        var dismissCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.HOME,
+                            feedback = currentFeedback,
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = { dismissCount++ },
+                )
+            }
+        }
+
+        // Error feedback uses Assertive live region on status text only, isolated from outer banner and Dismiss button.
+        val errorBannerNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.FEEDBACK_BANNER)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(errorBannerNode.config.getOrNull(SemanticsProperties.LiveRegion))
+
+        composeRule
+            .onNodeWithText("Could not read the selected CSV file.")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
+
+        val errorDismissButton = composeRule.onNodeWithText("Dismiss")
+        errorDismissButton
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        assertNull(
+            errorDismissButton.fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        errorDismissButton.performClick()
+        assertEquals(1, dismissCount)
+
+        // Info/success feedback uses Polite live region on status text only, isolated from Dismiss button.
+        currentFeedback = CsvImportFeedback.TemplateSaved
+        composeRule.waitForIdle()
+
+        val infoBannerNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.FEEDBACK_BANNER)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertNull(infoBannerNode.config.getOrNull(SemanticsProperties.LiveRegion))
+
+        composeRule
+            .onNodeWithText("Starter CSV template saved.")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        val infoDismissButton = composeRule.onNodeWithText("Dismiss")
+        infoDismissButton
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        assertNull(
+            infoDismissButton.fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        infoDismissButton.performClick()
+        assertEquals(2, dismissCount)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h1200dp-xxhdpi")
+    fun composeUi_columnMappingPickers_exposeRadioRoleAndSelectableGroupWithoutHorizontalScroll() {
+        val headers =
+            listOf(
+                "Date",
+                "Merchant Description",
+                "Amount",
+                "Cr/Dr",
+                "Currency",
+                "Institution",
+                "Account Type",
+                "Reference RRN",
+            )
+        var currentMapping by mutableStateOf(
+            CsvColumnMapping(
+                dateColumnIndex = 0,
+                dateOrder = CsvDateOrder.AUTO,
+                merchantColumnIndex = 1,
+                amountMode = CsvAmountMode.SINGLE_SIGNED,
+                amountColumnIndex = 2,
+                invertSign = true,
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState =
+                        CsvImportUiState(
+                            isSheetVisible = true,
+                            step = CsvImportWizardStep.COLUMN_MAPPING,
+                            preview =
+                                CsvImportDryRunPreview(
+                                    fileName = "wide_statement.csv",
+                                    detectedPreset = CsvImportSourcePreset.CUSTOM_CSV,
+                                    headers = headers,
+                                    sampleRows = emptyList(),
+                                    mapping = currentMapping,
+                                    totalDataRows = 1,
+                                    candidates = emptyList(),
+                                    errors = emptyList(),
+                                ),
+                        ),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = { currentMapping = it },
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // No horizontal scrolling containers should exist anywhere inside the vertically scrolling sheet.
+        composeRule
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .assertCountEquals(0)
+
+        // Date order picker chips expose Role.RadioButton inside a selectableGroup().
+        CsvDateOrder.entries.forEach { order ->
+            val chipInteraction =
+                composeRule
+                    .onNodeWithTag(PassbookCsvImportTestTags.dateOrderChip(order))
+                    .performScrollTo()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            val chipNode = chipInteraction.fetchSemanticsNode()
+            assertTrue(
+                "Expected dateOrderChip($order) to be inside a selectableGroup()",
+                hasAncestorWithProperty(chipNode, SemanticsProperties.SelectableGroup),
+            )
+            assertFalse(
+                "Expected dateOrderChip($order) not to be inside a horizontal scroll container",
+                hasAncestorWithProperty(chipNode, SemanticsProperties.HorizontalScrollAxisRange),
+            )
+        }
+
+        // Amount mode picker chips expose Role.RadioButton inside a selectableGroup().
+        listOf("Single signed amount", "Separate Debit & Credit").forEach { label ->
+            val chipInteraction =
+                composeRule
+                    .onNodeWithText(label)
+                    .performScrollTo()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            val chipNode = chipInteraction.fetchSemanticsNode()
+            assertTrue(
+                "Expected amount mode chip '$label' to be inside a selectableGroup()",
+                hasAncestorWithProperty(chipNode, SemanticsProperties.SelectableGroup),
+            )
+        }
+
+        // Column picker chips expose Role.RadioButton inside a selectableGroup() and wrap across rows at 320dp.
+        val dateChipTops = mutableSetOf<Int>()
+        headers.indices.forEach { index ->
+            val chipInteraction =
+                composeRule
+                    .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("date", index))
+                    .performScrollTo()
+                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            val chipNode = chipInteraction.fetchSemanticsNode()
+            assertTrue(
+                "Expected date column chip $index to be inside a selectableGroup()",
+                hasAncestorWithProperty(chipNode, SemanticsProperties.SelectableGroup),
+            )
+            dateChipTops += chipNode.boundsInRoot.top.toInt()
+        }
+        assertTrue(
+            "Expected wide column picker chips to wrap across multiple rows at 320dp, tops=$dateChipTops",
+            dateChipTops.size > 1,
+        )
+
+        // Optional column picker's "Not mapped" chip also exposes Role.RadioButton inside a selectableGroup().
+        val directionNoneNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.columnPickerChip("direction", null))
+                .performScrollTo()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .fetchSemanticsNode()
+        assertTrue(
+            "Expected direction 'Not mapped' chip to be inside a selectableGroup()",
+            hasAncestorWithProperty(directionNoneNode, SemanticsProperties.SelectableGroup),
+        )
+
+        // Clicking Separate Debit & Credit still updates amountMode and resets invertSign to false.
+        composeRule
+            .onNodeWithText("Separate Debit & Credit")
+            .performScrollTo()
+            .performClick()
+        assertEquals(CsvAmountMode.SEPARATE_DEBIT_CREDIT, currentMapping.amountMode)
+        assertFalse(currentMapping.invertSign)
+    }
+
+    @Test
+    @Config(
+        sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE],
+        qualifiers = "w320dp-h1200dp-xxhdpi",
+        fontScale = 2.0f,
+    )
+    fun composeUi_longFilenamesAndPreviewRows_wrapWithoutEllipsisAt320dpAnd200PercentFontScale() {
+        val longFileName = "hdfc_savings_account_statement_fy2025_2026_complete_export.csv"
+        val longReadyMerchant = "Sri Lakshmi Narasimha Super Market and Organic Grocery Emporium"
+        val longDuplicateMerchant = "International Cloud Infrastructure Hosting & Managed Database Services"
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(10, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val expectedReadyMeta = "${PassbookDateFormatters.formatCashDate(occurredAt)} · Debit"
+        val expectedDuplicateTitle = "Line 3 · $longDuplicateMerchant"
+
+        val batch =
+            CsvImportBatchSummary(
+                batchId = "batch-long-1",
+                fileName = longFileName,
+                sourcePreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                importedAtEpochMillis = occurredAt,
+                totalRows = 10,
+                importedCount = 8,
+                duplicateSkippedCount = 1,
+                errorCount = 1,
+            )
+        val preview =
+            CsvImportDryRunPreview(
+                fileName = longFileName,
+                detectedPreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                headers = listOf("Date", "Merchant", "Amount"),
+                sampleRows = emptyList(),
+                mapping = CsvColumnMapping(dateColumnIndex = 0, merchantColumnIndex = 1, amountColumnIndex = 2),
+                totalDataRows = 2,
+                candidates =
+                    listOf(
+                        CsvParsedRowCandidate(
+                            lineNumber = 2,
+                            occurredAtEpochMillis = occurredAt,
+                            merchantRaw = longReadyMerchant,
+                            merchantNormalized = longReadyMerchant.lowercase(),
+                            merchantDisplayName = longReadyMerchant,
+                            amountPaise = 12450_00L,
+                            direction = TransactionDirection.DEBIT,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            currencyCode = "INR",
+                            institution = "HDFC Bank",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4321",
+                            accountId = "bank_hdfc_4321",
+                            paymentRail = PaymentRail.UPI,
+                            duplicateReason = null,
+                            includeInImport = true,
+                        ),
+                        CsvParsedRowCandidate(
+                            lineNumber = 3,
+                            occurredAtEpochMillis = occurredAt,
+                            merchantRaw = longDuplicateMerchant,
+                            merchantNormalized = longDuplicateMerchant.lowercase(),
+                            merchantDisplayName = longDuplicateMerchant,
+                            amountPaise = 8900_00L,
+                            direction = TransactionDirection.DEBIT,
+                            state = FinancialTransactionState.POSTED_EXPENSE,
+                            currencyCode = "INR",
+                            institution = "HDFC Bank",
+                            accountKind = AccountKind.BANK_ACCOUNT,
+                            last4 = "4321",
+                            accountId = "bank_hdfc_4321",
+                            paymentRail = PaymentRail.UPI,
+                            duplicateReason = CsvDuplicateMatchReason.SMS_OVERLAP,
+                            includeInImport = false,
+                        ),
+                    ),
+                errors = emptyList(),
+            )
+
+        var uiState by mutableStateOf(
+            CsvImportUiState(
+                isSheetVisible = true,
+                step = CsvImportWizardStep.HOME,
+                recentBatches = listOf(batch),
+                preview = preview,
+            ),
+        )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    PassbookCsvImportSheet(
+                        uiState = uiState,
+                        hideBalances = false,
+                        onDismiss = {},
+                        onPickCsvFile = {},
+                        onDownloadTemplate = {},
+                        onUpdateMapping = {},
+                        onProceedToPreview = {},
+                        onReturnToMapping = {},
+                        onToggleDuplicateInclusion = { _, _ -> },
+                        onConfirmCommit = {},
+                        onUndoBatch = {},
+                        onExportErrorReport = {},
+                        onDismissFeedback = {},
+                    )
+                }
+            }
+        }
+
+        // Home step: long batch filename wraps across multiple lines with no ellipsis/overflow.
+        val fileNameNode =
+            composeRule
+                .onNodeWithText(longFileName)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val fileNameLayout = requireTextLayoutResult(fileNameNode)
+        assertTrue("Expected batch.fileName to wrap to multiple lines, got ${fileNameLayout.lineCount}", fileNameLayout.lineCount > 1)
+        assertFalse("Expected batch.fileName not to overflow visually", fileNameLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected batch.fileName not to ellipsize",
+            fileNameLayout.isLineEllipsized(fileNameLayout.lineCount - 1),
+        )
+
+        // Preview step: ready merchant, ready metadata, and duplicate title wrap with no ellipsis/overflow.
+        uiState = uiState.copy(step = CsvImportWizardStep.PREVIEW)
+        composeRule.waitForIdle()
+
+        val readyMerchantNode =
+            composeRule
+                .onNodeWithText(longReadyMerchant)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val readyMerchantLayout = requireTextLayoutResult(readyMerchantNode)
+        assertTrue(
+            "Expected ready merchant to wrap to multiple lines, got ${readyMerchantLayout.lineCount}",
+            readyMerchantLayout.lineCount > 1,
+        )
+        assertFalse("Expected ready merchant not to overflow visually", readyMerchantLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected ready merchant not to ellipsize",
+            readyMerchantLayout.isLineEllipsized(readyMerchantLayout.lineCount - 1),
+        )
+
+        val readyMetaNode =
+            composeRule
+                .onNodeWithText(expectedReadyMeta)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val readyMetaLayout = requireTextLayoutResult(readyMetaNode)
+        assertFalse("Expected ready metadata not to overflow visually", readyMetaLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected ready metadata not to ellipsize",
+            readyMetaLayout.isLineEllipsized(readyMetaLayout.lineCount - 1),
+        )
+
+        val duplicateTitleNode =
+            composeRule
+                .onNodeWithText(expectedDuplicateTitle, useUnmergedTree = true)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        val duplicateTitleLayout = requireTextLayoutResult(duplicateTitleNode)
+        assertTrue(
+            "Expected duplicate titleText to wrap to multiple lines, got ${duplicateTitleLayout.lineCount}",
+            duplicateTitleLayout.lineCount > 1,
+        )
+        assertFalse("Expected duplicate titleText not to overflow visually", duplicateTitleLayout.hasVisualOverflow)
+        assertFalse(
+            "Expected duplicate titleText not to ellipsize",
+            duplicateTitleLayout.isLineEllipsized(duplicateTitleLayout.lineCount - 1),
+        )
+    }
+
+    @Test
+    fun composeUi_undoButtons_exposeUniqueBatchFilenamesInContentDescription() {
+        val occurredAt =
+            LocalDate
+                .of(2026, 3, 15)
+                .atTime(10, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val marchBatch =
+            CsvImportBatchSummary(
+                batchId = "batch-march",
+                fileName = "march_statement.csv",
+                sourcePreset = CsvImportSourcePreset.PASSBOOK_EXPORT,
+                importedAtEpochMillis = occurredAt,
+                totalRows = 5,
+                importedCount = 5,
+                duplicateSkippedCount = 0,
+                errorCount = 0,
+            )
+        val aprilBatch =
+            CsvImportBatchSummary(
+                batchId = "batch-april",
+                fileName = "april_statement.csv",
+                sourcePreset = CsvImportSourcePreset.CUSTOM_CSV,
+                importedAtEpochMillis = occurredAt,
+                totalRows = 8,
+                importedCount = 6,
+                duplicateSkippedCount = 2,
+                errorCount = 0,
+            )
+        val mayBatch =
+            CsvImportBatchSummary(
+                batchId = "batch-may",
+                fileName = "may_statement.csv",
+                sourcePreset = CsvImportSourcePreset.BLUECOINS_STANDARD,
+                importedAtEpochMillis = occurredAt,
+                totalRows = 4,
+                importedCount = 4,
+                duplicateSkippedCount = 0,
+                errorCount = 0,
+            )
+
+        var uiState by mutableStateOf(
+            CsvImportUiState(
+                isSheetVisible = true,
+                step = CsvImportWizardStep.HOME,
+                recentBatches = listOf(marchBatch, aprilBatch),
+                lastCommitResult = CsvImportCommitResult(batch = mayBatch, importedTransactions = emptyList()),
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookCsvImportSheet(
+                    uiState = uiState,
+                    hideBalances = false,
+                    onDismiss = {},
+                    onPickCsvFile = {},
+                    onDownloadTemplate = {},
+                    onUpdateMapping = {},
+                    onProceedToPreview = {},
+                    onReturnToMapping = {},
+                    onToggleDuplicateInclusion = { _, _ -> },
+                    onConfirmCommit = {},
+                    onUndoBatch = {},
+                    onExportErrorReport = {},
+                    onDismissFeedback = {},
+                )
+            }
+        }
+
+        // Home step: each repeated Undo button carries its unique batch filename in ContentDescription while keeping visible "Undo".
+        val marchUndoNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.undoBatchButton(marchBatch.batchId))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Undo import march_statement.csv"),
+            marchUndoNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Undo"),
+            marchUndoNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        val aprilUndoNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.undoBatchButton(aprilBatch.batchId))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Undo import april_statement.csv"),
+            aprilUndoNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Undo"),
+            aprilUndoNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+
+        // Result step: Undo button also carries the committed batch filename in ContentDescription while keeping visible "Undo".
+        uiState = uiState.copy(step = CsvImportWizardStep.RESULT)
+        composeRule.waitForIdle()
+
+        val mayUndoNode =
+            composeRule
+                .onNodeWithTag(PassbookCsvImportTestTags.undoBatchButton(mayBatch.batchId))
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Undo import may_statement.csv"),
+            mayUndoNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertEquals(
+            listOf("Undo"),
+            mayUndoNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+    }
+
+    private fun hasAncestorWithProperty(
+        node: SemanticsNode,
+        property: SemanticsPropertyKey<*>,
+    ): Boolean {
+        var current = node.parent
+        while (current != null) {
+            if (current.config.contains(property)) {
+                return true
+            }
+            current = current.parent
+        }
+        return false
+    }
+
+    private fun requireTextLayoutResult(node: SemanticsNode): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        val action = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)
+        assertTrue("Expected GetTextLayoutResult semantics action on node", action != null)
+        assertTrue(
+            "Expected GetTextLayoutResult semantics action to succeed",
+            action!!.action?.invoke(results) == true,
+        )
+        assertTrue("Expected non-empty TextLayoutResult list", results.isNotEmpty())
+        return results.first()
     }
 
     private fun samplePreviewForUiTests(): CsvImportDryRunPreview {
