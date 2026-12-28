@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +30,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -74,6 +77,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -90,6 +94,8 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import kotlinx.coroutines.launch
 
 private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
@@ -97,7 +103,8 @@ private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
 /**
  * Dedicated full-screen `FLAG_SECURE` Private Vault conversation view displaying chronological
  * inbound and outbound vaulted messages, timestamps, send/delivery status, encrypted MMS
- * attachments, and an inline SMS-only reply composer backed by vault-only SQLCipher custody.
+ * attachments, and an inline encrypted SMS/MMS reply composer backed by vault-only SQLCipher
+ * custody.
  */
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
@@ -121,6 +128,13 @@ fun PrivateVaultConversationScreen(
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
     enterKeySendsMessage: Boolean = false,
+    pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    mmsBudget: MmsDraftBudgetState? = null,
+    attachmentErrorMessage: String? = null,
+    onDismissAttachmentError: (() -> Unit)? = null,
+    onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachDocumentClick: (() -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     FlagSecureScreenEffect(enabled = true)
@@ -195,6 +209,28 @@ fun PrivateVaultConversationScreen(
                 },
                 isSending = isSending,
                 enterKeySendsMessage = enterKeySendsMessage,
+                pendingAttachments = pendingAttachments,
+                mmsBudget = mmsBudget,
+                attachmentErrorMessage = attachmentErrorMessage,
+                onDismissAttachmentError = onDismissAttachmentError,
+                onAttachVisualMediaClick =
+                    onAttachVisualMediaClick?.let { handler ->
+                        {
+                            onUserInteraction()
+                            handler()
+                        }
+                    },
+                onAttachDocumentClick =
+                    onAttachDocumentClick?.let { handler ->
+                        {
+                            onUserInteraction()
+                            handler()
+                        }
+                    },
+                onRemoveAttachment = { uri ->
+                    onUserInteraction()
+                    onRemoveAttachment(uri)
+                },
                 onSendReply = {
                     onUserInteraction()
                     pendingScrollToLatestAfterSend = true
@@ -674,7 +710,7 @@ private fun PrivateVaultConversationBubble(
     }
 }
 
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun PrivateVaultReplyComposerBar(
     draftText: String,
@@ -686,6 +722,13 @@ private fun PrivateVaultReplyComposerBar(
     onSelectSim: (Int) -> Unit,
     isSending: Boolean,
     enterKeySendsMessage: Boolean = false,
+    pendingAttachments: List<DraftMmsAttachment> = emptyList(),
+    mmsBudget: MmsDraftBudgetState? = null,
+    attachmentErrorMessage: String? = null,
+    onDismissAttachmentError: (() -> Unit)? = null,
+    onAttachVisualMediaClick: (() -> Unit)? = null,
+    onAttachDocumentClick: (() -> Unit)? = null,
+    onRemoveAttachment: (String) -> Unit = {},
     onSendReply: () -> Unit,
 ) {
     val segmentMetrics = remember(draftText) { SmsSegmentCounter.calculate(draftText) }
@@ -699,8 +742,10 @@ private fun PrivateVaultReplyComposerBar(
                 ?: activeSims.firstOrNull()?.subscriptionId
                 ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         }
+    val hasAttachments = pendingAttachments.isNotEmpty()
+    val overCarrierLimit = mmsBudget?.isOverBudget == true
     val canCompose = isDefaultSmsApp && hasReplyAddress && !isSending
-    val canSend = canCompose && draftText.isNotBlank()
+    val canSend = canCompose && (draftText.isNotBlank() || hasAttachments) && !overCarrierLimit
 
     Surface(
         tonalElevation = 3.dp,
@@ -735,6 +780,31 @@ private fun PrivateVaultReplyComposerBar(
                 )
             }
 
+            if (!attachmentErrorMessage.isNullOrBlank()) {
+                AccessibleStatusBanner(
+                    message = attachmentErrorMessage,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    trailingContent =
+                        onDismissAttachmentError?.let { dismiss ->
+                            {
+                                IconButton(
+                                    onClick = dismiss,
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("vault_composer_attachment_error_dismiss_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.vault_banner_dismiss_cd),
+                                    )
+                                }
+                            }
+                        },
+                    modifier = Modifier.testTag("vault_composer_attachment_error_banner"),
+                )
+            }
+
             if (activeSims.isNotEmpty()) {
                 PrivateSmsSingleSelectChipGroup(
                     layout = SingleSelectChipLayout.FlowWrap,
@@ -754,11 +824,49 @@ private fun PrivateVaultReplyComposerBar(
                 }
             }
 
+            if (hasAttachments) {
+                VaultStagedAttachmentChipsRow(
+                    attachments = pendingAttachments,
+                    enabled = canCompose,
+                    onRemoveAttachment = onRemoveAttachment,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                if (onAttachVisualMediaClick != null) {
+                    IconButton(
+                        onClick = onAttachVisualMediaClick,
+                        enabled = canCompose,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("vault_composer_attach_media_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = stringResource(R.string.private_vault_composer_attach_media_cd),
+                        )
+                    }
+                }
+                if (onAttachDocumentClick != null) {
+                    IconButton(
+                        onClick = onAttachDocumentClick,
+                        enabled = canCompose,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("vault_composer_attach_document_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = stringResource(R.string.private_vault_composer_attach_document_cd),
+                        )
+                    }
+                }
                 PrivateSmsLabeledTextField(
                     value = draftText,
                     onValueChange = onDraftChange,
@@ -796,7 +904,44 @@ private fun PrivateVaultReplyComposerBar(
                 }
             }
 
-            if (draftText.isNotEmpty()) {
+            if (hasAttachments && mmsBudget != null) {
+                val usedLabel = MmsDraftBudgetState.formatKiB(mmsBudget.estimatedTotalBytes)
+                val maxLabel = MmsDraftBudgetState.formatKiB(mmsBudget.maxMessageSizeBytes)
+                val budgetText =
+                    if (mmsBudget.isOverBudget) {
+                        stringResource(
+                            R.string.private_vault_composer_mms_budget_over_limit_format,
+                            usedLabel,
+                            maxLabel,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.private_vault_composer_mms_budget_format,
+                            usedLabel,
+                            maxLabel,
+                        )
+                    }
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Text(
+                        text = budgetText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (mmsBudget.isOverBudget) FontWeight.SemiBold else FontWeight.Normal,
+                        color =
+                            if (mmsBudget.isOverBudget) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("vault_composer_mms_budget"),
+                    )
+                }
+            } else if (draftText.isNotEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterEnd,
@@ -807,6 +952,77 @@ private fun PrivateVaultReplyComposerBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("vault_composer_char_counter"),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultStagedAttachmentChipsRow(
+    attachments: List<DraftMmsAttachment>,
+    enabled: Boolean,
+    onRemoveAttachment: (String) -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("vault_composer_attachments_row"),
+    ) {
+        attachments.forEachIndexed { index, attachment ->
+            val mediaLabel = localizedAttachmentMediaLabel(attachment.contentType)
+            val removeCd =
+                stringResource(
+                    R.string.private_vault_composer_remove_attachment_cd,
+                    attachment.displayName,
+                )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.testTag("vault_composer_attachment_chip_$index"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(start = 10.dp, end = 2.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 180.dp).padding(vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = mediaLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onRemoveAttachment(attachment.uri) },
+                        enabled = enabled,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("vault_composer_remove_attachment_$index"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = removeCd,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

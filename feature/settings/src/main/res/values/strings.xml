@@ -1389,10 +1389,16 @@
     <string name="private_vault_msg_retry_cd_format">Retry sending message from %1$s, %2$s</string>
     <string name="private_vault_msg_retrying_cta">Retrying…</string>
     <string name="private_vault_msg_retrying_cd_format">Retrying… message from %1$s, %2$s</string>
-    <string name="private_vault_composer_placeholder">Encrypted SMS reply…</string>
-    <string name="private_vault_composer_send_cd">Send encrypted vault SMS</string>
+    <string name="private_vault_composer_placeholder">Encrypted SMS or MMS reply…</string>
+    <string name="private_vault_composer_send_cd">Send encrypted vault message</string>
     <string name="private_vault_composer_default_sms_required">Set this app as your Default SMS app to send replies from Private Vault.</string>
-    <string name="private_vault_composer_single_sms_recipient_required">Inline replies require a single SMS recipient and are unavailable for group MMS threads.</string>
+    <string name="private_vault_composer_single_sms_recipient_required">Inline replies require a single recipient and are unavailable for group MMS threads.</string>
+    <string name="private_vault_composer_attach_media_cd">Attach photos or videos</string>
+    <string name="private_vault_composer_attach_document_cd">Attach audio, contact, or PDF</string>
+    <string name="private_vault_composer_remove_attachment_cd">Remove %1$s</string>
+    <string name="private_vault_composer_mms_budget_format">MMS size: %1$s / %2$s</string>
+    <string name="private_vault_composer_mms_budget_over_limit_format">MMS exceeds carrier limit (%1$s / %2$s)</string>
+    <string name="private_vault_composer_picker_unavailable">No compatible file picker is available on this device.</string>
     <string name="private_vault_reply_send_failed">Could not send reply. Tap Retry in this conversation to try again.</string>
     <string name="private_vault_reply_unavailable">Sending replies is unavailable right now.</string>
 </resources>

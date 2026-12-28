@@ -62,6 +62,9 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
 import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -113,6 +116,9 @@ fun VaultAndRecycleBinStatefulRoute(
     outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
     activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     enterKeySendsMessage: Boolean = false,
+    attachmentUriLoader: MmsAttachmentUriLoader? = null,
+    carrierConfigResolver: MmsCarrierConfigResolver? = null,
+    attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -159,12 +165,15 @@ fun VaultAndRecycleBinStatefulRoute(
     val unacknowledgedFailedAttempts by authSessionManager.unacknowledgedFailedAttempts.collectAsStateWithLifecycle()
     val intrusionAuditEntries by authSessionManager.intrusionAuditEntries.collectAsStateWithLifecycle()
 
+    val pickerHandoffGuard = remember { VaultExternalPickerHandoffGuard() }
+
     VaultSessionLifecycleEffects(
         authSessionManager = authSessionManager,
         vaultSessionMode = vaultSessionMode,
         inactivityTimeoutMillis = inactivityTimeoutMillis,
         throttledUntilMillis = throttledUntilMillis,
         clockMillis = clockMillis,
+        pickerHandoffGuard = pickerHandoffGuard,
         onThrottleSecondsChanged = { authCoordinator.remainingThrottleSeconds = it },
     )
 
@@ -388,6 +397,11 @@ fun VaultAndRecycleBinStatefulRoute(
         outboundSmsCustodyHandler = outboundSmsCustodyHandler,
         activeSimProvider = activeSimProvider,
         enterKeySendsMessage = enterKeySendsMessage,
+        attachmentUriLoader = attachmentUriLoader,
+        carrierConfigResolver = carrierConfigResolver,
+        attachmentPreparer = attachmentPreparer,
+        onBeginExternalPickerHandoff = pickerHandoffGuard::beginPickerHandoff,
+        onEndExternalPickerHandoff = pickerHandoffGuard::endPickerHandoff,
         modifier = modifier,
     )
 
@@ -441,27 +455,73 @@ fun VaultAndRecycleBinStatefulRoute(
     )
 }
 
+/**
+ * Single-use in-memory handoff guard preventing a single `ON_STOP` triggered by an external
+ * system media/document picker from locking an active Private Vault session while preserving
+ * strict auto-lock on normal backgrounding, timeout, and route disposal.
+ */
+internal class VaultExternalPickerHandoffGuard {
+    private var handoffActive: Boolean = false
+    private var stopConsumed: Boolean = false
+
+    fun beginPickerHandoff() {
+        handoffActive = true
+        stopConsumed = false
+    }
+
+    fun endPickerHandoff() {
+        handoffActive = false
+        stopConsumed = false
+    }
+
+    fun consumeStopIfPickerHandoff(): Boolean {
+        if (handoffActive && !stopConsumed) {
+            stopConsumed = true
+            return true
+        }
+        handoffActive = false
+        stopConsumed = false
+        return false
+    }
+
+    fun onLifecycleResumed() {
+        if (stopConsumed) {
+            handoffActive = false
+            stopConsumed = false
+        }
+    }
+}
+
 @Composable
-private fun VaultSessionLifecycleEffects(
+internal fun VaultSessionLifecycleEffects(
     authSessionManager: VaultAuthSessionManager,
     vaultSessionMode: VaultSessionMode,
     inactivityTimeoutMillis: Long,
     throttledUntilMillis: Long,
     clockMillis: () -> Long,
+    pickerHandoffGuard: VaultExternalPickerHandoffGuard,
     onThrottleSecondsChanged: (Long) -> Unit,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, authSessionManager) {
+    DisposableEffect(lifecycleOwner, authSessionManager, pickerHandoffGuard) {
         val observer =
             LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> authSessionManager.lockVaultSession()
-                    Lifecycle.Event.ON_RESUME -> authSessionManager.checkVaultAutoLockOnTimeout()
+                    Lifecycle.Event.ON_STOP -> {
+                        if (!pickerHandoffGuard.consumeStopIfPickerHandoff()) {
+                            authSessionManager.lockVaultSession()
+                        }
+                    }
+                    Lifecycle.Event.ON_RESUME -> {
+                        pickerHandoffGuard.onLifecycleResumed()
+                        authSessionManager.checkVaultAutoLockOnTimeout()
+                    }
                     else -> Unit
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            pickerHandoffGuard.endPickerHandoff()
             lifecycleOwner.lifecycle.removeObserver(observer)
             authSessionManager.lockVaultSession()
         }
@@ -666,6 +726,11 @@ private fun VaultDestinationContent(
     outboundSmsCustodyHandler: OutboundSmsCustodyHandler? = null,
     activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     enterKeySendsMessage: Boolean = false,
+    attachmentUriLoader: MmsAttachmentUriLoader? = null,
+    carrierConfigResolver: MmsCarrierConfigResolver? = null,
+    attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
+    onBeginExternalPickerHandoff: () -> Unit = {},
+    onEndExternalPickerHandoff: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -850,6 +915,15 @@ private fun VaultDestinationContent(
                 remember(dao) {
                     { thread: PrivateVaultThreadSummary ->
                         dao.observeArchivedSmsForVaultThread(
+                            threadId = thread.threadId,
+                            normalizedAddress = thread.normalizedAddress,
+                        )
+                    }
+                }
+            val onObserveThreadMmsPdus =
+                remember(dao) {
+                    { thread: PrivateVaultThreadSummary ->
+                        dao.observeArchivedMmsPdusForVaultThread(
                             threadId = thread.threadId,
                             normalizedAddress = thread.normalizedAddress,
                         )
@@ -1046,6 +1120,12 @@ private fun VaultDestinationContent(
                 defaultSmsSubId = defaultSmsSubId,
                 enterKeySendsMessage = enterKeySendsMessage,
                 onObserveThreadSmsEnvelopes = onObserveThreadSmsEnvelopes,
+                onObserveThreadMmsPdus = onObserveThreadMmsPdus,
+                attachmentUriLoader = attachmentUriLoader,
+                carrierConfigResolver = carrierConfigResolver,
+                attachmentPreparer = attachmentPreparer,
+                onBeginExternalPickerHandoff = onBeginExternalPickerHandoff,
+                onEndExternalPickerHandoff = onEndExternalPickerHandoff,
                 onLoadSendFailureDetails =
                     outboundSmsCustodyHandler?.let { handler ->
                         { messageMetaId ->
@@ -1090,6 +1170,41 @@ private fun VaultDestinationContent(
                             }
                         }
                     },
+                onSendVaultMmsReply =
+                    outboundSmsCustodyHandler?.let { handler ->
+                        { thread, textBody, attachments, subId ->
+                            authSessionManager.onVaultUserInteraction()
+                            val replyAddress = thread.replyAddress?.trim()
+                            if (!authSessionManager.isUnlocked.value) {
+                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                            } else if (replyAddress.isNullOrBlank()) {
+                                OutboundSmsResult.Failed(
+                                    emptyList(),
+                                    "Inline replies require a single recipient",
+                                )
+                            } else {
+                                runVaultGuarded {
+                                    withContext(Dispatchers.IO) {
+                                        handler.sendVaultMmsSuspend(
+                                            threadId = thread.threadId,
+                                            recipient = replyAddress,
+                                            displayTitle = thread.displayTitle,
+                                            textBody = textBody,
+                                            attachments = attachments,
+                                            subId = subId,
+                                            timestampEpochMs = clockMillis(),
+                                        )
+                                    }
+                                }.getOrElse { error ->
+                                    OutboundSmsResult.Failed(
+                                        failedUris = emptyList(),
+                                        reason = "Vault MMS failed to send",
+                                        failureDetails = SmsSendFailureMapper.fromDispatchException(error),
+                                    )
+                                }
+                            }
+                        }
+                    },
                 onRetryVaultReply =
                     outboundSmsCustodyHandler?.let { handler ->
                         { messageMetaId, subIdOverride ->
@@ -1099,7 +1214,7 @@ private fun VaultDestinationContent(
                             } else {
                                 runVaultGuarded {
                                     withContext(Dispatchers.IO) {
-                                        handler.retryVaultSmsSuspend(
+                                        handler.retryVaultMessageSuspend(
                                             messageMetaId = messageMetaId,
                                             subIdOverride = subIdOverride,
                                             timestampEpochMs = clockMillis(),

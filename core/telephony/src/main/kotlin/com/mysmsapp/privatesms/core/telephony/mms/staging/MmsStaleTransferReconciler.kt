@@ -108,7 +108,9 @@ class MmsStaleTransferReconciler internal constructor(
                 when (entry.kind) {
                     MmsTransferKind.OUTBOUND_SEND -> reconciledOutbound++
                     MmsTransferKind.INBOUND_DOWNLOAD -> reconciledInbound++
-                    MmsTransferKind.OUTBOUND_ACK -> Unit
+                    MmsTransferKind.OUTBOUND_ACK,
+                    MmsTransferKind.VAULT_OUTBOUND_SEND,
+                    -> Unit
                 }
             }
         }
@@ -128,7 +130,9 @@ class MmsStaleTransferReconciler internal constructor(
         executeStorageAction(storageErrorPolicy) { deleteStagedSlot(entry.slotId) }
 
         val requiresProviderReconciliation =
-            entry.mmsId > 0L && entry.kind != MmsTransferKind.OUTBOUND_ACK
+            entry.mmsId > 0L &&
+                entry.kind != MmsTransferKind.OUTBOUND_ACK &&
+                entry.kind != MmsTransferKind.VAULT_OUTBOUND_SEND
         if (!requiresProviderReconciliation) {
             executeStorageAction(storageErrorPolicy) { transferJournal.remove(entry.transferId) }
             return StaleReconciliationResult.ALREADY_RESOLVED
@@ -151,7 +155,9 @@ class MmsStaleTransferReconciler internal constructor(
                         isOutbound = false,
                         nowEpochMs = nowEpochMs,
                     )
-                MmsTransferKind.OUTBOUND_ACK -> StaleReconciliationResult.ALREADY_RESOLVED
+                MmsTransferKind.OUTBOUND_ACK,
+                MmsTransferKind.VAULT_OUTBOUND_SEND,
+                -> StaleReconciliationResult.ALREADY_RESOLVED
             }
         if (outcome != StaleReconciliationResult.FAILED) {
             executeStorageAction(storageErrorPolicy) { transferJournal.remove(entry.transferId) }

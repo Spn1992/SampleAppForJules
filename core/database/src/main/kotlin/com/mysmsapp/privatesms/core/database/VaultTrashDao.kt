@@ -756,6 +756,159 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Query("SELECT * FROM archived_mms_pdu WHERE message_meta_id = :messageMetaId LIMIT 1")
     suspend fun getArchivedMmsPdu(messageMetaId: Long): ArchivedMmsPduEntity?
 
+    @Query(OBSERVE_ARCHIVED_MMS_PDUS_FOR_VAULT_THREAD_SQL)
+    fun observeArchivedMmsPdusForVaultThread(
+        threadId: Long,
+        normalizedAddress: String,
+    ): Flow<List<ArchivedMmsPduEntity>>
+
+    @Query(
+        """
+        UPDATE archived_mms_pdu
+        SET msg_box = :msgBox,
+            date_sent_seconds = CASE WHEN :dateSentSeconds >= 0 THEN :dateSentSeconds ELSE date_sent_seconds END,
+            resp_st = CASE WHEN :responseStatus IS NOT NULL THEN :responseStatus ELSE resp_st END,
+            m_id = CASE WHEN :serverMessageId IS NOT NULL THEN :serverMessageId ELSE m_id END
+        WHERE message_meta_id = :messageMetaId
+        """,
+    )
+    suspend fun updateArchivedMmsSendStateRow(
+        messageMetaId: Long,
+        msgBox: Int,
+        dateSentSeconds: Long,
+        responseStatus: Int?,
+        serverMessageId: String?,
+    ): Int
+
+    @Suppress("LongParameterList")
+    @Query(
+        """
+        UPDATE archived_mms_pdu
+        SET msg_box = :msgBox,
+            date_seconds = :dateSeconds,
+            date_sent_seconds = 0,
+            tr_id = :transactionId,
+            m_size = :messageSize,
+            sub_id = :subId,
+            d_rpt = :deliveryReport,
+            resp_st = NULL
+        WHERE message_meta_id = :messageMetaId
+          AND msg_box = 5
+        """,
+    )
+    suspend fun resetArchivedMmsForRetryRow(
+        messageMetaId: Long,
+        msgBox: Int,
+        dateSeconds: Long,
+        transactionId: String,
+        messageSize: Long,
+        subId: Int,
+        deliveryReport: Int?,
+    ): Int
+
+    @Transaction
+    suspend fun insertVaultOutboundMmsAtomic(
+        meta: MessageMetaEntity,
+        pdu: ArchivedMmsPduEntity,
+        addrs: List<ArchivedMmsAddrEntity>,
+        parts: List<ArchivedMmsPartEntity>,
+        vaultedThread: VaultedThreadEntity? = null,
+    ): Long {
+        val insertedMetaId =
+            insertMessageMeta(
+                meta.copy(
+                    messageMetaId = 0L,
+                    protocol = MessageProtocol.MMS,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    isOutbound = true,
+                ),
+            )
+        upsertArchivedMmsPdu(pdu.copy(messageMetaId = insertedMetaId))
+        if (addrs.isNotEmpty()) {
+            insertArchivedMmsAddrs(
+                addrs.map { addr ->
+                    addr.copy(archivedAddrId = 0L, messageMetaId = insertedMetaId)
+                },
+            )
+        }
+        if (parts.isNotEmpty()) {
+            insertArchivedMmsParts(
+                parts.map { part ->
+                    part.copy(archivedPartId = 0L, messageMetaId = insertedMetaId)
+                },
+            )
+        }
+        if (vaultedThread != null && vaultedThread.threadId > 0L) {
+            val existingRule = getVaultedThread(vaultedThread.threadId)
+            if (existingRule == null || existingRule.normalizedAddressKey.isBlank()) {
+                upsertVaultedThread(vaultedThread)
+            }
+        }
+        deleteFtsEntry(insertedMetaId)
+        return insertedMetaId
+    }
+
+    @Suppress("LongParameterList")
+    @Transaction
+    suspend fun updateVaultOutboundMmsSendState(
+        messageMetaId: Long,
+        msgBox: Int,
+        dateSentSeconds: Long? = null,
+        responseStatus: Int? = null,
+        serverMessageId: String? = null,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val updatedRows =
+            updateArchivedMmsSendStateRow(
+                messageMetaId = messageMetaId,
+                msgBox = msgBox,
+                dateSentSeconds = dateSentSeconds ?: -1L,
+                responseStatus = responseStatus,
+                serverMessageId = serverMessageId,
+            )
+        if (updatedRows > 0) {
+            touchMessageMetaUpdatedAt(messageMetaId, updatedAtMillis)
+            return true
+        }
+        return false
+    }
+
+    @Suppress("LongParameterList")
+    @Transaction
+    suspend fun resetVaultOutboundMmsForRetry(
+        messageMetaId: Long,
+        msgBox: Int,
+        dateSeconds: Long,
+        transactionId: String,
+        messageSize: Long,
+        subId: Int,
+        simSlot: Int?,
+        timestampMillis: Long,
+        deliveryReport: Int?,
+    ): Boolean {
+        val updatedRows =
+            resetArchivedMmsForRetryRow(
+                messageMetaId = messageMetaId,
+                msgBox = msgBox,
+                dateSeconds = dateSeconds,
+                transactionId = transactionId,
+                messageSize = messageSize,
+                subId = subId,
+                deliveryReport = deliveryReport,
+            )
+        if (updatedRows > 0) {
+            updateVaultOutboundMetaForRetry(
+                messageMetaId = messageMetaId,
+                timestampMillis = timestampMillis,
+                subscriptionId = subId.takeIf { it >= 0 },
+                simSlot = simSlot,
+            )
+            return true
+        }
+        return false
+    }
+
     @Query("SELECT * FROM archived_mms_pdu WHERE message_meta_id IN (:messageMetaIds)")
     suspend fun getArchivedMmsPdusByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsPduEntity>
 
@@ -1794,6 +1947,23 @@ internal const val OBSERVE_ARCHIVED_SMS_FOR_VAULT_THREAD_SQL =
           AND m.normalized_address = :normalizedAddress
     ) AS matched ON matched.message_meta_id = e.message_meta_id
     ORDER BY e.date_millis ASC, e.message_meta_id ASC
+    """
+
+internal const val OBSERVE_ARCHIVED_MMS_PDUS_FOR_VAULT_THREAD_SQL =
+    """
+    SELECT p.* FROM archived_mms_pdu AS p
+    INNER JOIN (
+        SELECT m.message_meta_id FROM message_meta m
+        WHERE m.storage_state = 'VAULT_OWNED'
+          AND :threadId > 0
+          AND m.thread_id = :threadId
+        UNION
+        SELECT m.message_meta_id FROM message_meta m
+        WHERE m.storage_state = 'VAULT_OWNED'
+          AND :normalizedAddress != ''
+          AND m.normalized_address = :normalizedAddress
+    ) AS matched ON matched.message_meta_id = p.message_meta_id
+    ORDER BY p.date_seconds ASC, p.message_meta_id ASC
     """
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500

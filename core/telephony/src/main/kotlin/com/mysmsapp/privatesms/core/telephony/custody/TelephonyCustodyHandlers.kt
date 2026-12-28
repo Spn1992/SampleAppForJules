@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOpt
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -68,6 +69,10 @@ import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusRecei
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
@@ -77,6 +82,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersist
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putRetrieveConfCommonMetadata
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveActiveSimSelfNumbers
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveInboundMmsGroupParticipants
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.isGroupMmsParticipantSet
 import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
@@ -1051,6 +1058,10 @@ class OutboundSmsCustodyHandler(
     private val trackerStore: OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    private val mmsTransportCoordinatorProvider: (() -> MmsTransportCoordinator?)? = null,
+    private val attachmentCryptoProvider: (() -> TinkStreamingAttachmentCrypto?)? = null,
+    private val mmsCarrierConfigResolver: MmsCarrierConfigResolver? = null,
+    private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
 ) {
     @Inject
     constructor(
@@ -1063,6 +1074,10 @@ class OutboundSmsCustodyHandler(
         preferenceReader: TelephonyMetadataPreferenceReader,
         activeSimProvider: ActiveSimProvider,
         vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
+        mmsTransportCoordinatorLazy: dagger.Lazy<MmsTransportCoordinator>,
+        attachmentCryptoLazy: dagger.Lazy<TinkStreamingAttachmentCrypto>,
+        mmsCarrierConfigResolver: MmsCarrierConfigResolver,
+        mmsAttachmentPreparer: MmsAttachmentPreparer,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1074,6 +1089,10 @@ class OutboundSmsCustodyHandler(
         preferenceReader = preferenceReader,
         activeSimProvider = activeSimProvider,
         vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
+        mmsTransportCoordinatorProvider = { mmsTransportCoordinatorLazy.get() },
+        attachmentCryptoProvider = { attachmentCryptoLazy.get() },
+        mmsCarrierConfigResolver = mmsCarrierConfigResolver,
+        mmsAttachmentPreparer = mmsAttachmentPreparer,
     )
 
     constructor(
@@ -1534,6 +1553,334 @@ class OutboundSmsCustodyHandler(
                 effectiveSubId = effectiveSubId,
                 timestampEpochMs = timestampEpochMs,
             )
+        } finally {
+            unmarkVaultRetryInFlight(messageMetaId)
+        }
+    }
+
+    /**
+     * Routes a Private Vault retry request to either [retryVaultMmsSuspend] or
+     * [retryVaultSmsSuspend] based on the SQLCipher `message_meta.protocol` column.
+     */
+    suspend fun retryVaultMessageSuspend(
+        messageMetaId: Long,
+        subIdOverride: Int? = null,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        val vaultDao = resolveVaultTrashDao()
+        val protocol =
+            vaultDao?.let { dao ->
+                runCatchingNonCancellation { dao.getMessageMetaById(messageMetaId)?.protocol }.getOrNull()
+            }
+        return if (protocol == MessageProtocol.MMS) {
+            retryVaultMmsSuspend(
+                messageMetaId = messageMetaId,
+                subIdOverride = subIdOverride,
+                timestampEpochMs = timestampEpochMs,
+            )
+        } else {
+            retryVaultSmsSuspend(
+                messageMetaId = messageMetaId,
+                subIdOverride = subIdOverride,
+                timestampEpochMs = timestampEpochMs,
+            )
+        }
+    }
+
+    /**
+     * Persists an outbound Private Vault MMS atomically into encrypted SQLCipher
+     * (`message_meta` + `archived_mms_pdu` + `archived_mms_addr` + `archived_mms_part`,
+     * `VAULT_OWNED`, `providerMessageId = null`) with binary parts encrypted via
+     * [TinkStreamingAttachmentCrypto], then dispatches the encoded `SendReqPdu` via
+     * [MmsTransportCoordinator.dispatchVaultOutboundPduSuspend].
+     *
+     * Never writes to Android's public `Telephony.Mms` provider or `message_search_fts`.
+     */
+    @Suppress("LongParameterList", "LongMethod", "ReturnCount", "CyclomaticComplexMethod")
+    suspend fun sendVaultMmsSuspend(
+        threadId: Long,
+        recipient: String,
+        displayTitle: String,
+        textBody: String?,
+        attachments: List<MmsAttachmentInput>,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
+        }
+        val cleanedRecipient = recipient.trim()
+        val cleanedText = textBody?.takeIf { it.isNotBlank() }
+        if (cleanedRecipient.isEmpty() || (cleanedText == null && attachments.isEmpty())) {
+            return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message content")
+        }
+        if (',' in cleanedRecipient ||
+            ';' in cleanedRecipient ||
+            cleanedRecipient.contains("Group MMS", ignoreCase = true)
+        ) {
+            return OutboundSmsResult.Failed(
+                emptyList(),
+                "Vault MMS replies require a single valid recipient",
+            )
+        }
+        val vaultDao =
+            resolveVaultTrashDao()
+                ?: return OutboundSmsResult.Failed(emptyList(), "Encrypted vault storage unavailable")
+        val mmsCoordinator =
+            mmsTransportCoordinatorProvider?.let { p -> runCatchingNonCancellation { p.invoke() }.getOrNull() }
+                ?: return OutboundSmsResult.Failed(emptyList(), "MMS transport unavailable")
+        val attachmentCrypto =
+            attachmentCryptoProvider?.let { p -> runCatchingNonCancellation { p.invoke() }.getOrNull() }
+                ?: return OutboundSmsResult.Failed(emptyList(), "Encrypted attachment storage unavailable")
+        val carrierResolver =
+            mmsCarrierConfigResolver
+                ?: return OutboundSmsResult.Failed(emptyList(), "Carrier MMS configuration unavailable")
+
+        val subIdResolution = OutboundSimResolver.resolve(subId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            return OutboundSmsResult.Failed(
+                failedUris = emptyList(),
+                reason = INACTIVE_SIM_FAILURE_REASON,
+                failureDetails = SmsSendFailureMapper.inactiveSimFailure(),
+            )
+        }
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        val resolvedSimSlot = resolveSimSlotIndex(effectiveSubId)
+        val carrierConfig = carrierResolver.resolveForSubscription(effectiveSubId)
+        val preparedAttachments =
+            runCatchingNonCancellation {
+                mmsAttachmentPreparer.prepareAttachments(
+                    attachments = attachments,
+                    carrierConfig = carrierConfig,
+                )
+            }.getOrElse { error ->
+                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_FAILED, throwable = error)
+                return OutboundSmsResult.Failed(emptyList(), "Unable to prepare MMS attachment")
+            }
+
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val txId = VaultOutboundMmsCustodyHelper.newTransactionId()
+        val sendReq =
+            VaultOutboundMmsCustodyHelper.buildSendReq(
+                recipient = cleanedRecipient,
+                textBody = cleanedText,
+                preparedAttachments = preparedAttachments,
+                carrierConfig = carrierConfig,
+                requestedDeliveryReport = requestDeliveryReport,
+                transactionId = txId,
+                timestampEpochMs = timestampEpochMs,
+            )
+        val encodedBytes = MmsPduCodec.encode(sendReq)
+        if (encodedBytes.size > carrierConfig.maxMessageSizeBytes) {
+            val sizeError = MmsErrorMapper.payloadTooLarge(encodedBytes.size, carrierConfig.maxMessageSizeBytes)
+            logger.warn(
+                "OutboundSmsCustody",
+                LogEvent.OUTBOUND_MMS_FAILED,
+                mapOf(
+                    "bytes" to LogAttributeValue.of(encodedBytes.size),
+                    "cap" to LogAttributeValue.of(carrierConfig.maxMessageSizeBytes),
+                ),
+            )
+            return OutboundSmsResult.Failed(emptyList(), sizeError.userMessage)
+        }
+
+        val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(cleanedRecipient)
+        val resolvedTitle = displayTitle.trim().ifEmpty { cleanedRecipient }
+        val preview = VaultOutboundMmsCustodyHelper.buildVaultMmsPreview(cleanedText, preparedAttachments)
+
+        val messageMetaId =
+            runCatchingNonCancellation {
+                VaultOutboundMmsCustodyHelper.encryptAndPersistOutboundMms(
+                    vaultDao = vaultDao,
+                    attachmentCrypto = attachmentCrypto,
+                    creatorPackageName = context.packageName,
+                    threadId = threadId,
+                    recipient = cleanedRecipient,
+                    normalizedAddress = normalizedAddress,
+                    displayTitle = resolvedTitle,
+                    preview = preview,
+                    sendReq = sendReq,
+                    encodedSizeBytes = encodedBytes.size,
+                    subId = effectiveSubId,
+                    simSlot = resolvedSimSlot,
+                    timestampEpochMs = timestampEpochMs,
+                    textOnly = preparedAttachments.isEmpty(),
+                )
+            }.getOrElse { error ->
+                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_FAILED, throwable = error)
+                return OutboundSmsResult.Failed(emptyList(), "Vault MMS storage failed")
+            }
+
+        val vaultUri = VaultMmsUriContract.buildUri(messageMetaId)
+        return when (
+            val submission =
+                mmsCoordinator.dispatchVaultOutboundPduSuspend(
+                    messageMetaId = messageMetaId,
+                    subscriptionId = effectiveSubId,
+                    transactionId = txId,
+                    encodedBytes = encodedBytes,
+                    partCount = sendReq.parts.size,
+                )
+        ) {
+            is MmsSubmissionResult.InFlight -> {
+                logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
+                OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
+            }
+            is MmsSubmissionResult.Rejected -> {
+                runCatchingNonCancellation {
+                    vaultDao.updateVaultOutboundMmsSendState(
+                        messageMetaId = messageMetaId,
+                        msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                        responseStatus = null,
+                        serverMessageId = null,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                }
+                notifyDiscreetVaultFailureSuspend(threadId = threadId.takeIf { it > 0L })
+                OutboundSmsResult.Failed(listOf(vaultUri), submission.error.userMessage)
+            }
+        }
+    }
+
+    /**
+     * Re-reads a failed vault-owned outbound MMS from encrypted SQLCipher (`archived_mms_pdu`,
+     * `archived_mms_addr`, `archived_mms_part`), decrypts binary parts via
+     * [TinkStreamingAttachmentCrypto], resets the row to `MESSAGE_BOX_OUTBOX`, and re-dispatches
+     * via [MmsTransportCoordinator.dispatchVaultOutboundPduSuspend] without touching `Telephony.Mms`.
+     */
+    @Suppress("LongMethod", "ReturnCount", "CyclomaticComplexMethod")
+    suspend fun retryVaultMmsSuspend(
+        messageMetaId: Long,
+        subIdOverride: Int? = null,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        markVaultRetryInFlight(messageMetaId)
+        try {
+            val vaultUri = VaultMmsUriContract.buildUri(messageMetaId)
+            if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+                return OutboundSmsResult.Failed(listOf(vaultUri), "Default SMS role required")
+            }
+            val vaultDao =
+                resolveVaultTrashDao()
+                    ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Encrypted vault storage unavailable")
+            val mmsCoordinator =
+                mmsTransportCoordinatorProvider?.let { p -> runCatchingNonCancellation { p.invoke() }.getOrNull() }
+                    ?: return OutboundSmsResult.Failed(listOf(vaultUri), "MMS transport unavailable")
+            val attachmentCrypto =
+                attachmentCryptoProvider?.let { p -> runCatchingNonCancellation { p.invoke() }.getOrNull() }
+                    ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Encrypted attachment storage unavailable")
+            val carrierResolver =
+                mmsCarrierConfigResolver
+                    ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Carrier MMS configuration unavailable")
+
+            val meta =
+                runCatchingNonCancellation { vaultDao.getMessageMetaById(messageMetaId) }
+                    .getOrElse { error -> return vaultStorageFailure(vaultUri, error) }
+            val pdu =
+                runCatchingNonCancellation { vaultDao.getArchivedMmsPdu(messageMetaId) }
+                    .getOrElse { error -> return vaultStorageFailure(vaultUri, error) }
+            val isVaultOwnedMms =
+                meta != null &&
+                    meta.storageState == MessageStorageState.VAULT_OWNED &&
+                    meta.protocol == MessageProtocol.MMS
+            if (!isVaultOwnedMms || pdu == null) {
+                return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault MMS not found")
+            }
+            if (pdu.msgBox != Telephony.Mms.MESSAGE_BOX_FAILED) {
+                return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault MMS is no longer eligible for retry")
+            }
+
+            val requestedSubId = resolveRequestedRetrySubId(subIdOverride, pdu.subId)
+            val subIdResolution = OutboundSimResolver.resolve(requestedSubId, activeSimProvider)
+            if (subIdResolution !is OutboundSimResolution.Active) {
+                return OutboundSmsResult.Failed(
+                    failedUris = listOf(vaultUri),
+                    reason = INACTIVE_SIM_FAILURE_REASON,
+                    failureDetails = SmsSendFailureMapper.inactiveSimFailure(),
+                )
+            }
+            val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            val resolvedSimSlot = resolveSimSlotIndex(effectiveSubId)
+            val carrierConfig = carrierResolver.resolveForSubscription(effectiveSubId)
+
+            val addrs =
+                runCatchingNonCancellation { vaultDao.getArchivedMmsAddrs(messageMetaId) }
+                    .getOrElse { error -> return vaultStorageFailure(vaultUri, error) }
+            val parts =
+                runCatchingNonCancellation { vaultDao.getArchivedMmsParts(messageMetaId) }
+                    .getOrElse { error -> return vaultStorageFailure(vaultUri, error) }
+
+            val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+            val txId = VaultOutboundMmsCustodyHelper.newTransactionId()
+            val sendReq =
+                runCatchingNonCancellation {
+                    VaultOutboundMmsCustodyHelper.reconstructRetrySendReq(
+                        pdu = pdu,
+                        addrs = addrs,
+                        parts = parts,
+                        attachmentCrypto = attachmentCrypto,
+                        carrierConfig = carrierConfig,
+                        requestedDeliveryReport = requestDeliveryReport,
+                        transactionId = txId,
+                        timestampEpochMs = timestampEpochMs,
+                    )
+                }.getOrElse { error ->
+                    logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_FAILED, throwable = error)
+                    return OutboundSmsResult.Failed(listOf(vaultUri), "Unable to decrypt vault MMS attachments")
+                } ?: return OutboundSmsResult.Failed(listOf(vaultUri), "Vault MMS recipients or parts unavailable")
+
+            val encodedBytes = MmsPduCodec.encode(sendReq)
+            if (encodedBytes.size > carrierConfig.maxMessageSizeBytes) {
+                val sizeError = MmsErrorMapper.payloadTooLarge(encodedBytes.size, carrierConfig.maxMessageSizeBytes)
+                return OutboundSmsResult.Failed(listOf(vaultUri), sizeError.userMessage)
+            }
+
+            val claimed =
+                runCatchingNonCancellation {
+                    vaultDao.resetVaultOutboundMmsForRetry(
+                        messageMetaId = messageMetaId,
+                        msgBox = Telephony.Mms.MESSAGE_BOX_OUTBOX,
+                        dateSeconds = EpochMillis(timestampEpochMs).toMmsProviderSeconds(),
+                        transactionId = txId,
+                        messageSize = encodedBytes.size.toLong(),
+                        subId = effectiveSubId,
+                        simSlot = resolvedSimSlot,
+                        timestampMillis = timestampEpochMs,
+                        deliveryReport = if (sendReq.deliveryReport) Wap209Headers.BOOL_YES else Wap209Headers.BOOL_NO,
+                    )
+                }.getOrElse { error -> return vaultStorageFailure(vaultUri, error) }
+            if (!claimed) {
+                return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault MMS is no longer eligible for retry")
+            }
+
+            return when (
+                val submission =
+                    mmsCoordinator.dispatchVaultOutboundPduSuspend(
+                        messageMetaId = messageMetaId,
+                        subscriptionId = effectiveSubId,
+                        transactionId = txId,
+                        encodedBytes = encodedBytes,
+                        partCount = sendReq.parts.size,
+                    )
+            ) {
+                is MmsSubmissionResult.InFlight -> {
+                    logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
+                    OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
+                }
+                is MmsSubmissionResult.Rejected -> {
+                    runCatchingNonCancellation {
+                        vaultDao.updateVaultOutboundMmsSendState(
+                            messageMetaId = messageMetaId,
+                            msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                            responseStatus = null,
+                            serverMessageId = null,
+                            updatedAtMillis = System.currentTimeMillis(),
+                        )
+                    }
+                    notifyDiscreetVaultFailureSuspend(threadId = meta.threadId.takeIf { it > 0L })
+                    OutboundSmsResult.Failed(listOf(vaultUri), submission.error.userMessage)
+                }
+            }
         } finally {
             unmarkVaultRetryInFlight(messageMetaId)
         }
