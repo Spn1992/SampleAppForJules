@@ -80,8 +80,13 @@ internal data class SettingsErasureHooks(
     val eraseTelephonyState: (() -> Unit)? = null,
     val clearDirectBootIndexFallback: (() -> Unit)? = null,
     val notifyAllAppDataErased: (() -> Unit)? = null,
+    val clearVaultPhotoThumbnailCache: (() -> Unit)? = null,
     val appLogger: AppLogger? = null,
-)
+) {
+    fun evictVaultPhotoThumbnails() {
+        (clearVaultPhotoThumbnailCache ?: VaultPhotoThumbnailCache::evictAll)()
+    }
+}
 
 @Singleton
 class SettingsDataMaintenanceController internal constructor(
@@ -205,6 +210,7 @@ class SettingsDataMaintenanceController internal constructor(
     override suspend fun clearCaches(): String =
         withContext(Dispatchers.IO) {
             contactsResolver.clearCache()
+            VaultPhotoThumbnailCache.evictAll()
             val deletedCacheBytes = clearDirectoryContents(context.cacheDir)
             val deletedTempAttachments =
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
@@ -223,6 +229,7 @@ class SettingsDataMaintenanceController internal constructor(
             val clearedLabels = mutableListOf<String>()
             if (SelectiveClearTarget.CACHES in targets) {
                 contactsResolver.clearCache()
+                VaultPhotoThumbnailCache.evictAll()
                 clearDirectoryContents(context.cacheDir)
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
                 clearedLabels += context.getString(R.string.settings_selective_clear_label_caches)
@@ -249,6 +256,7 @@ class SettingsDataMaintenanceController internal constructor(
     override suspend fun eraseAllAppManagedData(): String =
         withContext(Dispatchers.IO) {
             runErasureStep("contacts_cache") { contactsResolver.clearCache() }
+            runErasureStep("vault_photo_thumbnail_cache") { erasureHooks.evictVaultPhotoThumbnails() }
             // Run TelephonyDataErasureCleaner BEFORE any fallback DirectBootTriggerIndexStore.clear()
             // so DirectBootScheduleCoordinator reads the live index and cancels every armed alarm
             // and WorkManager fallback job while entries are still present.

@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.telephony.SubscriptionManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -59,16 +57,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -87,8 +84,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
-import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -133,6 +130,7 @@ fun PrivateVaultConversationScreen(
     onNavigateBack: () -> Unit,
     onUserInteraction: () -> Unit = {},
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
+    onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
     snackbarHostState: SnackbarHostState? = null,
     enterKeySendsMessage: Boolean = false,
     pendingAttachments: List<DraftMmsAttachment> = emptyList(),
@@ -375,7 +373,9 @@ fun PrivateVaultConversationScreen(
                                 isRetrying = messageMetaId in retryingMessageIds,
                                 onRetryFailedMessage = onRetryItem,
                                 onOpenMessageDetails = onOpenItemDetails,
+                                onUserInteraction = latestOnUserInteraction,
                                 onOpenPhotoPreview = onOpenPhotoPreview,
+                                onLoadVaultThumbnail = onLoadVaultThumbnail,
                             )
                         }
                     }
@@ -485,7 +485,7 @@ private fun VaultConversationCustodyNoticeBanner(modifier: Modifier = Modifier) 
     }
 }
 
-@Suppress("LongMethod", "CyclomaticComplexMethod")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun PrivateVaultConversationBubble(
     item: PrivateVaultConversationItem,
@@ -493,7 +493,9 @@ private fun PrivateVaultConversationBubble(
     isRetrying: Boolean,
     onRetryFailedMessage: () -> Unit,
     onOpenMessageDetails: () -> Unit,
+    onUserInteraction: () -> Unit,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
+    onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
 ) {
     onPrivateVaultConversationBubbleComposedForTest?.invoke(item.meta.messageMetaId)
     val context = LocalContext.current
@@ -621,79 +623,15 @@ private fun PrivateVaultConversationBubble(
                 if (item.attachments.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         item.attachments.forEachIndexed { index, attachment ->
-                            val photoIndex =
-                                if (attachment.isPreviewableImage) {
-                                    previewablePhotos.indexOf(attachment)
-                                } else {
-                                    -1
-                                }
-                            val canPreview = photoIndex >= 0 && onOpenPhotoPreview != null
-                            val displayName =
-                                attachment.displayName?.takeIf { it.isNotBlank() }
-                                    ?: stringResource(R.string.private_vault_reader_attachment_unnamed)
-                            val mediaLabel = localizedAttachmentMediaLabel(attachment.mimeType)
-                            val sizeLabel =
-                                attachment.byteSize?.let { localizedAttachmentSize(it) }
-                                    ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
-                            val attachmentSummary =
-                                stringResource(
-                                    R.string.private_vault_reader_attachment_item_format,
-                                    displayName,
-                                    mediaLabel,
-                                    sizeLabel,
-                                )
-                            val previewActionLabel =
-                                stringResource(
-                                    R.string.private_vault_reader_attachment_preview_cd,
-                                    displayName,
-                                )
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .then(
-                                            if (canPreview) {
-                                                Modifier.clickable(
-                                                    role = Role.Button,
-                                                    onClickLabel = previewActionLabel,
-                                                ) {
-                                                    onOpenPhotoPreview?.invoke(previewablePhotos, photoIndex)
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                        ).testTag("vault_thread_attachment_${item.meta.messageMetaId}_$index"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Image,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = attachmentSummary,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        if (canPreview) {
-                                            Text(
-                                                text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            VaultConversationAttachmentItem(
+                                messageMetaId = item.meta.messageMetaId,
+                                index = index,
+                                attachment = attachment,
+                                previewablePhotos = previewablePhotos,
+                                onUserInteraction = onUserInteraction,
+                                onOpenPhotoPreview = onOpenPhotoPreview,
+                                onLoadVaultThumbnail = onLoadVaultThumbnail,
+                            )
                         }
                     }
                 }
