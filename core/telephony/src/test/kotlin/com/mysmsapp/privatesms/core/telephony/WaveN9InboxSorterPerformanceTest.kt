@@ -653,8 +653,6 @@ class WaveN9InboxSorterPerformanceTest {
 
                 override suspend fun markOnboardingCompleted() = Unit
 
-                override suspend fun resetOnboarding() = Unit
-
                 override fun isOnboardingCompletedSync(): Boolean = true
             }
         val roleController =
@@ -738,8 +736,6 @@ class WaveN9InboxSorterPerformanceTest {
                     MutableStateFlow<OnboardingCompletionState>(OnboardingCompletionState.Completed)
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
 
                 override fun isOnboardingCompletedSync(): Boolean = true
             }

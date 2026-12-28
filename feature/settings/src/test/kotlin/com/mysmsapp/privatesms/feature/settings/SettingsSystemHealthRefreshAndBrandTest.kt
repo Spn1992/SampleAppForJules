@@ -354,8 +354,6 @@ private fun buildHealthViewModel(
             override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
             override suspend fun markOnboardingCompleted() = Unit
-
-            override suspend fun resetOnboarding() = Unit
         }
     val sorter =
         DefaultBackgroundInboxSorter(

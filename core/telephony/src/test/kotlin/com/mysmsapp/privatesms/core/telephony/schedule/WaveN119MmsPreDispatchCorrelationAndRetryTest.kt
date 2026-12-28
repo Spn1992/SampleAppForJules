@@ -189,8 +189,6 @@ class WaveN119MmsPreDispatchCorrelationAndRetryTest {
                 override val completionState: StateFlow<OnboardingCompletionState> = state
 
                 override suspend fun markOnboardingCompleted() = Unit
-
-                override suspend fun resetOnboarding() = Unit
             }
         val accessGuard = TelephonyAccessGuard(onboardingStore, smsRoleController)
         val lifecycleHooks =

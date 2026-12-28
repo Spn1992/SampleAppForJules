@@ -329,8 +329,6 @@ class WaveAr6SettingsFixesTest {
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() = Unit
     }
 
     private class InMemoryMetadataDao : AppMetadataDao {

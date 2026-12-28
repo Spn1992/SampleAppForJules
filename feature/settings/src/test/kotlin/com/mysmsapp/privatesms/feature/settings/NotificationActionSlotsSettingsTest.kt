@@ -659,8 +659,6 @@ class NotificationActionSlotsSettingsTest {
                 override suspend fun markOnboardingCompleted() {
                     state.value = OnboardingCompletionState.Completed
                 }
-
-                override suspend fun resetOnboarding() = Unit
             }
         val roleController =
             object : SmsRoleController {

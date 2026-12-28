@@ -511,7 +511,7 @@ class WaveAt1CoreTelephonyFixesTest {
                 val concurrentNonSuspend =
                     (0 until 2).map { idx ->
                         async {
-                            handler.onDeliveryStatusResult(
+                            handler.onDeliveryStatusResultSuspend(
                                 smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 300L + idx),
                                 partIndex = 0,
                                 totalParts = 1,

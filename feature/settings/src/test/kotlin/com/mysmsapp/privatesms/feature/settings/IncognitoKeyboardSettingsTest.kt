@@ -268,7 +268,5 @@ class IncognitoKeyboardSettingsTest {
         override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
         override suspend fun markOnboardingCompleted() = Unit
-
-        override suspend fun resetOnboarding() = Unit
     }
 }

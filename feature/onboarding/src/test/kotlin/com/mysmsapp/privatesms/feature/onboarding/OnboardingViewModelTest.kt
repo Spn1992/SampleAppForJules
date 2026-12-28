@@ -392,10 +392,6 @@ class OnboardingViewModelTest {
         override suspend fun markOnboardingCompleted() {
             state.value = OnboardingCompletionState.Completed
         }
-
-        override suspend fun resetOnboarding() {
-            state.value = OnboardingCompletionState.Incomplete
-        }
     }
 
     private class FakeSmsRoleController(

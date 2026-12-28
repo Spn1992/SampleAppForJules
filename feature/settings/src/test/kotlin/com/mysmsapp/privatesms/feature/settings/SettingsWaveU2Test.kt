@@ -312,8 +312,6 @@ private class FakeWaveU2OnboardingStore : OnboardingStateStore {
     override fun completionStateSync(): OnboardingCompletionState = OnboardingCompletionState.Completed
 
     override suspend fun markOnboardingCompleted() = Unit
-
-    override suspend fun resetOnboarding() = Unit
 }
 
 private class FakeWaveU2RoleController : SmsRoleController {

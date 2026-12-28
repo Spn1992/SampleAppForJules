@@ -438,8 +438,6 @@ class MmsAttachmentPreparerExifAndDownscaleTest {
             MutableStateFlow(OnboardingCompletionState.Completed)
 
         override suspend fun markOnboardingCompleted() = Unit
-
-        override suspend fun resetOnboarding() = Unit
     }
 
     private object AlwaysHeldSmsRoleController : SmsRoleController {

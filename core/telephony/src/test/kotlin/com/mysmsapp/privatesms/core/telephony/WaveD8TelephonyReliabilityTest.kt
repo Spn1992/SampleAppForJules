@@ -285,7 +285,7 @@ class WaveD8TelephonyReliabilityTest {
         assertTrue("Part rows must be persisted", mmsProvider.insertedPartRows.isNotEmpty())
         assertEquals("Hello fallback MMS", mmsProvider.insertedPartRows.first().getAsString(Telephony.Mms.Part.TEXT))
         assertEquals(
-            TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
+            MMS_MESSAGE_TYPE_RETRIEVE_CONF,
             mmsProvider.lastUpdatedValues?.getAsInteger(Telephony.Mms.MESSAGE_TYPE),
         )
         assertEquals(listOf("+919811112222", "+919800002222"), threadsProvider.lastQueriedRecipients)
@@ -588,8 +588,6 @@ class WaveD8TelephonyReliabilityTest {
                         MutableStateFlow(OnboardingCompletionState.Completed)
 
                     override suspend fun markOnboardingCompleted() = Unit
-
-                    override suspend fun resetOnboarding() = Unit
                 },
         )
 
@@ -1229,6 +1227,8 @@ class WaveD8TelephonyReliabilityTest {
     }
 
     companion object {
+        private const val MMS_MESSAGE_TYPE_RETRIEVE_CONF = 132
+
         // Valid 3GPP GSM SMS-DELIVER PDU: sender "+15551234567", body "Hello"
         private val TEST_GSM_PDU =
             byteArrayOf(
