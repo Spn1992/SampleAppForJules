@@ -3,12 +3,19 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
+
+const val MANUAL_RECURRING_POSTED_ID_PREFIX: String = "${MANUAL_CASH_ID_PREFIX}rec_"
+
+fun isManualRecurringPostedTransaction(txn: FinancialTransaction): Boolean = isManualRecurringPostedTransactionId(txn.id)
+
+fun isManualRecurringPostedTransactionId(transactionId: String): Boolean = transactionId.startsWith(MANUAL_RECURRING_POSTED_ID_PREFIX)
 
 enum class PassbookManualRecurringPostingMode(
     @StringRes val labelResId: Int,
@@ -128,7 +135,7 @@ object PassbookManualRecurringScheduleEngine {
     fun deterministicExpenseId(
         templateId: String,
         dueDate: LocalDate,
-    ): String = "${MANUAL_CASH_ID_PREFIX}rec_${templateId}_$dueDate"
+    ): String = "$MANUAL_RECURRING_POSTED_ID_PREFIX${templateId}_$dueDate"
 
     fun advanceDueDate(
         anchorStartDate: LocalDate,
