@@ -13,6 +13,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -57,6 +58,7 @@ class PassbookManualRecurringEngineAndForecastTest {
         remainingCount: Int? = null,
         postingMode: PassbookManualRecurringPostingMode = PassbookManualRecurringPostingMode.CONFIRM_ON_DUE,
         lifecycleState: PassbookCommitmentLifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
+        categoryKey: PassbookCategoryKey? = null,
     ): ManualRecurringTemplate =
         ManualRecurringTemplate(
             id = id,
@@ -69,6 +71,7 @@ class PassbookManualRecurringEngineAndForecastTest {
             remainingCount = remainingCount,
             postingMode = postingMode,
             lifecycleState = lifecycleState,
+            categoryKey = categoryKey,
             note = "Monthly schedule",
             tags = listOf("fixed"),
         )
@@ -511,5 +514,160 @@ class PassbookManualRecurringEngineAndForecastTest {
         assertEquals(0L, fullyProcessedForecast.overdueBillsPaise)
         assertEquals(5_000_000L, fullyProcessedForecast.safeToSpend30dPaise)
         assertTrue(fullyProcessedForecast.billsOnly30d.bills.isEmpty())
+    }
+
+    private fun dailyAutoPostTemplate(
+        id: String,
+        merchantName: String,
+        amountPaise: Long,
+        categoryKey: PassbookCategoryKey,
+    ): ManualRecurringTemplate =
+        sampleTemplate(
+            id = id,
+            merchantName = merchantName,
+            amountPaise = amountPaise,
+            cadence = PassbookRecurringCadence.DAILY,
+            startDate = LocalDate.of(2026, 3, 1),
+            postingMode = PassbookManualRecurringPostingMode.AUTO_POST,
+            categoryKey = categoryKey,
+        )
+
+    @Test
+    fun viewModel_autoPostCatchUpBatchesMixedCategoriesAndPreservesUnrelatedOverrides() {
+        val unrelatedTxId = "sms_unrelated_tx"
+        val unrelatedKey = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+        val staleBuiltInId =
+            PassbookManualRecurringScheduleEngine.deterministicExpenseId("mrt_builtin", LocalDate.of(2026, 3, 1))
+        val customKey = PassbookCategoryKey.custom("pet_care")
+        val builtInKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val metadataSpy = SpyPassbookLocalMetadataStore()
+        val overrideSpy =
+            SpyPassbookCategoryOverrideStore(
+                InMemoryPassbookCategoryOverrideStore(
+                    initialKeyOverrides =
+                        mapOf(
+                            unrelatedTxId to unrelatedKey,
+                            staleBuiltInId to PassbookCategoryKey.custom("stale_override"),
+                        ),
+                ),
+            )
+        val recurringStore =
+            InMemoryPassbookManualRecurringStore(
+                initialTemplates =
+                    listOf(
+                        dailyAutoPostTemplate("mrt_builtin", "Daily Milk", 10_000L, builtInKey),
+                        dailyAutoPostTemplate("mrt_custom", "Pet Walker", 25_000L, customKey),
+                    ),
+            )
+        val vm =
+            PassbookViewModel(
+                initialReferenceTimeMillis = istMillis(2026, 3, 5),
+                defaultDispatcher = testDispatcher,
+                ioDispatcher = testDispatcher,
+                localMetadataStore = metadataSpy,
+                categoryOverrideStore = overrideSpy,
+                manualRecurringStore = recurringStore,
+            )
+
+        assertEquals(1, metadataSpy.batchUpsertCalls)
+        assertEquals(0, metadataSpy.singleUpsertCalls)
+        assertEquals(10, metadataSpy.lastBatchSize)
+        assertEquals(1, overrideSpy.batchOverrideCalls)
+        assertEquals(0, overrideSpy.singleOverrideCalls)
+        val posted = metadataSpy.manualCashExpenses.value
+        assertEquals(10, posted.size)
+        assertEquals(10, recurringStore.occurrences.value.size)
+        assertTrue(
+            recurringStore.occurrences.value.values
+                .all { it.postedExpenseId?.startsWith(MANUAL_CASH_ID_PREFIX) == true },
+        )
+        val builtInPosted = posted.filter { it.merchantName == "Daily Milk" }
+        val customPosted = posted.filter { it.merchantName == "Pet Walker" }
+        assertTrue(builtInPosted.size == 5 && builtInPosted.all { it.category == PassbookExpenseCategory.FOOD_AND_DINING })
+        assertTrue(customPosted.size == 5 && customPosted.all { it.category == null && overrideSpy.keyOverrides.value[it.id] == customKey })
+        assertNull(overrideSpy.keyOverrides.value[staleBuiltInId])
+        assertEquals(unrelatedKey, overrideSpy.keyOverrides.value[unrelatedTxId])
+        assertEquals(unrelatedKey, vm.uiState.value.categoryKeyOverrides[unrelatedTxId])
+        assertEquals(10, vm.uiState.value.summary.allTransactions.size)
+    }
+
+    @Test
+    fun viewModel_autoPostCatchUpWithOnlyBuiltInCategoriesSkipsOverrideWrites() {
+        val metadataSpy = SpyPassbookLocalMetadataStore()
+        val overrideSpy = SpyPassbookCategoryOverrideStore()
+        val recurringStore =
+            InMemoryPassbookManualRecurringStore(
+                initialTemplates =
+                    listOf(
+                        dailyAutoPostTemplate(
+                            id = "mrt_utilities",
+                            merchantName = "Water Can",
+                            amountPaise = 8_000L,
+                            categoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.BILLS_AND_UTILITIES),
+                        ),
+                    ),
+            )
+        val vm =
+            PassbookViewModel(
+                initialReferenceTimeMillis = istMillis(2026, 3, 6),
+                defaultDispatcher = testDispatcher,
+                ioDispatcher = testDispatcher,
+                localMetadataStore = metadataSpy,
+                categoryOverrideStore = overrideSpy,
+                manualRecurringStore = recurringStore,
+            )
+
+        assertEquals(1, metadataSpy.batchUpsertCalls)
+        assertEquals(0, metadataSpy.singleUpsertCalls)
+        assertEquals(6, metadataSpy.lastBatchSize)
+        assertEquals(0, overrideSpy.batchOverrideCalls)
+        assertEquals(0, overrideSpy.singleOverrideCalls)
+        assertEquals(6, metadataSpy.manualCashExpenses.value.size)
+        assertTrue(metadataSpy.manualCashExpenses.value.all { it.category == PassbookExpenseCategory.BILLS_AND_UTILITIES })
+        assertEquals(6, vm.uiState.value.summary.allTransactions.size)
+    }
+}
+
+private class SpyPassbookLocalMetadataStore(
+    private val delegate: InMemoryPassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
+) : PassbookLocalMetadataStore by delegate {
+    var singleUpsertCalls: Int = 0
+        private set
+    var batchUpsertCalls: Int = 0
+        private set
+    var lastBatchSize: Int = 0
+        private set
+
+    override fun upsertManualCashExpense(expense: ManualCashExpense) {
+        singleUpsertCalls += 1
+        delegate.upsertManualCashExpense(expense)
+    }
+
+    override fun upsertManualCashExpenses(expenses: List<ManualCashExpense>) {
+        batchUpsertCalls += 1
+        lastBatchSize = expenses.size
+        delegate.upsertManualCashExpenses(expenses)
+    }
+}
+
+private class SpyPassbookCategoryOverrideStore(
+    private val delegate: InMemoryPassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+) : PassbookCategoryOverrideStore by delegate {
+    var singleOverrideCalls: Int = 0
+        private set
+    var batchOverrideCalls: Int = 0
+        private set
+
+    override fun setCategoryKeyOverride(
+        transactionId: String,
+        categoryKey: PassbookCategoryKey?,
+    ) {
+        singleOverrideCalls += 1
+        delegate.setCategoryKeyOverride(transactionId, categoryKey)
+    }
+
+    override fun applyCategoryKeyOverrides(updates: Map<String, PassbookCategoryKey?>) {
+        batchOverrideCalls += 1
+        delegate.applyCategoryKeyOverrides(updates)
     }
 }

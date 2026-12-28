@@ -5356,22 +5356,7 @@ class PassbookViewModel(
                 referenceTimeMillis = referenceMillis,
             )
         if (evaluation.autoPostDue.isNotEmpty()) {
-            val records =
-                evaluation.autoPostDue.map { due ->
-                    val expense =
-                        PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
-                            template = due.template,
-                            dueDate = due.dueDate,
-                        )
-                    upsertManualCashExpenseWithCategoryKey(expense, due.template.categoryKey)
-                    ProcessedManualRecurringEntry(
-                        templateId = due.template.id,
-                        dueDate = due.dueDate,
-                        status = PassbookManualRecurringOccurrenceStatus.POSTED,
-                        postedExpenseId = expense.id,
-                    )
-                }
-            manualRecurringStore.recordOccurrencesProcessedBatch(records)
+            autoPostDueManualRecurringOccurrences(evaluation.autoPostDue)
         }
         val refreshedTemplates = manualRecurringStore.templates.value
         val refreshedOccurrences = manualRecurringStore.occurrences.value
@@ -5390,6 +5375,30 @@ class PassbookViewModel(
                 )
             }
         }
+    }
+
+    private fun autoPostDueManualRecurringOccurrences(autoPostDue: List<DueManualRecurringOccurrence>) {
+        val expensesWithKeys = ArrayList<Pair<ManualCashExpense, PassbookCategoryKey?>>(autoPostDue.size)
+        val records = ArrayList<ProcessedManualRecurringEntry>(autoPostDue.size)
+        autoPostDue.forEach { due ->
+            val expense =
+                PassbookManualRecurringScheduleEngine.buildManualCashExpenseForOccurrence(
+                    template = due.template,
+                    dueDate = due.dueDate,
+                )
+            val normalizedId = normalizeManualCashExpenseId(expense.id)
+            expensesWithKeys.add(expense.copy(id = normalizedId) to due.template.categoryKey)
+            records.add(
+                ProcessedManualRecurringEntry(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                    status = PassbookManualRecurringOccurrenceStatus.POSTED,
+                    postedExpenseId = normalizedId,
+                ),
+            )
+        }
+        upsertManualCashExpensesWithCategoryKeys(expensesWithKeys)
+        manualRecurringStore.recordOccurrencesProcessedBatch(records)
     }
 
     fun createSavingsGoal(
@@ -5811,18 +5820,20 @@ class PassbookViewModel(
         localMetadataStore.upsertManualCashExpense(expense)
     }
 
+    private fun normalizeManualCashExpenseId(rawId: String): String =
+        rawId.trim().let { trimmed ->
+            when {
+                trimmed.isEmpty() -> "$MANUAL_CASH_ID_PREFIX${java.util.UUID.randomUUID()}"
+                trimmed.startsWith(MANUAL_CASH_ID_PREFIX) -> trimmed
+                else -> "$MANUAL_CASH_ID_PREFIX$trimmed"
+            }
+        }
+
     fun upsertManualCashExpenseWithCategoryKey(
         expense: ManualCashExpense,
         categoryKey: PassbookCategoryKey?,
     ) {
-        val normalizedId =
-            expense.id.trim().let { rawId ->
-                when {
-                    rawId.isEmpty() -> "$MANUAL_CASH_ID_PREFIX${java.util.UUID.randomUUID()}"
-                    rawId.startsWith(MANUAL_CASH_ID_PREFIX) -> rawId
-                    else -> "$MANUAL_CASH_ID_PREFIX$rawId"
-                }
-            }
+        val normalizedId = normalizeManualCashExpenseId(expense.id)
         val normalizedExpense = expense.copy(id = normalizedId)
         if (categoryKey != null && categoryKey.isCustom) {
             localMetadataStore.upsertManualCashExpense(normalizedExpense.copy(category = null))
@@ -5832,6 +5843,44 @@ class PassbookViewModel(
             localMetadataStore.upsertManualCashExpense(
                 normalizedExpense.copy(category = categoryKey?.builtInOrNull),
             )
+        }
+        val latestOverrides = categoryOverrideStore.overrides.value
+        val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+        _uiState.update { current ->
+            if (current.categoryOverrides == latestOverrides && current.categoryKeyOverrides == latestKeyOverrides) {
+                current
+            } else {
+                current.copy(
+                    categoryOverrides = latestOverrides,
+                    categoryKeyOverrides = latestKeyOverrides,
+                )
+            }
+        }
+    }
+
+    private fun upsertManualCashExpensesWithCategoryKeys(items: List<Pair<ManualCashExpense, PassbookCategoryKey?>>) {
+        if (items.isEmpty()) return
+        val existingKeyOverrides = categoryOverrideStore.keyOverrides.value
+        val expensesToUpsert = ArrayList<ManualCashExpense>(items.size)
+        val overrideUpdates = LinkedHashMap<String, PassbookCategoryKey?>()
+        items.forEach { (expense, categoryKey) ->
+            val normalizedId = normalizeManualCashExpenseId(expense.id)
+            val normalizedExpense = expense.copy(id = normalizedId)
+            if (categoryKey != null && categoryKey.isCustom) {
+                expensesToUpsert.add(normalizedExpense.copy(category = null))
+                overrideUpdates[normalizedId] = categoryKey
+            } else {
+                expensesToUpsert.add(normalizedExpense.copy(category = categoryKey?.builtInOrNull))
+                if (normalizedId in existingKeyOverrides) {
+                    overrideUpdates[normalizedId] = null
+                } else {
+                    overrideUpdates.remove(normalizedId)
+                }
+            }
+        }
+        localMetadataStore.upsertManualCashExpenses(expensesToUpsert)
+        if (overrideUpdates.isNotEmpty()) {
+            categoryOverrideStore.applyCategoryKeyOverrides(overrideUpdates)
         }
         val latestOverrides = categoryOverrideStore.overrides.value
         val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
