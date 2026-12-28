@@ -264,6 +264,7 @@ fun SchedulerRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val exactAlarmSettingsError = stringResource(R.string.scheduler_error_exact_alarm_settings)
 
@@ -299,6 +300,7 @@ fun SchedulerRoute(
     Box(modifier = modifier.fillMaxSize()) {
         SchedulerScreen(
             state = state,
+            searchQuery = searchQuery,
             onBackClick = onBackClick,
             onScheduleSmsClick = onScheduleSmsClick,
             onEditScheduledSmsClick = ::openInlineEdit,
@@ -668,6 +670,7 @@ fun SchedulerScreen(
         onClearSearchQuery()
         onSelectStatusFilter(SchedulerStatusFilter.ALL)
     },
+    searchQuery: String = state.searchQuery,
 ) {
     var activeSheetUuid by remember { mutableStateOf(initialSelectedScheduleUuid?.takeIf { it.isNotBlank() }) }
 
@@ -679,7 +682,7 @@ fun SchedulerScreen(
     }
 
     SearchFilterBackHandler(
-        hasActiveQuery = state.searchQuery.isNotBlank(),
+        hasActiveQuery = searchQuery.isNotBlank(),
         hasActiveFilters = state.selectedStatusFilter != SchedulerStatusFilter.ALL,
         onClearQuery = onClearSearchQuery,
         onClearFilters = { onSelectStatusFilter(SchedulerStatusFilter.ALL) },
@@ -799,7 +802,7 @@ fun SchedulerScreen(
                     (state.isFilteredEmpty || (state.totalQueueCount > 0 && state.hasActiveSearchOrFilter))
             val showSearchAndFilterControls =
                 !showFullErrorState &&
-                    (state.hasAnyQueueItems || state.hasActiveSearchOrFilter || state.isFilteredEmpty)
+                    (state.hasAnyQueueItems || state.hasActiveSearchOrFilter || searchQuery.isNotBlank() || state.isFilteredEmpty)
             val resolvedFilterCounts = resolveEffectiveFilterCounts(state)
             val resolvedStatusMessage =
                 resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
@@ -821,7 +824,7 @@ fun SchedulerScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             SchedulerSearchBar(
-                                query = state.searchQuery,
+                                query = searchQuery,
                                 onQueryChange = onSearchQueryChange,
                                 onClearQuery = onClearSearchQuery,
                             )
