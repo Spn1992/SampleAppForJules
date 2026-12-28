@@ -139,6 +139,19 @@ private data class ResolvedNotificationActionDependencies(
 )
 
 private object NotificationActionDependencyResolver {
+    fun resolveNotificationDispatcher(context: Context): SmsNotificationDispatcher {
+        val appContext = context.applicationContext ?: context
+        if (appContext is GeneratedComponentManagerHolder) {
+            val ep =
+                EntryPointAccessors.fromApplication(
+                    appContext,
+                    NotificationActionEntryPoint::class.java,
+                )
+            return ep.smsNotificationDispatcher()
+        }
+        return TelephonyReceiverFallbackFactory.create(appContext).notificationDispatcher
+    }
+
     fun resolveAuthSessionManager(context: Context): VaultAuthSessionManager {
         val appContext = context.applicationContext ?: context
         if (appContext is GeneratedComponentManagerHolder) {
@@ -306,6 +319,7 @@ class NotificationActionReceiver(
             NotificationActionContract.ACTION_COPY_OTP -> handleCopyOtp(context, intent)
             NotificationActionContract.ACTION_COPY_AND_DELETE_OTP -> handleCopyAndDeleteOtp(context, intent)
             ACTION_DELETE_MESSAGE -> handleDeleteMessage(context, intent)
+            NotificationActionContract.ACTION_DISMISS_NOTIFICATION -> handleDismissNotification(context, intent)
             NotificationActionContract.ACTION_BLOCK_SENDER -> handleBlockSender(context, intent)
             NotificationActionContract.ACTION_MUTE_CONVERSATION -> handleMuteConversation(context, intent)
             NotificationActionContract.ACTION_ARCHIVE_CONVERSATION -> handleArchiveConversation(context, intent)
@@ -1072,6 +1086,26 @@ class NotificationActionReceiver(
             runCatching { expirationScheduler.cancelExpiration() }
             notifier.cancel()
         }
+    }
+
+    private fun handleDismissNotification(
+        context: Context,
+        intent: Intent,
+    ) {
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        if (notificationId <= 0) return
+        val pendingResult = goAsync()
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    val dispatcher =
+                        notificationDispatcherOverride
+                            ?: NotificationActionDependencyResolver.resolveNotificationDispatcher(context)
+                    dispatcher.cancelThreadNotification(notificationId)
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
     }
 
     private fun launchUnlockedAsync(

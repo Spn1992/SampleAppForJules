@@ -140,11 +140,14 @@ private fun AwayModeScheduleRuleRow(
     val displayTitle = rule.label.trim().ifEmpty { presetLabel }
     val startFormatted = formatMinuteOfDay(rule.normalizedStartMinutes)
     val endFormatted = formatMinuteOfDay(rule.normalizedEndMinutes)
+    val isAllDay = rule.normalizedStartMinutes == rule.normalizedEndMinutes
     val windowText =
-        if (rule.crossesMidnight) {
-            stringResource(R.string.settings_auto_reply_schedules_window_overnight_format, startFormatted, endFormatted)
-        } else {
-            stringResource(R.string.settings_auto_reply_schedules_window_format, startFormatted, endFormatted)
+        when {
+            isAllDay -> stringResource(R.string.settings_auto_reply_schedules_window_all_day)
+            rule.crossesMidnight ->
+                stringResource(R.string.settings_auto_reply_schedules_window_overnight_format, startFormatted, endFormatted)
+            else ->
+                stringResource(R.string.settings_auto_reply_schedules_window_format, startFormatted, endFormatted)
         }
     val daysSummary = formatScheduleDaysSummary(rule.activeDays)
     val toggleCd = stringResource(R.string.settings_auto_reply_schedules_toggle_cd, displayTitle)
@@ -244,21 +247,42 @@ internal fun AwayModeScheduleEditorDialog(
 ) {
     val isEditing = initialRule != null
     val stableId = remember(initialRule?.id) { initialRule?.id ?: UUID.randomUUID().toString() }
-    var label by remember(initialRule?.id) { mutableStateOf(initialRule?.label.orEmpty()) }
-    var preset by remember(initialRule?.id) { mutableStateOf(initialRule?.preset ?: AwayModePreset.DRIVING) }
-    var activeDays by remember(initialRule?.id) {
-        mutableStateOf(initialRule?.activeDays ?: AwayModeScheduleRule.WEEKDAYS)
-    }
-    var startMinutes by remember(initialRule?.id) {
-        mutableIntStateOf(initialRule?.normalizedStartMinutes ?: AwayModeScheduleRule.DEFAULT_START_MINUTES)
-    }
-    var endMinutes by remember(initialRule?.id) {
-        mutableIntStateOf(initialRule?.normalizedEndMinutes ?: AwayModeScheduleRule.DEFAULT_END_MINUTES)
-    }
+    val initialLabel = initialRule?.label.orEmpty()
+    val initialPreset = initialRule?.preset ?: AwayModePreset.DRIVING
+    val initialActiveDays = initialRule?.activeDays ?: AwayModeScheduleRule.WEEKDAYS
+    val initialStartMinutes = initialRule?.normalizedStartMinutes ?: AwayModeScheduleRule.DEFAULT_START_MINUTES
+    val initialEndMinutes = initialRule?.normalizedEndMinutes ?: AwayModeScheduleRule.DEFAULT_END_MINUTES
+    var label by remember(initialRule?.id) { mutableStateOf(initialLabel) }
+    var preset by remember(initialRule?.id) { mutableStateOf(initialPreset) }
+    var activeDays by remember(initialRule?.id) { mutableStateOf(initialActiveDays) }
+    var startMinutes by remember(initialRule?.id) { mutableIntStateOf(initialStartMinutes) }
+    var endMinutes by remember(initialRule?.id) { mutableIntStateOf(initialEndMinutes) }
     var editingTimeTarget by remember { mutableStateOf<SettingsScheduleTimeTarget?>(null) }
+    var showDiscardConfirm by remember(initialRule?.id) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        isScheduleEditorDirty(
+            label = label,
+            initialLabel = initialLabel,
+            preset = preset,
+            initialPreset = initialPreset,
+            activeDays = activeDays,
+            initialActiveDays = initialActiveDays,
+            startMinutes = startMinutes,
+            initialStartMinutes = initialStartMinutes,
+            endMinutes = endMinutes,
+            initialEndMinutes = initialEndMinutes,
+        )
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
 
     PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         title =
             stringResource(
                 if (isEditing) {
@@ -330,6 +354,7 @@ internal fun AwayModeScheduleEditorDialog(
                             activeDays = updatedDays
                         }
                     },
+                    minOneDayHintTestTag = AwayModeTestTags.SCHEDULE_EDITOR_MIN_DAY_HINT,
                 )
             }
         },
@@ -356,14 +381,46 @@ internal fun AwayModeScheduleEditorDialog(
         },
         dismissButton = {
             TextButton(
-                onClick = onDismiss,
+                onClick = requestDismiss,
                 modifier = Modifier.testTag(AwayModeTestTags.SCHEDULE_EDITOR_CANCEL_BUTTON),
             ) {
                 Text(text = stringResource(R.string.settings_auto_reply_cost_dialog_cancel))
             }
         },
     )
+
+    if (showDiscardConfirm) {
+        RuleEditorDiscardDialog(
+            dialogTestTag = AwayModeTestTags.SCHEDULE_EDITOR_DISCARD_DIALOG,
+            confirmTestTag = AwayModeTestTags.SCHEDULE_EDITOR_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = AwayModeTestTags.SCHEDULE_EDITOR_DISCARD_KEEP_BUTTON,
+            onConfirmDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirm = false },
+        )
+    }
 }
+
+@Suppress("LongParameterList")
+private fun isScheduleEditorDirty(
+    label: String,
+    initialLabel: String,
+    preset: AwayModePreset,
+    initialPreset: AwayModePreset,
+    activeDays: Set<DayOfWeek>,
+    initialActiveDays: Set<DayOfWeek>,
+    startMinutes: Int,
+    initialStartMinutes: Int,
+    endMinutes: Int,
+    initialEndMinutes: Int,
+): Boolean =
+    label.trim() != initialLabel.trim() ||
+        preset != initialPreset ||
+        activeDays != initialActiveDays ||
+        startMinutes != initialStartMinutes ||
+        endMinutes != initialEndMinutes
 
 @Composable
 private fun ScheduleTimeRangeSelector(
@@ -377,6 +434,7 @@ private fun ScheduleTimeRangeSelector(
     val startFormatted = formatMinuteOfDay(startMinutes)
     val endFormatted = formatMinuteOfDay(endMinutes)
     val crossesMidnight = startMinutes > endMinutes
+    val isAllDay = startMinutes == endMinutes
 
     SettingsScheduleTimeBoundaryButtons(
         editingTarget = editingTimeTarget,
@@ -394,7 +452,20 @@ private fun ScheduleTimeRangeSelector(
             text = stringResource(R.string.settings_auto_reply_schedule_editor_overnight_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(AwayModeTestTags.SCHEDULE_EDITOR_OVERNIGHT_HINT),
+        )
+    } else if (isAllDay) {
+        Text(
+            text = stringResource(R.string.settings_auto_reply_schedule_editor_all_day_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(AwayModeTestTags.SCHEDULE_EDITOR_ALL_DAY_HINT),
         )
     }
 

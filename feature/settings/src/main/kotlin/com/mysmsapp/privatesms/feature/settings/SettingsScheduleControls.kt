@@ -15,7 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -183,6 +185,7 @@ internal fun SettingsScheduleWeekdaySelector(
     dayTestTag: (DayOfWeek) -> String,
     onToggleDay: (DayOfWeek) -> Unit,
     modifier: Modifier = Modifier,
+    minOneDayHintTestTag: String? = null,
 ) {
     Column(
         modifier = modifier,
@@ -209,6 +212,23 @@ internal fun SettingsScheduleWeekdaySelector(
                     modifier = Modifier.testTag(dayTestTag(day)),
                 )
             }
+        }
+        if (activeDays.size == 1) {
+            Text(
+                text = stringResource(R.string.settings_schedule_min_one_day_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .then(
+                            if (minOneDayHintTestTag != null) {
+                                Modifier.testTag(minOneDayHintTestTag)
+                            } else {
+                                Modifier
+                            },
+                        ),
+            )
         }
     }
 }

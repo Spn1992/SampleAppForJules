@@ -68,6 +68,34 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
+    @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
+        likePattern: String,
+        threadId: Long,
+        isOutbound: Boolean? = null,
+        senderNormalizedAddress: String? = null,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedFilteredSubstringForAddressPage(
+        likePattern: String,
+        normalizedAddress: String,
+        isOutbound: Boolean? = null,
+        senderNormalizedAddress: String? = null,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
     @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL)
     suspend fun hasProviderBackedMessageOlderThanForThreadId(
         threadId: Long,
@@ -1323,6 +1351,57 @@ interface BoundedMessageQueryDao {
           AND m.normalized_address = :normalizedAddress
           AND :normalizedAddress != ''
           AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.thread_id = :threadId
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
+          AND (
+              :senderNormalizedAddress IS NULL
+              OR :senderNormalizedAddress = ''
+              OR m.normalized_address = :senderNormalizedAddress
+          )
+          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.normalized_address = :normalizedAddress
+          AND :normalizedAddress != ''
+          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
+          AND (
+              :senderNormalizedAddress IS NULL
+              OR :senderNormalizedAddress = ''
+              OR m.normalized_address = :senderNormalizedAddress
+          )
+          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
           AND (
               :cursorTimestampMillis IS NULL
               OR m.timestamp_millis < :cursorTimestampMillis

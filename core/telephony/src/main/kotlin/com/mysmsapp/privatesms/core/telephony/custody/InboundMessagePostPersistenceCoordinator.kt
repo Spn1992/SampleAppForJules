@@ -681,6 +681,9 @@ private fun isUndownloadedNotificationIndMms(
     }.getOrDefault(false)
 }
 
+private const val MAX_NOTIFICATION_THUMBNAIL_CANDIDATE_PARTS = 5
+
+@Suppress("ReturnCount")
 private fun stageNotificationThumbnailForMms(
     context: Context?,
     mmsUri: Uri,
@@ -688,25 +691,31 @@ private fun stageNotificationThumbnailForMms(
     mmsStagedFilePruneSchedulerProvider: (() -> MmsStagedFilePruneScheduler?)?,
 ): NotificationMediaAttachment? {
     val appContext = context ?: return null
-    val imagePart = resolveFirstDownloadedRasterImagePart(appContext, mmsUri) ?: return null
+    val candidates = resolveDownloadedRasterImageParts(appContext, mmsUri)
+    if (candidates.isEmpty()) return null
     val store =
         mmsPduStagingStoreProvider
             ?.let { provider -> runCatchingNonCancellation { provider.invoke() }.getOrNull() }
             ?: MmsPduStagingStore(appContext)
-    val staged =
-        runCatchingNonCancellation {
-            store.stageNotificationThumbnail(
-                sourceUri = imagePart.partUri,
-                mimeType = imagePart.mimeType,
+    for (imagePart in candidates) {
+        val staged =
+            runCatchingNonCancellation {
+                store.stageNotificationThumbnail(
+                    sourceUri = imagePart.partUri,
+                    mimeType = imagePart.mimeType,
+                )
+            }.getOrNull()
+        if (staged != null) {
+            mmsStagedFilePruneSchedulerProvider?.let { schedulerProvider ->
+                runCatchingNonCancellation { schedulerProvider.invoke()?.scheduleOrphanPrune() }
+            }
+            return NotificationMediaAttachment(
+                mimeType = staged.mimeType,
+                contentUri = staged.contentUri,
             )
-        }.getOrNull() ?: return null
-    mmsStagedFilePruneSchedulerProvider?.let { schedulerProvider ->
-        runCatchingNonCancellation { schedulerProvider.invoke()?.scheduleOrphanPrune() }
+        }
     }
-    return NotificationMediaAttachment(
-        mimeType = staged.mimeType,
-        contentUri = staged.contentUri,
-    )
+    return null
 }
 
 private data class ResolvedMmsImagePart(
@@ -715,12 +724,14 @@ private data class ResolvedMmsImagePart(
 )
 
 @Suppress("ReturnCount")
-private fun resolveFirstDownloadedRasterImagePart(
+private fun resolveDownloadedRasterImageParts(
     context: Context,
     mmsUri: Uri,
-): ResolvedMmsImagePart? {
-    val mmsId = runCatchingNonCancellation { ContentUris.parseId(mmsUri) }.getOrNull() ?: return null
-    if (mmsId <= 0L) return null
+    maxCandidates: Int = MAX_NOTIFICATION_THUMBNAIL_CANDIDATE_PARTS,
+): List<ResolvedMmsImagePart> {
+    if (maxCandidates <= 0) return emptyList()
+    val mmsId = runCatchingNonCancellation { ContentUris.parseId(mmsUri) }.getOrNull() ?: return emptyList()
+    if (mmsId <= 0L) return emptyList()
     val partCollectionUri = MmsUris.partUriForMessage(mmsId)
     val projection =
         arrayOf(
@@ -739,20 +750,33 @@ private fun resolveFirstDownloadedRasterImagePart(
             )?.use { cursor ->
                 val idIdx = cursor.getColumnIndex(Telephony.Mms.Part._ID)
                 val ctIdx = cursor.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
-                if (idIdx < 0 || ctIdx < 0) return@use null
-                while (cursor.moveToNext()) {
-                    val partId = cursor.getLong(idIdx)
-                    if (partId <= 0L) continue
-                    val rawMime = cursor.getString(ctIdx).orEmpty()
-                    val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(rawMime)
-                    if (normalizedMime in MmsPduStagingStore.SUPPORTED_NOTIFICATION_THUMBNAIL_MIME_TYPES) {
-                        return@use ResolvedMmsImagePart(
-                            partUri = MmsUris.singlePartUri(partId),
-                            mimeType = normalizedMime,
-                        )
-                    }
+                val dataIdx = cursor.getColumnIndex(Telephony.Mms.Part._DATA)
+                if (idIdx < 0 || ctIdx < 0 || dataIdx < 0) return@use emptyList()
+                val candidates = ArrayList<ResolvedMmsImagePart>(maxCandidates)
+                while (cursor.moveToNext() && candidates.size < maxCandidates) {
+                    readCandidateRasterImagePart(cursor, idIdx, ctIdx, dataIdx)?.let(candidates::add)
                 }
-                null
-            }
-    }.getOrNull()
+                candidates
+            } ?: emptyList()
+    }.getOrDefault(emptyList())
+}
+
+@Suppress("ReturnCount")
+private fun readCandidateRasterImagePart(
+    cursor: android.database.Cursor,
+    idIdx: Int,
+    ctIdx: Int,
+    dataIdx: Int,
+): ResolvedMmsImagePart? {
+    val partId = cursor.getLong(idIdx)
+    if (partId <= 0L) return null
+    val dataPath = if (cursor.isNull(dataIdx)) null else cursor.getString(dataIdx)?.trim()
+    if (dataPath.isNullOrEmpty()) return null
+    val rawMime = if (cursor.isNull(ctIdx)) "" else cursor.getString(ctIdx).orEmpty()
+    val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(rawMime)
+    if (normalizedMime !in MmsPduStagingStore.SUPPORTED_NOTIFICATION_THUMBNAIL_MIME_TYPES) return null
+    return ResolvedMmsImagePart(
+        partUri = MmsUris.singlePartUri(partId),
+        mimeType = normalizedMime,
+    )
 }

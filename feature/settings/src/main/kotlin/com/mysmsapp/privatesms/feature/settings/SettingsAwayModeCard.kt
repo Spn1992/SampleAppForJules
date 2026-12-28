@@ -111,6 +111,7 @@ object AwayModeTestTags {
     const val EXPIRY_CUSTOM_ERROR = "settings_away_mode_expiry_custom_error"
     const val EXPIRY_CUSTOM_CONFIRM = "settings_away_mode_expiry_custom_confirm"
     const val EXCLUSION_INPUT = "settings_away_mode_exclusion_input"
+    const val EXCLUSION_ERROR = "settings_away_mode_exclusion_error"
     const val EXCLUSION_PICK_CONTACT_BUTTON = "settings_away_mode_exclusion_pick_contact_button"
     const val EXCLUSION_ADD_BUTTON = "settings_away_mode_exclusion_add_button"
     const val MULTI_NUMBER_PICKER_DIALOG = "settings_away_mode_multi_number_picker_dialog"
@@ -136,6 +137,12 @@ object AwayModeTestTags {
     const val SCHEDULE_EDITOR_TIME_DONE_BUTTON = "settings_away_mode_schedule_editor_time_done_button"
     const val SCHEDULE_EDITOR_SAVE_BUTTON = "settings_away_mode_schedule_editor_save_button"
     const val SCHEDULE_EDITOR_CANCEL_BUTTON = "settings_away_mode_schedule_editor_cancel_button"
+    const val SCHEDULE_EDITOR_DISCARD_DIALOG = "settings_away_mode_schedule_editor_discard_dialog"
+    const val SCHEDULE_EDITOR_DISCARD_CONFIRM_BUTTON = "settings_away_mode_schedule_editor_discard_confirm_button"
+    const val SCHEDULE_EDITOR_DISCARD_KEEP_BUTTON = "settings_away_mode_schedule_editor_discard_keep_button"
+    const val SCHEDULE_EDITOR_MIN_DAY_HINT = "settings_away_mode_schedule_editor_min_day_hint"
+    const val SCHEDULE_EDITOR_OVERNIGHT_HINT = "settings_away_mode_schedule_editor_overnight_hint"
+    const val SCHEDULE_EDITOR_ALL_DAY_HINT = "settings_away_mode_schedule_editor_all_day_hint"
     const val REPLY_LOG_SECTION = "settings_away_mode_reply_log_section"
     const val REPLY_LOG_EMPTY = "settings_away_mode_reply_log_empty"
     const val REPLY_LOG_CLEAR_BUTTON = "settings_away_mode_reply_log_clear_button"
@@ -217,10 +224,10 @@ internal fun SettingsAwayModeCard(
     val persistedMessage = settings.messageForPreset(settings.activePreset)
     var messageDraft by remember(settings.activePreset, persistedMessage) { mutableStateOf(persistedMessage) }
     var exclusionDraft by remember { mutableStateOf("") }
+    var exclusionErrorOutcome by remember { mutableStateOf<AwayModeExclusionAddOutcome?>(null) }
     val latestOnPickedExclusionEventConsumed by rememberUpdatedState(onPickedExclusionEventConsumed)
     LaunchedEffect(pickedExclusionEvent?.id) {
         val event = pickedExclusionEvent ?: return@LaunchedEffect
-        exclusionDraft = event.phoneNumber
         latestOnPickedExclusionEventConsumed(event.id)
     }
     val isMessageDraftDirty = messageDraft.trim() != persistedMessage.trim()
@@ -295,6 +302,7 @@ internal fun SettingsAwayModeCard(
                     persistedMessage = persistedMessage,
                     messageDraft = messageDraft,
                     exclusionDraft = exclusionDraft,
+                    exclusionErrorMessage = awayModeExclusionErrorMessage(exclusionErrorOutcome),
                     onSelectPreset = { targetPreset ->
                         handlePresetSelection(
                             activePreset = settings.activePreset,
@@ -319,14 +327,19 @@ internal fun SettingsAwayModeCard(
                     },
                     onOpenCustomExpiryDialog = { showCustomExpiryDialog = true },
                     onSelectAudienceScope = onSelectAudienceScope,
-                    onExclusionDraftChange = { exclusionDraft = it },
+                    onExclusionDraftChange = {
+                        exclusionDraft = it
+                        exclusionErrorOutcome = null
+                    },
                     onPickExclusionContactClick = onPickExclusionContactClick,
                     onAddExclusion = {
-                        val trimmed = exclusionDraft.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onAddDoNotReplyExclusion(trimmed)
-                            exclusionDraft = ""
-                        }
+                        submitExclusionDraft(
+                            exclusionDraft = exclusionDraft,
+                            existingExclusions = settings.doNotReplyExclusions,
+                            onAddDoNotReplyExclusion = onAddDoNotReplyExclusion,
+                            onDraftCleared = { exclusionDraft = "" },
+                            onOutcomeChanged = { exclusionErrorOutcome = it },
+                        )
                     },
                     onRemoveExclusion = onRemoveDoNotReplyExclusion,
                     onSelectCooldownMinutes = onSelectCooldownMinutes,
@@ -409,6 +422,44 @@ private sealed interface PendingCarrierCostAction {
     data class EnableScheduleRule(
         val ruleId: String,
     ) : PendingCarrierCostAction
+}
+
+@Composable
+private fun awayModeExclusionErrorMessage(outcome: AwayModeExclusionAddOutcome?): String? =
+    when (outcome) {
+        AwayModeExclusionAddOutcome.INVALID ->
+            stringResource(R.string.settings_auto_reply_exclusions_error_invalid)
+        AwayModeExclusionAddOutcome.DUPLICATE ->
+            stringResource(R.string.settings_auto_reply_exclusions_error_duplicate)
+        AwayModeExclusionAddOutcome.ADDED,
+        null,
+        -> null
+    }
+
+private fun submitExclusionDraft(
+    exclusionDraft: String,
+    existingExclusions: List<String>,
+    onAddDoNotReplyExclusion: (String) -> Unit,
+    onDraftCleared: () -> Unit,
+    onOutcomeChanged: (AwayModeExclusionAddOutcome?) -> Unit,
+) {
+    val validation =
+        validateAwayModeExclusionInput(
+            rawAddress = exclusionDraft,
+            existingExclusions = existingExclusions,
+        )
+    when (validation.outcome) {
+        AwayModeExclusionAddOutcome.ADDED -> {
+            onOutcomeChanged(null)
+            onAddDoNotReplyExclusion(validation.normalizedEntry ?: exclusionDraft.trim())
+            onDraftCleared()
+        }
+        AwayModeExclusionAddOutcome.DUPLICATE,
+        AwayModeExclusionAddOutcome.INVALID,
+        -> {
+            onOutcomeChanged(validation.outcome)
+        }
+    }
 }
 
 private fun dispatchCarrierCostAction(
@@ -742,6 +793,7 @@ private fun AwayModeConfigurationSections(
     persistedMessage: String,
     messageDraft: String,
     exclusionDraft: String,
+    exclusionErrorMessage: String?,
     onSelectPreset: (AwayModePreset) -> Unit,
     onMessageDraftChange: (String) -> Unit,
     onSavePresetMessage: () -> Unit,
@@ -796,6 +848,7 @@ private fun AwayModeConfigurationSections(
         audienceScope = settings.audienceScope,
         exclusions = settings.doNotReplyExclusions,
         exclusionDraft = exclusionDraft,
+        exclusionErrorMessage = exclusionErrorMessage,
         onSelectAudienceScope = onSelectAudienceScope,
         onExclusionDraftChange = onExclusionDraftChange,
         onPickExclusionContactClick = onPickExclusionContactClick,
@@ -1030,6 +1083,7 @@ private fun AwayModeAudienceAndExclusionsSection(
     audienceScope: AwayModeAudienceScope,
     exclusions: List<String>,
     exclusionDraft: String,
+    exclusionErrorMessage: String?,
     onSelectAudienceScope: (AwayModeAudienceScope) -> Unit,
     onExclusionDraftChange: (String) -> Unit,
     onPickExclusionContactClick: () -> Unit,
@@ -1082,6 +1136,8 @@ private fun AwayModeAudienceAndExclusionsSection(
                     placeholder = stringResource(R.string.settings_auto_reply_exclusions_input_placeholder),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    errorMessage = exclusionErrorMessage,
+                    errorTestTag = AwayModeTestTags.EXCLUSION_ERROR,
                     modifier = inputModifier.testTag(AwayModeTestTags.EXCLUSION_INPUT),
                 )
             },

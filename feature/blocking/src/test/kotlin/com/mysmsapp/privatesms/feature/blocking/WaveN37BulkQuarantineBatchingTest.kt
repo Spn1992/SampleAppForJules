@@ -95,28 +95,86 @@ class WaveN37BulkQuarantineBatchingTest {
         private val delegate: BlockRuleDao,
         private val failOnDeleteRulesByIds: Boolean = false,
     ) : BlockRuleDao by delegate {
+        var singleGetRuleByIdCalls: Int = 0
+        var batchGetRulesByIdsChunkCalls: Int = 0
+        var singleUpdateRuleEnabledCalls: Int = 0
+        var batchUpdateRulesEnabledChunkCalls: Int = 0
+        var singleUpsertRuleCalls: Int = 0
+        var batchUpsertRulesCalls: Int = 0
         var singleDeleteRuleByIdCalls: Int = 0
         var batchDeleteRulesByIdsChunkCalls: Int = 0
+
+        override suspend fun getRuleById(ruleId: String): BlockRuleEntity? {
+            singleGetRuleByIdCalls++
+            return delegate.getRuleById(ruleId)
+        }
+
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
+            batchGetRulesByIdsChunkCalls++
+            return delegate.getRulesByIdsChunk(ruleIds)
+        }
+
+        override suspend fun getRulesByIds(ruleIds: List<String>): List<BlockRuleEntity> {
+            if (ruleIds.isEmpty()) return emptyList()
+            return ruleIds.distinct().chunked(500).flatMap { chunk -> getRulesByIdsChunk(chunk) }
+        }
+
+        override suspend fun updateRuleEnabled(
+            ruleId: String,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            singleUpdateRuleEnabledCalls++
+            return delegate.updateRuleEnabled(ruleId, isEnabled, updatedAtEpochMillis)
+        }
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            batchUpdateRulesEnabledChunkCalls++
+            return delegate.updateRulesEnabledChunk(ruleIds, isEnabled, updatedAtEpochMillis)
+        }
+
+        override suspend fun updateRulesEnabled(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            if (ruleIds.isEmpty()) return 0
+            return ruleIds.distinct().chunked(500).sumOf { chunk ->
+                updateRulesEnabledChunk(chunk, isEnabled, updatedAtEpochMillis)
+            }
+        }
+
+        override suspend fun upsertRule(entity: BlockRuleEntity) {
+            singleUpsertRuleCalls++
+            delegate.upsertRule(entity)
+        }
+
+        override suspend fun upsertRules(entities: List<BlockRuleEntity>) {
+            batchUpsertRulesCalls++
+            delegate.upsertRules(entities)
+        }
 
         override suspend fun deleteRuleById(ruleId: String) {
             singleDeleteRuleByIdCalls++
             delegate.deleteRuleById(ruleId)
         }
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
             batchDeleteRulesByIdsChunkCalls++
             if (failOnDeleteRulesByIds) {
                 error("Simulated mid-batch rule deletion failure")
             }
-            delegate.deleteRulesByIdsChunk(ruleIds)
+            return delegate.deleteRulesByIdsChunk(ruleIds)
         }
 
-        override suspend fun deleteRulesByIds(ruleIds: List<String>) {
-            if (ruleIds.isEmpty()) return
+        override suspend fun deleteRulesByIds(ruleIds: List<String>): Int {
+            if (ruleIds.isEmpty()) return 0
             val distinctIds = ruleIds.distinct()
-            for (chunk in distinctIds.chunked(500)) {
-                deleteRulesByIdsChunk(chunk)
-            }
+            return distinctIds.chunked(500).sumOf { chunk -> deleteRulesByIdsChunk(chunk) }
         }
     }
 
@@ -344,10 +402,12 @@ class WaveN37BulkQuarantineBatchingTest {
 
             // Guard against reintroducing per-message / per-rule loops.
             assertEquals(0, countingPassbookDao.singleGetSmsByIdCalls)
+            assertEquals(0, countingBlockRuleDao.singleGetRuleByIdCalls)
             assertEquals(0, countingBlockRuleDao.singleDeleteRuleByIdCalls)
             assertEquals(1, countingPassbookDao.batchGetSmsByIdsChunkCalls)
             assertEquals(1, countingPassbookDao.upsertSmsMessagesCalls)
             assertEquals(1, countingOverrideDao.upsertOverridesInTransactionCalls)
+            assertEquals(1, countingBlockRuleDao.batchGetRulesByIdsChunkCalls)
             assertEquals(1, countingBlockRuleDao.batchDeleteRulesByIdsChunkCalls)
 
             // Verify persisted database state.
@@ -564,5 +624,65 @@ class WaveN37BulkQuarantineBatchingTest {
                 "Expected at most 6 chunked lookup queries for 200 mixed messages, got $totalBatchLookups",
                 totalBatchLookups <= 6,
             )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `bulk block and rollback of 50 numeric senders use chunked DAO queries without per-ID loops`() =
+        runTest {
+            val countingBlockRuleDao = CountingBlockRuleDao(database.blockRuleDao())
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = countingBlockRuleDao,
+                    passbookDao = database.passbookDao(),
+                    singleMessageOverrideDao = database.singleMessageOverrideDao(),
+                    blockRuleMatcher = BlockRuleMatcher(countingBlockRuleDao),
+                    database = database,
+                )
+
+            // Seed 20 paused sender rules so bulk block exercises both re-enable and creation paths.
+            val pausedRules =
+                (1..20).map { i ->
+                    val pattern = "+1555600${i.toString().padStart(4, '0')}"
+                    BlockRuleEntity(
+                        ruleId = "paused-rule-$i",
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = pattern,
+                        normalizedPattern = pattern,
+                        createdAtEpochMillis = 1_000L + i,
+                        updatedAtEpochMillis = 1_000L + i,
+                        isEnabled = false,
+                    )
+                }
+            database.blockRuleDao().upsertRules(pausedRules)
+
+            val fiftySenders = (1..50).map { i -> "+1555600${i.toString().padStart(4, '0')}" }
+            val blockResult = repository.blockQuarantinedSenders(fiftySenders, nowEpochMillis = 5_000L)
+
+            assertEquals(30, blockResult.blockedCount)
+            assertEquals(20, blockResult.reEnabledCount)
+            assertEquals(0, countingBlockRuleDao.singleGetRuleByIdCalls)
+            assertEquals(0, countingBlockRuleDao.singleUpsertRuleCalls)
+            assertEquals(1, countingBlockRuleDao.batchUpsertRulesCalls)
+
+            val rollbackResult =
+                repository.rollbackBlockedSenders(
+                    createdRuleIds = blockResult.createdRuleIds,
+                    reEnabledRuleIds = blockResult.reEnabledRuleIds,
+                    nowEpochMillis = 6_000L,
+                )
+
+            assertEquals(30, rollbackResult.deletedRuleCount)
+            assertEquals(20, rollbackResult.disabledRuleCount)
+            assertEquals(0, countingBlockRuleDao.singleGetRuleByIdCalls)
+            assertEquals(0, countingBlockRuleDao.singleUpdateRuleEnabledCalls)
+            assertEquals(0, countingBlockRuleDao.singleDeleteRuleByIdCalls)
+            assertEquals(1, countingBlockRuleDao.batchGetRulesByIdsChunkCalls)
+            assertEquals(1, countingBlockRuleDao.batchDeleteRulesByIdsChunkCalls)
+            assertEquals(1, countingBlockRuleDao.batchUpdateRulesEnabledChunkCalls)
+
+            val remainingRules = database.blockRuleDao().getAllRules()
+            assertEquals(20, remainingRules.size)
+            assertTrue(remainingRules.all { !it.isEnabled && it.updatedAtEpochMillis == 6_000L })
         }
 }

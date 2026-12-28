@@ -28,6 +28,7 @@ import java.time.LocalDateTime
 import java.time.YearMonth
 import java.time.ZoneId
 
+@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaveN705ForwardCashflowForecastTest {
     private val indiaZone: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -48,9 +49,10 @@ class WaveN705ForwardCashflowForecastTest {
         month: Int,
         day: Int,
         hour: Int = 10,
+        minute: Int = 0,
     ): Long =
         LocalDateTime
-            .of(year, month, day, hour, 0)
+            .of(year, month, day, hour, minute)
             .atZone(indiaZone)
             .toInstant()
             .toEpochMilli()
@@ -680,5 +682,110 @@ class WaveN705ForwardCashflowForecastTest {
         assertEquals(3_000_000L, liquidSummary.safeToSpend30dPaise)
         assertEquals(2_000_000L, liquidSummary.overdueBillsPaise)
         assertEquals(1, liquidSummary.overdueBillCount)
+    }
+
+    @Test
+    fun `deduplicates early-morning IST recurring debit against open AutoPay mandate on same calendar day`() {
+        val refTime = istEpoch(2026, 3, 25)
+        val mar1EarlyIst = istEpoch(2026, 3, 1, hour = 0, minute = 30)
+        val projectedApr1 =
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = mar1EarlyIst,
+                cadence = PassbookRecurringCadence.MONTHLY,
+            )
+        val apr1MandateDue = istEpoch(2026, 4, 1, hour = 1, minute = 0)
+        val accounts = listOf(account("bank_hdfc", AccountKind.BANK_ACCOUNT, "4321", 2_000_000L))
+        val openMandates =
+            listOf(
+                mandate(
+                    id = "m_netflix_apr",
+                    merchant = "Netflix",
+                    amountPaise = 64_900L,
+                    dueEpochMillis = apr1MandateDue,
+                ),
+            )
+        val recurring =
+            listOf(
+                recurringItem(
+                    merchantKey = "netflix",
+                    merchantDisplay = "Netflix",
+                    amountPaise = 64_900L,
+                    cadence = PassbookRecurringCadence.MONTHLY,
+                    projectedNextEpochMillis = projectedApr1,
+                ),
+            )
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = accounts,
+                    openUpcomingMandates = openMandates,
+                    recurringBills = recurring,
+                    referenceTimeMillis = refTime,
+                    zoneId = indiaZone,
+                ),
+            )
+
+        val f30 = forecast.forecastFor(PassbookForecastHorizon.DAYS_30, includeRecurringIncome = false)
+        assertEquals(1, f30.billCount)
+        assertEquals(PassbookCalendarBillSource.UPCOMING_MANDATE, f30.bills.single().source)
+        assertEquals(LocalDate.of(2026, 4, 1), f30.bills.single().dueDate)
+        assertEquals(64_900L, f30.totalProjectedBillsPaise)
+
+        val f60 = forecast.forecastFor(PassbookForecastHorizon.DAYS_60, includeRecurringIncome = false)
+        assertEquals(2, f60.billCount)
+        assertEquals(129_800L, f60.totalProjectedBillsPaise)
+        assertEquals(
+            listOf(LocalDate.of(2026, 4, 1), LocalDate.of(2026, 5, 1)),
+            f60.bills.map { it.dueDate },
+        )
+    }
+
+    @Test
+    fun `anchors month-end recurring expansion to firstDueDate so Jan 31 recovers on Mar 31`() {
+        val dates =
+            PassbookForwardCashflowCalculator.expandRecurringDatesInWindow(
+                firstDueDate = LocalDate.of(2026, 1, 31),
+                cadence = PassbookRecurringCadence.MONTHLY,
+                remainingInstallments = null,
+                today = LocalDate.of(2026, 1, 31),
+                windowEnd = LocalDate.of(2026, 5, 1),
+            )
+
+        assertEquals(
+            listOf(
+                LocalDate.of(2026, 1, 31),
+                LocalDate.of(2026, 2, 28),
+                LocalDate.of(2026, 3, 31),
+                LocalDate.of(2026, 4, 30),
+            ),
+            dates,
+        )
+    }
+
+    @Test
+    fun `preserves finite remainingInstallments when firstDueDate precedes today and caps stale daily loops`() {
+        val upcomingEmiDates =
+            PassbookForwardCashflowCalculator.expandRecurringDatesInWindow(
+                firstDueDate = LocalDate.of(2026, 1, 5),
+                cadence = PassbookRecurringCadence.MONTHLY,
+                remainingInstallments = 2,
+                today = LocalDate.of(2026, 2, 1),
+                windowEnd = LocalDate.of(2026, 5, 2),
+            )
+        assertEquals(
+            listOf(LocalDate.of(2026, 2, 5), LocalDate.of(2026, 3, 5)),
+            upcomingEmiDates,
+        )
+
+        val staleDailyDates =
+            PassbookForwardCashflowCalculator.expandRecurringDatesInWindow(
+                firstDueDate = LocalDate.of(2000, 1, 1),
+                cadence = PassbookRecurringCadence.DAILY,
+                remainingInstallments = null,
+                today = LocalDate.of(2026, 12, 1),
+                windowEnd = LocalDate.of(2027, 3, 1),
+            )
+        assertTrue(staleDailyDates.isEmpty())
     }
 }

@@ -51,9 +51,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class PassbookRecurringCommitmentsTest {
@@ -255,6 +258,64 @@ class PassbookRecurringCommitmentsTest {
                 lastDebitEpochMillis = lastDebit,
                 cadence = PassbookRecurringCadence.MONTHLY,
                 remainingInstallments = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun cadenceEngine_projectsEarlyMorningIstDebitsOnCorrectCalendarDay() {
+        val indiaZone = ZoneId.of("Asia/Kolkata")
+        val mar1EarlyIst =
+            LocalDateTime
+                .of(2026, 3, 1, 0, 30)
+                .atZone(indiaZone)
+                .toInstant()
+                .toEpochMilli()
+
+        val expectedApr1EarlyIst =
+            LocalDateTime
+                .of(2026, 4, 1, 0, 30)
+                .atZone(indiaZone)
+                .toInstant()
+                .toEpochMilli()
+        val expectedJun1EarlyIst =
+            LocalDateTime
+                .of(2026, 6, 1, 0, 30)
+                .atZone(indiaZone)
+                .toInstant()
+                .toEpochMilli()
+        val expectedNextYearEarlyIst =
+            LocalDateTime
+                .of(2027, 3, 1, 0, 30)
+                .atZone(indiaZone)
+                .toInstant()
+                .toEpochMilli()
+
+        assertEquals(
+            expectedApr1EarlyIst,
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = mar1EarlyIst,
+                cadence = PassbookRecurringCadence.MONTHLY,
+            ),
+        )
+        assertEquals(
+            expectedJun1EarlyIst,
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = mar1EarlyIst,
+                cadence = PassbookRecurringCadence.QUARTERLY,
+            ),
+        )
+        assertEquals(
+            expectedNextYearEarlyIst,
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = mar1EarlyIst,
+                cadence = PassbookRecurringCadence.ANNUAL,
+            ),
+        )
+        assertNull(
+            PassbookRecurringCommitmentsEngine.projectNextDebitEpochMillis(
+                lastDebitEpochMillis = mar1EarlyIst,
+                cadence = PassbookRecurringCadence.IRREGULAR,
             ),
         )
     }

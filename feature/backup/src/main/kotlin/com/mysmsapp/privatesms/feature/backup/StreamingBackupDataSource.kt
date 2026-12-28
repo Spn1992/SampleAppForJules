@@ -131,6 +131,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun pinnedMessages(): Flow<PinnedMessageBackupRecord> = emptyFlow()
 
+    fun resolveThreadNormalizedAddressKey(threadId: Long): String? = null
+
     fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> = emptyFlow()
 
     fun threadTriageStates(): Flow<ThreadTriageStateBackupRecord> = emptyFlow()

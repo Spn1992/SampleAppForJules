@@ -126,9 +126,35 @@ class BlockingValidationAndEmptyStateTest {
             rules.value = rules.value.filterNot { it.ruleId == ruleId }
         }
 
-        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+        override suspend fun getRulesByIdsChunk(ruleIds: List<String>): List<BlockRuleEntity> {
             val ids = ruleIds.toSet()
+            return rules.value.filter { it.ruleId in ids }
+        }
+
+        override suspend fun updateRulesEnabledChunk(
+            ruleIds: List<String>,
+            isEnabled: Boolean,
+            updatedAtEpochMillis: Long,
+        ): Int {
+            val ids = ruleIds.toSet()
+            var updated = 0
+            rules.value =
+                rules.value.map { existing ->
+                    if (existing.ruleId in ids) {
+                        updated += 1
+                        existing.copy(isEnabled = isEnabled, updatedAtEpochMillis = updatedAtEpochMillis)
+                    } else {
+                        existing
+                    }
+                }
+            return updated
+        }
+
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>): Int {
+            val ids = ruleIds.toSet()
+            val before = rules.value.size
             rules.value = rules.value.filterNot { it.ruleId in ids }
+            return before - rules.value.size
         }
 
         override suspend fun deleteByTypeAndPattern(

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony.mms.staging
 
 import android.content.Context
+import android.net.Uri
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -9,6 +10,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
@@ -58,7 +60,13 @@ class MmsStagedFilePruneWorker(
             val store = MmsPduStagingStore(applicationContext)
             val journal = testTransferJournalOverride ?: SharedPreferencesMmsTransferJournal(applicationContext)
             val reconciled = reconcileStaleTransfers(store, journal, maxAgeMs, nowMs)
-            val pruned = store.pruneOrphanedFiles(maxAgeMillis = maxAgeMs, nowEpochMs = nowMs)
+            val activeThumbnailUris = resolveActiveThumbnailUris()
+            val pruned =
+                store.pruneOrphanedFiles(
+                    maxAgeMillis = maxAgeMs,
+                    nowEpochMs = nowMs,
+                    activeThumbnailUris = activeThumbnailUris,
+                )
             Result.success(
                 workDataOf(
                     KEY_PRUNED_COUNT to pruned,
@@ -97,6 +105,21 @@ class MmsStagedFilePruneWorker(
                 nowEpochMs = nowMs,
                 storageErrorPolicy = MmsStaleStorageErrorPolicy.PROPAGATE,
             ).totalReconciledCount
+    }
+
+    private fun resolveActiveThumbnailUris(): Set<Uri> {
+        val overrideDispatcher = testNotificationDispatcherOverride
+        if (overrideDispatcher != null) {
+            return runCatching { overrideDispatcher.activeStagedThumbnailUris() }.getOrDefault(emptySet())
+        }
+        val app = applicationContext
+        if (app is GeneratedComponentManagerHolder) {
+            return runCatching {
+                val ep = EntryPointAccessors.fromApplication(app, TelephonyReceiverEntryPoint::class.java)
+                ep.smsNotificationDispatcher().activeStagedThumbnailUris()
+            }.getOrDefault(emptySet())
+        }
+        return emptySet()
     }
 
     private fun resolvePersistenceDependencies(): PersistenceDependencies {
@@ -155,6 +178,9 @@ class MmsStagedFilePruneWorker(
 
         @Volatile
         internal var testClockEpochMsOverride: (() -> Long)? = null
+
+        @Volatile
+        internal var testNotificationDispatcherOverride: SmsNotificationDispatcher? = null
     }
 }
 

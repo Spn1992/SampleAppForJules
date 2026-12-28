@@ -219,6 +219,56 @@ class PassbookMaskedAmountSemanticsTest {
     }
 
     @Test
+    fun passbookAmountFilterChipLabels_formatsZeroDecimalAndForeignCurrenciesVisibleAndHidden() {
+        var jpyVisible: PassbookAmountFilterChipLabels? = null
+        var jpyHidden: PassbookAmountFilterChipLabels? = null
+        var usdVisible: PassbookAmountFilterChipLabels? = null
+        var eurVisible: PassbookAmountFilterChipLabels? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                jpyVisible =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 1_000L,
+                        maxAmountPaise = 5_000L,
+                        hideBalances = false,
+                        currencyCode = "JPY",
+                    )
+                jpyHidden =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 1_000L,
+                        maxAmountPaise = 5_000L,
+                        hideBalances = true,
+                        currencyCode = "JPY",
+                    )
+                usdVisible =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 1_000L,
+                        maxAmountPaise = 5_000L,
+                        hideBalances = false,
+                        currencyCode = "USD",
+                    )
+                eurVisible =
+                    passbookAmountFilterChipLabels(
+                        minAmountPaise = 1_000L,
+                        maxAmountPaise = 5_000L,
+                        hideBalances = false,
+                        currencyCode = "EUR",
+                    )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(PassbookAmountFilterChipLabels("¥1,000 – ¥5,000", "¥1,000 – ¥5,000"), jpyVisible)
+        assertEquals(
+            PassbookAmountFilterChipLabels("¥••••• – ¥•••••", "Amount hidden – Amount hidden"),
+            jpyHidden,
+        )
+        assertEquals(PassbookAmountFilterChipLabels("$10.00 – $50.00", "$10.00 – $50.00"), usdVisible)
+        assertEquals(PassbookAmountFilterChipLabels("€10.00 – €50.00", "€10.00 – €50.00"), eurVisible)
+    }
+
+    @Test
     fun cashflowTrendCard_andSignedCashflowHelpers_announceSpokenHiddenLabelWithoutBullets() {
         var signedMaskedCd = ""
         var signedPositiveCd = ""

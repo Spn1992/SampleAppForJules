@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -42,7 +44,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +59,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,6 +78,9 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import kotlinx.coroutines.launch
+
+private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
 
 /**
  * Dedicated full-screen `FLAG_SECURE` Private Vault conversation view displaying chronological
@@ -101,10 +112,36 @@ fun PrivateVaultConversationScreen(
 ) {
     FlagSecureScreenEffect(enabled = true)
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val reversedMessages = remember(messages) { messages.asReversed() }
+    val latestMessage = reversedMessages.firstOrNull()
+    val latestMessageId = latestMessage?.meta?.messageMetaId
+    var previousLatestMessageId by remember { mutableStateOf<Long?>(null) }
+    var pendingScrollToLatestAfterSend by remember { mutableStateOf(false) }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(latestMessageId, reversedMessages.size, isLoading) {
+        if (isLoading || latestMessageId == null) {
+            return@LaunchedEffect
+        }
+        val prevLatestId = previousLatestMessageId
+        val newestChanged = prevLatestId != null && prevLatestId != latestMessageId
+        if (newestChanged) {
+            val isNearBottom =
+                listState.firstVisibleItemIndex <= NEAR_BOTTOM_INDEX_THRESHOLD &&
+                    !listState.isScrollInProgress
+            val shouldScrollToLatest =
+                isNearBottom || pendingScrollToLatestAfterSend || latestMessage.isOutbound
+            if (shouldScrollToLatest) {
+                listState.scrollToItem(0)
+            }
+            pendingScrollToLatestAfterSend = false
+        }
+        previousLatestMessageId = latestMessageId
+    }
+
+    val showJumpToLatest by remember(listState) {
+        derivedStateOf {
+            listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
         }
     }
 
@@ -136,6 +173,7 @@ fun PrivateVaultConversationScreen(
                     onDraftChange(updated)
                 },
                 isDefaultSmsApp = isDefaultSmsApp,
+                hasReplyAddress = !thread.replyAddress.isNullOrBlank(),
                 activeSims = activeSims,
                 selectedSubId = selectedSubId,
                 onSelectSim = { subId ->
@@ -145,6 +183,12 @@ fun PrivateVaultConversationScreen(
                 isSending = isSending,
                 onSendReply = {
                     onUserInteraction()
+                    pendingScrollToLatestAfterSend = true
+                    if (reversedMessages.isNotEmpty() && listState.canScrollBackward) {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(0)
+                        }
+                    }
                     onSendReply()
                 },
             )
@@ -171,36 +215,87 @@ fun PrivateVaultConversationScreen(
                             .testTag("private_vault_conversation_loading"),
                 )
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .testTag("private_vault_conversation_list"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(
-                        items = messages,
-                        key = { it.meta.messageMetaId },
-                    ) { item ->
-                        PrivateVaultConversationBubble(
-                            item = item,
-                            isDefaultSmsApp = isDefaultSmsApp,
-                            isRetrying = item.meta.messageMetaId in retryingMessageIds,
-                            onRetryFailedMessage = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        reverseLayout = true,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .testTag("private_vault_conversation_list"),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(
+                            items = reversedMessages,
+                            key = { it.meta.messageMetaId },
+                        ) { item ->
+                            PrivateVaultConversationBubble(
+                                item = item,
+                                isDefaultSmsApp = isDefaultSmsApp,
+                                isRetrying = item.meta.messageMetaId in retryingMessageIds,
+                                onRetryFailedMessage = {
+                                    onUserInteraction()
+                                    onRetryFailedMessage(item.meta.messageMetaId)
+                                },
+                                onOpenMessageDetails = {
+                                    onUserInteraction()
+                                    onOpenMessageDetails(item.meta)
+                                },
+                                onOpenPhotoPreview = onOpenPhotoPreview,
+                            )
+                        }
+                    }
+
+                    if (showJumpToLatest) {
+                        PrivateVaultJumpToLatestButton(
+                            onClick = {
                                 onUserInteraction()
-                                onRetryFailedMessage(item.meta.messageMetaId)
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem(0)
+                                }
                             },
-                            onOpenMessageDetails = {
-                                onUserInteraction()
-                                onOpenMessageDetails(item.meta)
-                            },
-                            onOpenPhotoPreview = onOpenPhotoPreview,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(16.dp),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PrivateVaultJumpToLatestButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = colors.surfaceContainerHigh,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        shadowElevation = 4.dp,
+        modifier =
+            modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics { role = Role.Button }
+                .testTag("private_vault_jump_to_latest_button"),
+    ) {
+        Box(
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(R.string.private_vault_jump_to_latest_cd),
+                tint = colors.onSurface,
+            )
         }
     }
 }
@@ -571,6 +666,7 @@ private fun PrivateVaultReplyComposerBar(
     draftText: String,
     onDraftChange: (String) -> Unit,
     isDefaultSmsApp: Boolean,
+    hasReplyAddress: Boolean,
     activeSims: List<ActiveSimSlot>,
     selectedSubId: Int,
     onSelectSim: (Int) -> Unit,
@@ -588,7 +684,8 @@ private fun PrivateVaultReplyComposerBar(
                 ?: activeSims.firstOrNull()?.subscriptionId
                 ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         }
-    val canSend = isDefaultSmsApp && !isSending && draftText.isNotBlank()
+    val canCompose = isDefaultSmsApp && hasReplyAddress && !isSending
+    val canSend = canCompose && draftText.isNotBlank()
 
     Surface(
         tonalElevation = 3.dp,
@@ -615,6 +712,14 @@ private fun PrivateVaultReplyComposerBar(
                 )
             }
 
+            if (!hasReplyAddress) {
+                AccessibleStatusBanner(
+                    message = stringResource(R.string.private_vault_composer_single_sms_recipient_required),
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    modifier = Modifier.testTag("vault_composer_reply_unsupported_banner"),
+                )
+            }
+
             if (activeSims.isNotEmpty()) {
                 PrivateSmsSingleSelectChipGroup(
                     layout = SingleSelectChipLayout.FlowWrap,
@@ -626,7 +731,7 @@ private fun PrivateVaultReplyComposerBar(
                         RadioChip(
                             selected = sim.subscriptionId == effectiveSelectedSubId,
                             onClick = { onSelectSim(sim.subscriptionId) },
-                            enabled = isDefaultSmsApp && !isSending,
+                            enabled = canCompose,
                             label = { Text(text = sim.chipLabel) },
                             modifier = Modifier.testTag("vault_sim_chip_${sim.subscriptionId}"),
                         )
@@ -643,7 +748,7 @@ private fun PrivateVaultReplyComposerBar(
                     value = draftText,
                     onValueChange = onDraftChange,
                     label = stringResource(R.string.private_vault_composer_placeholder),
-                    enabled = isDefaultSmsApp && !isSending,
+                    enabled = canCompose,
                     maxLines = 4,
                     modifier =
                         Modifier
