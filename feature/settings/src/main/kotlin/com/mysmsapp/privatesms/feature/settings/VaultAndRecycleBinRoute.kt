@@ -1,8 +1,11 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,6 +74,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -1323,6 +1327,30 @@ private fun VaultDestinationContent(
         }
 
         VaultSettingsDestination.RECYCLE_BIN -> {
+            @Suppress("LongParameterList")
+            fun runRecycleBinBatch(
+                ids: List<Long>,
+                errorMessage: String,
+                @PluralsRes successPluralRes: Int,
+                onBeforeMutation: ((selection: RecycleBinBatchSelection, isUnlocked: Boolean) -> Boolean)? = null,
+                precondition: (RecycleBinBatchSelection) -> Boolean = { true },
+                mutation: suspend (RecycleBinBatchSelection) -> Int,
+            ) {
+                launchRecycleBinBatchMutation(
+                    ids = ids,
+                    trashEntities = observedData.trashEntities,
+                    authSessionManager = authSessionManager,
+                    scope = scope,
+                    feedback = feedback,
+                    context = context,
+                    errorMessage = errorMessage,
+                    retryLabel = strings.retryActionLabel,
+                    successPluralRes = successPluralRes,
+                    onBeforeMutation = onBeforeMutation,
+                    precondition = precondition,
+                    mutation = mutation,
+                )
+            }
             RecycleBinReviewScreen(
                 trashedMessages = trashedMessages,
                 nowMillis = clockMillis(),
@@ -1371,151 +1399,65 @@ private fun VaultDestinationContent(
                     )
                 },
                 onRestoreMessagesToInbox = { ids, allowVaultToCleartext ->
-                    authSessionManager.onVaultUserInteraction()
-                    if (ids.isNotEmpty()) {
-                        val unlocked = authSessionManager.isUnlocked.value
-                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
-                        val safeIds =
-                            if (unlocked) {
-                                ids
-                            } else {
-                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+                    runRecycleBinBatch(
+                        ids = ids,
+                        errorMessage = strings.restoreFromBinErrorMsg,
+                        successPluralRes = R.plurals.recycle_bin_restored_inbox_batch_status,
+                        onBeforeMutation = { selection, unlocked ->
+                            when {
+                                selection.safeIds.isEmpty() -> {
+                                    feedback.showAuthFeedback(strings.blockedOffboardingMsg)
+                                    onLaunchBiometric()
+                                    false
+                                }
+
+                                selection.hasVaultOrigin && (!unlocked || !allowVaultToCleartext) -> {
+                                    feedback.showAuthFeedback(strings.blockedOffboardingMsg)
+                                    if (!unlocked) onLaunchBiometric()
+                                    false
+                                }
+
+                                else -> true
                             }
-                        val hasVaultOrigin =
-                            safeIds.any { targetsById[it]?.originBeforeTrash == MessageStorageState.VAULT_OWNED }
-                        if (safeIds.isEmpty()) {
-                            feedback.showAuthFeedback(strings.blockedOffboardingMsg)
-                            onLaunchBiometric()
-                        } else if (hasVaultOrigin && (!unlocked || !allowVaultToCleartext)) {
-                            feedback.showAuthFeedback(strings.blockedOffboardingMsg)
-                            if (!unlocked) onLaunchBiometric()
-                        } else {
-                            launchGuardedVaultMutation(
-                                scope = scope,
-                                feedback = feedback,
-                                errorMessage = strings.restoreFromBinErrorMsg,
-                                retryLabel = strings.retryActionLabel,
-                                precondition = { !hasVaultOrigin || authSessionManager.isUnlocked.value },
-                                mutation = {
-                                    stateMachine.restoreFromTrash(
-                                        messageMetaIds = safeIds,
-                                        destinationOverride = MessageStorageState.PROVIDER_BACKED,
-                                        allowVaultToCleartext =
-                                            hasVaultOrigin && authSessionManager.isUnlocked.value && allowVaultToCleartext,
-                                    )
-                                },
-                                onSuccess = { restored ->
-                                    val count = restored.size
-                                    val message =
-                                        context.resources.getQuantityString(
-                                            R.plurals.recycle_bin_restored_inbox_batch_status,
-                                            count,
-                                            count,
-                                        )
-                                    feedback.showTransientFeedback(message)
-                                },
-                            )
-                        }
+                        },
+                        precondition = { selection -> !selection.hasVaultOrigin || authSessionManager.isUnlocked.value },
+                    ) { selection ->
+                        stateMachine
+                            .restoreFromTrash(
+                                messageMetaIds = selection.safeIds,
+                                destinationOverride = MessageStorageState.PROVIDER_BACKED,
+                                allowVaultToCleartext =
+                                    selection.hasVaultOrigin &&
+                                        authSessionManager.isUnlocked.value &&
+                                        allowVaultToCleartext,
+                            ).size
                     }
                 },
                 onRestoreMessagesToVault = { ids ->
-                    authSessionManager.onVaultUserInteraction()
-                    if (ids.isNotEmpty()) {
-                        val unlocked = authSessionManager.isUnlocked.value
-                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
-                        val safeIds =
-                            if (unlocked) {
-                                ids
-                            } else {
-                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-                            }
-                        if (safeIds.isNotEmpty()) {
-                            launchGuardedVaultMutation(
-                                scope = scope,
-                                feedback = feedback,
-                                errorMessage = strings.restoreFromBinErrorMsg,
-                                retryLabel = strings.retryActionLabel,
-                                mutation = {
-                                    stateMachine.restoreFromTrash(
-                                        messageMetaIds = safeIds,
-                                        destinationOverride = MessageStorageState.VAULT_OWNED,
-                                    )
-                                },
-                                onSuccess = { restored ->
-                                    val count = restored.size
-                                    val message =
-                                        context.resources.getQuantityString(
-                                            R.plurals.recycle_bin_restored_vault_batch_status,
-                                            count,
-                                            count,
-                                        )
-                                    feedback.showTransientFeedback(message)
-                                },
-                            )
-                        }
+                    runRecycleBinBatch(
+                        ids = ids,
+                        errorMessage = strings.restoreFromBinErrorMsg,
+                        successPluralRes = R.plurals.recycle_bin_restored_vault_batch_status,
+                    ) { selection ->
+                        stateMachine.restoreFromTrash(selection.safeIds, MessageStorageState.VAULT_OWNED).size
                     }
                 },
                 onRestoreAllVisible = { ids ->
-                    authSessionManager.onVaultUserInteraction()
-                    if (ids.isNotEmpty()) {
-                        val unlocked = authSessionManager.isUnlocked.value
-                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
-                        val safeIds =
-                            if (unlocked) {
-                                ids
-                            } else {
-                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-                            }
-                        if (safeIds.isNotEmpty()) {
-                            launchGuardedVaultMutation(
-                                scope = scope,
-                                feedback = feedback,
-                                errorMessage = strings.restoreFromBinErrorMsg,
-                                retryLabel = strings.retryActionLabel,
-                                mutation = { stateMachine.restoreFromTrash(messageMetaIds = safeIds) },
-                                onSuccess = { restored ->
-                                    val count = restored.size
-                                    val message =
-                                        context.resources.getQuantityString(
-                                            R.plurals.recycle_bin_restored_all_batch_status,
-                                            count,
-                                            count,
-                                        )
-                                    feedback.showTransientFeedback(message)
-                                },
-                            )
-                        }
+                    runRecycleBinBatch(
+                        ids = ids,
+                        errorMessage = strings.restoreFromBinErrorMsg,
+                        successPluralRes = R.plurals.recycle_bin_restored_all_batch_status,
+                    ) { selection ->
+                        stateMachine.restoreFromTrash(messageMetaIds = selection.safeIds).size
                     }
                 },
                 onDeleteMessagesForever = { ids ->
-                    authSessionManager.onVaultUserInteraction()
-                    if (ids.isNotEmpty()) {
-                        val unlocked = authSessionManager.isUnlocked.value
-                        val targetsById = observedData.trashEntities.associateBy { it.messageMetaId }
-                        val safeIds =
-                            if (unlocked) {
-                                ids
-                            } else {
-                                ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
-                            }
-                        if (safeIds.isNotEmpty()) {
-                            launchGuardedVaultMutation(
-                                scope = scope,
-                                feedback = feedback,
-                                errorMessage = strings.emptyBinErrorMsg,
-                                retryLabel = strings.retryActionLabel,
-                                mutation = { stateMachine.emptyRecycleBin(specificMessageIds = safeIds) },
-                                onSuccess = { purged ->
-                                    val message =
-                                        context.resources.getQuantityString(
-                                            R.plurals.bin_status_purged_items,
-                                            purged,
-                                            purged,
-                                        )
-                                    feedback.showTransientFeedback(message)
-                                },
-                            )
-                        }
+                    runRecycleBinBatch(
+                        ids = ids,
+                        errorMessage = strings.emptyBinErrorMsg,
+                        successPluralRes = R.plurals.bin_status_purged_items,
+                    ) { selection ->
+                        stateMachine.emptyRecycleBin(specificMessageIds = selection.safeIds)
                     }
                 },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
@@ -1586,6 +1528,58 @@ private fun VaultDestinationContent(
             )
         }
     }
+}
+
+internal data class RecycleBinBatchSelection(
+    val safeIds: List<Long>,
+    val hasVaultOrigin: Boolean,
+)
+
+internal fun resolveRecycleBinBatchSelection(
+    ids: List<Long>,
+    trashEntities: List<MessageMetaEntity>,
+    isVaultUnlocked: Boolean,
+): RecycleBinBatchSelection {
+    val targetsById = trashEntities.associateBy { it.messageMetaId }
+    val safeIds =
+        if (isVaultUnlocked) ids else ids.filter { targetsById[it]?.originBeforeTrash != MessageStorageState.VAULT_OWNED }
+    val hasVaultOrigin = safeIds.any { targetsById[it]?.originBeforeTrash == MessageStorageState.VAULT_OWNED }
+    return RecycleBinBatchSelection(safeIds = safeIds, hasVaultOrigin = hasVaultOrigin)
+}
+
+@Suppress("LongParameterList")
+internal fun launchRecycleBinBatchMutation(
+    ids: List<Long>,
+    trashEntities: List<MessageMetaEntity>,
+    authSessionManager: VaultAuthSessionManager,
+    scope: CoroutineScope,
+    feedback: VaultRouteFeedbackCoordinator,
+    context: Context,
+    errorMessage: String,
+    retryLabel: String,
+    @PluralsRes successPluralRes: Int,
+    onBeforeMutation: ((selection: RecycleBinBatchSelection, isUnlocked: Boolean) -> Boolean)? = null,
+    precondition: (RecycleBinBatchSelection) -> Boolean = { true },
+    mutation: suspend (RecycleBinBatchSelection) -> Int,
+): Job? {
+    authSessionManager.onVaultUserInteraction()
+    if (ids.isEmpty()) return null
+    val isUnlocked = authSessionManager.isUnlocked.value
+    val selection = resolveRecycleBinBatchSelection(ids, trashEntities, isUnlocked)
+    if (onBeforeMutation != null && !onBeforeMutation(selection, isUnlocked)) return null
+    if (selection.safeIds.isEmpty()) return null
+    return launchGuardedVaultMutation(
+        scope = scope,
+        feedback = feedback,
+        errorMessage = errorMessage,
+        retryLabel = retryLabel,
+        precondition = { precondition(selection) },
+        mutation = { mutation(selection) },
+        onSuccess = { count ->
+            val message = context.resources.getQuantityString(successPluralRes, count, count)
+            feedback.showTransientFeedback(message)
+        },
+    )
 }
 
 @Suppress("LongParameterList")
