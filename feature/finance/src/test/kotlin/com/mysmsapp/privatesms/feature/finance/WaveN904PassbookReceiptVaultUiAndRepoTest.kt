@@ -4,10 +4,16 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -266,6 +272,42 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(receipt.attachmentId), deletedIds)
+    }
+
+    @Test
+    fun `PassbookReceiptAttachmentsStrip scopes polite liveRegion to feedback text and keeps dismiss button interactive`() {
+        var dismissClicks = 0
+        val dismissCd = context.getString(R.string.passbook_receipt_dismiss_feedback_cd)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookReceiptAttachmentsStrip(
+                    attachments = emptyList(),
+                    isAttaching = false,
+                    feedbackMessage = "Receipt saved",
+                    onAddPhotoClick = {},
+                    onAddPdfClick = {},
+                    onPreviewAttachment = {},
+                    onDeleteAttachment = {},
+                    onDismissFeedback = { dismissClicks += 1 },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithContentDescription(dismissCd)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
+
+        composeRule.waitForIdle()
+        assertEquals(1, dismissClicks)
     }
 
     private fun createTinyPngBytes(): ByteArray {
