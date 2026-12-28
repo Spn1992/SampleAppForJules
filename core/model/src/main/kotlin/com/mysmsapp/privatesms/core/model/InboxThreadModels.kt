@@ -58,7 +58,8 @@ enum class InboxSwipeAction {
 
 /**
  * Configurable double-tap gesture actions supported on conversation message bubbles.
- * Defaults to [STAR] so double-tap works locally without sending accidental carrier SMS messages.
+ * Defaults to [OFF] so single-tap bubble clicks fire without double-tap disambiguation delay
+ * on new installs while preserving any explicitly saved preference.
  */
 enum class ConversationDoubleTapAction {
     OFF,
@@ -69,7 +70,7 @@ enum class ConversationDoubleTapAction {
     ;
 
     companion object {
-        val DEFAULT: ConversationDoubleTapAction = STAR
+        val DEFAULT: ConversationDoubleTapAction = OFF
 
         fun fromStorageName(
             raw: String?,

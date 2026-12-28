@@ -2450,6 +2450,7 @@ fun ConversationMoveRuleScreen(
             onToggleStarMessage = onToggleStarMessage,
             onCopyMessage = onCopyMessage,
             onReplyMessage = currentHandleStartQuotedReply,
+            onShowFeedback = currentReportActionFeedback,
         )
     val quotedOriginalMessageIdByMessageId =
         remember(state.messages, state.mmsMetaByMessageId, quoteAttachmentFallbackLabel) {
@@ -2460,7 +2461,13 @@ fun ConversationMoveRuleScreen(
             )
         }
     val rowCallbacks =
-        remember(context, resources, quotedOriginalMessageIdByMessageId, onDoubleTapMessage) {
+        remember(
+            context,
+            resources,
+            quotedOriginalMessageIdByMessageId,
+            onDoubleTapMessage,
+            state.doubleTapMessageAction,
+        ) {
             ConversationRowCallbacks(
                 onSelectMessage = { id ->
                     if (currentEffectiveMultiSelectActive) {
@@ -2471,6 +2478,7 @@ fun ConversationMoveRuleScreen(
                 },
                 onLongPressMessage = { id -> currentOnLongPressMessage(id) },
                 onDoubleTapMessage = onDoubleTapMessage,
+                doubleTapMessageAction = state.doubleTapMessageAction,
                 onToggleSelectionAction = { id -> currentHandleToggleSelection(id) },
                 onReplyMessage = { id -> currentHandleStartQuotedReply(id) },
                 onJumpToQuotedMessage = { id -> currentHandleJumpToMessage(id) },
@@ -4567,6 +4575,7 @@ private data class ConversationRowCallbacks(
     val onSelectMessage: (String) -> Unit,
     val onLongPressMessage: (String) -> Unit,
     val onDoubleTapMessage: ((String) -> Unit)? = null,
+    val doubleTapMessageAction: ConversationDoubleTapAction = ConversationDoubleTapAction.OFF,
     val onToggleSelectionAction: (String) -> Unit,
     val onReplyMessage: (String) -> Unit = {},
     val onJumpToQuotedMessage: (String) -> Unit = {},
@@ -5780,6 +5789,8 @@ private fun Modifier.messageSelectionSemantics(
     isSelected: Boolean,
     onToggleSelectionAction: (() -> Unit)?,
     onReplyAction: (() -> Unit)? = null,
+    doubleTapActionLabel: String? = null,
+    onDoubleTapAction: (() -> Unit)? = null,
 ): Modifier {
     val selectActionLabel =
         stringResource(if (isSelected) R.string.inbox_a11y_deselect_message else R.string.inbox_a11y_select_message)
@@ -5821,10 +5832,47 @@ private fun Modifier.messageSelectionSemantics(
                         },
                     )
                 }
+                buildDoubleTapCustomAccessibilityAction(
+                    isSelectionMode = isSelectionMode,
+                    doubleTapActionLabel = doubleTapActionLabel,
+                    replyActionLabel = if (onReplyAction != null) replyActionLabel else null,
+                    onDoubleTapAction = onDoubleTapAction,
+                )?.let(::add)
             }
         if (actions.isNotEmpty()) {
             customActions = actions
         }
+    }
+}
+
+private fun buildDoubleTapCustomAccessibilityAction(
+    isSelectionMode: Boolean,
+    doubleTapActionLabel: String?,
+    replyActionLabel: String?,
+    onDoubleTapAction: (() -> Unit)?,
+): CustomAccessibilityAction? {
+    if (isSelectionMode || onDoubleTapAction == null) return null
+    val trimmedLabel = doubleTapActionLabel?.trim().orEmpty()
+    if (trimmedLabel.isEmpty() || trimmedLabel == replyActionLabel) return null
+    return CustomAccessibilityAction(label = trimmedLabel) {
+        onDoubleTapAction()
+        true
+    }
+}
+
+@Composable
+private fun resolveDoubleTapAccessibilityLabel(
+    action: ConversationDoubleTapAction,
+    isSelectionMode: Boolean,
+    hasDoubleClickHandler: Boolean,
+): String? {
+    if (isSelectionMode || !hasDoubleClickHandler) return null
+    return when (action) {
+        ConversationDoubleTapAction.OFF -> null
+        ConversationDoubleTapAction.STAR -> stringResource(R.string.inbox_a11y_double_tap_star)
+        ConversationDoubleTapAction.COPY -> stringResource(R.string.inbox_a11y_double_tap_copy)
+        ConversationDoubleTapAction.QUICK_REACT -> stringResource(R.string.inbox_a11y_double_tap_quick_react)
+        ConversationDoubleTapAction.REPLY -> stringResource(R.string.inbox_a11y_reply_message)
     }
 }
 
@@ -5875,11 +5923,18 @@ private fun SmsBubbleContainer(
     val isOtpMessage = MessageLabel.OTP in item.decision.labels
     val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
+    val doubleTapAction = callbacks.doubleTapMessageAction
     val doubleTapCallback = callbacks.onDoubleTapMessage
     val onDoubleClick =
         remember(messageId, isSelectionMode, doubleTapCallback) {
             resolveBubbleDoubleClick(messageId, isSelectionMode, doubleTapCallback)
         }
+    val doubleTapActionLabel =
+        resolveDoubleTapAccessibilityLabel(
+            action = doubleTapAction,
+            isSelectionMode = isSelectionMode,
+            hasDoubleClickHandler = onDoubleClick != null,
+        )
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
     val onReplyAction = remember(messageId, callbacks) { { callbacks.onReplyMessage(messageId) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
@@ -5914,6 +5969,8 @@ private fun SmsBubbleContainer(
                                 isSelected = isSelected,
                                 onToggleSelectionAction = onToggleSelectionAction,
                                 onReplyAction = onReplyAction,
+                                doubleTapActionLabel = doubleTapActionLabel,
+                                onDoubleTapAction = onDoubleClick,
                             ).combinedClickable(
                                 role = if (isSelectionMode) Role.Checkbox else Role.Button,
                                 onClickLabel = if (isSelectionMode) selectActionLabel else null,
@@ -9282,6 +9339,9 @@ private data class BubbleDoubleTapHandlers(
     val onCopyMessage: (String) -> Unit,
     val onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)?,
     val onReplyMessage: (String) -> Unit,
+    val onShowFeedback: (String) -> Unit = {},
+    val isDefaultSmsApp: Boolean = true,
+    val isSending: Boolean = false,
 )
 
 @Composable
@@ -9345,6 +9405,7 @@ private fun rememberBubbleDoubleTapCallback(
     onToggleStarMessage: (String) -> Unit,
     onCopyMessage: (String) -> Unit,
     onReplyMessage: (String) -> Unit,
+    onShowFeedback: (String) -> Unit,
 ): ((String) -> Unit)? {
     val currentAction by rememberUpdatedState(state.doubleTapMessageAction)
     val currentMessages by rememberUpdatedState(state.messages)
@@ -9352,6 +9413,9 @@ private fun rememberBubbleDoubleTapCallback(
     val currentOnCopy by rememberUpdatedState(onCopyMessage)
     val currentOnSendQuickReaction by rememberUpdatedState(state.actionBridge?.onSendQuickReaction)
     val currentOnReply by rememberUpdatedState(onReplyMessage)
+    val currentOnShowFeedback by rememberUpdatedState(onShowFeedback)
+    val currentIsDefaultSmsApp by rememberUpdatedState(state.isSmsRoleHeld)
+    val currentIsSending by rememberUpdatedState(state.isSendingReply || state.pendingDelayedSend != null)
     val enabled = state.doubleTapMessageAction != ConversationDoubleTapAction.OFF
     return remember(context, clipboardLabelSms, enabled) {
         if (!enabled) {
@@ -9369,6 +9433,9 @@ private fun rememberBubbleDoubleTapCallback(
                             onCopyMessage = currentOnCopy,
                             onSendQuickReaction = currentOnSendQuickReaction,
                             onReplyMessage = currentOnReply,
+                            onShowFeedback = currentOnShowFeedback,
+                            isDefaultSmsApp = currentIsDefaultSmsApp,
+                            isSending = currentIsSending,
                         ),
                 )
             }
@@ -9389,7 +9456,10 @@ private fun dispatchBubbleDoubleTapAction(
         ConversationDoubleTapAction.OFF -> Unit
         ConversationDoubleTapAction.STAR -> handlers.onToggleStarMessage(messageId)
         ConversationDoubleTapAction.COPY -> {
-            if (item.sms.body.isBlank()) return
+            if (item.sms.body.isBlank()) {
+                handlers.onShowFeedback(context.getString(R.string.inbox_feedback_nothing_to_copy))
+                return
+            }
             val isOtp = MessageLabel.OTP in item.decision.labels
             copyTextToClipboard(
                 context = context,
@@ -9399,11 +9469,27 @@ private fun dispatchBubbleDoubleTapAction(
             )
             handlers.onCopyMessage(item.sms.body)
         }
-        ConversationDoubleTapAction.QUICK_REACT -> {
-            val heartEmoji = DEFAULT_QUICK_REACTION_EMOJIS.getOrElse(1) { "❤️" }
-            handlers.onSendQuickReaction?.invoke(item, heartEmoji)
-        }
+        ConversationDoubleTapAction.QUICK_REACT -> dispatchBubbleQuickReactAction(item, context, handlers)
         ConversationDoubleTapAction.REPLY -> handlers.onReplyMessage(messageId)
+    }
+}
+
+private fun dispatchBubbleQuickReactAction(
+    item: EvaluatedSmsMessage,
+    context: Context,
+    handlers: BubbleDoubleTapHandlers,
+) {
+    when {
+        !handlers.isDefaultSmsApp ->
+            handlers.onShowFeedback(context.getString(R.string.inbox_feedback_quick_react_default_sms_required))
+        handlers.isSending ->
+            handlers.onShowFeedback(context.getString(R.string.inbox_feedback_quick_react_send_in_progress))
+        handlers.onSendQuickReaction == null ->
+            handlers.onShowFeedback(context.getString(R.string.inbox_feedback_quick_react_unavailable))
+        else -> {
+            val heartEmoji = DEFAULT_QUICK_REACTION_EMOJIS.getOrElse(1) { "❤️" }
+            handlers.onSendQuickReaction.invoke(item, heartEmoji)
+        }
     }
 }
 

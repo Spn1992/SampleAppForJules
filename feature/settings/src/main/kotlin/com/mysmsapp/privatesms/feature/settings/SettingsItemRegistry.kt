@@ -7,6 +7,7 @@ internal object SettingsItemKeys {
     // Appearance & Inbox
     const val MSG_APPEARANCE = "msg_appearance"
     const val MSG_SWIPE_GESTURES = "msg_swipe_gestures"
+    const val MSG_CONVERSATION_GESTURES = "msg_conversation_gestures"
     const val MSG_DEFAULT_TAB = "msg_default_tab"
     const val MSG_INBOX_EXPERIENCE = "msg_inbox_experience"
 
@@ -78,6 +79,7 @@ internal enum class SettingsSectionGroup(
 ) {
     APPEARANCE("header_appearance", R.string.settings_group_appearance),
     INBOX_ORGANIZATION("header_inbox_organization", R.string.settings_group_inbox_organization),
+    CONVERSATIONS("header_conversations", R.string.settings_group_conversations),
     DEFAULT_SMS("header_default_sms", R.string.settings_group_default_sms),
     DELIVERY_ENCODING("header_delivery_encoding", R.string.settings_group_delivery_encoding),
     SIM_MMS("header_sim_mms", R.string.settings_group_sim_mms),
@@ -190,14 +192,13 @@ private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
             hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
             sectionGroup = SettingsSectionGroup.INBOX_ORGANIZATION,
             titleRes = R.string.settings_swipe_gestures_title,
-            keywords = "inbox swipe gestures left right archive pin delete star double tap message bubble copy react reply",
+            keywords = "inbox swipe gestures left right archive pin delete",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_swipe_gestures_title,
                     R.string.settings_swipe_gestures_subtitle,
                     R.string.settings_swipe_left_title,
                     R.string.settings_swipe_right_title,
-                    R.string.settings_double_tap_message_title,
                 ),
         ),
         SettingsRegistryEntry(
@@ -250,6 +251,21 @@ private val AppearanceInboxEntries: List<SettingsRegistryEntry> =
                     R.string.settings_smart_sorting_title,
                     R.string.settings_smart_sorting_subtitle,
                     R.string.settings_smart_sorting_create_folder_cta,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.MSG_CONVERSATION_GESTURES,
+            searchKey = "conversation_gestures",
+            hostSubScreen = SettingsSubScreen.APPEARANCE_INBOX,
+            sectionGroup = SettingsSectionGroup.CONVERSATIONS,
+            titleRes = R.string.settings_conversation_gestures_title,
+            keywords = "conversation gestures double tap message bubble star copy quick react reply",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_conversation_gestures_title,
+                    R.string.settings_conversation_gestures_subtitle,
+                    R.string.settings_double_tap_message_title,
+                    R.string.settings_double_tap_quick_react_sms_note,
                 ),
         ),
     )
