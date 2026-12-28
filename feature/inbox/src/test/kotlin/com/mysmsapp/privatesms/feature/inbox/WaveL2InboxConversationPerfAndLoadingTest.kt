@@ -13,7 +13,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -32,6 +34,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.designsystem.component.JUMP_TO_LATEST_ANNOUNCEMENT_THROTTLE_MS
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -70,6 +73,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 @Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
@@ -294,6 +298,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 messages = initialMessages + inbound1 + inbound2,
                 pendingScheduledMessages = listOf(pendingScheduled),
             )
+        composeRule.mainClock.advanceTimeBy(JUMP_TO_LATEST_ANNOUNCEMENT_THROTTLE_MS)
         composeRule.waitForIdle()
         assertJumpToLatestBadgeState(expectedCount = 2, expectedBadgeLabel = "2")
 
@@ -319,8 +324,21 @@ class WaveL2InboxConversationPerfAndLoadingTest {
         composeRule
             .onNodeWithTag("conversation_jump_to_latest_button")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .assertContentDescriptionEquals(expectedCd)
         if (expectedCount > 0) {
+            val expectedAnnouncement =
+                context.resources.getQuantityString(
+                    DesignSystemR.plurals.jump_to_latest_unread_announcement,
+                    expectedCount,
+                    expectedCount,
+                )
+            composeRule
+                .onNode(
+                    SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and
+                        hasContentDescription(expectedAnnouncement),
+                ).assertExists()
+                .assertHasNoClickAction()
             composeRule.onNodeWithTag("conversation_jump_to_latest_badge").assertIsDisplayed()
             val label = expectedBadgeLabel ?: expectedCount.toString()
             composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()

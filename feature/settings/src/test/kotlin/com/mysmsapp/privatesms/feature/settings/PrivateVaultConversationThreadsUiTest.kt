@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,12 +29,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,6 +54,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.designsystem.component.JUMP_TO_LATEST_ANNOUNCEMENT_THROTTLE_MS
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -78,6 +82,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 @Suppress("LargeClass", "TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
@@ -765,9 +770,11 @@ class PrivateVaultConversationThreadsUiTest {
         composeRule
             .onNodeWithTag("private_vault_jump_to_latest_button")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .assertContentDescriptionEquals(
                 context.resources.getQuantityString(R.plurals.private_vault_jump_to_latest_unread_cd, 1, 1),
             )
+        assertVaultJumpToLatestUnreadAnnouncement(context, expectedCount = 1)
         composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertIsDisplayed()
         composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("1", useUnmergedTree = false).assertDoesNotExist()
@@ -775,13 +782,16 @@ class PrivateVaultConversationThreadsUiTest {
         val incoming2 = sampleConversationMessage(id = 22L, isOutbound = false, body = "Vault inbound 22")
         val incoming3 = sampleConversationMessage(id = 23L, isOutbound = false, body = "Vault inbound 23")
         messages = messages + incoming2 + incoming3
+        composeRule.mainClock.advanceTimeBy(JUMP_TO_LATEST_ANNOUNCEMENT_THROTTLE_MS)
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("private_vault_jump_to_latest_button")
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
             .assertContentDescriptionEquals(
                 context.resources.getQuantityString(R.plurals.private_vault_jump_to_latest_unread_cd, 3, 3),
             )
+        assertVaultJumpToLatestUnreadAnnouncement(context, expectedCount = 3)
         composeRule.onNodeWithText("3", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("3", useUnmergedTree = false).assertDoesNotExist()
 
@@ -796,6 +806,24 @@ class PrivateVaultConversationThreadsUiTest {
             .assertIsDisplayed()
             .assertContentDescriptionEquals(context.getString(R.string.private_vault_jump_to_latest_cd))
         composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertDoesNotExist()
+    }
+
+    private fun assertVaultJumpToLatestUnreadAnnouncement(
+        context: android.content.Context,
+        expectedCount: Int,
+    ) {
+        val expectedAnnouncement =
+            context.resources.getQuantityString(
+                DesignSystemR.plurals.jump_to_latest_unread_announcement,
+                expectedCount,
+                expectedCount,
+            )
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and
+                    hasContentDescription(expectedAnnouncement),
+            ).assertExists()
+            .assertHasNoClickAction()
     }
 
     @Test
