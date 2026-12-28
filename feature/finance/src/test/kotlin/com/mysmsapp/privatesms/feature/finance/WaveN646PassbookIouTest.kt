@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import android.os.Build
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -1198,4 +1202,300 @@ class WaveN646PassbookIouSettlementFlowTest {
         assertEquals(3, dismissCount)
         assertEquals(0, recordCount)
     }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LongMethod")
+class WaveN646PassbookIouAccessibilityTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `PassbookIouCounterpartySheet exposes distinct accessible names with visible-label prefixes when unmasked`() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val dueMillis =
+                LocalDate
+                    .of(2026, 11, 18)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            val openLentWithDue =
+                PassbookIouEntry(
+                    iouId = "iou-a11y-1",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 80_000L,
+                    dueDateEpochMillis = dueMillis,
+                    updatedAtEpochMillis = 3_000L,
+                )
+            val openBorrowedNoDue =
+                PassbookIouEntry(
+                    iouId = "iou-a11y-2",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.BORROWED,
+                    principalAmountPaise = 40_000L,
+                    updatedAtEpochMillis = 2_000L,
+                )
+            val settledLentNoDue =
+                PassbookIouEntry(
+                    iouId = "iou-a11y-3",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 50_000L,
+                    settlementStatus = PassbookIouStatus.SETTLED,
+                    updatedAtEpochMillis = 1_000L,
+                )
+            val settledLink =
+                PassbookIouSettlementLink(
+                    settlementId = "s-a11y-3",
+                    iouId = "iou-a11y-3",
+                    amountPaise = 50_000L,
+                    settledAtEpochMillis = 1_500L,
+                )
+            val counterparty =
+                PassbookIouCalculator
+                    .evaluateLedger(
+                        entries = listOf(openLentWithDue, openBorrowedNoDue, settledLentNoDue),
+                        settlementLinks = listOf(settledLink),
+                    ).counterparties
+                    .first()
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PassbookIouCounterpartySheet(
+                        counterparty = counterparty,
+                        hideBalances = false,
+                        onDismiss = {},
+                        onEditEntry = {},
+                        onOpenSettlement = {},
+                    )
+                }
+            }
+
+            val edit1 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-a11y-1"))
+            val edit2 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-a11y-2"))
+            val edit3 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-a11y-3"))
+            assertEquals(3, setOf(edit1, edit2, edit3).size)
+            assertTrue(
+                "Edit 1 should include direction, amount, and due date: $edit1",
+                edit1.contains("Lent") && edit1.contains("₹800") && edit1.contains("18 Nov 2026"),
+            )
+            assertTrue(
+                "Edit 2 should include direction and amount without due date: $edit2",
+                edit2.contains("Borrowed") && edit2.contains("₹400") && !edit2.contains("due", ignoreCase = true),
+            )
+            assertFalse("Edit 2 must not end with trailing separator: $edit2", edit2.trimEnd().endsWith(","))
+            assertTrue("Edit 3 should use principal amount when settled: $edit3", edit3.contains("Lent") && edit3.contains("₹500"))
+
+            val settle1 = contentDescriptionOf(PassbookIouTestTags.settleButton("iou-a11y-1"))
+            val settle2 = contentDescriptionOf(PassbookIouTestTags.settleButton("iou-a11y-2"))
+            val history3 = contentDescriptionOf(PassbookIouTestTags.viewHistoryButton("iou-a11y-3"))
+            assertEquals(2, setOf(settle1, settle2).size)
+            assertTrue("Settle 1 must start with visible label 'Settle': $settle1", settle1.startsWith("Settle"))
+            assertTrue(
+                "Settle 1 must include entry details and due date: $settle1",
+                settle1.contains("Lent") && settle1.contains("₹800") && settle1.contains("18 Nov 2026"),
+            )
+            assertTrue("Settle 2 must start with visible label 'Settle': $settle2", settle2.startsWith("Settle"))
+            assertTrue(
+                "Settle 2 must include entry details without due date: $settle2",
+                settle2.contains("Borrowed") && settle2.contains("₹400") && !settle2.contains("due", ignoreCase = true),
+            )
+            assertFalse("Settle 2 must not end with trailing separator: $settle2", settle2.trimEnd().endsWith(","))
+            assertTrue(
+                "History 3 must start with visible label 'View settlement history': $history3",
+                history3.startsWith("View settlement history"),
+            )
+            assertTrue("History 3 must include principal amount: $history3", history3.contains("Lent") && history3.contains("₹500"))
+
+            composeRule
+                .onNodeWithTag(PassbookIouTestTags.COUNTERPARTY_SHEET)
+                .fetchSemanticsNode()
+                .assertSubtreeVoiceLabelAndToggleSemantics()
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `PassbookIouCounterpartySheet keeps accessible names privacy-safe and distinct when hideBalances is true`() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val dueMillis =
+                LocalDate
+                    .of(2026, 11, 18)
+                    .atStartOfDay(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
+            val openLentWithDue =
+                PassbookIouEntry(
+                    iouId = "iou-mask-a11y-1",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 80_000L,
+                    dueDateEpochMillis = dueMillis,
+                    updatedAtEpochMillis = 3_000L,
+                )
+            val openBorrowedNoDue =
+                PassbookIouEntry(
+                    iouId = "iou-mask-a11y-2",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.BORROWED,
+                    principalAmountPaise = 40_000L,
+                    updatedAtEpochMillis = 2_000L,
+                )
+            val settledLentNoDue =
+                PassbookIouEntry(
+                    iouId = "iou-mask-a11y-3",
+                    counterpartyName = "Meera",
+                    normalizedCounterpartyKey = "meera",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 50_000L,
+                    settlementStatus = PassbookIouStatus.SETTLED,
+                    updatedAtEpochMillis = 1_000L,
+                )
+            val settledLink =
+                PassbookIouSettlementLink(
+                    settlementId = "s-mask-a11y-3",
+                    iouId = "iou-mask-a11y-3",
+                    amountPaise = 50_000L,
+                    settledAtEpochMillis = 1_500L,
+                )
+            val counterparty =
+                PassbookIouCalculator
+                    .evaluateLedger(
+                        entries = listOf(openLentWithDue, openBorrowedNoDue, settledLentNoDue),
+                        settlementLinks = listOf(settledLink),
+                    ).counterparties
+                    .first()
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PassbookIouCounterpartySheet(
+                        counterparty = counterparty,
+                        hideBalances = true,
+                        onDismiss = {},
+                        onEditEntry = {},
+                        onOpenSettlement = {},
+                    )
+                }
+            }
+
+            val edit1 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-mask-a11y-1"))
+            val edit2 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-mask-a11y-2"))
+            val edit3 = contentDescriptionOf(PassbookIouTestTags.editButton("iou-mask-a11y-3"))
+            val settle1 = contentDescriptionOf(PassbookIouTestTags.settleButton("iou-mask-a11y-1"))
+            val settle2 = contentDescriptionOf(PassbookIouTestTags.settleButton("iou-mask-a11y-2"))
+            val history3 = contentDescriptionOf(PassbookIouTestTags.viewHistoryButton("iou-mask-a11y-3"))
+
+            assertEquals(3, setOf(edit1, edit2, edit3).size)
+            assertEquals(2, setOf(settle1, settle2).size)
+            assertTrue("Settle 1 must start with visible label 'Settle': $settle1", settle1.startsWith("Settle"))
+            assertTrue("Settle 2 must start with visible label 'Settle': $settle2", settle2.startsWith("Settle"))
+            assertTrue(
+                "History 3 must start with visible label 'View settlement history': $history3",
+                history3.startsWith("View settlement history"),
+            )
+
+            listOf(edit1, edit2, edit3, settle1, settle2, history3).forEach { cd ->
+                assertFalse("Masked label must not leak 800: $cd", cd.contains("800"))
+                assertFalse("Masked label must not leak 400: $cd", cd.contains("400"))
+                assertFalse("Masked label must not leak 500: $cd", cd.contains("500"))
+                assertFalse("Masked label must not leak currency symbol: $cd", cd.contains("₹"))
+                assertTrue("Masked label must include hidden-amount placeholder: $cd", cd.contains("hidden", ignoreCase = true))
+            }
+
+            listOf(
+                PassbookIouTestTags.editButton("iou-mask-a11y-1"),
+                PassbookIouTestTags.editButton("iou-mask-a11y-2"),
+                PassbookIouTestTags.editButton("iou-mask-a11y-3"),
+                PassbookIouTestTags.settleButton("iou-mask-a11y-1"),
+                PassbookIouTestTags.settleButton("iou-mask-a11y-2"),
+                PassbookIouTestTags.viewHistoryButton("iou-mask-a11y-3"),
+            ).map { tag -> composeRule.onNodeWithTag(tag).fetchSemanticsNode() }
+                .let(::assertVoiceLabelAndToggleSemantics)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `PassbookIouSettlementSheet announces empty repayment transaction picker with polite live region`() {
+        val openEntry =
+            PassbookIouEntry(
+                iouId = "iou-empty-tx-1",
+                counterpartyName = "Aarav",
+                normalizedCounterpartyKey = "aarav",
+                direction = PassbookIouDirection.LENT,
+                principalAmountPaise = 90_000L,
+            )
+        val entrySummary = PassbookIouCalculator.evaluateEntry(openEntry, emptyList())
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookIouSettlementSheet(
+                    entrySummary = entrySummary,
+                    candidateTransactions = emptyList(),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onRecordSettlement = { _, _, _, _ -> },
+                    onDeleteSettlement = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookIouTestTags.SETTLEMENT_MODE_TX).performClick()
+        composeRule.waitForIdle()
+
+        val emptyNoticeNode =
+            composeRule
+                .onNodeWithText("No recent transactions available to link. Use Cash settlement instead.")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            LiveRegionMode.Polite,
+            emptyNoticeNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+    }
+
+    @Test
+    fun `PassbookTransactionIouSection marks section title with heading semantics`() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookTransactionIouSection(
+                    linkedIouSummaries = emptyList(),
+                    isEffectivelyMasked = false,
+                    onMarkOrEditIou = {},
+                )
+            }
+        }
+
+        val headingNode =
+            composeRule
+                .onNodeWithText("IOU (Lent or Borrowed)")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertTrue(
+            "Section title must expose heading semantics",
+            SemanticsProperties.Heading in headingNode.config,
+        )
+    }
+
+    private fun contentDescriptionOf(testTag: String): String =
+        composeRule
+            .onNodeWithTag(testTag)
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.ContentDescription)
+            ?.joinToString(separator = " ")
+            .orEmpty()
 }

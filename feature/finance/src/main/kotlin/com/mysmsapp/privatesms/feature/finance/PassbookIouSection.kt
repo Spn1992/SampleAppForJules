@@ -589,6 +589,30 @@ internal fun PassbookIouCounterpartySheet(
                     } else {
                         stringResource(R.string.passbook_iou_status_open)
                     }
+                val isEntrySettled =
+                    entrySummary.effectiveStatus == PassbookIouStatus.SETTLED ||
+                        entrySummary.remainingPaise == 0L
+                val entrySpokenAmount =
+                    if (isEntrySettled) {
+                        principalDisplay.spokenText
+                    } else {
+                        remainingDisplay.spokenText
+                    }
+                val dueDateText =
+                    entry.dueDateEpochMillis?.let { dueDateMillis ->
+                        Instant
+                            .ofEpochMilli(dueDateMillis)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .format(IOU_DISPLAY_DATE_FORMATTER)
+                    }
+                val actionDescriptions =
+                    passbookIouEntryActionDescriptions(
+                        directionLabel = directionLabel,
+                        counterpartyName = entry.counterpartyName,
+                        spokenAmount = entrySpokenAmount,
+                        dueDateText = dueDateText,
+                    )
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -626,8 +650,7 @@ internal fun PassbookIouCounterpartySheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Edit,
-                                    contentDescription =
-                                        stringResource(R.string.passbook_iou_edit_cd, entry.counterpartyName),
+                                    contentDescription = actionDescriptions.edit,
                                 )
                             }
                         }
@@ -648,14 +671,7 @@ internal fun PassbookIouCounterpartySheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        val dueDateMillis = entry.dueDateEpochMillis
-                        if (dueDateMillis != null) {
-                            val dueDateText =
-                                Instant
-                                    .ofEpochMilli(dueDateMillis)
-                                    .atZone(ZoneId.systemDefault())
-                                    .toLocalDate()
-                                    .format(IOU_DISPLAY_DATE_FORMATTER)
+                        if (dueDateText != null) {
                             Text(
                                 text = stringResource(R.string.passbook_iou_entry_due_date, dueDateText),
                                 style = MaterialTheme.typography.bodySmall,
@@ -676,9 +692,6 @@ internal fun PassbookIouCounterpartySheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        val isEntrySettled =
-                            entrySummary.effectiveStatus == PassbookIouStatus.SETTLED ||
-                                entrySummary.remainingPaise == 0L
                         if (isEntrySettled) {
                             PrivateSmsOutlinedButton(
                                 onClick = { onOpenSettlement(entrySummary) },
@@ -686,6 +699,7 @@ internal fun PassbookIouCounterpartySheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = actionDescriptions.viewHistory }
                                         .testTag(PassbookIouTestTags.viewHistoryButton(entry.iouId)),
                             ) {
                                 Text(stringResource(R.string.passbook_iou_view_history_cta))
@@ -697,6 +711,7 @@ internal fun PassbookIouCounterpartySheet(
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = actionDescriptions.settle }
                                         .testTag(PassbookIouTestTags.settleButton(entry.iouId)),
                             ) {
                                 Text(stringResource(R.string.passbook_iou_settle_cta))
@@ -708,6 +723,72 @@ internal fun PassbookIouCounterpartySheet(
         }
     }
 }
+
+private data class PassbookIouEntryActionDescriptions(
+    val edit: String,
+    val settle: String,
+    val viewHistory: String,
+)
+
+@Composable
+private fun passbookIouEntryActionDescriptions(
+    directionLabel: String,
+    counterpartyName: String,
+    spokenAmount: String,
+    dueDateText: String?,
+): PassbookIouEntryActionDescriptions =
+    if (dueDateText != null) {
+        PassbookIouEntryActionDescriptions(
+            edit =
+                stringResource(
+                    R.string.passbook_iou_edit_due_date_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                    dueDateText,
+                ),
+            settle =
+                stringResource(
+                    R.string.passbook_iou_settle_due_date_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                    dueDateText,
+                ),
+            viewHistory =
+                stringResource(
+                    R.string.passbook_iou_view_history_due_date_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                    dueDateText,
+                ),
+        )
+    } else {
+        PassbookIouEntryActionDescriptions(
+            edit =
+                stringResource(
+                    R.string.passbook_iou_edit_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                ),
+            settle =
+                stringResource(
+                    R.string.passbook_iou_settle_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                ),
+            viewHistory =
+                stringResource(
+                    R.string.passbook_iou_view_history_cd,
+                    directionLabel,
+                    counterpartyName,
+                    spokenAmount,
+                ),
+        )
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
@@ -1168,7 +1249,7 @@ internal fun PassbookIouSettlementSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (repaymentCandidates.isEmpty()) {
-                        Text(
+                        AccessibleInlineStatusText(
                             text = stringResource(R.string.passbook_iou_settlement_tx_picker_empty),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1487,6 +1568,7 @@ internal fun PassbookTransactionIouSection(
                 text = stringResource(R.string.passbook_detail_iou_section_title),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
             )
             if (singleSummary != null) {
                 PassbookTransactionSingleIouSummary(
