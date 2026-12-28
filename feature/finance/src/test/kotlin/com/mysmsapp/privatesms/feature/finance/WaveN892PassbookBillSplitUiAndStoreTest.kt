@@ -3,16 +3,27 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -465,6 +476,218 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
         assertEquals(90_000L, savedParticipants.first().amountPaise)
     }
 
+    @Test
+    fun `SplitBillSheet merges include-self checkbox, scopes labels, exposes field errors, and avoids nested live regions`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookSplitBillSheet(
+                    transaction = sampleDinnerTransaction(),
+                    existingLinkedIous = emptyList(),
+                    existingCounterpartyNames = listOf("Aarav", "Diya"),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSaveSplit = { _, _, _, _ -> },
+                    onClearSplit = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Mode group label is visible outside selectableGroup.
+        composeRule.onNodeWithText("Split mode").assertIsDisplayed()
+
+        // 2. Include-self row is a single merged Role.Checkbox toggleable node.
+        val includeSelf = composeRule.onNodeWithTag(PassbookSplitBillTestTags.INCLUDE_SELF_CHECKBOX)
+        val initialCheckNode = includeSelf.fetchSemanticsNode()
+        assertEquals(Role.Checkbox, initialCheckNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(ToggleableState.On, initialCheckNode.config.getOrNull(SemanticsProperties.ToggleableState))
+        assertTrue(joinedTextOf(initialCheckNode).contains("Include yourself in this split"))
+
+        includeSelf.performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            ToggleableState.Off,
+            includeSelf.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState),
+        )
+        includeSelf.performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            ToggleableState.On,
+            includeSelf.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState),
+        )
+
+        // 3. Field-level error on blank participant name, and fallback "Person 1" label in Exact/Percent/Shares.
+        val name0Error =
+            composeRule
+                .onNodeWithTag(PassbookSplitBillTestTags.participantNameInput(0))
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Error)
+        assertNotNull("Expected error semantics on blank participant name", name0Error)
+
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.MODE_EXACT).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            joinedTextOf(composeRule.onNodeWithTag(PassbookSplitBillTestTags.SELF_VALUE_INPUT).fetchSemanticsNode())
+                .contains("Amount for You"),
+        )
+        assertTrue(
+            joinedTextOf(composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).fetchSemanticsNode())
+                .contains("Amount for Person 1"),
+        )
+
+        // Naming participant 0 updates scoped label and clears name error; valid Equal split has non-nested live region.
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantNameInput(0)).performScrollTo().performTextInput("Aarav")
+        composeRule.waitForIdle()
+        assertTrue(
+            joinedTextOf(composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).fetchSemanticsNode())
+                .contains("Amount for Aarav"),
+        )
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.MODE_PERCENTAGE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            joinedTextOf(composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).fetchSemanticsNode())
+                .contains("Percent for Aarav"),
+        )
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).performScrollTo().performTextInput("20")
+        composeRule.waitForIdle()
+        assertNotNull(
+            "Expected field-level error on mismatched percentage input",
+            composeRule
+                .onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0))
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Error),
+        )
+
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.MODE_SHARES).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            joinedTextOf(composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).fetchSemanticsNode())
+                .contains("Shares for Aarav"),
+        )
+
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.MODE_EQUAL).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val statusNode = composeRule.onNodeWithTag(PassbookSplitBillTestTags.VALIDATION_STATUS).performScrollTo().fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, statusNode.config.getOrNull(SemanticsProperties.LiveRegion))
+        var parent = statusNode.parent
+        while (parent != null) {
+            assertNull(
+                "LiveRegion must not be nested on ancestor of VALIDATION_STATUS",
+                parent.config.getOrNull(SemanticsProperties.LiveRegion),
+            )
+            parent = parent.parent
+        }
+    }
+
+    @Test
+    fun `SplitBillSheet exposes spoken hidden amounts and masks exact-sum mismatch errors when hideBalances is true`() {
+        val dinnerTxn = sampleDinnerTransaction()
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookSplitBillSheet(
+                    transaction = dinnerTxn,
+                    existingLinkedIous = sampleSettledSplitSummaries(dinnerTxn.id),
+                    existingCounterpartyNames = listOf("Aarav", "Diya"),
+                    hideBalances = true,
+                    onDismiss = {},
+                    onSaveSplit = { _, _, _, _ -> },
+                    onClearSplit = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Subtitle, self share, friend share, settlement badge, and your-share summary all expose spoken "Amount hidden".
+        val subtitleNode = composeRule.onNodeWithText("Urban Bistro", substring = true).fetchSemanticsNode()
+        assertMaskedSpokenDescription(subtitleNode, "subtitle")
+        val owesNode = composeRule.onAllNodesWithText("Owes", substring = true)[0].fetchSemanticsNode()
+        assertMaskedSpokenDescription(owesNode, "friend share")
+        val badgeNode =
+            composeRule
+                .onNodeWithTag(
+                    PassbookSplitBillTestTags.participantSettlementBadge(0),
+                ).performScrollTo()
+                .fetchSemanticsNode()
+        assertMaskedSpokenDescription(badgeNode, "settlement badge")
+        val yourShareNode = composeRule.onNodeWithTag(PassbookSplitBillTestTags.YOUR_SHARE_SUMMARY).performScrollTo().fetchSemanticsNode()
+        assertMaskedSpokenDescription(yourShareNode, "your-share summary")
+
+        // Remove-settled confirm dialog exposes spoken impactSummaryContentDescription without bullets.
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantRemoveButton(0)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        val dialogImpactNode = composeRule.onNodeWithText("already has recorded repayments", substring = true).fetchSemanticsNode()
+        assertMaskedSpokenDescription(dialogImpactNode, "remove-settled dialog")
+        composeRule.onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        // Switch to Exact mode and trigger EXACT_SUM_MISMATCH -> delta must be masked visually and spoken as Amount hidden.
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.MODE_EXACT).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag(PassbookSplitBillTestTags.participantValueInput(0)).performScrollTo().performTextInput("100")
+        composeRule.waitForIdle()
+        val mismatchNode = composeRule.onNodeWithTag(PassbookSplitBillTestTags.VALIDATION_STATUS).performScrollTo().fetchSemanticsNode()
+        assertTrue("Expected masked visual delta in mismatch status", joinedTextOf(mismatchNode).contains('•'))
+        assertMaskedSpokenDescription(mismatchNode, "exact-sum mismatch status")
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun `SplitBillSheet footer reflows Clear, Cancel, and Save buttons without clipping at 320dp and 200 percent font scale`() {
+        val dinnerTxn = sampleDinnerTransaction()
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookSplitBillSheet(
+                    transaction = dinnerTxn,
+                    existingLinkedIous = sampleSettledSplitSummaries(dinnerTxn.id),
+                    existingCounterpartyNames = listOf("Aarav", "Diya"),
+                    hideBalances = false,
+                    onDismiss = {},
+                    onSaveSplit = { _, _, _, _ -> },
+                    onClearSplit = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val clearBtn =
+            composeRule
+                .onNodeWithTag(
+                    PassbookSplitBillTestTags.CLEAR_BUTTON,
+                ).performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+        val cancelBtn =
+            composeRule
+                .onNodeWithTag(
+                    PassbookSplitBillTestTags.CANCEL_BUTTON,
+                ).performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+        val saveBtn =
+            composeRule
+                .onNodeWithTag(
+                    PassbookSplitBillTestTags.SAVE_BUTTON,
+                ).performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+
+        val clearBounds = clearBtn.getUnclippedBoundsInRoot()
+        val cancelBounds = cancelBtn.getUnclippedBoundsInRoot()
+        val saveBounds = saveBtn.getUnclippedBoundsInRoot()
+
+        assertTrue("Clear button exceeded 320dp ($clearBounds)", clearBounds.right <= 321.dp)
+        assertTrue("Cancel button exceeded 320dp ($cancelBounds)", cancelBounds.right <= 321.dp)
+        assertTrue("Save button exceeded 320dp ($saveBounds)", saveBounds.right <= 321.dp)
+        assertTrue(
+            "Expected footer buttons to wrap onto multiple lines ($clearBounds vs $saveBounds)",
+            saveBounds.top >= clearBounds.bottom - 1.dp,
+        )
+    }
+
     private fun sampleDinnerTransaction(): FinancialTransaction =
         FinancialTransaction(
             id = "TXN-DINNER-1200",
@@ -483,4 +706,76 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
             paymentRail = PaymentRail.UPI,
             occurredAtEpochMillis = 1_796_000_000_000L,
         )
+}
+
+private fun joinedTextOf(node: SemanticsNode): String =
+    node.config
+        .getOrNull(SemanticsProperties.Text)
+        .orEmpty()
+        .joinToString(" ") { it.text }
+
+private fun assertMaskedSpokenDescription(
+    node: SemanticsNode,
+    label: String,
+) {
+    val cd =
+        node.config
+            .getOrNull(SemanticsProperties.ContentDescription)
+            .orEmpty()
+            .joinToString(" ")
+    assertTrue("Expected 'Amount hidden' in $label CD, got '$cd'", cd.contains("Amount hidden"))
+    assertFalse("Expected no bullet glyph in $label CD, got '$cd'", cd.contains('•'))
+}
+
+private fun sampleSettledSplitSummaries(transactionId: String): List<PassbookIouEntrySummary> {
+    val aaravEntry =
+        PassbookIouEntry(
+            iouId = "iou-aarav",
+            counterpartyName = "Aarav",
+            normalizedCounterpartyKey = "aarav",
+            direction = PassbookIouDirection.LENT,
+            principalAmountPaise = 60_000L,
+            sourceTransactionId = transactionId,
+            splitGroupId = "split-1",
+            splitMode = PassbookSplitMode.PERCENTAGE,
+            updatedAtEpochMillis = 1_000L,
+        )
+    val diyaEntry =
+        PassbookIouEntry(
+            iouId = "iou-diya",
+            counterpartyName = "Diya",
+            normalizedCounterpartyKey = "diya",
+            direction = PassbookIouDirection.LENT,
+            principalAmountPaise = 30_000L,
+            sourceTransactionId = transactionId,
+            splitGroupId = "split-1",
+            splitMode = PassbookSplitMode.PERCENTAGE,
+            updatedAtEpochMillis = 1_001L,
+        )
+    return listOf(
+        PassbookIouEntrySummary(
+            entry = aaravEntry,
+            principalPaise = aaravEntry.principalAmountPaise,
+            settledPaise = 20_000L,
+            remainingPaise = 40_000L,
+            effectiveStatus = PassbookIouStatus.OPEN,
+            settlements =
+                listOf(
+                    PassbookIouSettlementLink(
+                        settlementId = "set-1",
+                        iouId = "iou-aarav",
+                        amountPaise = 20_000L,
+                        settledAtEpochMillis = 2_000L,
+                    ),
+                ),
+        ),
+        PassbookIouEntrySummary(
+            entry = diyaEntry,
+            principalPaise = diyaEntry.principalAmountPaise,
+            settledPaise = 0L,
+            remainingPaise = 30_000L,
+            effectiveStatus = PassbookIouStatus.OPEN,
+            settlements = emptyList(),
+        ),
+    )
 }

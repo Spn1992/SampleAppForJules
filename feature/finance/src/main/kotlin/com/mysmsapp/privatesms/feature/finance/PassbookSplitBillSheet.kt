@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,9 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -256,13 +256,20 @@ internal fun PassbookSplitBillSheet(
                     hideBalances = hideBalances,
                     currencyCode = currencyCode,
                 )
-            Text(
-                text =
+            PassbookMaskedText(
+                visualText =
                     stringResource(
                         R.string.passbook_split_sheet_subtitle,
                         transaction.merchantDisplayName,
                         totalDisplay.visualText,
                     ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_split_sheet_subtitle,
+                        transaction.merchantDisplayName,
+                        totalDisplay.spokenText,
+                    ),
+                isMasked = hideBalances,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -320,18 +327,26 @@ internal fun PassbookSplitBillSheet(
                 },
             )
 
+            val invalidResult = calculationResult as? PassbookSplitCalculationResult.Invalid
+            val formattedValidationError =
+                invalidResult?.let { formatValidationError(it, currencyCode, hideBalances) }
+
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = includeSelf,
+                            onValueChange = { includeSelf = it },
+                            role = Role.Checkbox,
+                        ).testTag(PassbookSplitBillTestTags.INCLUDE_SELF_CHECKBOX),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Checkbox(
                     checked = includeSelf,
-                    onCheckedChange = { includeSelf = it },
-                    modifier = Modifier.testTag(PassbookSplitBillTestTags.INCLUDE_SELF_CHECKBOX),
+                    onCheckedChange = null,
                 )
                 Text(
                     text = stringResource(R.string.passbook_split_include_self_label),
@@ -341,6 +356,17 @@ internal fun PassbookSplitBillSheet(
             }
 
             if (includeSelf) {
+                val selfValueError =
+                    SplitBillFieldErrors.valueInputError(
+                        isSelf = true,
+                        splitMode = splitMode,
+                        currencyCode = currencyCode,
+                        exactInput = selfExactInput,
+                        percentageInput = selfPercentageInput,
+                        sharesInput = selfSharesInput,
+                        invalid = invalidResult,
+                        formattedError = formattedValidationError,
+                    )
                 SelfParticipantCard(
                     splitMode = splitMode,
                     currencyLabel = currencyLabel,
@@ -350,6 +376,7 @@ internal fun PassbookSplitBillSheet(
                     percentageInput = selfPercentageInput,
                     sharesInput = selfSharesInput,
                     computedAmountPaise = allocationById[SELF_PARTICIPANT_ID]?.amountPaise,
+                    valueError = selfValueError,
                     onExactChange = { selfExactInput = it },
                     onPercentageChange = { selfPercentageInput = it },
                     onSharesChange = { selfSharesInput = it },
@@ -363,8 +390,30 @@ internal fun PassbookSplitBillSheet(
                         .filter { it.isNotEmpty() }
                         .toSet()
                 }
+            val duplicateNormalizedNames =
+                remember(participants) {
+                    SplitBillFieldErrors.duplicateNormalizedNames(participants)
+                }
 
             participants.forEachIndexed { index, draft ->
+                val nameError =
+                    SplitBillFieldErrors.participantNameError(
+                        draft = draft,
+                        invalid = invalidResult,
+                        duplicateKeys = duplicateNormalizedNames,
+                        formattedError = formattedValidationError,
+                    )
+                val valueError =
+                    SplitBillFieldErrors.valueInputError(
+                        isSelf = false,
+                        splitMode = splitMode,
+                        currencyCode = currencyCode,
+                        exactInput = draft.exactInput,
+                        percentageInput = draft.percentageInput,
+                        sharesInput = draft.sharesInput,
+                        invalid = invalidResult,
+                        formattedError = formattedValidationError,
+                    )
                 FriendParticipantCard(
                     index = index,
                     draft = draft,
@@ -376,6 +425,8 @@ internal fun PassbookSplitBillSheet(
                     existingCounterpartyNames = existingCounterpartyNames,
                     usedNormalizedNames = usedNormalizedNames,
                     canRemove = participants.size > 1,
+                    nameError = nameError,
+                    valueError = valueError,
                     onNameChange = { updatedName ->
                         participants =
                             participants.map { item ->
@@ -440,65 +491,55 @@ internal fun PassbookSplitBillSheet(
 
             SplitValidationAndSelfShareBanner(
                 calculationResult = calculationResult,
+                formattedValidationError = formattedValidationError,
                 currencyCode = currencyCode,
                 hideBalances = hideBalances,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (existingLinkedIous.isNotEmpty()) {
-                    TextButton(
-                        onClick = { showClearConfirm = true },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookSplitBillTestTags.CLEAR_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.passbook_split_clear_cta),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSplitBillTestTags.CANCEL_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.passbook_split_cancel_cta))
-                }
-                Button(
-                    onClick = {
-                        val valid = calculationResult as? PassbookSplitCalculationResult.Valid ?: return@Button
-                        val batchParticipants =
-                            valid.counterpartyAllocations.map { alloc ->
-                                PassbookSplitBatchParticipant(
-                                    existingIouId = alloc.existingIouId,
-                                    counterpartyName = alloc.counterpartyName,
-                                    amountPaise = alloc.amountPaise,
+            PassbookSheetActionFooter(
+                primaryLabel = stringResource(R.string.passbook_split_save_cta),
+                onDismiss = onDismiss,
+                onPrimaryClick = {
+                    val valid = calculationResult as? PassbookSplitCalculationResult.Valid ?: return@PassbookSheetActionFooter
+                    val batchParticipants =
+                        valid.counterpartyAllocations.map { alloc ->
+                            PassbookSplitBatchParticipant(
+                                existingIouId = alloc.existingIouId,
+                                counterpartyName = alloc.counterpartyName,
+                                amountPaise = alloc.amountPaise,
+                            )
+                        }
+                    onSaveSplit(
+                        splitMode,
+                        batchParticipants,
+                        noteInput.trim().takeIf { it.isNotEmpty() },
+                        confirmedDeletedSettledIouIds,
+                    )
+                },
+                cancelButtonTestTag = PassbookSplitBillTestTags.CANCEL_BUTTON,
+                primaryButtonTestTag = PassbookSplitBillTestTags.SAVE_BUTTON,
+                cancelLabel = stringResource(R.string.passbook_split_cancel_cta),
+                primaryEnabled = calculationResult is PassbookSplitCalculationResult.Valid,
+                leadingAction =
+                    if (existingLinkedIous.isNotEmpty()) {
+                        {
+                            TextButton(
+                                onClick = { showClearConfirm = true },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookSplitBillTestTags.CLEAR_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.passbook_split_clear_cta),
+                                    color = MaterialTheme.colorScheme.error,
                                 )
                             }
-                        onSaveSplit(
-                            splitMode,
-                            batchParticipants,
-                            noteInput.trim().takeIf { it.isNotEmpty() },
-                            confirmedDeletedSettledIouIds,
-                        )
+                        }
+                    } else {
+                        null
                     },
-                    enabled = calculationResult is PassbookSplitCalculationResult.Valid,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookSplitBillTestTags.SAVE_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.passbook_split_save_cta))
-                }
-            }
+            )
         }
     }
 
@@ -509,14 +550,25 @@ internal fun PassbookSplitBillSheet(
                 hideBalances = hideBalances,
                 currencyCode = currencyCode,
             )
+        val participantName = target.name.ifBlank { "Participant" }
         DestructiveActionConfirmDialog(
             title = stringResource(R.string.passbook_split_remove_settled_title),
             impactSummary =
                 stringResource(
                     R.string.passbook_split_remove_settled_message,
-                    target.name.ifBlank { "Participant" },
+                    participantName,
                     settledDisplay.visualText,
                 ),
+            impactSummaryContentDescription =
+                if (hideBalances) {
+                    stringResource(
+                        R.string.passbook_split_remove_settled_message,
+                        participantName,
+                        settledDisplay.spokenText,
+                    )
+                } else {
+                    null
+                },
             confirmLabel = stringResource(R.string.passbook_iou_delete_cta),
             cancelLabel = stringResource(R.string.passbook_split_cancel_cta),
             onDismiss = { pendingRemoveSettledParticipant = null },
@@ -564,6 +616,13 @@ private fun SplitModeSelectorRow(
         layout = SingleSelectChipLayout.FlowWrap,
         horizontalSpacing = 8.dp,
         verticalSpacing = 4.dp,
+        leadingAccessory = {
+            Text(
+                text = stringResource(R.string.passbook_split_mode_group_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
     ) {
         RadioChip(
             selected = selectedMode == PassbookSplitMode.EQUAL,
@@ -603,10 +662,12 @@ private fun SelfParticipantCard(
     percentageInput: String,
     sharesInput: String,
     computedAmountPaise: Long?,
+    valueError: FormattedValidationError?,
     onExactChange: (String) -> Unit,
     onPercentageChange: (String) -> Unit,
     onSharesChange: (String) -> Unit,
 ) {
+    val selfLabel = stringResource(R.string.passbook_split_self_name)
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -623,19 +684,15 @@ private fun SelfParticipantCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.passbook_split_self_name),
+                    text = selfLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (computedAmountPaise != null) {
-                    val shareDisplay =
-                        passbookMaskedAmountDisplay(
-                            paise = computedAmountPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = currencyCode,
-                        )
-                    Text(
-                        text = shareDisplay.visualText,
+                    PassbookMaskedAmountText(
+                        paise = computedAmountPaise,
+                        hideBalances = hideBalances,
+                        currencyCode = currencyCode,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary,
@@ -644,10 +701,13 @@ private fun SelfParticipantCard(
             }
             SplitModeValueInput(
                 splitMode = splitMode,
+                participantLabel = selfLabel,
                 currencyLabel = currencyLabel,
                 exactInput = exactInput,
                 percentageInput = percentageInput,
                 sharesInput = sharesInput,
+                valueError = valueError,
+                hideBalances = hideBalances,
                 onExactChange = onExactChange,
                 onPercentageChange = onPercentageChange,
                 onSharesChange = onSharesChange,
@@ -670,12 +730,18 @@ private fun FriendParticipantCard(
     existingCounterpartyNames: List<String>,
     usedNormalizedNames: Set<String>,
     canRemove: Boolean,
+    nameError: String?,
+    valueError: FormattedValidationError?,
     onNameChange: (String) -> Unit,
     onExactChange: (String) -> Unit,
     onPercentageChange: (String) -> Unit,
     onSharesChange: (String) -> Unit,
     onRequestRemove: () -> Unit,
 ) {
+    val participantLabel =
+        draft.name.trim().ifEmpty {
+            stringResource(R.string.passbook_split_participant_fallback_name, index + 1)
+        }
     val normalizedTyped = PassbookIouCalculator.normalizeCounterpartyKey(draft.name)
     val autocompleteSuggestions =
         remember(draft.name, existingCounterpartyNames, usedNormalizedNames) {
@@ -715,6 +781,8 @@ private fun FriendParticipantCard(
                     onValueChange = { onNameChange(it.take(PassbookIouCalculator.MAX_COUNTERPARTY_NAME_LENGTH)) },
                     label = stringResource(R.string.passbook_split_participant_name_label, index + 1),
                     placeholder = stringResource(R.string.passbook_split_participant_name_placeholder),
+                    isError = nameError != null,
+                    errorMessage = nameError,
                     singleLine = true,
                     modifier =
                         Modifier
@@ -734,7 +802,7 @@ private fun FriendParticipantCard(
                             contentDescription =
                                 stringResource(
                                     R.string.passbook_split_remove_person_cd,
-                                    draft.name.ifBlank { "Person ${index + 1}" },
+                                    participantLabel,
                                 ),
                         )
                     }
@@ -762,10 +830,13 @@ private fun FriendParticipantCard(
 
             SplitModeValueInput(
                 splitMode = splitMode,
+                participantLabel = participantLabel,
                 currencyLabel = currencyLabel,
                 exactInput = draft.exactInput,
                 percentageInput = draft.percentageInput,
                 sharesInput = draft.sharesInput,
+                valueError = valueError,
+                hideBalances = hideBalances,
                 onExactChange = onExactChange,
                 onPercentageChange = onPercentageChange,
                 onSharesChange = onSharesChange,
@@ -779,8 +850,10 @@ private fun FriendParticipantCard(
                         hideBalances = hideBalances,
                         currencyCode = currencyCode,
                     )
-                Text(
-                    text = stringResource(R.string.passbook_split_computed_share, shareDisplay.visualText),
+                PassbookMaskedText(
+                    visualText = stringResource(R.string.passbook_split_computed_share, shareDisplay.visualText),
+                    spokenText = stringResource(R.string.passbook_split_computed_share, shareDisplay.spokenText),
+                    isMasked = hideBalances,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -794,24 +867,41 @@ private fun FriendParticipantCard(
                         currencyCode = currencyCode,
                     )
                 val remainingPaise = ((computedAmountPaise ?: 0L) - draft.settledPaise).coerceAtLeast(0L)
-                val settlementText =
-                    if (computedAmountPaise != null && remainingPaise == 0L) {
+                val isFullySettled = computedAmountPaise != null && remainingPaise == 0L
+                val remainingDisplay =
+                    if (!isFullySettled) {
+                        passbookMaskedAmountDisplay(
+                            paise = remainingPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = currencyCode,
+                        )
+                    } else {
+                        null
+                    }
+                val visualSettlementText =
+                    if (isFullySettled) {
                         stringResource(R.string.passbook_split_settled_full, settledDisplay.visualText)
                     } else {
-                        val remainingDisplay =
-                            passbookMaskedAmountDisplay(
-                                paise = remainingPaise,
-                                hideBalances = hideBalances,
-                                currencyCode = currencyCode,
-                            )
                         stringResource(
                             R.string.passbook_split_settled_partial,
                             settledDisplay.visualText,
-                            remainingDisplay.visualText,
+                            requireNotNull(remainingDisplay).visualText,
                         )
                     }
-                Text(
-                    text = settlementText,
+                val spokenSettlementText =
+                    if (isFullySettled) {
+                        stringResource(R.string.passbook_split_settled_full, settledDisplay.spokenText)
+                    } else {
+                        stringResource(
+                            R.string.passbook_split_settled_partial,
+                            settledDisplay.spokenText,
+                            requireNotNull(remainingDisplay).spokenText,
+                        )
+                    }
+                PassbookMaskedText(
+                    visualText = visualSettlementText,
+                    spokenText = spokenSettlementText,
+                    isMasked = hideBalances,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.testTag(PassbookSplitBillTestTags.participantSettlementBadge(index)),
@@ -825,22 +915,43 @@ private fun FriendParticipantCard(
 @Composable
 private fun SplitModeValueInput(
     splitMode: PassbookSplitMode,
+    participantLabel: String,
     currencyLabel: String,
     exactInput: String,
     percentageInput: String,
     sharesInput: String,
+    valueError: FormattedValidationError?,
+    hideBalances: Boolean,
     onExactChange: (String) -> Unit,
     onPercentageChange: (String) -> Unit,
     onSharesChange: (String) -> Unit,
     testTag: String,
 ) {
+    val isMaskedError = hideBalances && valueError != null && valueError.spokenText != valueError.visualText
+    val errorContent: (@Composable (Modifier) -> Unit)? =
+        if (isMaskedError) {
+            { errorModifier ->
+                PassbookMaskedText(
+                    visualText = valueError.visualText,
+                    spokenText = valueError.spokenText,
+                    isMasked = true,
+                    modifier = errorModifier,
+                )
+            }
+        } else {
+            null
+        }
     when (splitMode) {
         PassbookSplitMode.EQUAL -> Unit
         PassbookSplitMode.EXACT -> {
             PrivateSmsLabeledTextField(
                 value = exactInput,
                 onValueChange = onExactChange,
-                label = stringResource(R.string.passbook_split_exact_amount_label, currencyLabel),
+                label = stringResource(R.string.passbook_split_exact_amount_label, participantLabel, currencyLabel),
+                isError = valueError != null,
+                errorMessage = valueError?.visualText,
+                errorSpokenMessage = if (isMaskedError) valueError.spokenText else null,
+                errorContent = errorContent,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag(testTag),
@@ -850,7 +961,9 @@ private fun SplitModeValueInput(
             PrivateSmsLabeledTextField(
                 value = percentageInput,
                 onValueChange = onPercentageChange,
-                label = stringResource(R.string.passbook_split_percentage_label),
+                label = stringResource(R.string.passbook_split_percentage_label, participantLabel),
+                isError = valueError != null,
+                errorMessage = valueError?.visualText,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag(testTag),
@@ -860,7 +973,9 @@ private fun SplitModeValueInput(
             PrivateSmsLabeledTextField(
                 value = sharesInput,
                 onValueChange = onSharesChange,
-                label = stringResource(R.string.passbook_split_shares_label),
+                label = stringResource(R.string.passbook_split_shares_label, participantLabel),
+                isError = valueError != null,
+                errorMessage = valueError?.visualText,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth().testTag(testTag),
@@ -872,6 +987,7 @@ private fun SplitModeValueInput(
 @Composable
 private fun SplitValidationAndSelfShareBanner(
     calculationResult: PassbookSplitCalculationResult,
+    formattedValidationError: FormattedValidationError?,
     currencyCode: String,
     hideBalances: Boolean,
 ) {
@@ -883,18 +999,20 @@ private fun SplitValidationAndSelfShareBanner(
                     hideBalances = hideBalances,
                     currencyCode = currencyCode,
                 )
-            val selfShareText =
+            val shareResId =
                 if (calculationResult.selfSharePaise == 0L) {
-                    stringResource(R.string.passbook_split_sheet_your_share_zero, selfDisplay.visualText)
+                    R.string.passbook_split_sheet_your_share_zero
                 } else {
-                    stringResource(R.string.passbook_split_sheet_your_share, selfDisplay.visualText)
+                    R.string.passbook_split_sheet_your_share
                 }
             Column(
-                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = selfShareText,
+                PassbookMaskedText(
+                    visualText = stringResource(shareResId, selfDisplay.visualText),
+                    spokenText = stringResource(shareResId, selfDisplay.spokenText),
+                    isMasked = hideBalances,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -908,16 +1026,124 @@ private fun SplitValidationAndSelfShareBanner(
             }
         }
         is PassbookSplitCalculationResult.Invalid -> {
-            val errorText = formatValidationError(calculationResult, currencyCode)
+            val error = formattedValidationError ?: formatValidationError(calculationResult, currencyCode, hideBalances)
+            val statusModifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookSplitBillTestTags.VALIDATION_STATUS)
+                    .then(
+                        if (hideBalances && error.spokenText != error.visualText) {
+                            Modifier.semantics { contentDescription = error.spokenText }
+                        } else {
+                            Modifier
+                        },
+                    )
             AccessibleInlineStatusText(
-                text = errorText,
+                text = error.visualText,
                 color = MaterialTheme.colorScheme.error,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookSplitBillTestTags.VALIDATION_STATUS),
+                modifier = statusModifier,
             )
         }
+    }
+}
+
+private data class FormattedValidationError(
+    val visualText: String,
+    val spokenText: String,
+)
+
+private object SplitBillFieldErrors {
+    fun duplicateNormalizedNames(participants: List<SplitParticipantDraft>): Set<String> {
+        val seen = HashSet<String>(participants.size)
+        val duplicates = HashSet<String>()
+        participants.forEach { draft ->
+            val sanitized = PassbookIouCalculator.sanitizeCounterpartyName(draft.name)
+            val key = PassbookIouCalculator.normalizeCounterpartyKey(sanitized).lowercase(Locale.ROOT)
+            if (key.isNotEmpty() && !seen.add(key)) {
+                duplicates.add(key)
+            }
+        }
+        return duplicates
+    }
+
+    fun participantNameError(
+        draft: SplitParticipantDraft,
+        invalid: PassbookSplitCalculationResult.Invalid?,
+        duplicateKeys: Set<String>,
+        formattedError: FormattedValidationError?,
+    ): String? {
+        if (invalid == null || formattedError == null) return null
+        val sanitized = PassbookIouCalculator.sanitizeCounterpartyName(draft.name)
+        val key = PassbookIouCalculator.normalizeCounterpartyKey(sanitized).lowercase(Locale.ROOT)
+        return when (invalid.error) {
+            PassbookSplitValidationError.EMPTY_COUNTERPARTY_NAME ->
+                if (sanitized.isEmpty() || key.isEmpty()) formattedError.visualText else null
+            PassbookSplitValidationError.DUPLICATE_COUNTERPARTY ->
+                if (key.isNotEmpty() && key in duplicateKeys) formattedError.visualText else null
+            else -> null
+        }
+    }
+
+    @Suppress("LongParameterList")
+    fun valueInputError(
+        isSelf: Boolean,
+        splitMode: PassbookSplitMode,
+        currencyCode: String,
+        exactInput: String,
+        percentageInput: String,
+        sharesInput: String,
+        invalid: PassbookSplitCalculationResult.Invalid?,
+        formattedError: FormattedValidationError?,
+    ): FormattedValidationError? {
+        if (invalid == null || formattedError == null || splitMode == PassbookSplitMode.EQUAL) return null
+        val applies =
+            when (invalid.error) {
+                PassbookSplitValidationError.INVALID_EXACT_AMOUNT ->
+                    isInvalidExactInput(isSelf, exactInput, currencyCode)
+                PassbookSplitValidationError.EXACT_SUM_MISMATCH ->
+                    splitMode == PassbookSplitMode.EXACT
+                PassbookSplitValidationError.INVALID_PERCENTAGE ->
+                    isInvalidPercentageInput(isSelf, percentageInput)
+                PassbookSplitValidationError.PERCENTAGE_SUM_MISMATCH ->
+                    splitMode == PassbookSplitMode.PERCENTAGE
+                PassbookSplitValidationError.INVALID_SHARES ->
+                    isInvalidSharesInput(isSelf, sharesInput)
+                PassbookSplitValidationError.NON_POSITIVE_COUNTERPARTY_SHARE ->
+                    !isSelf
+                else -> false
+            }
+        return if (applies) formattedError else null
+    }
+
+    private fun isInvalidExactInput(
+        isSelf: Boolean,
+        exactInput: String,
+        currencyCode: String,
+    ): Boolean {
+        val parsed =
+            if (isSelf) {
+                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(exactInput, currencyCode)
+            } else {
+                PassbookBudgetCalculator.parseRupeeInputToPaise(exactInput, currencyCode)
+            }
+        return parsed == null || parsed < 0L || (!isSelf && parsed == 0L)
+    }
+
+    private fun isInvalidPercentageInput(
+        isSelf: Boolean,
+        percentageInput: String,
+    ): Boolean {
+        val bps = PassbookBillSplitCalculator.parsePercentageToBasisPoints(percentageInput)
+        val outOfRange = bps == null || bps !in 0L..PassbookBillSplitCalculator.PERCENTAGE_TOTAL_BASIS_POINTS
+        return outOfRange || (!isSelf && bps == 0L)
+    }
+
+    private fun isInvalidSharesInput(
+        isSelf: Boolean,
+        sharesInput: String,
+    ): Boolean {
+        val units = PassbookBillSplitCalculator.parseShareWeightToUnits(sharesInput)
+        return units == null || units < 0L || (!isSelf && units == 0L)
     }
 }
 
@@ -925,41 +1151,69 @@ private fun SplitValidationAndSelfShareBanner(
 private fun formatValidationError(
     invalid: PassbookSplitCalculationResult.Invalid,
     currencyCode: String,
-): String =
+    hideBalances: Boolean,
+): FormattedValidationError =
     when (invalid.error) {
         PassbookSplitValidationError.INVALID_TOTAL_AMOUNT,
         PassbookSplitValidationError.NO_COUNTERPARTIES,
-        -> stringResource(R.string.passbook_split_error_no_counterparties)
-        PassbookSplitValidationError.EMPTY_COUNTERPARTY_NAME ->
-            stringResource(R.string.passbook_split_error_empty_name)
-        PassbookSplitValidationError.DUPLICATE_COUNTERPARTY ->
-            stringResource(R.string.passbook_split_error_duplicate_name)
-        PassbookSplitValidationError.INVALID_EXACT_AMOUNT ->
-            stringResource(R.string.passbook_split_error_invalid_exact)
+        -> {
+            val text = stringResource(R.string.passbook_split_error_no_counterparties)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
+        PassbookSplitValidationError.EMPTY_COUNTERPARTY_NAME -> {
+            val text = stringResource(R.string.passbook_split_error_empty_name)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
+        PassbookSplitValidationError.DUPLICATE_COUNTERPARTY -> {
+            val text = stringResource(R.string.passbook_split_error_duplicate_name)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
+        PassbookSplitValidationError.INVALID_EXACT_AMOUNT -> {
+            val text = stringResource(R.string.passbook_split_error_invalid_exact)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
         PassbookSplitValidationError.EXACT_SUM_MISMATCH -> {
             val delta = kotlin.math.abs(invalid.differencePaise)
-            val formatted = InrCurrencyFormatter.formatAmount(delta, currencyCode)
-            if (invalid.differencePaise < 0L) {
-                stringResource(R.string.passbook_split_error_exact_under, formatted)
-            } else {
-                stringResource(R.string.passbook_split_error_exact_over, formatted)
-            }
+            val deltaDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = delta,
+                    hideBalances = hideBalances,
+                    currencyCode = currencyCode,
+                )
+            val resId =
+                if (invalid.differencePaise < 0L) {
+                    R.string.passbook_split_error_exact_under
+                } else {
+                    R.string.passbook_split_error_exact_over
+                }
+            FormattedValidationError(
+                visualText = stringResource(resId, deltaDisplay.visualText),
+                spokenText = stringResource(resId, deltaDisplay.spokenText),
+            )
         }
-        PassbookSplitValidationError.INVALID_PERCENTAGE ->
-            stringResource(R.string.passbook_split_error_invalid_percentage)
+        PassbookSplitValidationError.INVALID_PERCENTAGE -> {
+            val text = stringResource(R.string.passbook_split_error_invalid_percentage)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
         PassbookSplitValidationError.PERCENTAGE_SUM_MISMATCH -> {
             val deltaBps = kotlin.math.abs(invalid.differenceBasisPoints)
             val formatted = PassbookBillSplitCalculator.formatBasisPointsAsPercentage(deltaBps)
-            if (invalid.differenceBasisPoints < 0L) {
-                stringResource(R.string.passbook_split_error_percentage_under, formatted)
-            } else {
-                stringResource(R.string.passbook_split_error_percentage_over, formatted)
-            }
+            val text =
+                if (invalid.differenceBasisPoints < 0L) {
+                    stringResource(R.string.passbook_split_error_percentage_under, formatted)
+                } else {
+                    stringResource(R.string.passbook_split_error_percentage_over, formatted)
+                }
+            FormattedValidationError(visualText = text, spokenText = text)
         }
-        PassbookSplitValidationError.INVALID_SHARES ->
-            stringResource(R.string.passbook_split_error_invalid_shares)
-        PassbookSplitValidationError.NON_POSITIVE_COUNTERPARTY_SHARE ->
-            stringResource(R.string.passbook_split_error_non_positive_share)
+        PassbookSplitValidationError.INVALID_SHARES -> {
+            val text = stringResource(R.string.passbook_split_error_invalid_shares)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
+        PassbookSplitValidationError.NON_POSITIVE_COUNTERPARTY_SHARE -> {
+            val text = stringResource(R.string.passbook_split_error_non_positive_share)
+            FormattedValidationError(visualText = text, spokenText = text)
+        }
     }
 
 @Composable
