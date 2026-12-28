@@ -132,7 +132,7 @@ class DraftMmsAttachmentStore internal constructor(
 
     fun inspectStagedToken(rawUri: String): DraftMmsAttachment? {
         val token = StagedDraftAttachmentToken.parse(rawUri) ?: return null
-        val file = resolveStagedFile(token.attachmentUuid)
+        val file = resolveStagedFile(appFilesDir, token.attachmentUuid)
         if (!file.isFile) return null
         return DraftMmsAttachment(
             uri = rawUri,
@@ -140,6 +140,14 @@ class DraftMmsAttachmentStore internal constructor(
             displayName = token.displayName,
             sizeBytes = token.plaintextByteSize,
         )
+    }
+
+    fun isStagedTokenReadable(rawUri: String): Boolean {
+        val inspected = inspectStagedToken(rawUri) ?: return false
+        if (inspected.sizeBytes > maxSingleAttachmentBytes) return false
+        val attachmentUuid = StagedDraftAttachmentToken.extractAttachmentId(rawUri) ?: return false
+        val file = resolveStagedFile(appFilesDir, attachmentUuid)
+        return file.isFile && file.canRead() && file.length() > 0L
     }
 
     fun readStagedAttachmentInput(rawUri: String): MmsAttachmentInput? {
@@ -210,9 +218,6 @@ class DraftMmsAttachmentStore internal constructor(
         return dir.listFiles()?.sumOf { child -> if (child.isFile) child.length().coerceAtLeast(0L) else 0L } ?: 0L
     }
 
-    private fun resolveStagedFile(attachmentUuid: String): File =
-        File(File(appFilesDir, DRAFT_MMS_ATTACHMENTS_DIR_NAME), "$FILE_STEM_PREFIX$attachmentUuid$TINK_FILE_SUFFIX")
-
     companion object {
         const val DRAFT_MMS_ATTACHMENTS_DIR_NAME = "draft_mms_attachments"
         const val DEFAULT_MAX_SINGLE_ATTACHMENT_BYTES: Long = 25L * 1024L * 1024L
@@ -224,6 +229,11 @@ class DraftMmsAttachmentStore internal constructor(
         private const val DEFAULT_ATTACHMENT_NAME = "attachment"
         private const val DEFAULT_CONTENT_TYPE = "application/octet-stream"
         private const val MAX_PREALLOC_BYTES = 1024 * 1024
+
+        private fun resolveStagedFile(
+            appFilesDir: File,
+            attachmentUuid: String,
+        ): File = File(File(appFilesDir, DRAFT_MMS_ATTACHMENTS_DIR_NAME), "$FILE_STEM_PREFIX$attachmentUuid$TINK_FILE_SUFFIX")
 
         fun buildRelativeFilePath(attachmentUuid: String): String =
             "$DRAFT_MMS_ATTACHMENTS_DIR_NAME/$FILE_STEM_PREFIX${attachmentUuid.lowercase(Locale.ROOT)}$TINK_FILE_SUFFIX"

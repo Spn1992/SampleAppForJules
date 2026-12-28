@@ -104,30 +104,49 @@ class MmsDraftBudgetEstimator
             textBody: String,
             subscriptionId: Int,
         ): MmsDraftBudgetState {
-            val effectiveSubId =
-                if (subscriptionId >= 0) {
-                    subscriptionId
-                } else {
-                    SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
-                }
-            val carrierConfig =
-                runCatching {
-                    carrierConfigResolver.resolveForSubscription(effectiveSubId)
-                }.getOrElse {
-                    MmsCarrierConfig(subscriptionId = effectiveSubId)
-                }
+            val carrierConfig = resolveCarrierConfig(subscriptionId)
+            val textBytes = textBody.toByteArray(Charsets.UTF_8).size
             if (attachments.isEmpty()) {
-                val textBytes = textBody.toByteArray(Charsets.UTF_8).size
                 return MmsDraftBudgetState(
                     estimatedAttachmentsBytes = 0,
                     estimatedTotalBytes = textBytes,
                     maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
                 )
             }
+            val totalAttachmentBytes = estimateAttachmentsBytes(attachments, carrierConfig)
+            return MmsDraftBudgetState(
+                estimatedAttachmentsBytes = totalAttachmentBytes,
+                estimatedTotalBytes = totalAttachmentBytes + textBytes,
+                maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
+            )
+        }
 
+        private fun resolveCarrierConfig(subscriptionId: Int): MmsCarrierConfig {
+            val effectiveSubId =
+                if (subscriptionId >= 0) {
+                    subscriptionId
+                } else {
+                    SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                }
+            return runCatching {
+                carrierConfigResolver.resolveForSubscription(effectiveSubId)
+            }.getOrElse {
+                MmsCarrierConfig(subscriptionId = effectiveSubId)
+            }
+        }
+
+        private fun estimateAttachmentsBytes(
+            attachments: List<DraftMmsAttachment>,
+            carrierConfig: MmsCarrierConfig,
+        ): Int {
             val loadedInputs = ArrayList<MmsAttachmentInput>(attachments.size)
+            var nonRasterMetadataBytes = 0L
             var fallbackUnreadableBytes = 0L
             for (draft in attachments) {
+                if (!isCompressibleRasterImage(draft.contentType) && draft.sizeBytes > 0L) {
+                    nonRasterMetadataBytes += draft.sizeBytes
+                    continue
+                }
                 val uri = runCatching { draft.uri.toUri() }.getOrNull()
                 val input = uri?.let { runCatching { attachmentUriLoader.readAttachmentInput(it) }.getOrNull() }
                 if (input != null) {
@@ -136,27 +155,45 @@ class MmsDraftBudgetEstimator
                     fallbackUnreadableBytes += draft.sizeBytes.coerceAtLeast(0L)
                 }
             }
-
             val preparedBytes =
                 if (loadedInputs.isNotEmpty()) {
+                    val reservedOverheadBytes =
+                        computeReservedOverheadBytes(
+                            nonRasterMetadataBytes = nonRasterMetadataBytes,
+                            maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
+                        )
                     attachmentPreparer
-                        .prepareAttachments(loadedInputs, carrierConfig)
-                        .sumOf { it.bytes.size.toLong() }
+                        .prepareAttachments(
+                            attachments = loadedInputs,
+                            carrierConfig = carrierConfig,
+                            reservedEnvelopeOverheadBytes = reservedOverheadBytes,
+                        ).sumOf { it.bytes.size.toLong() }
                 } else {
                     0L
                 }
-            val totalAttachmentBytes =
-                (preparedBytes + fallbackUnreadableBytes)
-                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                    .toInt()
-            val textBytes = textBody.toByteArray(Charsets.UTF_8).size
-
-            return MmsDraftBudgetState(
-                estimatedAttachmentsBytes = totalAttachmentBytes,
-                estimatedTotalBytes = totalAttachmentBytes + textBytes,
-                maxMessageSizeBytes = carrierConfig.maxMessageSizeBytes,
-            )
+            return (preparedBytes + nonRasterMetadataBytes + fallbackUnreadableBytes)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
         }
+
+        private fun computeReservedOverheadBytes(
+            nonRasterMetadataBytes: Long,
+            maxMessageSizeBytes: Int,
+        ): Int {
+            val cappedMetadataBytes =
+                nonRasterMetadataBytes
+                    .coerceAtLeast(0L)
+                    .coerceAtMost(maxMessageSizeBytes.toLong().coerceAtLeast(0L))
+            return (MmsAttachmentPreparer.DEFAULT_RESERVED_ENVELOPE_BYTES.toLong() + cappedMetadataBytes)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        }
+
+        private fun isCompressibleRasterImage(mimeType: String): Boolean =
+            when (mimeType.trim().lowercase(Locale.ROOT)) {
+                "image/jpeg", "image/jpg", "image/png", "image/webp" -> true
+                else -> false
+            }
     }
 
 /**
@@ -167,6 +204,8 @@ interface MmsAttachmentUriLoader {
     fun inspectUri(uri: Uri): DraftMmsAttachment?
 
     fun readAttachmentInput(uri: Uri): MmsAttachmentInput?
+
+    fun isAttachmentReadable(uri: Uri): Boolean = readAttachmentInput(uri) != null
 }
 
 @Singleton
@@ -235,6 +274,27 @@ class AndroidMmsAttachmentUriLoader : MmsAttachmentUriLoader {
             displayName = resolvedName,
             sizeBytes = sizeBytes,
         )
+    }
+
+    override fun isAttachmentReadable(uri: Uri): Boolean {
+        val rawUri = uri.toString()
+        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(rawUri)) {
+            return draftMmsAttachmentStore?.isStagedTokenReadable(rawUri) == true
+        }
+        if (!MmsDraftAttachmentCodec.isAllowedAttachmentUri(rawUri, context.packageName)) {
+            return false
+        }
+        val resolver = context.contentResolver
+        val afdReadable =
+            runCatching {
+                resolver.openAssetFileDescriptor(uri, "r")?.use { true }
+            }.getOrNull()
+        if (afdReadable == true) {
+            return true
+        }
+        return runCatching {
+            resolver.openInputStream(uri)?.use { true } ?: false
+        }.getOrDefault(false)
     }
 
     override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {

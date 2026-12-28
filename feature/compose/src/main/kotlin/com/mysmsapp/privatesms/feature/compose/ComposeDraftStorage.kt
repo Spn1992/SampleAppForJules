@@ -138,15 +138,15 @@ internal class ComposeDraftStorage(
         if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(attachment.uri)) {
             val store = draftMmsAttachmentStore
             if (store != null) {
-                return store.readStagedAttachmentInput(attachment.uri) != null
+                return store.isStagedTokenReadable(attachment.uri)
             }
             val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
             val loader = mmsAttachmentUriLoader ?: return false
-            return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
+            return runCatching { loader.isAttachmentReadable(parsedUri) }.getOrDefault(false)
         }
         val loader = mmsAttachmentUriLoader ?: return true
         val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
-        return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
+        return runCatching { loader.isAttachmentReadable(parsedUri) }.getOrDefault(false)
     }
 
     private suspend fun upsertMetadataDraft(
