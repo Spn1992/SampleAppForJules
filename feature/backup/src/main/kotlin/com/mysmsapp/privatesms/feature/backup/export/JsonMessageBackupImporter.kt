@@ -274,6 +274,7 @@ class JsonMessageBackupImporter(
         var fn: String? = null
         var text: String? = null
         var data: String? = null
+        var hasBinaryData = false
 
         reader.beginObject()
         while (reader.hasNext()) {
@@ -289,7 +290,9 @@ class JsonMessageBackupImporter(
                 "data" -> {
                     if (includeAttachments) {
                         data = JsonBackupFieldReader.readNullableString(reader)?.takeIf { it.isNotBlank() && it != "null" }
+                        hasBinaryData = data != null
                     } else {
+                        hasBinaryData = hasBinaryData || reader.peek() == JsonToken.STRING
                         reader.skipValue()
                     }
                 }
@@ -301,7 +304,7 @@ class JsonMessageBackupImporter(
         if (ct.isEmpty() || ct.equals("application/smil", ignoreCase = true)) return
         val effectiveSeq = seq ?: builder.seqCounter
         val effectiveName = name ?: cl ?: fn
-        appendFossifyPart(builder, effectiveSeq, ct, effectiveName, text, data, includeAttachments)
+        appendFossifyPart(builder, effectiveSeq, ct, effectiveName, text, data, hasBinaryData, includeAttachments)
         builder.seqCounter++
     }
 
@@ -313,6 +316,7 @@ class JsonMessageBackupImporter(
         fileName: String?,
         text: String?,
         base64Data: String?,
+        hasBinaryData: Boolean,
         includeAttachments: Boolean,
     ) {
         if (base64Data != null && includeAttachments) {
@@ -347,7 +351,7 @@ class JsonMessageBackupImporter(
                         byteSize = 0L,
                     )
             }
-        } else if (base64Data == null) {
+        } else if (!hasBinaryData) {
             val textBytes = text?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
             builder.parts +=
                 MmsPartRecord(
