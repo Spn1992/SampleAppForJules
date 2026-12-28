@@ -134,4 +134,30 @@ class VaultPreRegisteredContactsStoreTest {
                 ),
             )
         }
+
+    @Test
+    fun `registerContact with explicit createdAtMillis preserves original timestamp and ordering on undo restore`() =
+        runTest {
+            store.registerContact(rawAddress = "+91 98765-43210", displayName = "Earlier", nowMillis = 1_000L)
+            store.registerContact(rawAddress = "+1 415 555 0199", displayName = "Later", nowMillis = 2_000L)
+
+            val captured = store.getContacts().first { it.normalizedAddress == "+919876543210" }
+            assertEquals(1_000L, captured.createdAtMillis)
+            assertTrue(store.removeContact(captured.normalizedAddress, nowMillis = 3_000L))
+
+            val restored =
+                store.registerContact(
+                    rawAddress = captured.displayAddress,
+                    displayName = captured.displayName,
+                    nowMillis = 4_000L,
+                    createdAtMillis = captured.createdAtMillis,
+                )
+            assertTrue(restored.isSuccess)
+            assertEquals("+91 98765-43210", restored.contact?.displayAddress)
+            assertEquals("Earlier", restored.contact?.displayName)
+            assertEquals(1_000L, restored.contact?.createdAtMillis)
+
+            val ordered = store.getContacts()
+            assertEquals(listOf("+14155550199", "+919876543210"), ordered.map { it.normalizedAddress })
+        }
 }

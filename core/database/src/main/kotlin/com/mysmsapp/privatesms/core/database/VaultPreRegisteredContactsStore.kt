@@ -113,6 +113,7 @@ class VaultPreRegisteredContactsStore
             rawAddress: String,
             displayName: String? = null,
             nowMillis: Long = System.currentTimeMillis(),
+            createdAtMillis: Long? = null,
         ): VaultPreRegisteredContactSaveResult =
             mutationMutex.withLock {
                 val (normalized, validationError) = validateAndCanonicalizeVaultContactAddress(rawAddress)
@@ -131,7 +132,7 @@ class VaultPreRegisteredContactsStore
                         normalizedAddress = normalized,
                         displayAddress = cleanedDisplayAddress,
                         displayName = cleanedName ?: existing?.displayName,
-                        createdAtMillis = existing?.createdAtMillis ?: nowMillis,
+                        createdAtMillis = existing?.createdAtMillis ?: createdAtMillis ?: nowMillis,
                     )
                 val updated =
                     buildList(current.size + 1) {
