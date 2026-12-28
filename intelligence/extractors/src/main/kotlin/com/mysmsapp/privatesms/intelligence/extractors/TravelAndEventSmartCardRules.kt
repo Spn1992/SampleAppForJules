@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import java.time.Instant
 import java.util.Locale
 
@@ -266,8 +267,14 @@ internal object TravelAndEventSmartCardRules {
                 ?: ctx.entityCode.ifBlank { "Courier" }
         val tracking = extractDeliveryTrackingRef(ctx.body)
         val shipmentGroupingKey = buildShipmentGroupingKey(providerName = provider, trackingRef = tracking)
+        val deliveryStage =
+            if (ctx.lower.contains("out for delivery")) {
+                DeliveryStage.OUT_FOR_DELIVERY
+            } else {
+                DeliveryStage.SCHEDULED
+            }
         val confidence =
-            if (ctx.lower.contains("out for delivery") || tracking != null) {
+            if (deliveryStage == DeliveryStage.OUT_FOR_DELIVERY || tracking != null) {
                 ExtractionConfidence.HIGH
             } else {
                 ExtractionConfidence.MEDIUM
@@ -278,11 +285,12 @@ internal object TravelAndEventSmartCardRules {
                 ruleId = "in_package_delivery_v1",
                 category = SmartCardCategory.PACKAGE_DELIVERY,
                 confidence = confidence,
-                title = formatPackageDeliveryTitle(provider, ctx.lower),
+                title = formatPackageDeliveryTitle(provider),
                 providerName = provider,
                 eventEpochMillis = eventMillis,
                 referenceCode = tracking?.let { "Track $it" },
                 shipmentGroupingKey = shipmentGroupingKey,
+                deliveryStage = deliveryStage,
             ),
         )
     }
@@ -467,16 +475,7 @@ internal fun buildShipmentGroupingKey(
     return "$normalizedProvider:$normalizedTracking"
 }
 
-private fun formatPackageDeliveryTitle(
-    provider: String,
-    lower: String,
-): String =
-    when {
-        lower.contains("out for delivery") -> "$provider Package Delivery · Out for delivery"
-        lower.contains("arriving today") -> "$provider Package Delivery · Arriving today"
-        lower.contains("arriving tomorrow") -> "$provider Package Delivery · Arriving tomorrow"
-        else -> "$provider Package Delivery"
-    }
+private fun formatPackageDeliveryTitle(provider: String): String = "$provider Package Delivery"
 
 private fun hasCorroboratingRailSignal(
     lower: String,

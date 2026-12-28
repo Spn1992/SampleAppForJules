@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -135,6 +136,7 @@ class ShipmentDeliveryIngestorReconciliationTest {
         database.close()
     }
 
+    @Suppress("LongMethod")
     @Test
     fun `multi-stage shipment updates consolidate into one card and delivered SMS completes it while preserving source SMS`() =
         runTest {
@@ -150,7 +152,8 @@ class ShipmentDeliveryIngestorReconciliationTest {
                     .single()
                     .reminder
             assertEquals(1001L, first.sourceMessageId)
-            assertTrue(first.title.contains("Arriving tomorrow"))
+            assertEquals("Amazon Package Delivery", first.title)
+            assertEquals(DeliveryStage.SCHEDULED.name, first.deliveryStage)
             assertEquals(1, directBootIndexStore.readEntries().size)
 
             val sms2Ts = sms1Ts + dayMs
@@ -168,7 +171,8 @@ class ShipmentDeliveryIngestorReconciliationTest {
                     .single()
             assertEquals(first.reminderId, afterSecond.reminder.reminderId)
             assertEquals(1002L, afterSecond.reminder.sourceMessageId)
-            assertTrue(afterSecond.reminder.title.contains("Out for delivery"))
+            assertEquals("Amazon Package Delivery", afterSecond.reminder.title)
+            assertEquals(DeliveryStage.OUT_FOR_DELIVERY.name, afterSecond.reminder.deliveryStage)
             assertNotEquals(first.eventEpochMillis, afterSecond.reminder.eventEpochMillis)
             assertEquals(afterSecond.reminder.eventEpochMillis, afterSecond.schedules.single().triggerEpochMillis)
 
@@ -192,6 +196,7 @@ class ShipmentDeliveryIngestorReconciliationTest {
                     .first()
                     .single()
             assertEquals(ReminderStatus.COMPLETED.name, afterDelivered.reminder.status)
+            assertEquals(DeliveryStage.DELIVERED.name, afterDelivered.reminder.deliveryStage)
             assertTrue(directBootIndexStore.readEntries().isEmpty())
             assertTrue(shadowOf(app.getSystemService(AlarmManager::class.java)).scheduledAlarms.isEmpty())
             assertEquals(setOf("sms:1001", "sms:1002", "sms:1003"), passbookRepo.getAllMessagesSnapshot().map { it.smsId }.toSet())

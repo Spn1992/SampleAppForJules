@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,8 +53,10 @@ class ShipmentDeliveryExtractorAndReconcilerTest {
         assertNotNull(outForDelivery)
         assertEquals("bluedart:AWB12345", arrivingTomorrow!!.shipmentGroupingKey)
         assertEquals(arrivingTomorrow.shipmentGroupingKey, outForDelivery!!.shipmentGroupingKey)
-        assertTrue(arrivingTomorrow.title.contains("Arriving tomorrow"))
-        assertTrue(outForDelivery.title.contains("Out for delivery"))
+        assertEquals("Blue Dart Package Delivery", arrivingTomorrow.title)
+        assertEquals(DeliveryStage.SCHEDULED, arrivingTomorrow.deliveryStage)
+        assertEquals("Blue Dart Package Delivery", outForDelivery.title)
+        assertEquals(DeliveryStage.OUT_FOR_DELIVERY, outForDelivery.deliveryStage)
     }
 
     @Test
