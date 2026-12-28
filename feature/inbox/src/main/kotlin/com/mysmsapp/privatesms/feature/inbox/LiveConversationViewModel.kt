@@ -107,6 +107,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
@@ -365,6 +366,7 @@ class LiveConversationViewModel(
     private var scheduledObserveJob: Job? = null
     private var draftSaveJob: Job? = null
     private var subjectDraftSaveJob: Job? = null
+    private var attachmentsDraftSaveJob: Job? = null
     private var chatFontScalePersistJob: Job? = null
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
@@ -1108,6 +1110,8 @@ class LiveConversationViewModel(
         pinnedObserveJob?.cancel()
         scheduledObserveJob?.cancel()
         draftSaveJob?.cancel()
+        subjectDraftSaveJob?.cancel()
+        attachmentsDraftSaveJob?.cancel()
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
         simCarrierConfigJob?.cancel()
@@ -1673,48 +1677,82 @@ class LiveConversationViewModel(
             }.getOrNull()
         } ?: fallback
 
+    private data class RestoredPersistedDraft(
+        val draft: String,
+        val subject: String,
+        val attachments: List<DraftMmsAttachment>,
+    )
+
     private suspend fun restorePersistedDraft(
         threadId: Long,
         address: String,
         expectedGeneration: Long,
     ) {
-        val (restoredDraft, restoredSubject) =
-            loadPersistedDraftAndSubject(threadId = threadId, address = address)
+        val restored = loadPersistedDraftAndSubject(threadId = threadId, address = address)
         if (bindGeneration.get() != expectedGeneration) return
-        if (restoredDraft.isBlank() && restoredSubject.isBlank()) return
-        applyRestoredDraftToState(restoredDraft, restoredSubject)
+        if (restored.draft.isBlank() && restored.subject.isBlank() && restored.attachments.isEmpty()) return
+        applyRestoredDraftToState(restored)
     }
 
-    private fun applyRestoredDraftToState(
-        restoredDraft: String,
-        restoredSubject: String,
-    ) {
+    private fun applyRestoredDraftToState(restored: RestoredPersistedDraft) {
+        val (appliedBody, appliedSubject) = applyRestoredTextToReplyDraftState(restored)
+        var appliedAttachments = false
+        _uiState.update { current ->
+            val canApplyAttachments = restored.attachments.isNotEmpty() && current.pendingAttachments.isEmpty()
+            appliedAttachments = canApplyAttachments
+            if (!appliedBody && !appliedSubject && !canApplyAttachments) {
+                current
+            } else {
+                mergeRestoredDraftIntoUiState(
+                    current = current,
+                    restored = restored,
+                    appliedBody = appliedBody,
+                    appliedSubject = appliedSubject,
+                    appliedAttachments = canApplyAttachments,
+                )
+            }
+        }
+        if (appliedAttachments) {
+            if (!appliedBody && !appliedSubject) {
+                _replyDraftState.update { it.copy(isDraftSaved = true) }
+            }
+            recalculateMmsBudget()
+        }
+    }
+
+    private fun applyRestoredTextToReplyDraftState(restored: RestoredPersistedDraft): Pair<Boolean, Boolean> {
         var appliedBody = false
         var appliedSubject = false
         _replyDraftState.update { current ->
-            appliedBody = restoredDraft.isNotBlank() && current.draft.isEmpty()
-            appliedSubject = restoredSubject.isNotBlank() && current.subject.isEmpty()
+            appliedBody = restored.draft.isNotBlank() && current.draft.isEmpty()
+            appliedSubject = restored.subject.isNotBlank() && current.subject.isEmpty()
             if (!appliedBody && !appliedSubject) {
                 current
             } else {
                 current.copy(
-                    draft = if (appliedBody) restoredDraft else current.draft,
-                    subject = if (appliedSubject) restoredSubject else current.subject,
+                    draft = if (appliedBody) restored.draft else current.draft,
+                    subject = if (appliedSubject) restored.subject else current.subject,
                     isDraftSaved = true,
                 )
             }
         }
-        if (!appliedBody && !appliedSubject) return
-        _uiState.update { current ->
-            current.copy(
-                replyDraft = if (appliedBody && current.replyDraft.isEmpty()) restoredDraft else current.replyDraft,
-                replySubject =
-                    if (appliedSubject && current.replySubject.isEmpty()) restoredSubject else current.replySubject,
-                isSubjectFieldVisible = current.isSubjectFieldVisible || appliedSubject,
-                isDraftSaved = true,
-            )
-        }
+        return appliedBody to appliedSubject
     }
+
+    private fun mergeRestoredDraftIntoUiState(
+        current: ConversationMoveUiState,
+        restored: RestoredPersistedDraft,
+        appliedBody: Boolean,
+        appliedSubject: Boolean,
+        appliedAttachments: Boolean,
+    ): ConversationMoveUiState =
+        current.copy(
+            replyDraft = if (appliedBody && current.replyDraft.isEmpty()) restored.draft else current.replyDraft,
+            replySubject = if (appliedSubject && current.replySubject.isEmpty()) restored.subject else current.replySubject,
+            isSubjectFieldVisible = current.isSubjectFieldVisible || appliedSubject,
+            pendingAttachments = if (appliedAttachments) restored.attachments else current.pendingAttachments,
+            isDraftSaved = true,
+        )
 
     private fun startObservingLiveThreadUpdates(
         normalized: String,
@@ -3210,7 +3248,7 @@ class LiveConversationViewModel(
     private suspend fun loadPersistedDraftAndSubject(
         threadId: Long,
         address: String,
-    ): Pair<String, String> =
+    ): RestoredPersistedDraft =
         withContext(ioDispatcher) {
             val providerDraft =
                 telephonyThreadRepository.loadDraftForThread(
@@ -3224,7 +3262,8 @@ class LiveConversationViewModel(
                     null
                 }
             val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
-            val keys = listOfNotNull(draftKey, subjectKey).distinct()
+            val attachmentsKey = replyAttachmentsDraftMetadataKey(threadId = threadId, address = address)
+            val keys = listOfNotNull(draftKey, subjectKey, attachmentsKey).distinct()
             val valuesByKey =
                 if (keys.isEmpty()) {
                     emptyMap()
@@ -3250,8 +3289,93 @@ class LiveConversationViewModel(
                     ?.let(::sanitizeMmsSubjectInput)
                     ?.takeIf { it.isNotBlank() }
                     .orEmpty()
-            resolvedDraft to resolvedSubject
+            val resolvedAttachments =
+                resolveRestoredAttachments(
+                    attachmentsKey = attachmentsKey,
+                    rawAttachments = attachmentsKey?.let { valuesByKey[it] },
+                )
+            RestoredPersistedDraft(
+                draft = resolvedDraft,
+                subject = resolvedSubject,
+                attachments = resolvedAttachments,
+            )
         }
+
+    private suspend fun resolveRestoredAttachments(
+        attachmentsKey: String?,
+        rawAttachments: String?,
+    ): List<DraftMmsAttachment> {
+        if (rawAttachments == null) return emptyList()
+        val decoded =
+            MmsDraftAttachmentCodec.decodeAttachments(
+                serialized = rawAttachments,
+                appPackageName = appContext?.packageName,
+            )
+        val readable = decoded.filter(::isRestoredAttachmentReadable)
+        if (readable.isEmpty() && attachmentsKey != null) {
+            runCatching { appMetadataDao?.deleteByKey(attachmentsKey) }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
+        }
+        return readable
+    }
+
+    private fun isRestoredAttachmentReadable(attachment: DraftMmsAttachment): Boolean {
+        val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
+        val loader = mmsAttachmentUriLoader
+        if (loader != null) {
+            return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
+        }
+        val context = appContext
+        if (context != null) {
+            return runCatching { context.contentResolver.openInputStream(parsedUri)?.use { true } ?: false }.getOrDefault(false)
+        }
+        return true
+    }
+
+    private fun schedulePersistReplyAttachmentsDraft(
+        threadId: Long,
+        address: String,
+        attachments: List<DraftMmsAttachment>,
+    ) {
+        attachmentsDraftSaveJob?.cancel()
+        attachmentsDraftSaveJob =
+            viewModelScope.launch {
+                persistReplyAttachmentsDraft(
+                    threadId = threadId,
+                    address = address,
+                    attachments = attachments,
+                )
+            }
+    }
+
+    private suspend fun persistReplyAttachmentsDraft(
+        threadId: Long,
+        address: String,
+        attachments: List<DraftMmsAttachment>,
+    ) {
+        val key = replyAttachmentsDraftMetadataKey(threadId = threadId, address = address) ?: return
+        val dao = appMetadataDao ?: return
+        withContext(ioDispatcher) {
+            if (attachments.isEmpty()) {
+                runCatching { dao.deleteByKey(key) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }
+            } else {
+                runCatching {
+                    dao.upsertValue(
+                        key = key,
+                        value = MmsDraftAttachmentCodec.encodeAttachments(attachments),
+                        nowMillis = System.currentTimeMillis(),
+                    )
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
+            }
+        }
+    }
 
     private suspend fun persistReplySubjectDraft(
         threadId: Long,
@@ -3344,9 +3468,11 @@ class LiveConversationViewModel(
         if (cancelActiveDraftJobs) {
             draftSaveJob?.cancel()
             subjectDraftSaveJob?.cancel()
+            attachmentsDraftSaveJob?.cancel()
         }
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
         val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
+        val attachmentsKey = replyAttachmentsDraftMetadataKey(threadId = threadId, address = address)
         withContext(ioDispatcher) {
             telephonyThreadRepository.clearDraft(threadId = threadId, fallbackAddress = address)
             if (key != null) {
@@ -3354,6 +3480,9 @@ class LiveConversationViewModel(
             }
             if (subjectKey != null) {
                 appMetadataDao?.deleteByKey(subjectKey)
+            }
+            if (attachmentsKey != null) {
+                appMetadataDao?.deleteByKey(attachmentsKey)
             }
         }
     }
@@ -3866,6 +3995,16 @@ class LiveConversationViewModel(
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (outcome.isSuccess) {
+                val resolvedTid =
+                    if (conversationId > 0L) {
+                        conversationId
+                    } else {
+                        resolveBoundOrLookupThreadId(resolvedRecipients.first())
+                    }
+                clearPersistedDraft(
+                    threadId = resolvedTid,
+                    address = recipient.ifBlank { resolvedRecipients.first() },
+                )
                 _selectedScheduleRecurrenceRule.value = null
                 selectedScheduleRecurrenceEndEpochMillisState.value = null
                 selectedScheduleRecurrenceMaxOccurrencesState.value = null
@@ -3875,8 +4014,10 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         replyDraft = "",
+                        replySubject = "",
                         activeQuotedReply = null,
                         pendingAttachments = emptyList(),
+                        mmsBudget = null,
                         isSubjectFieldVisible = false,
                         subjectRemovalUndoEvent = null,
                         isDraftSaved = false,
@@ -3929,12 +4070,17 @@ class LiveConversationViewModel(
         val distinctUris = uris.distinctBy { it.toString() }
         if (distinctUris.isEmpty()) return
         val loader = mmsAttachmentUriLoader
+        val expectedGeneration = bindGeneration.get()
+        val address = boundSenderAddress?.trim().orEmpty()
+        val threadId = boundThreadId
         viewModelScope.launch {
             val inspected =
                 withContext(ioDispatcher) {
                     distinctUris.map { uri -> inspectDraftAttachmentWithFallback(uri, loader) }
                 }
+            if (bindGeneration.get() != expectedGeneration) return@launch
             var shouldRecalculate = false
+            var persistedAttachments: List<DraftMmsAttachment>? = null
             _uiState.update { current ->
                 var attachments = current.pendingAttachments
                 var changed = false
@@ -3951,6 +4097,7 @@ class LiveConversationViewModel(
                 if (!changed) {
                     current
                 } else {
+                    persistedAttachments = attachments
                     current.copy(
                         pendingAttachments = attachments,
                         mmsStatusMessage = null,
@@ -3960,14 +4107,27 @@ class LiveConversationViewModel(
             if (shouldRecalculate) {
                 recalculateMmsBudget()
             }
+            persistedAttachments?.let { updated ->
+                schedulePersistReplyAttachmentsDraft(
+                    threadId = threadId,
+                    address = address,
+                    attachments = updated,
+                )
+            }
         }
     }
 
     fun onRemoveAttachment(uriString: String) {
+        val address = boundSenderAddress?.trim().orEmpty()
+        val threadId = boundThreadId
         var shouldRecalculate = false
+        var changed = false
+        var remainingAttachments: List<DraftMmsAttachment> = emptyList()
         _uiState.update { current ->
             val transition = removeDraftAttachmentByUri(current.pendingAttachments, uriString)
             shouldRecalculate = transition.shouldRecalculateBudget
+            changed = transition.changed
+            remainingAttachments = transition.attachments
             current.copy(
                 pendingAttachments = transition.attachments,
                 mmsBudget = if (transition.attachments.isEmpty()) null else current.mmsBudget,
@@ -3976,6 +4136,13 @@ class LiveConversationViewModel(
         }
         if (shouldRecalculate) {
             recalculateMmsBudget()
+        }
+        if (changed) {
+            schedulePersistReplyAttachmentsDraft(
+                threadId = threadId,
+                address = address,
+                attachments = remainingAttachments,
+            )
         }
     }
 
@@ -9077,6 +9244,7 @@ class LiveConversationViewModel(
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val REPLY_SUBJECT_DRAFT_KEY_PREFIX = "reply_draft_subject:"
+        private const val REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX = "reply_draft_attachments:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
         private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
@@ -9112,6 +9280,18 @@ class LiveConversationViewModel(
             return when {
                 threadId > 0L -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}thread:$threadId"
                 trimmed.isNotEmpty() -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
+                else -> null
+            }
+        }
+
+        internal fun replyAttachmentsDraftMetadataKey(
+            threadId: Long,
+            address: String,
+        ): String? {
+            val trimmed = address.trim()
+            return when {
+                threadId > 0L -> "${REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX}thread:$threadId"
+                trimmed.isNotEmpty() -> "${REPLY_ATTACHMENTS_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
                 else -> null
             }
         }

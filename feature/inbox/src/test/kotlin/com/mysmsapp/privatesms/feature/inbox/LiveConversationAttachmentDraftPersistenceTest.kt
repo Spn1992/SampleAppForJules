@@ -1,0 +1,429 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.core.net.toUri
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class LiveConversationAttachmentDraftPersistenceTest {
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var scopedRepository: ScopedInboxRepository
+    private lateinit var offlinePassbookRepository: OfflinePassbookRepository
+    private lateinit var outboundSmsCustodyHandler: OutboundSmsCustodyHandler
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        scopedRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined)
+        offlinePassbookRepository = OfflinePassbookRepository(db.passbookDao())
+        outboundSmsCustodyHandler = createOutboundHandler(context)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `persists staged attachments across thread rebind and deletes metadata when removed`() =
+        runBlocking {
+            val photoUri = "content://media/external/images/media/42".toUri()
+            val loader = fakeAttachmentLoader(readableUris = setOf(photoUri.toString()))
+            val vm1 = createViewModel(attachmentLoader = loader)
+            vm1.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            vm1.onAddAttachments(listOf(photoUri))
+
+            val key = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(42L, "+919820144120")!!
+            assertNotNull(db.appMetadataDao().getByKey(key))
+
+            val vm2 = createViewModel(attachmentLoader = loader)
+            vm2.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+            assertEquals(
+                listOf(photoUri.toString()),
+                vm2.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+            assertTrue(vm2.uiState.value.isDraftSaved)
+            assertNotNull(vm2.uiState.value.mmsBudget)
+
+            vm2.onRemoveAttachment(photoUri.toString())
+            assertTrue(
+                vm2.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            assertNull(db.appMetadataDao().getByKey(key))
+        }
+
+    @Test
+    fun `clears persisted attachment draft when MMS reply is sent`() =
+        runBlocking {
+            val photoUri = "content://media/external/images/media/55".toUri()
+            val loader = fakeAttachmentLoader(readableUris = setOf(photoUri.toString()))
+            val vm =
+                createViewModel(
+                    attachmentLoader = loader,
+                    mmsTransportCoordinator = fakeMmsTransportCoordinator(),
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 55L)
+            vm.onAddAttachments(listOf(photoUri))
+
+            val key = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(55L, "+919820144120")!!
+            assertNotNull(db.appMetadataDao().getByKey(key))
+
+            vm.onSendReply()
+            assertTrue(
+                vm.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            assertNull(db.appMetadataDao().getByKey(key))
+        }
+
+    @Test
+    fun `clears persisted attachment draft when reply is scheduled`() =
+        runBlocking {
+            val photoUri = "content://media/external/images/media/66".toUri()
+            val loader = fakeAttachmentLoader(readableUris = setOf(photoUri.toString()))
+            val dispatcher = mockk<ScheduledSmsRadioDispatcher>(relaxed = true)
+            val vm =
+                createViewModel(
+                    attachmentLoader = loader,
+                    scheduledSmsRadioDispatcher = dispatcher,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 66L)
+            vm.onAddAttachments(listOf(photoUri))
+
+            val key = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(66L, "+919820144120")!!
+            assertNotNull(db.appMetadataDao().getByKey(key))
+
+            vm.onOpenScheduleSheet(nowEpochMillis = 1_700_000_000_000L)
+            vm.onConfirmScheduleReply(nowEpochMillis = 1_700_000_000_000L)
+            assertTrue(
+                vm.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            assertNull(db.appMetadataDao().getByKey(key))
+        }
+
+    @Test
+    fun `filters invalid and unreadable URIs on restore and deletes stale metadata when all are dropped`() =
+        runBlocking {
+            val validUri = "content://media/external/images/media/71"
+            val expiredUri = "content://media/external/images/media/72"
+            val unsafeUri = "file:///data/data/secret.jpg"
+            val mixedKey = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(71L, "+919820144120")!!
+            db.appMetadataDao().upsertValue(
+                key = mixedKey,
+                value =
+                    MmsDraftAttachmentCodec.encodeAttachments(
+                        listOf(
+                            DraftMmsAttachment(validUri, "image/jpeg", "ok.jpg", 1_024L),
+                            DraftMmsAttachment(expiredUri, "image/jpeg", "expired.jpg", 1_024L),
+                            DraftMmsAttachment(unsafeUri, "image/jpeg", "secret.jpg", 1_024L),
+                        ),
+                    ),
+                nowMillis = 1_000L,
+            )
+
+            val loader = fakeAttachmentLoader(readableUris = setOf(validUri))
+            val vmMixed = createViewModel(attachmentLoader = loader)
+            vmMixed.bindConversation(senderAddress = "+919820144120", threadId = 71L)
+            assertEquals(
+                listOf(validUri),
+                vmMixed.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+
+            val staleKey = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(72L, "+919820144121")!!
+            db.appMetadataDao().upsertValue(
+                key = staleKey,
+                value =
+                    MmsDraftAttachmentCodec.encodeAttachments(
+                        listOf(
+                            DraftMmsAttachment(expiredUri, "image/jpeg", "expired.jpg", 1_024L),
+                            DraftMmsAttachment(unsafeUri, "image/jpeg", "secret.jpg", 1_024L),
+                        ),
+                    ),
+                nowMillis = 1_000L,
+            )
+
+            val vmStale = createViewModel(attachmentLoader = loader)
+            vmStale.bindConversation(senderAddress = "+919820144121", threadId = 72L)
+            assertTrue(
+                vmStale.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            assertNull(db.appMetadataDao().getByKey(staleKey))
+        }
+
+    @Test
+    fun `late attachment draft restore from previous thread does not overwrite switched thread`() =
+        runBlocking {
+            val threadAUri = "content://media/external/images/media/81"
+            val threadBUri = "content://media/external/images/media/82"
+            val keyA = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(81L, "+919820144181")!!
+            val keyB = LiveConversationViewModel.replyAttachmentsDraftMetadataKey(82L, "+919820144182")!!
+            db.appMetadataDao().upsertValue(
+                key = keyA,
+                value = MmsDraftAttachmentCodec.encodeAttachments(listOf(DraftMmsAttachment(threadAUri, "image/jpeg", "a.jpg", 512L))),
+                nowMillis = 1_000L,
+            )
+            db.appMetadataDao().upsertValue(
+                key = keyB,
+                value = MmsDraftAttachmentCodec.encodeAttachments(listOf(DraftMmsAttachment(threadBUri, "image/jpeg", "b.jpg", 512L))),
+                nowMillis = 1_000L,
+            )
+
+            val releaseThreadAGate = CompletableDeferred<Unit>()
+            val gatedDao = GatedAppMetadataDao(delegate = db.appMetadataDao(), gatedKey = keyA, gate = releaseThreadAGate)
+            val vm =
+                createViewModel(
+                    attachmentLoader = fakeAttachmentLoader(readableUris = setOf(threadAUri, threadBUri)),
+                    metadataDao = gatedDao,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144181", threadId = 81L)
+            vm.bindConversation(senderAddress = "+919820144182", threadId = 82L)
+            assertEquals(
+                listOf(threadBUri),
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+
+            releaseThreadAGate.complete(Unit)
+            assertEquals(
+                listOf(threadBUri),
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+        }
+
+    private fun createViewModel(
+        attachmentLoader: MmsAttachmentUriLoader,
+        mmsTransportCoordinator: MmsTransportCoordinator? = null,
+        scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
+        metadataDao: AppMetadataDao = db.appMetadataDao(),
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = fakeTelephonyRepository(),
+            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+            smsRoleController = fakeSmsRoleController(),
+            mmsTransportCoordinator = mmsTransportCoordinator,
+            mmsAttachmentUriLoader = attachmentLoader,
+            appMetadataDao = metadataDao,
+            starredMessageDao = db.starredMessageDao(),
+            scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
+            ioDispatcher = Dispatchers.Unconfined,
+            draftSaveDebounceMs = 0L,
+        )
+
+    private class GatedAppMetadataDao(
+        private val delegate: AppMetadataDao,
+        private val gatedKey: String,
+        private val gate: CompletableDeferred<Unit>,
+    ) : AppMetadataDao by delegate {
+        override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+            if (gatedKey in keys) {
+                gate.await()
+            }
+            return delegate.getByKeys(keys)
+        }
+    }
+}
+
+private fun fakeAttachmentLoader(readableUris: Set<String>): MmsAttachmentUriLoader =
+    object : MmsAttachmentUriLoader {
+        override fun inspectUri(uri: Uri): DraftMmsAttachment =
+            DraftMmsAttachment(
+                uri = uri.toString(),
+                contentType = "image/jpeg",
+                displayName = "photo.jpg",
+                sizeBytes = 2_048L,
+            )
+
+        override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? =
+            if (uri.toString() in readableUris) {
+                MmsAttachmentInput(
+                    contentType = "image/jpeg",
+                    bytes = byteArrayOf(1, 2, 3, 4),
+                    filename = "photo.jpg",
+                )
+            } else {
+                null
+            }
+    }
+
+private fun fakeSmsRoleController(): SmsRoleController =
+    object : SmsRoleController {
+        override fun isSmsRoleAvailable(): Boolean = true
+
+        override fun isSmsRoleHeld(): Boolean = true
+
+        override fun isNotificationsPermissionGranted(): Boolean = true
+
+        override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent()
+
+        override val packageName: String = "com.mysmsapp.privatesms"
+        override val sdkInt: Int = 34
+    }
+
+private fun fakeTelephonyRepository(): TelephonyThreadRepository =
+    object : TelephonyThreadRepository {
+        override suspend fun resolveThreadId(address: String): Long = 42L
+
+        override suspend fun markThreadAsRead(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): Int = 0
+
+        override suspend fun loadMessagesForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): List<ThreadSmsRecord> = emptyList()
+
+        override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+    }
+
+private fun fakeMmsTransportCoordinator(): MmsTransportCoordinator =
+    object : MmsTransportCoordinator {
+        override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult =
+            MmsSubmissionResult.InFlight(
+                transferId = "tx-1",
+                mmsId = 501L,
+                stagedContentUri = "content://mms/staged/1".toUri(),
+                slotId = "slot-1",
+            )
+
+        override fun handleInboundWapPush(
+            rawPduBytes: ByteArray,
+            subscriptionId: Int,
+            autoDownload: Boolean,
+        ): InboundWapPushOutcome = error("Not used")
+
+        override fun retryDownloadNotification(
+            notificationMmsId: Long,
+            contentLocation: String,
+            transactionId: String,
+            subscriptionId: Int,
+        ): MmsSubmissionResult = error("Not used")
+
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult = error("Not used")
+
+        override fun onPendingIntentResult(
+            transferId: String,
+            resultCode: Int,
+            responseData: ByteArray?,
+            httpStatusCode: Int,
+        ) = Unit
+    }
+
+private fun createOutboundHandler(context: Context): OutboundSmsCustodyHandler =
+    OutboundSmsCustodyHandler(
+        context = context,
+        smsTransportGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) = Unit
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            },
+        notificationDispatcher =
+            object : SmsNotificationDispatcher {
+                override fun ensureChannelsRegistered() = Unit
+
+                override fun notifyIncomingSms(
+                    messageUri: Uri?,
+                    sender: String,
+                    body: String,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyIncomingMms(
+                    mmsUri: Uri?,
+                    sender: String?,
+                    subject: String?,
+                    retryableDownloadPending: Boolean,
+                    subId: Int,
+                    threadId: Long?,
+                ) = Unit
+
+                override fun notifyFailedMessage(
+                    messageUri: Uri?,
+                    recipient: String,
+                ) = Unit
+            },
+        backgroundInboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+            },
+    )

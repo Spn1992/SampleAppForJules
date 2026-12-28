@@ -3,10 +3,9 @@ package com.mysmsapp.privatesms.feature.compose
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import java.net.URLDecoder
-import java.net.URLEncoder
 
 internal data class RestoredComposeDraft(
     val recipients: String,
@@ -193,40 +192,9 @@ internal class ComposeDraftStorage(
         const val KEY_SUBJECT = "compose_draft_subject_v1"
 
         internal fun encodeAttachments(attachments: List<DraftMmsAttachment>): String =
-            attachments.joinToString("\n") { item ->
-                listOf(
-                    urlEncode(item.uri),
-                    urlEncode(item.displayName),
-                    urlEncode(item.contentType),
-                    item.sizeBytes.toString(),
-                ).joinToString("\t")
-            }
+            MmsDraftAttachmentCodec.encodeAttachments(attachments)
 
-        internal fun decodeAttachments(serialized: String): List<DraftMmsAttachment> {
-            if (serialized.isBlank()) return emptyList()
-            return serialized.lineSequence().mapNotNull(::decodeAttachmentLine).toList()
-        }
-
-        private fun decodeAttachmentLine(line: String): DraftMmsAttachment? {
-            if (line.isBlank()) return null
-            val parts = line.split('\t')
-            if (parts.size < 4) return null
-            val uri = urlDecode(parts[0]).trim()
-            if (uri.isEmpty() || !ComposeAttachmentValidator.isAllowedAttachmentUri(uri)) return null
-            val displayName = urlDecode(parts[1]).ifBlank { "attachment" }
-            val contentType = urlDecode(parts[2]).ifBlank { "application/octet-stream" }
-            val sizeBytes = parts[3].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
-            return DraftMmsAttachment(
-                uri = uri,
-                displayName = displayName,
-                contentType = contentType,
-                sizeBytes = sizeBytes,
-            )
-        }
-
-        private fun urlEncode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
-
-        private fun urlDecode(value: String): String = runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+        internal fun decodeAttachments(serialized: String): List<DraftMmsAttachment> = MmsDraftAttachmentCodec.decodeAttachments(serialized)
     }
 }
 
