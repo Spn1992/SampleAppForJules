@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
@@ -371,38 +372,39 @@ internal fun ConversationPinnedMessagesSheet(
                     .navigationBarsPadding()
                     .padding(bottom = 12.dp),
         ) {
-            Row(
+            AdaptiveHeaderRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(R.string.inbox_pinned_sheet_title, pinnedMessages.size),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    modifier =
-                        Modifier
-                            .semantics { heading() }
-                            .testTag("conversation_pinned_sheet_title"),
-                )
-                if (pinnedMessages.isNotEmpty()) {
-                    TextButton(
-                        onClick = onUnpinAll,
+                titleContent = { titleModifier ->
+                    Text(
+                        text = stringResource(R.string.inbox_pinned_sheet_title, pinnedMessages.size),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
                         modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_pinned_sheet_unpin_all"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.inbox_pinned_sheet_unpin_all),
-                            color = colors.error,
-                        )
+                            titleModifier
+                                .semantics { heading() }
+                                .testTag("conversation_pinned_sheet_title"),
+                    )
+                },
+                trailingContent = {
+                    if (pinnedMessages.isNotEmpty()) {
+                        TextButton(
+                            onClick = onUnpinAll,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_pinned_sheet_unpin_all"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.inbox_pinned_sheet_unpin_all),
+                                color = colors.error,
+                            )
+                        }
                     }
-                }
-            }
+                },
+            )
             HorizontalDivider(thickness = 1.dp, color = extended.cardBorder)
             LazyColumn(
                 modifier =

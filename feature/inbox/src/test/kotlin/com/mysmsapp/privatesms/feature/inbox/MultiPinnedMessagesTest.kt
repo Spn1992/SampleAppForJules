@@ -4,15 +4,21 @@ import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
 import android.provider.Telephony
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -181,6 +187,54 @@ class MultiPinnedMessagesTest {
         composeRule.onNodeWithTag("conversation_pinned_banner_list").performClick()
         composeRule.onNodeWithTag("conversation_pinned_sheet_unpin_all").performClick()
         assertTrue(harness.pins.isEmpty())
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h800dp-xxhdpi")
+    fun `pinned messages sheet header reflows at 320dp and 200 percent font scale without clipping unpin all`() {
+        var unpinAllClicked = false
+        val pins =
+            listOf(
+                PinnedConversationMessageUiModel("sms:3", "Parking pass QR", 1_766_000_300_000L, true, 300L),
+                PinnedConversationMessageUiModel("sms:2", "Meeting at 221B Baker St", 1_766_000_200_000L, true, 200L),
+                PinnedConversationMessageUiModel("sms:1", "Gate code 4829", 1_766_000_100_000L, true, 100L),
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    ConversationPinnedMessagesSheet(
+                        pinnedMessages = pins,
+                        activeIndex = 0,
+                        onJumpToMessage = {},
+                        onUnpinMessage = {},
+                        onUnpinAll = { unpinAllClicked = true },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val sheetBounds = composeRule.onNodeWithTag("conversation_pinned_messages_sheet").getUnclippedBoundsInRoot()
+        val titleNode = composeRule.onNodeWithTag("conversation_pinned_sheet_title")
+        val unpinAllNode = composeRule.onNodeWithTag("conversation_pinned_sheet_unpin_all")
+
+        titleNode.assertIsDisplayed()
+        unpinAllNode
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        val unpinAllBounds = unpinAllNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Unpin all button to remain within 320dp sheet bounds without horizontal clipping",
+            unpinAllBounds.right <= sheetBounds.right + 1.dp,
+        )
+
+        unpinAllNode.performClick()
+        assertTrue(unpinAllClicked)
     }
 
     private class MultiPinBannerHarness {

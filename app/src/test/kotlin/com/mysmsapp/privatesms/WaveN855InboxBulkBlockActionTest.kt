@@ -4,17 +4,20 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
@@ -142,7 +145,6 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
-            .performScrollTo()
             .assertIsDisplayed()
             .assertIsEnabled()
             .assertHeightIsAtLeast(48.dp)
@@ -160,7 +162,7 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithText("3 selected").assertIsDisplayed()
         assertEquals(0, blockedBatches.size)
 
-        composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON).performScrollTo().performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON).performClick()
         composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CONFIRM_BUTTON).assertHeightIsAtLeast(48.dp).performClick()
 
         assertEquals(1, blockedBatches.size)
@@ -193,7 +195,6 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
-            .performScrollTo()
             .assertIsDisplayed()
             .assertIsNotEnabled()
     }
@@ -223,7 +224,6 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
         composeRule
             .onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
-            .performScrollTo()
             .assertIsEnabled()
             .performClick()
 
@@ -232,6 +232,58 @@ class WaveN855InboxBulkBlockActionTest {
             .onNodeWithText(
                 "Future messages from this sender will move to Blocked & Spam quarantine. No SMS messages will be deleted.",
             ).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h900dp-xxhdpi")
+    fun selectionMode_wrapsBulkActionsAt320dpAnd200PercentFontScaleWithoutHorizontalScroll() {
+        val threads =
+            listOf(
+                thread(1L, "+91 98201 44110", "Promo A"),
+                thread(2L, "AD-DEALS-P", "Mega Deals"),
+            )
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    InboxHomeScreen(
+                        appName = "MySMSApp",
+                        isSmsRoleHeld = true,
+                        sortingState = InboxSortingState.UpToDate(threads.size),
+                        threads = threads,
+                        onOpenSettingsClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+
+        val topBarBounds = composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).getUnclippedBoundsInRoot()
+        val pinBounds = composeRule.onNodeWithTag(InboxTestTags.SELECTION_PIN_BUTTON).getUnclippedBoundsInRoot()
+        val blockNode = composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON)
+        val blockBounds = blockNode.getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected Block button to wrap below Pin button at 320dp and 200% font scale",
+            blockBounds.top >= pinBounds.bottom,
+        )
+        assertTrue(
+            "Expected Block button to stay within 320dp viewport without horizontal clipping",
+            blockBounds.right <= topBarBounds.right + 1.dp,
+        )
+
+        blockNode
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CONFIRM_DIALOG).assertIsDisplayed()
     }
 
     @Test

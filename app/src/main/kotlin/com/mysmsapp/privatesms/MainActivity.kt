@@ -4790,14 +4790,14 @@ fun InboxHomeScreen(
                     allSelected = allDisplayedSelected,
                     selectAllButtonModifier = Modifier.testTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON),
                     bottomContent = {
-                        Row(
+                        FlowRow(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 12.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             TextButton(
                                 onClick = {
