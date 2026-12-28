@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,7 +62,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.util.Locale
 
 private const val PINNED_PREVIEW_MAX_LENGTH = 160
 private const val PINNED_STACK_MAX_SEGMENTS = 4
@@ -351,7 +351,7 @@ internal fun ConversationPinnedMessagesSheet(
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
-    val locale = Locale.getDefault()
+    val locale = LocalLocale.current.platformLocale
     val zoneId = ZoneId.systemDefault()
     val timestampFormatter =
         remember(locale) {
