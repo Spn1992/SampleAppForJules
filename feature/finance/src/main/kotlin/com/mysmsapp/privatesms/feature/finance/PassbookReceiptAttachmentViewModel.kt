@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.InputStream
@@ -27,18 +28,18 @@ class PassbookReceiptAttachmentViewModel
         private val repository: PassbookReceiptAttachmentRepository,
     ) : ViewModel() {
         private val isAttachingFlow = MutableStateFlow(false)
-        private val feedbackMessageFlow = MutableStateFlow<String?>(null)
+        private val feedbackFlow = MutableStateFlow<PassbookReceiptFeedback?>(null)
 
         val uiState: StateFlow<PassbookReceiptUiState> =
             combine(
                 repository.observeAllGroupedByTransaction(),
                 isAttachingFlow,
-                feedbackMessageFlow,
+                feedbackFlow,
             ) { grouped, isAttaching, feedback ->
                 PassbookReceiptUiState(
                     attachmentsByTransactionId = grouped,
                     isAttaching = isAttaching,
-                    feedbackMessage = feedback,
+                    feedback = feedback,
                 )
             }.stateIn(
                 scope = viewModelScope,
@@ -63,7 +64,14 @@ class PassbookReceiptAttachmentViewModel
                             mimeType = mimeType,
                             openInputStream = openInputStream,
                         )
-                    feedbackMessageFlow.value = formatAttachResultMessage(result)
+                    val cleanTransactionId = transactionId.trim()
+                    if (cleanTransactionId.isNotEmpty()) {
+                        feedbackFlow.value =
+                            PassbookReceiptFeedback(
+                                transactionId = cleanTransactionId,
+                                message = formatAttachResultMessage(result),
+                            )
+                    }
                 } finally {
                     isAttachingFlow.value = false
                 }
@@ -72,9 +80,19 @@ class PassbookReceiptAttachmentViewModel
 
         fun deleteReceipt(attachmentId: String) {
             viewModelScope.launch {
+                val targetTransactionId =
+                    findTransactionIdForAttachment(uiState.value.attachmentsByTransactionId, attachmentId)
+                        ?: findTransactionIdForAttachment(
+                            repository.observeAllGroupedByTransaction().first(),
+                            attachmentId,
+                        )
                 val deleted = repository.deleteAttachment(attachmentId)
-                if (deleted) {
-                    feedbackMessageFlow.value = context.getString(R.string.passbook_receipt_deleted_feedback)
+                if (deleted && !targetTransactionId.isNullOrBlank()) {
+                    feedbackFlow.value =
+                        PassbookReceiptFeedback(
+                            transactionId = targetTransactionId,
+                            message = context.getString(R.string.passbook_receipt_deleted_feedback),
+                        )
                 }
             }
         }
@@ -83,8 +101,16 @@ class PassbookReceiptAttachmentViewModel
             repository.decryptAttachmentBytes(attachment)
 
         fun dismissFeedback() {
-            feedbackMessageFlow.value = null
+            feedbackFlow.value = null
         }
+
+        private fun findTransactionIdForAttachment(
+            grouped: Map<String, List<PassbookReceiptAttachment>>,
+            attachmentId: String,
+        ): String? =
+            grouped.entries
+                .firstOrNull { (_, attachments) -> attachments.any { it.attachmentId == attachmentId } }
+                ?.key
 
         private fun formatAttachResultMessage(result: PassbookReceiptAttachResult): String =
             when (result) {

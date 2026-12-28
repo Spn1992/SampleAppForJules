@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
@@ -343,48 +345,66 @@ internal fun PassbookReceiptAttachmentsStrip(
 
     val toDelete = pendingDeleteAttachment
     if (toDelete != null) {
-        AlertDialog(
-            onDismissRequest = { pendingDeleteAttachment = null },
-            modifier = Modifier.testTag(PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG),
-            title = { Text(stringResource(R.string.passbook_receipt_delete_confirm_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.passbook_receipt_delete_confirm_body,
-                        toDelete.displayName,
-                    ),
-                )
+        PassbookReceiptDeleteConfirmDialog(
+            displayName = toDelete.displayName,
+            onConfirm = {
+                pendingDeleteAttachment = null
+                onDeleteAttachment(toDelete.attachmentId)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteAttachment = null
-                        onDeleteAttachment(toDelete.attachmentId)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.DELETE_CONFIRM_BUTTON),
-                ) {
-                    Text(
-                        text = stringResource(R.string.passbook_receipt_delete_confirm_action),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDeleteAttachment = null },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.DELETE_CANCEL_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_receipt_cancel_action))
-                }
-            },
+            onDismiss = { pendingDeleteAttachment = null },
         )
     }
+}
+
+@Composable
+internal fun PassbookReceiptDeleteConfirmDialog(
+    displayName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    secure: Boolean = false,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties =
+            DialogProperties(
+                securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+            ),
+        modifier = Modifier.testTag(PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG),
+        title = { Text(stringResource(R.string.passbook_receipt_delete_confirm_title)) },
+        text = {
+            Text(
+                stringResource(
+                    R.string.passbook_receipt_delete_confirm_body,
+                    displayName,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReceiptTestTags.DELETE_CONFIRM_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_receipt_delete_confirm_action),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReceiptTestTags.DELETE_CANCEL_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_receipt_cancel_action))
+            }
+        },
+    )
 }
 
 @Composable

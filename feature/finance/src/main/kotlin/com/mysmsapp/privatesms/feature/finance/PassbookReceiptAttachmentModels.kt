@@ -70,22 +70,29 @@ sealed interface PassbookReceiptAttachResult {
     data object ReadOrWriteFailed : PassbookReceiptAttachResult
 }
 
+data class PassbookReceiptFeedback(
+    val transactionId: String,
+    val message: String,
+)
+
 data class PassbookReceiptUiState(
     val attachmentsByTransactionId: Map<String, List<PassbookReceiptAttachment>> = emptyMap(),
     val isAttaching: Boolean = false,
-    val feedbackMessage: String? = null,
+    val feedback: PassbookReceiptFeedback? = null,
 )
 
 data class PassbookReceiptHostCallbacks(
     val attachmentsByTransactionId: Map<String, List<PassbookReceiptAttachment>> = emptyMap(),
     val isAttaching: Boolean = false,
-    val feedbackMessage: String? = null,
+    val feedback: PassbookReceiptFeedback? = null,
     val isFinanceLocked: Boolean = false,
     val onAttachReceipt: ((String, String, String, () -> java.io.InputStream?) -> Unit)? = null,
     val onDeleteReceipt: ((String) -> Unit)? = null,
     val onLoadReceiptBytes: (suspend (PassbookReceiptAttachment) -> Result<ByteArray>)? = null,
     val onDismissFeedback: (() -> Unit)? = null,
-)
+) {
+    fun feedbackMessageFor(transactionId: String): String? = feedback?.takeIf { it.transactionId == transactionId }?.message
+}
 
 val LocalPassbookReceiptHostCallbacks = staticCompositionLocalOf<PassbookReceiptHostCallbacks?> { null }
 
