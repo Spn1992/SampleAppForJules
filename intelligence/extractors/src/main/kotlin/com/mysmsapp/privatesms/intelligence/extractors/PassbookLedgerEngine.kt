@@ -1117,9 +1117,6 @@ open class PassbookLedgerEngine(
             settledExpenseCount = summaryAcc.settledExpenseCount,
             excludedInternalTransferPaise = summaryAcc.excludedInternalTransfersPaise,
             excludedMandateCapPaise = summaryAcc.excludedMandateCapsPaise,
-            expiredOptOutMandatePaise = summaryAcc.monthlyExpiredOptOutMandatePaise,
-            supersededNoticeCount = summaryAcc.supersededCount,
-            expiredNoticeCount = summaryAcc.expiredMandates.size,
             accounts = accounts,
             openUpcomingMandates = summaryAcc.openUpcomingMandates,
             expiredMandates = summaryAcc.expiredMandates,
@@ -1778,8 +1775,6 @@ private class SummaryPassAccumulator {
     var settledExpenseCount: Int = 0
     var excludedInternalTransfersPaise: Long = 0L
     var excludedMandateCapsPaise: Long = 0L
-    var monthlyExpiredOptOutMandatePaise: Long = 0L
-    var supersededCount: Int = 0
     var autoPayPaise: Long = 0L
     var directBankAndWalletPaise: Long = 0L
     var ruPayUpiPaise: Long = 0L
@@ -1851,23 +1846,20 @@ private class SummaryPassAccumulator {
                 mandateRegistrations.add(row)
                 if (inTargetMonth && row.isInr) excludedMandateCapsPaise += row.maxMandateCapPaise ?: row.amountPaise
             }
-            FinancialTransactionState.UPCOMING_MANDATE -> recordUpcomingMandate(row, inTargetMonth, mandateInTargetMonth)
+            FinancialTransactionState.UPCOMING_MANDATE -> recordUpcomingMandate(row, mandateInTargetMonth)
         }
     }
 
     private fun recordUpcomingMandate(
         row: FinancialTransaction,
-        inTargetMonth: Boolean,
         mandateInTargetMonth: Boolean,
     ) {
         when (row.mandateStatus) {
             MandateLifecycleStatus.OPEN -> if (mandateInTargetMonth) openUpcomingMandates.add(row)
-            MandateLifecycleStatus.EXPIRED -> {
-                expiredMandates.add(row)
-                if (inTargetMonth && row.isInr) monthlyExpiredOptOutMandatePaise += row.amountPaise
-            }
-            MandateLifecycleStatus.SUPERSEDED -> supersededCount++
-            MandateLifecycleStatus.NONE -> Unit
+            MandateLifecycleStatus.EXPIRED -> expiredMandates.add(row)
+            MandateLifecycleStatus.SUPERSEDED,
+            MandateLifecycleStatus.NONE,
+            -> Unit
         }
     }
 
