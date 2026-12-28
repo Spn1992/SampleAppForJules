@@ -73,7 +73,7 @@ class PassbookMultiStateLedgerTest {
         assertEquals(FinancialTransactionState.UPCOMING_MANDATE, sms06.state)
         assertEquals(MandateLifecycleStatus.EXPIRED, sms06.mandateStatus)
         assertFalse(sms06.countsTowardMonthlySpend)
-        assertEquals(149_900L, summary.expiredOptOutMandatePaise)
+        assertEquals(149_900L, summary.expiredMandates.sumOf { it.amountPaise })
 
         // Criterion 5: SMS-07 & SMS-08 (6,000 INR on SBI RuPay Credit Card) book as CREDIT_CARD_UPI_SPEND under card liability
         val sms07 = summary.allTransactions.first { it.sourceSmsId == "SMS-07" }
@@ -133,7 +133,7 @@ class PassbookMultiStateLedgerTest {
             )
         assertEquals(1, midMonthSummary.openUpcomingMandates.size)
         assertEquals("SMS-06", midMonthSummary.openUpcomingMandates.single().sourceSmsId)
-        assertEquals(2, midMonthSummary.supersededNoticeCount)
+        assertEquals(2, midMonthSummary.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
     }
 
     @Test
@@ -160,7 +160,7 @@ class PassbookMultiStateLedgerTest {
                 referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 12, 0),
             )
         assertEquals(1, summaryShortRef.openUpcomingMandates.size)
-        assertEquals(0, summaryShortRef.supersededNoticeCount)
+        assertEquals(0, summaryShortRef.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
 
         val lateDebit =
             PassbookSmsRecord(
@@ -174,8 +174,8 @@ class PassbookMultiStateLedgerTest {
                 messages = listOf(notice, lateDebit),
                 referenceTimeEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 14, 12, 0),
             )
-        assertEquals(0, summaryLate.supersededNoticeCount)
-        assertEquals(1, summaryLate.expiredNoticeCount)
+        assertEquals(0, summaryLate.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
+        assertEquals(1, summaryLate.expiredMandates.size)
     }
 
     @Test
@@ -687,7 +687,7 @@ class PassbookMultiStateLedgerTest {
         assertEquals("Dec 2026", decSummary.monthLabel)
         assertEquals(64_900L, decSummary.netSpendPaise)
         assertEquals(1, decSummary.settledExpenseCount)
-        assertEquals(1, decSummary.supersededNoticeCount)
+        assertEquals(1, decSummary.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
         val autoPayBucket = decSummary.spendChartBuckets.first { it.key == "autopay_settled" }
         assertEquals(64_900L, autoPayBucket.amountPaise)
     }
@@ -1302,7 +1302,7 @@ class PassbookMultiStateLedgerTest {
             )
 
         assertEquals(2, preSettlementSummary.openUpcomingMandates.size)
-        assertEquals(0, preSettlementSummary.expiredNoticeCount)
+        assertEquals(0, preSettlementSummary.expiredMandates.size)
         assertTrue(preSettlementSummary.openUpcomingMandates.all { it.mandateStatus == MandateLifecycleStatus.OPEN })
         assertEquals(2, preSettlementSummary.syncedReminders.size)
         assertTrue(preSettlementSummary.syncedReminders.all { it.state == ReminderLifecycleState.ACTIVE })
@@ -1329,7 +1329,7 @@ class PassbookMultiStateLedgerTest {
         assertEquals(MandateLifecycleStatus.SUPERSEDED, matchedNotice.mandateStatus)
         assertEquals(settledTxn.id, matchedNotice.supersededByTransactionId)
         assertTrue(settledTxn.isAutoPayMatched)
-        assertEquals(1, postSettlementSummary.supersededNoticeCount)
+        assertEquals(1, postSettlementSummary.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
         assertEquals(1, postSettlementSummary.openUpcomingMandates.size)
         assertEquals("YE-SHORTYEAR-NOTICE", postSettlementSummary.openUpcomingMandates.single().sourceSmsId)
     }

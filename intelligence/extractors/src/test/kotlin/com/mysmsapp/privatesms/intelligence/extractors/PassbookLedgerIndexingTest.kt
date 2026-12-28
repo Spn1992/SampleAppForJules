@@ -64,7 +64,7 @@ class PassbookLedgerIndexingTest {
             )
 
         val afterFirstDebit = engine.processCorpus(messages = messages, referenceTimeEpochMillis = refTime)
-        assertEquals(1, afterFirstDebit.supersededNoticeCount)
+        assertEquals(1, afterFirstDebit.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
         assertEquals(1, afterFirstDebit.openUpcomingMandates.size)
         assertEquals("MAND-SPOTIFY", afterFirstDebit.openUpcomingMandates.single().sourceSmsId)
         val cloudMandate = afterFirstDebit.allTransactions.first { it.sourceSmsId == "MAND-CLOUD" }
@@ -75,7 +75,7 @@ class PassbookLedgerIndexingTest {
 
         val secondDebit = autoPayDebitSms("DEBIT-SPOTIFY", "649.00", "Spotify", "634500112244", "49,351.00", debit2Time)
         val afterSecondDebit = engine.processCorpus(messages = messages + secondDebit, referenceTimeEpochMillis = refTime)
-        assertEquals(2, afterSecondDebit.supersededNoticeCount)
+        assertEquals(2, afterSecondDebit.allTransactions.count { it.mandateStatus == MandateLifecycleStatus.SUPERSEDED })
         assertTrue(afterSecondDebit.openUpcomingMandates.isEmpty())
     }
 
