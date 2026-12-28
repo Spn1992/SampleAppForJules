@@ -188,7 +188,6 @@ internal fun SettingsMmsAutoDownloadCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun KeywordRuleEditorSheet(
@@ -333,7 +332,6 @@ private fun KeywordMatchModeSelector(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EditMoveRuleSheet(
     rule: SavedMoveRuleSummary,
