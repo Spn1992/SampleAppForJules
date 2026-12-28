@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.database
 import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
 import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
@@ -43,7 +44,10 @@ class PromoOptOutStore
                 emitAll(
                     appMetadataDao
                         .observeByKey(canonicalMetadataKey)
-                        .map { entity -> entity?.let { decodeRecord(normalizedKey, it) } },
+                        .map { entity ->
+                            entity?.let { decodeRecord(normalizedKey, it) }
+                                ?: if (cacheEntry.rowsCanonicalizedInDb) null else cacheEntry.cache[normalizedKey]
+                        },
                 )
             }.distinctUntilChanged()
         }
@@ -103,30 +107,33 @@ class PromoOptOutStore
             cacheEntry.canonicalizationMutex.withLock {
                 val lockedGeneration = globalCacheGeneration.get()
                 if (cacheEntry.isHydrated && cacheEntry.observedGeneration == lockedGeneration) return
-                hydrateAndCanonicalizeLocked()
+                val rowsCanonicalized = hydrateAndCanonicalizeLocked()
                 cacheEntry.observedGeneration = lockedGeneration
-                cacheEntry.isHydrated = true
+                cacheEntry.isHydrated = rowsCanonicalized
             }
         }
 
-        private suspend fun hydrateAndCanonicalizeLocked() {
-            val marker = appMetadataDao.getByKey(CANONICALIZATION_MARKER_KEY)
+        private suspend fun hydrateAndCanonicalizeLocked(): Boolean {
+            val markerPresent = appMetadataDao.getByKeys(listOf(CANONICALIZATION_MARKER_KEY)).isNotEmpty()
             val allEntities = appMetadataDao.getByKeyPrefix(KEY_PREFIX)
             val canonicalMap = buildCanonicalOptOutMap(allEntities)
-            persistCanonicalizationIfNeeded(
-                markerPresent = marker != null,
-                allEntities = allEntities,
-                canonicalMap = canonicalMap,
-            )
+            val rowsCanonicalized =
+                persistCanonicalizationIfNeeded(
+                    markerPresent = markerPresent,
+                    allEntities = allEntities,
+                    canonicalMap = canonicalMap,
+                )
             cacheEntry.cache.clear()
             cacheEntry.cache.putAll(canonicalMap)
+            cacheEntry.rowsCanonicalizedInDb = rowsCanonicalized
+            return rowsCanonicalized
         }
 
         private suspend fun persistCanonicalizationIfNeeded(
             markerPresent: Boolean,
             allEntities: List<AppMetadataEntity>,
             canonicalMap: Map<String, PromoOptOutRecord>,
-        ) {
+        ): Boolean {
             val existingKeys = allEntities.mapTo(HashSet(allEntities.size)) { it.metadataKey }
             val entitiesToUpsert =
                 canonicalMap.mapNotNull { (canonicalKey, record) ->
@@ -151,19 +158,33 @@ class PromoOptOutStore
                             key != metadataKeyFor(canonicalKey)
                     }
                 }
-            if (entitiesToUpsert.isNotEmpty()) {
-                appMetadataDao.upsertAll(entitiesToUpsert)
+            val persistedRows =
+                if (entitiesToUpsert.isEmpty() && staleLegacyKeys.isEmpty()) {
+                    true
+                } else {
+                    runBestEffortWrite {
+                        if (entitiesToUpsert.isNotEmpty()) {
+                            appMetadataDao.upsertAll(entitiesToUpsert)
+                        }
+                        if (staleLegacyKeys.isNotEmpty()) {
+                            appMetadataDao.deleteByKeys(staleLegacyKeys)
+                        }
+                    }
+                }
+            if (!markerPresent && persistedRows) {
+                val nowMillis = System.currentTimeMillis()
+                runBestEffortWrite {
+                    appMetadataDao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = CANONICALIZATION_MARKER_KEY,
+                            metadataValue = CANONICALIZATION_MARKER_VALUE,
+                            createdAtEpochMillis = nowMillis,
+                            updatedAtEpochMillis = nowMillis,
+                        ),
+                    )
+                }
             }
-            if (staleLegacyKeys.isNotEmpty()) {
-                appMetadataDao.deleteByKeys(staleLegacyKeys)
-            }
-            if (!markerPresent) {
-                appMetadataDao.upsertValue(
-                    key = CANONICALIZATION_MARKER_KEY,
-                    value = CANONICALIZATION_MARKER_VALUE,
-                    nowMillis = System.currentTimeMillis(),
-                )
-            }
+            return persistedRows
         }
 
         private class DaoCacheEntry(
@@ -174,6 +195,9 @@ class PromoOptOutStore
 
             @Volatile
             var isHydrated: Boolean = false
+
+            @Volatile
+            var rowsCanonicalizedInDb: Boolean = false
 
             @Volatile
             var observedGeneration: Long = initialGeneration
@@ -225,6 +249,12 @@ class PromoOptOutStore
                 }
                 return PromoOptOutStore(appMetadataDao).isOptedOut(senderAddress)
             }
+
+            private suspend fun runBestEffortWrite(block: suspend () -> Unit): Boolean =
+                runCatching { block() }
+                    .onFailure { error ->
+                        if (error is CancellationException) throw error
+                    }.isSuccess
 
             private fun cacheEntryFor(appMetadataDao: AppMetadataDao): DaoCacheEntry =
                 synchronized(cacheByDaoLock) {
