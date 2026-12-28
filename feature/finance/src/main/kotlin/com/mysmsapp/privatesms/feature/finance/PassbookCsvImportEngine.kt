@@ -222,7 +222,6 @@ object PassbookCsvImportEngine {
                         if (duplicateMatch != null) {
                             candidate.copy(
                                 duplicateReason = duplicateMatch.first,
-                                duplicateMatchedTransactionId = duplicateMatch.second,
                                 includeInImport = false,
                             )
                         } else {

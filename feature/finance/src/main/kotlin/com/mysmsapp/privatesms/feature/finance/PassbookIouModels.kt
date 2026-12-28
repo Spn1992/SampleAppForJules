@@ -78,8 +78,6 @@ data class PassbookIouCounterpartyBalance(
     val normalizedCounterpartyKey: String,
     val displayName: String,
     val currencyCode: String,
-    val owedToUserPaise: Long,
-    val userOwesPaise: Long,
     /** Positive means counterparty owes user; negative means user owes counterparty; zero means settled/even. */
     val netBalancePaise: Long,
     val openEntryCount: Int,
@@ -314,8 +312,6 @@ object PassbookIouCalculator {
                     normalizedCounterpartyKey = normalizedKey,
                     displayName = displayName,
                     currencyCode = currencyCode,
-                    owedToUserPaise = owedToUserPaise,
-                    userOwesPaise = userOwesPaise,
                     netBalancePaise = owedToUserPaise - userOwesPaise,
                     openEntryCount = openEntryCount,
                     settledEntryCount = settledEntryCount,

@@ -105,7 +105,6 @@ data class CsvParsedRowCandidate(
     val tags: List<String> = emptyList(),
     val note: String? = null,
     val duplicateReason: CsvDuplicateMatchReason? = null,
-    val duplicateMatchedTransactionId: String? = null,
     val includeInImport: Boolean = duplicateReason == null,
 ) {
     val isProbableDuplicate: Boolean

@@ -43,10 +43,7 @@ data class RefundMatchCandidate(
 data class TransactionRefundDisplayInfo(
     val linkedDebitId: String? = null,
     val linkedDebitMerchant: String? = null,
-    val appliedRefundPaise: Long = 0L,
-    val isFullyAppliedRefundCredit: Boolean = false,
     val isUnlinkedRefundCredit: Boolean = false,
-    val linkedRefundCount: Int = 0,
     val cappedRefundedPaise: Long = 0L,
     val netDebitSpendPaise: Long? = null,
 )
@@ -363,12 +360,9 @@ object PassbookRefundMatchRanker {
             val link = linkByRefundId[txn.id]
             if (link != null) {
                 val pairedDebit = txnsById[link.debitTransactionId]
-                val fullyApplied = link.appliedAmountPaise >= txn.amountPaise
                 return TransactionRefundDisplayInfo(
                     linkedDebitId = link.debitTransactionId,
                     linkedDebitMerchant = pairedDebit?.merchantDisplayName,
-                    appliedRefundPaise = link.appliedAmountPaise,
-                    isFullyAppliedRefundCredit = fullyApplied,
                     isUnlinkedRefundCredit = false,
                 )
             }
@@ -383,7 +377,6 @@ object PassbookRefundMatchRanker {
         val cappedRefund = rawRefundTotal.coerceIn(0L, txn.amountPaise.coerceAtLeast(0L))
         val netSpend = effectiveSpendPaise(txn, annotation, rawRefundTotal)
         return TransactionRefundDisplayInfo(
-            linkedRefundCount = debitLinks.size,
             cappedRefundedPaise = cappedRefund,
             netDebitSpendPaise = netSpend,
         )

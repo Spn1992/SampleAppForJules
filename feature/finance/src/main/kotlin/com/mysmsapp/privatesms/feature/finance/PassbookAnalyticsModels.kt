@@ -144,7 +144,6 @@ data class PassbookRecurringBillItem(
     val commitmentKind: PassbookCommitmentKind = PassbookCommitmentKind.fromCategory(category),
     val lifecycleState: PassbookCommitmentLifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
     val projectedNextDebitEpochMillis: Long? = null,
-    val isMandateBackedDueDate: Boolean = false,
     val priceChange: PassbookRecurringPriceChange? = null,
     val remainingInstallments: Int? = null,
     val monthlyEquivalentPaise: Long = cadence.monthlyEquivalentPaise(amountPaise),
