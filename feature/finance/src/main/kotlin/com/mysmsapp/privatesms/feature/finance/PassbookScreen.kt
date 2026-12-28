@@ -5827,7 +5827,7 @@ private fun TransactionDetailOverlay(
                     PassbookReceiptAttachmentsStrip(
                         attachments = receiptAttachments,
                         isAttaching = receiptCallbacks?.isAttaching == true,
-                        feedbackMessage = receiptCallbacks?.feedbackMessage,
+                        feedbackMessage = receiptCallbacks?.feedbackMessageFor(transaction.id),
                         onAddPhotoClick = { receiptPickerLaunchers.launchPhotoPicker(transaction.id) },
                         onAddPdfClick = { receiptPickerLaunchers.launchPdfPicker(transaction.id) },
                         onPreviewAttachment = { attachment -> previewingReceipt = attachment },

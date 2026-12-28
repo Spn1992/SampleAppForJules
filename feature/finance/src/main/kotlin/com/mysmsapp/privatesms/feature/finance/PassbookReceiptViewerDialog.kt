@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,16 +40,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -110,6 +115,7 @@ internal fun PassbookReceiptViewerDialog(
         var isLoading by remember(attachment.attachmentId) { mutableStateOf(true) }
         var decryptedBytes by remember(attachment.attachmentId) { mutableStateOf<ByteArray?>(null) }
         var loadError by remember(attachment.attachmentId) { mutableStateOf(false) }
+        var showDeleteConfirm by remember(attachment.attachmentId) { mutableStateOf(false) }
 
         LaunchedEffect(attachment.attachmentId) {
             isLoading = true
@@ -174,10 +180,7 @@ internal fun PassbookReceiptViewerDialog(
                         )
                     }
                     IconButton(
-                        onClick = {
-                            onDelete(attachment.attachmentId)
-                            onDismiss()
-                        },
+                        onClick = { showDeleteConfirm = true },
                         modifier =
                             Modifier
                                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -195,7 +198,8 @@ internal fun PassbookReceiptViewerDialog(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .clipToBounds(),
                     contentAlignment = Alignment.Center,
                 ) {
                     when {
@@ -229,17 +233,52 @@ internal fun PassbookReceiptViewerDialog(
                 }
             }
         }
+
+        if (showDeleteConfirm) {
+            PassbookReceiptDeleteConfirmDialog(
+                displayName = attachment.displayName,
+                onConfirm = {
+                    showDeleteConfirm = false
+                    onDelete(attachment.attachmentId)
+                    onDismiss()
+                },
+                onDismiss = { showDeleteConfirm = false },
+                secure = true,
+            )
+        }
     }
 }
 
+private const val MIN_RECEIPT_ZOOM_SCALE = 1f
+private const val MAX_RECEIPT_ZOOM_SCALE = 4f
+
+internal fun clampReceiptPanOffset(
+    offset: Offset,
+    scale: Float,
+    containerSize: IntSize,
+): Offset {
+    if (scale <= MIN_RECEIPT_ZOOM_SCALE || containerSize.width <= 0 || containerSize.height <= 0) {
+        return Offset.Zero
+    }
+    val maxOffsetX = ((containerSize.width * (scale - 1f)) / 2f).coerceAtLeast(0f)
+    val maxOffsetY = ((containerSize.height * (scale - 1f)) / 2f).coerceAtLeast(0f)
+    return Offset(
+        x = offset.x.coerceIn(-maxOffsetX, maxOffsetX),
+        y = offset.y.coerceIn(-maxOffsetY, maxOffsetY),
+    )
+}
+
 @Composable
-private fun OfflineImageReceiptViewer(
+internal fun OfflineImageReceiptViewer(
     imageBytes: ByteArray,
     displayName: String,
+    onTransformChanged: ((scale: Float, offset: Offset) -> Unit)? = null,
 ) {
     var bitmap by remember(imageBytes) { mutableStateOf<Bitmap?>(null) }
     var decodeFailed by remember(imageBytes) { mutableStateOf(false) }
-    var scale by remember(imageBytes) { mutableFloatStateOf(1f) }
+    var scale by remember(imageBytes) { mutableFloatStateOf(MIN_RECEIPT_ZOOM_SCALE) }
+    var offset by remember(imageBytes) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(imageBytes) {
         val decoded =
@@ -277,12 +316,45 @@ private fun OfflineImageReceiptViewer(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, _, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 4f)
+                        .onSizeChanged { newSize ->
+                            containerSize = newSize
+                            val clamped = clampReceiptPanOffset(offset, scale, newSize)
+                            if (clamped != offset) {
+                                offset = clamped
+                                onTransformChanged?.invoke(scale, clamped)
                             }
-                        }.graphicsLayer(scaleX = scale, scaleY = scale)
-                        .testTag(PassbookReceiptTestTags.VIEWER_IMAGE),
+                        }.pointerInput(imageBytes) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    scale = MIN_RECEIPT_ZOOM_SCALE
+                                    offset = Offset.Zero
+                                    onTransformChanged?.invoke(scale, offset)
+                                },
+                            )
+                        }.pointerInput(imageBytes) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale =
+                                    (scale * zoom).coerceIn(MIN_RECEIPT_ZOOM_SCALE, MAX_RECEIPT_ZOOM_SCALE)
+                                val newOffset =
+                                    if (newScale <= MIN_RECEIPT_ZOOM_SCALE) {
+                                        Offset.Zero
+                                    } else {
+                                        clampReceiptPanOffset(
+                                            offset = offset + pan,
+                                            scale = newScale,
+                                            containerSize = containerSize,
+                                        )
+                                    }
+                                scale = newScale
+                                offset = newOffset
+                                onTransformChanged?.invoke(newScale, newOffset)
+                            }
+                        }.graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        }.testTag(PassbookReceiptTestTags.VIEWER_IMAGE),
             )
         }
         else ->
@@ -295,17 +367,16 @@ private fun OfflineImageReceiptViewer(
 
 @Suppress("LongMethod")
 @Composable
-private fun OfflinePdfReceiptViewer(
+internal fun OfflinePdfReceiptViewer(
     cacheDir: File,
     attachmentId: String,
     pdfBytes: ByteArray,
+    sessionHolder: PdfRendererSessionHolder = remember(attachmentId) { PdfRendererSessionHolder() },
 ) {
     var pageIndex by remember(attachmentId) { mutableIntStateOf(0) }
     var pageCount by remember(attachmentId) { mutableIntStateOf(0) }
     var renderedBitmap by remember(attachmentId) { mutableStateOf<Bitmap?>(null) }
     var renderError by remember(attachmentId) { mutableStateOf(false) }
-
-    val sessionHolder = remember(attachmentId) { PdfRendererSessionHolder() }
 
     DisposableEffect(attachmentId) {
         onDispose {
@@ -381,7 +452,7 @@ private fun OfflinePdfReceiptViewer(
                 )
             } else {
                 AccessibleProgressIndicator(
-                    contentDescription = stringResource(R.string.passbook_receipt_section_title),
+                    contentDescription = stringResource(R.string.passbook_receipt_viewer_pdf_loading_cd),
                     variant = AccessibleProgressIndicatorVariant.Circular,
                 )
             }

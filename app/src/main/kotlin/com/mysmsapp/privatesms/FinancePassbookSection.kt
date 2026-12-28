@@ -288,7 +288,7 @@ internal fun FinancePassbookSection(
             PassbookReceiptHostCallbacks(
                 attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
                 isAttaching = receiptUiState.isAttaching,
-                feedbackMessage = receiptUiState.feedbackMessage,
+                feedback = receiptUiState.feedback,
                 isFinanceLocked = passbookState.isFinanceLocked,
                 onAttachReceipt = receiptViewModel::attachReceipt,
                 onDeleteReceipt = receiptViewModel::deleteReceipt,

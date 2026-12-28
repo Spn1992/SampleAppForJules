@@ -3,7 +3,15 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -11,12 +19,22 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -32,6 +50,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -39,11 +58,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -56,6 +79,17 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
     private lateinit var tempFilesDir: File
     private lateinit var vaultCrypto: PassbookReceiptVaultCrypto
     private lateinit var repository: PassbookReceiptAttachmentRepository
+
+    private val tinyPngBytes: ByteArray by lazy {
+        val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        try {
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            out.toByteArray()
+        } finally {
+            bmp.recycle()
+        }
+    }
 
     @Before
     fun setUp() {
@@ -81,7 +115,7 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
     @Test
     fun `attachFromStream encrypts photos and PDFs for SMS and manual transactions and deletes cleanly without orphans`() =
         runTest {
-            val pngBytes = createTinyPngBytes()
+            val pngBytes = tinyPngBytes
             val pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF".encodeToByteArray()
 
             val smsPhotoResult =
@@ -317,7 +351,7 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
                 direction = TransactionDirection.DEBIT,
                 confidence = 0.99f,
             )
-        val pngBytes = createTinyPngBytes()
+        val pngBytes = tinyPngBytes
         val receipt =
             PassbookReceiptAttachment(
                 attachmentId = "rcpt_ui_1",
@@ -432,14 +466,293 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         assertEquals(1, dismissClicks)
     }
 
-    private fun createTinyPngBytes(): ByteArray {
-        val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
-        return try {
-            val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            out.toByteArray()
+    @Test
+    @Suppress("LongMethod")
+    fun `PassbookReceiptViewerDialog requires confirmation before deleting and keeps viewer open on cancel`() {
+        val pngBytes = tinyPngBytes
+        val receipt =
+            PassbookReceiptAttachment(
+                attachmentId = "rcpt_viewer_confirm_1",
+                transactionId = "SMS-9046",
+                displayName = "warranty_bill.png",
+                mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                relativeFilePath = "passbook_receipts/rcpt_viewer_confirm_1.enc",
+                plaintextByteSize = pngBytes.size.toLong(),
+                encryptedByteSize = pngBytes.size.toLong() + 30L,
+                sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(pngBytes),
+                imageWidth = 4,
+                imageHeight = 4,
+                pageCount = null,
+                createdAtEpochMillis = 1_798_100_000_000L,
+                updatedAtEpochMillis = 1_798_100_000_000L,
+            )
+        val deletedIds = mutableListOf<String>()
+        var dismissCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookReceiptViewerDialog(
+                    attachment = receipt,
+                    loadReceiptBytes = { Result.success(pngBytes) },
+                    onDelete = { deletedIds += it },
+                    onDismiss = { dismissCount += 1 },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_DIALOG).assertIsDisplayed()
+
+        // Tapping delete icon opens confirmation dialog without deleting or dismissing viewer
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_DELETE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG).assertIsDisplayed()
+        assertTrue(deletedIds.isEmpty())
+        assertEquals(0, dismissCount)
+
+        // Cancelling keeps viewer open and leaves attachment untouched
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.DELETE_CANCEL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag(PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG).assertCountEquals(0)
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_DIALOG).assertIsDisplayed()
+        assertTrue(deletedIds.isEmpty())
+        assertEquals(0, dismissCount)
+
+        // Confirming invokes onDelete and dismisses viewer
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_DELETE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.DELETE_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(receipt.attachmentId), deletedIds)
+        assertEquals(1, dismissCount)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `OfflineImageReceiptViewer clamps pan offsets within zoomed bounds and resets on double tap or 1x zoom`() {
+        val containerSize = IntSize(400, 800)
+        assertEquals(Offset.Zero, clampReceiptPanOffset(Offset(120f, -80f), 1f, containerSize))
+        assertEquals(Offset.Zero, clampReceiptPanOffset(Offset(120f, -80f), 2f, IntSize.Zero))
+        assertEquals(Offset(200f, -400f), clampReceiptPanOffset(Offset(500f, -600f), 2f, containerSize))
+        assertEquals(Offset(-600f, 1200f), clampReceiptPanOffset(Offset(-999f, 1500f), 4f, containerSize))
+
+        var lastScale = 1f
+        var lastOffset = Offset.Zero
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                Box(modifier = Modifier.size(300.dp, 500.dp)) {
+                    OfflineImageReceiptViewer(
+                        imageBytes = tinyPngBytes,
+                        displayName = "long_receipt.png",
+                        onTransformChanged = { s, o ->
+                            lastScale = s
+                            lastOffset = o
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).assertIsDisplayed()
+
+        // Pinch to zoom in
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).performTouchInput {
+            pinch(
+                start0 = center + Offset(-20f, 0f),
+                end0 = center + Offset(-120f, 0f),
+                start1 = center + Offset(20f, 0f),
+                end1 = center + Offset(120f, 0f),
+            )
+        }
+        composeRule.waitForIdle()
+        assertTrue("Expected scale > 1f after pinch, was $lastScale", lastScale > 1f)
+
+        // Drag while zoomed and verify pan offset updates within clamped container bounds
+        val bounds = composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).fetchSemanticsNode().size
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).performTouchInput {
+            swipe(start = center, end = center + Offset(80f, -100f))
+        }
+        composeRule.waitForIdle()
+        val maxBoundX = (bounds.width * (lastScale - 1f)) / 2f + 1f
+        val maxBoundY = (bounds.height * (lastScale - 1f)) / 2f + 1f
+        assertTrue("Expected non-zero pan offset after drag, was $lastOffset", lastOffset != Offset.Zero)
+        assertTrue("Expected |x| <= $maxBoundX, was ${lastOffset.x}", abs(lastOffset.x) <= maxBoundX)
+        assertTrue("Expected |y| <= $maxBoundY, was ${lastOffset.y}", abs(lastOffset.y) <= maxBoundY)
+
+        // Double-tap resets zoom to 1x and translation to zero
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).performTouchInput {
+            doubleClick(center)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1f, lastScale, 0.001f)
+        assertEquals(Offset.Zero, lastOffset)
+    }
+
+    @Test
+    fun `OfflinePdfReceiptViewer announces plain loading description without format placeholders`() {
+        val expectedLoadingCd = context.getString(R.string.passbook_receipt_viewer_pdf_loading_cd)
+        assertTrue(expectedLoadingCd.isNotBlank())
+        assertFalse("Loading description must not contain format placeholders", expectedLoadingCd.contains("%"))
+
+        val gate = CountDownLatch(1)
+        val sessionHolder =
+            PdfRendererSessionHolder(
+                openDocument = {
+                    gate.await(5, TimeUnit.SECONDS)
+                    error("Test cancelled PDF open")
+                },
+            )
+        try {
+            composeRule.setContent {
+                MySmsTheme(darkTheme = false, dynamicColor = false) {
+                    OfflinePdfReceiptViewer(
+                        cacheDir = tempFilesDir,
+                        attachmentId = "rcpt_pdf_loading_1",
+                        pdfBytes = "%PDF-1.4\n%%EOF".encodeToByteArray(),
+                        sessionHolder = sessionHolder,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription(expectedLoadingCd).assertIsDisplayed()
         } finally {
-            bmp.recycle()
+            gate.countDown()
+            sessionHolder.closeAndDeleteTempFile()
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `receipt feedback is scoped to target transaction in ViewModel and PassbookScreen`() {
+        val viewModelStore = ViewModelStore()
+        try {
+            val factory =
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        PassbookReceiptAttachmentViewModel(
+                            context = context,
+                            repository = repository,
+                        ) as T
+                }
+            val viewModel = ViewModelProvider(viewModelStore, factory)[PassbookReceiptAttachmentViewModel::class.java]
+            val txnA =
+                FinancialTransaction(
+                    id = "SMS-A",
+                    sourceSmsId = "SMS-A",
+                    accountId = "acct_hdfc_1234",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "1234",
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    rrn = "111111111111",
+                    merchantRaw = "MERCHANT A",
+                    merchantNormalized = "merchant a",
+                    merchantDisplayName = "Merchant A",
+                    amountPaise = 10_000L,
+                    occurredAtEpochMillis = 1_798_100_000_000L,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                    confidence = 0.99f,
+                )
+            val txnB = txnA.copy(id = "SMS-B", sourceSmsId = "SMS-B", rrn = "222222222222", merchantDisplayName = "Merchant B")
+            var selectedTxnId by mutableStateOf("SMS-A")
+            val emptyState = PassbookUiState.empty()
+
+            composeRule.setContent {
+                val receiptUiState by viewModel.uiState.collectAsState()
+                val callbacks =
+                    PassbookReceiptHostCallbacks(
+                        attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
+                        isAttaching = receiptUiState.isAttaching,
+                        feedback = receiptUiState.feedback,
+                        onAttachReceipt = viewModel::attachReceipt,
+                        onDeleteReceipt = viewModel::deleteReceipt,
+                        onLoadReceiptBytes = viewModel::loadDecryptedReceiptBytes,
+                        onDismissFeedback = viewModel::dismissFeedback,
+                    )
+                MySmsTheme(darkTheme = false, dynamicColor = false) {
+                    CompositionLocalProvider(LocalPassbookReceiptHostCallbacks provides callbacks) {
+                        PassbookScreen(
+                            state =
+                                emptyState.copy(
+                                    summary =
+                                        emptyState.summary.copy(
+                                            settledActivity = listOf(txnA, txnB),
+                                            allTransactions = listOf(txnA, txnB),
+                                        ),
+                                    selectedTransactionId = selectedTxnId,
+                                ),
+                            onToggleHideBalances = {},
+                            onHeaderLockClick = {},
+                            onUnlockWithBiometrics = {},
+                            onUnlockWithPin = {},
+                            onSelectTransaction = {},
+                            onApplyOverride = { _, _, _ -> },
+                            onOpenSourceSms = {},
+                        )
+                    }
+                }
+            }
+
+            viewModel.attachReceipt(
+                transactionId = "SMS-A",
+                displayName = "receipt_a.png",
+                mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                openInputStream = { ByteArrayInputStream(tinyPngBytes) },
+            )
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                ShadowLooper.idleMainLooper()
+                val state = viewModel.uiState.value
+                state.feedback?.transactionId == "SMS-A" &&
+                    state.attachmentsByTransactionId["SMS-A"]?.isNotEmpty() == true
+            }
+            composeRule.waitForIdle()
+            val attachmentId =
+                viewModel.uiState.value.attachmentsByTransactionId
+                    .getValue("SMS-A")
+                    .first()
+                    .attachmentId
+            assertTrue(
+                viewModel.uiState.value.feedback
+                    ?.message
+                    ?.contains("receipt_a.png") == true,
+            )
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).performScrollTo().assertIsDisplayed()
+
+            // Switching to SMS-B hides SMS-A's attach feedback
+            selectedTxnId = "SMS-B"
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.STRIP).performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).assertCountEquals(0)
+
+            // Deleting SMS-A's receipt scopes deletion feedback to SMS-A only
+            selectedTxnId = "SMS-A"
+            composeRule.waitForIdle()
+            val deletedExpected = context.getString(R.string.passbook_receipt_deleted_feedback)
+            viewModel.deleteReceipt(attachmentId)
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                ShadowLooper.idleMainLooper()
+                viewModel.uiState.value.feedback
+                    ?.message == deletedExpected
+            }
+            composeRule.waitForIdle()
+            val finalFeedback = viewModel.uiState.value.feedback
+            assertEquals("SMS-A", finalFeedback?.transactionId)
+            val callbacksSnapshot = PassbookReceiptHostCallbacks(feedback = finalFeedback)
+            assertEquals(deletedExpected, callbacksSnapshot.feedbackMessageFor("SMS-A"))
+            assertNull(callbacksSnapshot.feedbackMessageFor("SMS-B"))
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).performScrollTo().assertIsDisplayed()
+
+            selectedTxnId = "SMS-B"
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).assertCountEquals(0)
+        } finally {
+            viewModelStore.clear()
         }
     }
 }
