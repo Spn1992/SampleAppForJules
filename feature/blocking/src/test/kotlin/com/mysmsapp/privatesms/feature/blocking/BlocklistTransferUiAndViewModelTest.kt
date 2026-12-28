@@ -288,14 +288,26 @@ class BlocklistTransferUiAndViewModelTest {
             }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("blocklist_import_preview_empty_notice").assertIsDisplayed()
-            composeRule.onNodeWithTag("blocklist_import_confirm_button").assertIsNotEnabled()
+            composeRule
+                .onNodeWithTag("blocklist_import_preview_empty_notice")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            composeRule
+                .onNodeWithTag("blocklist_import_confirm_button")
+                .assertIsNotEnabled()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
 
             composeRule.onNodeWithTag("blocklist_import_mode_replace").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("blocklist_import_preview_empty_notice").assertIsDisplayed()
-            composeRule.onNodeWithTag("blocklist_import_confirm_button").assertIsNotEnabled()
+            composeRule
+                .onNodeWithTag("blocklist_import_preview_empty_notice")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            composeRule
+                .onNodeWithTag("blocklist_import_confirm_button")
+                .assertIsNotEnabled()
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         }
 
     @Test

@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -553,17 +555,19 @@ private fun XmlMmsMediaOptionSection(
         )
     }
     if (includeMmsMedia) {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.backup_export_plaintext_include_mms_media_size_note),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            tone = AccessibleInlineStatusTone.Neutral,
+            liveRegionMode = LiveRegionMode.Polite,
             modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_SIZE_NOTE),
         )
     } else {
-        Text(
+        AccessibleInlineStatusText(
             text = stringResource(R.string.backup_export_plaintext_exclude_mms_media_warning),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error,
+            tone = AccessibleInlineStatusTone.Error,
+            liveRegionMode = LiveRegionMode.Polite,
             modifier = Modifier.testTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING),
         )
     }

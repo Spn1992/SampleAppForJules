@@ -43,6 +43,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
@@ -273,10 +275,11 @@ internal fun BlocklistImportPreviewOverlay(
             )
             ImportPreviewCountsCard(counts = counts, selectedMode = effectiveMode)
             if (!hasValidEntries) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.blocking_import_preview_empty_notice),
                     style = MaterialTheme.typography.bodySmall,
-                    color = colors.error,
+                    tone = AccessibleInlineStatusTone.Error,
+                    liveRegionMode = LiveRegionMode.Polite,
                     modifier = Modifier.testTag("blocklist_import_preview_empty_notice"),
                 )
             }
