@@ -4,8 +4,11 @@ import android.content.Context
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+
+private const val GROUP_MMS_FALLBACK_ADDRESS = "Group MMS"
 
 /**
  * Delivery and radio transmission status for a message inside a Private Vault conversation thread.
@@ -48,6 +51,7 @@ data class PrivateVaultThreadSummary(
     val displayTitle: String,
     val latestMessage: MessageMetaRecord,
     val messages: List<MessageMetaRecord>,
+    val replyAddress: String? = resolveSingleSmsReplyAddress(address),
 ) {
     val messageCount: Int
         get() = messages.size
@@ -165,6 +169,7 @@ private fun buildPrivateVaultThreadSummary(
         chronological.lastOrNull { it.threadId > 0L }?.threadId ?: latest.threadId
     val resolvedAddress =
         chronological.lastOrNull { it.address.isNotBlank() }?.address ?: latest.address
+    val resolvedReplyAddress = resolveVaultThreadReplyAddress(chronological)
     val normalized = SenderAddressNormalizer.DEFAULT.normalize(resolvedAddress)
     val resolvedTitle =
         chronological
@@ -180,5 +185,23 @@ private fun buildPrivateVaultThreadSummary(
         displayTitle = resolvedTitle,
         latestMessage = latest,
         messages = chronological,
+        replyAddress = resolvedReplyAddress,
     )
 }
+
+internal fun resolveSingleSmsReplyAddress(rawAddress: String): String? {
+    val trimmed = rawAddress.trim()
+    if (trimmed.isEmpty()) return null
+    if (',' in trimmed || ';' in trimmed) return null
+    if (trimmed.contains(GROUP_MMS_FALLBACK_ADDRESS, ignoreCase = true)) return null
+    if (SenderAddressNormalizer.DEFAULT.normalize(trimmed).isEmpty()) return null
+    return trimmed
+}
+
+private fun resolveVaultThreadReplyAddress(chronological: List<MessageMetaRecord>): String? =
+    chronological
+        .lastOrNull { it.protocol == MessageProtocol.SMS && resolveSingleSmsReplyAddress(it.address) != null }
+        ?.let { resolveSingleSmsReplyAddress(it.address) }
+        ?: chronological
+            .lastOrNull { resolveSingleSmsReplyAddress(it.address) != null }
+            ?.let { resolveSingleSmsReplyAddress(it.address) }

@@ -1024,14 +1024,20 @@ private fun VaultDestinationContent(
                     outboundSmsCustodyHandler?.let { handler ->
                         { thread, body, subId ->
                             authSessionManager.onVaultUserInteraction()
+                            val replyAddress = thread.replyAddress?.trim()
                             if (!authSessionManager.isUnlocked.value) {
                                 OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                            } else if (replyAddress.isNullOrBlank()) {
+                                OutboundSmsResult.Failed(
+                                    emptyList(),
+                                    "Inline replies require a single SMS recipient",
+                                )
                             } else {
                                 runVaultGuarded {
                                     withContext(Dispatchers.IO) {
                                         handler.sendVaultSmsSuspend(
                                             threadId = thread.threadId,
-                                            recipient = thread.address,
+                                            recipient = replyAddress,
                                             displayTitle = thread.displayTitle,
                                             body = body,
                                             subId = subId,

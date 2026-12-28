@@ -173,6 +173,7 @@ fun PrivateVaultConversationScreen(
                     onDraftChange(updated)
                 },
                 isDefaultSmsApp = isDefaultSmsApp,
+                hasReplyAddress = !thread.replyAddress.isNullOrBlank(),
                 activeSims = activeSims,
                 selectedSubId = selectedSubId,
                 onSelectSim = { subId ->
@@ -665,6 +666,7 @@ private fun PrivateVaultReplyComposerBar(
     draftText: String,
     onDraftChange: (String) -> Unit,
     isDefaultSmsApp: Boolean,
+    hasReplyAddress: Boolean,
     activeSims: List<ActiveSimSlot>,
     selectedSubId: Int,
     onSelectSim: (Int) -> Unit,
@@ -682,7 +684,8 @@ private fun PrivateVaultReplyComposerBar(
                 ?: activeSims.firstOrNull()?.subscriptionId
                 ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         }
-    val canSend = isDefaultSmsApp && !isSending && draftText.isNotBlank()
+    val canCompose = isDefaultSmsApp && hasReplyAddress && !isSending
+    val canSend = canCompose && draftText.isNotBlank()
 
     Surface(
         tonalElevation = 3.dp,
@@ -709,6 +712,14 @@ private fun PrivateVaultReplyComposerBar(
                 )
             }
 
+            if (!hasReplyAddress) {
+                AccessibleStatusBanner(
+                    message = stringResource(R.string.private_vault_composer_single_sms_recipient_required),
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    modifier = Modifier.testTag("vault_composer_reply_unsupported_banner"),
+                )
+            }
+
             if (activeSims.isNotEmpty()) {
                 PrivateSmsSingleSelectChipGroup(
                     layout = SingleSelectChipLayout.FlowWrap,
@@ -720,7 +731,7 @@ private fun PrivateVaultReplyComposerBar(
                         RadioChip(
                             selected = sim.subscriptionId == effectiveSelectedSubId,
                             onClick = { onSelectSim(sim.subscriptionId) },
-                            enabled = isDefaultSmsApp && !isSending,
+                            enabled = canCompose,
                             label = { Text(text = sim.chipLabel) },
                             modifier = Modifier.testTag("vault_sim_chip_${sim.subscriptionId}"),
                         )
@@ -737,7 +748,7 @@ private fun PrivateVaultReplyComposerBar(
                     value = draftText,
                     onValueChange = onDraftChange,
                     label = stringResource(R.string.private_vault_composer_placeholder),
-                    enabled = isDefaultSmsApp && !isSending,
+                    enabled = canCompose,
                     maxLines = 4,
                     modifier =
                         Modifier
