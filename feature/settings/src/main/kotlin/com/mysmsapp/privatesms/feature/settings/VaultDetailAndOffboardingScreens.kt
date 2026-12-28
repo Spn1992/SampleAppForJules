@@ -386,6 +386,7 @@ fun PrivateVaultManagementScreen(
     onLoadSendFailureDetails: (suspend (Long) -> SmsSendFailureDetails?)? = null,
     onSendVaultReply: (suspend (PrivateVaultThreadSummary, String, Int) -> OutboundSmsResult)? = null,
     onRetryVaultReply: (suspend (Long, Int?) -> OutboundSmsResult)? = null,
+    retryingMessageIds: Set<Long> = emptySet(),
     onShowTransientMessage: ((String) -> Unit)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
@@ -412,7 +413,6 @@ fun PrivateVaultManagementScreen(
     var composerDraft by remember { mutableStateOf("") }
     var selectedSimSubId by remember { mutableIntStateOf(defaultSmsSubId) }
     var isSendingReply by remember { mutableStateOf(false) }
-    var retryingMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var failureRefreshNonce by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(activeSims, defaultSmsSubId) {
@@ -487,7 +487,6 @@ fun PrivateVaultManagementScreen(
             activeThreadKey = null
             composerDraft = ""
             isSendingReply = false
-            retryingMessageIds = emptySet()
             readerTargetItem = null
             readerContent = null
             isReaderLoading = false
@@ -836,7 +835,6 @@ fun PrivateVaultManagementScreen(
                         if (retrier == null) {
                             onShowTransientMessage?.invoke(replyUnavailableMsg)
                         } else {
-                            retryingMessageIds = retryingMessageIds + messageMetaId
                             val chosenSubId =
                                 selectedSimSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
                             scope.launch {
@@ -867,8 +865,6 @@ fun PrivateVaultManagementScreen(
                                             defaultMessage = replySendFailedMsg,
                                         )
                                     onShowTransientMessage?.invoke(failureMessage)
-                                } finally {
-                                    retryingMessageIds = retryingMessageIds - messageMetaId
                                 }
                             }
                         }

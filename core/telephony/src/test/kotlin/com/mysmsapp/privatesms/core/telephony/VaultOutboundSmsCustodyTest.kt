@@ -33,12 +33,14 @@ import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,6 +53,8 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -320,6 +324,105 @@ class VaultOutboundSmsCustodyTest {
                 timestampEpochMs = 1_760_000_035_000L,
             )
             assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, vaultDao.getArchivedSms(metaId)!!.smsType)
+            assertEquals(0, smsProvider.insertCount.get())
+            assertEquals(0, smsProvider.updateCount.get())
+            assertTrue(handler.inFlightVaultRetryIds.value.isEmpty())
+        }
+
+    @Test
+    fun retryVaultSmsSuspend_rejectsNonFailedRowsEvenWithInactiveSim_andDaoRequiresFailedType() =
+        runTest {
+            val gateway = RecordingVaultSmsGateway()
+            val handler = createHandler(gateway = gateway, dispatcher = RecordingVaultNotificationDispatcher())
+            val nonFailedTypes =
+                listOf(
+                    Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                    Telephony.Sms.MESSAGE_TYPE_SENT,
+                )
+
+            for (smsType in nonFailedTypes) {
+                val seeded =
+                    handler.sendVaultSmsSuspend(
+                        threadId = 42L,
+                        recipient = "+15551234567",
+                        displayTitle = "Alex Secret",
+                        body = "Non-failed type $smsType",
+                        subId = 1,
+                        timestampEpochMs = 1_760_000_000_000L,
+                    ) as OutboundSmsResult.Sent
+                val metaId = VaultSmsUriContract.parseMessageMetaId(seeded.messageUris.single())!!
+                if (smsType != Telephony.Sms.MESSAGE_TYPE_OUTBOX) {
+                    assertTrue(vaultDao.updateVaultOutboundSmsSendState(messageMetaId = metaId, smsType = smsType))
+                }
+                val callsBeforeRetry = gateway.sendCalls
+                val retryResult = handler.retryVaultSmsSuspend(messageMetaId = metaId, subIdOverride = 999)
+                assertTrue("Expected Failed for smsType=$smsType, got $retryResult", retryResult is OutboundSmsResult.Failed)
+                assertEquals("Retry must not dispatch for smsType=$smsType", callsBeforeRetry, gateway.sendCalls)
+                val claimedDirectly =
+                    vaultDao.resetVaultOutboundSmsForRetry(
+                        messageMetaId = metaId,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_OUTBOX,
+                        subId = 1,
+                        simSlot = 0,
+                        timestampMillis = 1_760_000_099_000L,
+                        deliveryStatus = Telephony.Sms.STATUS_NONE,
+                    )
+                assertFalse("DAO claim must reject non-failed smsType=$smsType", claimedDirectly)
+                assertEquals(smsType, vaultDao.getArchivedSms(metaId)!!.smsType)
+            }
+
+            assertEquals(nonFailedTypes.size, gateway.sendCalls)
+            assertEquals(0, smsProvider.insertCount.get())
+            assertEquals(0, smsProvider.updateCount.get())
+            assertTrue(handler.inFlightVaultRetryIds.value.isEmpty())
+        }
+
+    @Test
+    fun retryVaultSmsSuspend_concurrentRetriesClaimAtomically_dispatchOnceAndTrackInFlightState() =
+        runBlocking {
+            val enteredDispatch = CountDownLatch(1)
+            val releaseDispatch = CountDownLatch(1)
+            var blockNextSend = false
+            val gateway =
+                RecordingVaultSmsGateway(
+                    throwOnSend = true,
+                    onBeforeSend = {
+                        if (blockNextSend) {
+                            enteredDispatch.countDown()
+                            assertTrue(releaseDispatch.await(5, TimeUnit.SECONDS))
+                        }
+                    },
+                )
+            val handler = createHandler(gateway = gateway, dispatcher = RecordingVaultNotificationDispatcher())
+
+            val initial =
+                handler.sendVaultSmsSuspend(
+                    threadId = 42L,
+                    recipient = "+15551234567",
+                    displayTitle = "Alex Secret",
+                    body = "Concurrent retry test",
+                    subId = 1,
+                    timestampEpochMs = 1_760_000_030_000L,
+                ) as OutboundSmsResult.Failed
+            val failedUri = initial.failedUris.single()
+            val metaId = VaultSmsUriContract.parseMessageMetaId(failedUri)!!
+
+            gateway.throwOnSend = false
+            blockNextSend = true
+            val firstAttempt = async(Dispatchers.IO) { handler.retryVaultSmsSuspend(messageMetaId = metaId) }
+            assertTrue("First retry should enter transport dispatch", enteredDispatch.await(5, TimeUnit.SECONDS))
+            assertTrue("In-flight set should contain active retry ID", metaId in handler.inFlightVaultRetryIds.value)
+
+            val secondResult = handler.retryFailedSmsSuspend(smsUri = failedUri)
+            assertTrue("Second concurrent retry must fail without dispatching, got $secondResult", secondResult is OutboundSmsResult.Failed)
+            assertTrue("In-flight set must retain active retry ID until winner completes", metaId in handler.inFlightVaultRetryIds.value)
+
+            releaseDispatch.countDown()
+            val firstResult = firstAttempt.await()
+            assertTrue("First retry should succeed, got $firstResult", firstResult is OutboundSmsResult.Sent)
+            assertEquals(2, gateway.sendCalls)
+            assertTrue("In-flight set must clear after retry completes", handler.inFlightVaultRetryIds.value.isEmpty())
             assertEquals(0, smsProvider.insertCount.get())
             assertEquals(0, smsProvider.updateCount.get())
         }

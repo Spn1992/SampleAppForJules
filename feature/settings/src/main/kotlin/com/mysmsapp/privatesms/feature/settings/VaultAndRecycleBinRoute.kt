@@ -801,6 +801,12 @@ private fun VaultDestinationContent(
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
+            val retryingMessageIds =
+                outboundSmsCustodyHandler
+                    ?.inFlightVaultRetryIds
+                    ?.collectAsStateWithLifecycle()
+                    ?.value
+                    ?: emptySet()
             val undoMoveVaultToTrash: (List<Long>) -> Unit = { movedIds ->
                 if (movedIds.isNotEmpty() && authSessionManager.isUnlocked.value) {
                     authSessionManager.onVaultUserInteraction()
@@ -1079,6 +1085,7 @@ private fun VaultDestinationContent(
                             }
                         }
                     },
+                retryingMessageIds = retryingMessageIds,
                 onShowTransientMessage = { message -> feedback.showTransientFeedback(message) },
                 snackbarHostState = feedback.snackbarHostState,
                 modifier = modifier,
