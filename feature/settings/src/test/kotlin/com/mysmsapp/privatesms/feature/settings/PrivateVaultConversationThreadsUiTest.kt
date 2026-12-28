@@ -22,16 +22,20 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -43,6 +47,8 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +60,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
+@Suppress("LargeClass", "TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
 class PrivateVaultConversationThreadsUiTest {
@@ -421,9 +428,18 @@ class PrivateVaultConversationThreadsUiTest {
         }
 
         val fallbackText = RuntimeEnvironment.getApplication().getString(R.string.private_vault_reader_no_text)
-        val fallbackNodes = composeRule.onAllNodesWithText(fallbackText, useUnmergedTree = true)
-        val outboundColor = fallbackNodes[0].textColor()
-        val failedColor = fallbackNodes[1].textColor()
+        val outboundColor =
+            composeRule
+                .onNode(
+                    hasText(fallbackText) and hasAnyAncestor(hasTestTag("vault_thread_msg_301")),
+                    useUnmergedTree = true,
+                ).textColor()
+        val failedColor =
+            composeRule
+                .onNode(
+                    hasText(fallbackText) and hasAnyAncestor(hasTestTag("vault_thread_msg_302")),
+                    useUnmergedTree = true,
+                ).textColor()
         assertEquals(1f, outboundColor.alpha, 0.001f)
         assertEquals(expectedOutboundColor, outboundColor)
         assertEquals(1f, failedColor.alpha, 0.001f)
@@ -544,6 +560,229 @@ class PrivateVaultConversationThreadsUiTest {
         )
     }
 
+    @Test
+    fun openingThread_gatesDisplayBehindLoadingUntilHydratedAndPreservesCache() {
+        val envelopesFlow = MutableSharedFlow<List<ArchivedSmsEnvelopeEntity>>(replay = 1)
+        val deferredById = listOf(101L, 102L, 103L).associateWith { CompletableDeferred<VaultArchivedMessageContent>() }
+        val decryptedIds = mutableListOf<Long>()
+        var vaultMessages by mutableStateOf(
+            listOf(
+                inboundAlice.copy(previewSummary = "Truncated preview 101"),
+                outboundAlice.copy(previewSummary = "Truncated preview 102"),
+            ),
+        )
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = vaultMessages,
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    onObserveThreadSmsEnvelopes = { envelopesFlow },
+                    onLoadReaderContent = { msg ->
+                        decryptedIds += msg.messageMetaId
+                        deferredById.getValue(msg.messageMetaId).await()
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_msg_101").assertDoesNotExist()
+        composeRule.onNodeWithText("Truncated preview 102").assertDoesNotExist()
+
+        envelopesFlow.tryEmit(listOf(sampleSmsEnvelope(102L, "Full decrypted outbound 102", Telephony.Sms.MESSAGE_TYPE_FAILED)))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_loading").assertIsDisplayed()
+
+        deferredById.getValue(101L).complete(sampleReaderContent(101L, "Full decrypted inbound 101"))
+        deferredById.getValue(102L).complete(sampleReaderContent(102L, "Full decrypted outbound 102"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_loading").assertDoesNotExist()
+        composeRule.onNodeWithText("Full decrypted inbound 101").assertIsDisplayed()
+        composeRule.onNodeWithText("Full decrypted outbound 102").assertIsDisplayed()
+        composeRule.onNodeWithText("Failed to send").assertIsDisplayed()
+        assertEquals(listOf(101L, 102L), decryptedIds)
+
+        vaultMessages = vaultMessages + inboundAlice.copy(messageMetaId = 103L, timestampMillis = 1_750_000_120_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_conversation_loading").assertDoesNotExist()
+        composeRule.onNodeWithText("Full decrypted inbound 101").assertIsDisplayed()
+
+        deferredById.getValue(103L).complete(sampleReaderContent(103L, "Full decrypted arrival 103"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Full decrypted arrival 103").assertIsDisplayed()
+        assertEquals(listOf(101L, 102L, 103L), decryptedIds)
+    }
+
+    @Test
+    fun multiMessageThread_opensAnchoredAtBottomInReverseLayoutWithoutJumpButton() {
+        val messages = sampleConversationMessages(count = 20)
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(messages = messages)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val newestBounds =
+            composeRule
+                .onNodeWithTag("vault_thread_msg_20")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val prevBounds =
+            composeRule
+                .onNodeWithTag("vault_thread_msg_19")
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Expected newer bubble (20) below older bubble (19) (prev=$prevBounds, newest=$newestBounds)",
+            prevBounds.bottom <= newestBounds.top + 1f,
+        )
+        composeRule.onNodeWithTag("vault_thread_msg_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun scrolledUpConversation_preservesPositionOnInboundArrivalAndJumpToLatestReturnsToBottom() {
+        val context = RuntimeEnvironment.getApplication()
+        var messages by mutableStateOf(sampleConversationMessages(count = 20))
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(messages = messages)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_msg_20").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assertContentDescriptionEquals(context.getString(R.string.private_vault_jump_to_latest_cd))
+
+        val incoming = sampleConversationMessage(id = 21L, isOutbound = false, body = "Fresh inbound arrival 21")
+        messages = messages + incoming
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_msg_21").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_thread_msg_5").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_msg_21").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun sendingReplyWhileScrolledUp_scrollsToLatestMessage() {
+        var messages by mutableStateOf(sampleConversationMessages(count = 20))
+        var draft by mutableStateOf("Outbound reply 21")
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(
+                    messages = messages,
+                    draftText = draft,
+                    onDraftChange = { draft = it },
+                    onSendReply = {
+                        messages = messages + sampleConversationMessage(id = 21L, isOutbound = true, body = draft)
+                        draft = ""
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_msg_20").assertDoesNotExist()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_msg_21").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    private fun sampleConversationMessages(count: Int): List<PrivateVaultConversationItem> =
+        (1..count).map { idx ->
+            sampleConversationMessage(
+                id = idx.toLong(),
+                isOutbound = idx % 2 == 0,
+                body = "Vault conversation message #$idx with realistic content for layout measurement.",
+            )
+        }
+
+    private fun sampleConversationMessage(
+        id: Long,
+        isOutbound: Boolean,
+        body: String,
+    ): PrivateVaultConversationItem =
+        PrivateVaultConversationItem(
+            meta =
+                inboundAlice.copy(
+                    messageMetaId = id,
+                    timestampMillis = 1_750_000_000_000L + id * 60_000L,
+                    previewSummary = body,
+                    isOutbound = isOutbound,
+                ),
+            bodyText = body,
+            isOutbound = isOutbound,
+            sendStatus = if (isOutbound) VaultMessageSendStatus.SENT else VaultMessageSendStatus.INBOUND,
+        )
+
+    private fun sampleSmsEnvelope(
+        id: Long,
+        body: String,
+        smsType: Int,
+    ): ArchivedSmsEnvelopeEntity =
+        ArchivedSmsEnvelopeEntity(
+            messageMetaId = id,
+            originalProviderId = 0L,
+            originalThreadId = 10L,
+            address = "+15551112222",
+            body = body,
+            dateMillis = 1_750_000_000_000L + id * 60_000L,
+            dateSentMillis = 0L,
+            smsType = smsType,
+            read = true,
+            seen = true,
+            status = Telephony.Sms.STATUS_NONE,
+            subject = null,
+            serviceCenter = null,
+            protocolId = null,
+            replyPathPresent = false,
+            locked = false,
+            subId = 1,
+            errorCode = if (smsType == Telephony.Sms.MESSAGE_TYPE_FAILED) 1 else 0,
+            creator = null,
+            person = null,
+        )
+
+    private fun sampleReaderContent(
+        id: Long,
+        body: String,
+    ): VaultArchivedMessageContent =
+        VaultArchivedMessageContent(
+            meta = inboundAlice.copy(messageMetaId = id, timestampMillis = 1_750_000_000_000L + id * 60_000L),
+            senderAddress = "+15551112222",
+            timestampMillis = 1_750_000_000_000L + id * 60_000L,
+            subject = null,
+            bodyText = body,
+            attachments = emptyList(),
+        )
+
     @Composable
     private fun RenderConversation(
         messages: List<PrivateVaultConversationItem>,
@@ -551,20 +790,23 @@ class PrivateVaultConversationThreadsUiTest {
         selectedSubId: Int = -1,
         onSelectSim: (Int) -> Unit = {},
         retryingMessageIds: Set<Long> = emptySet(),
+        draftText: String = "",
+        onDraftChange: (String) -> Unit = {},
+        onSendReply: () -> Unit = {},
     ) {
         PrivateVaultConversationScreen(
             thread = sampleAliceThread,
             messages = messages,
             isLoading = false,
-            draftText = "",
-            onDraftChange = {},
+            draftText = draftText,
+            onDraftChange = onDraftChange,
             isDefaultSmsApp = true,
             activeSims = activeSims,
             selectedSubId = selectedSubId,
             onSelectSim = onSelectSim,
             isSending = false,
             retryingMessageIds = retryingMessageIds,
-            onSendReply = {},
+            onSendReply = onSendReply,
             onRetryFailedMessage = {},
             onOpenMessageDetails = {},
             onNavigateBack = {},
