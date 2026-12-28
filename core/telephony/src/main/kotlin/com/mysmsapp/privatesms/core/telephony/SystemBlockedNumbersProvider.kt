@@ -5,6 +5,10 @@ import android.content.Context
 import android.provider.BlockedNumberContract
 import android.provider.BlockedNumberContract.BlockedNumbers
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -72,6 +76,7 @@ object UnavailableSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
 }
 
 @Singleton
+@Suppress("LongParameterList")
 class AndroidSystemBlockedNumbersProvider internal constructor(
     private val context: Context,
     private val smsRoleController: SmsRoleController,
@@ -79,6 +84,7 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     private val queryEntries: (Context) -> List<SystemBlockedNumberEntry>,
     private val insertBlockedNumber: (Context, String) -> Unit,
     private val deleteBlockedNumber: (Context, String) -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : SystemBlockedNumbersProvider {
     @Inject
     constructor(
@@ -91,6 +97,7 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         queryEntries = ::querySystemBlockedNumberEntries,
         insertBlockedNumber = ::insertSystemBlockedNumber,
         deleteBlockedNumber = ::deleteSystemBlockedNumber,
+        ioDispatcher = Dispatchers.IO,
     )
 
     override fun isAvailable(): Boolean = unavailableReason() == null
@@ -105,6 +112,8 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
             } else {
                 SystemBlocklistUnavailableReason.USER_CANNOT_BLOCK
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: SecurityException) {
             SystemBlocklistUnavailableReason.SECURITY_EXCEPTION
         } catch (_: IllegalArgumentException) {
@@ -116,54 +125,77 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         }
     }
 
-    override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult {
-        unavailableReason()?.let { return SystemBlocklistReadResult.Unavailable(it) }
-        return try {
-            SystemBlocklistReadResult.Success(queryEntries(context))
-        } catch (_: SecurityException) {
-            SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
-        } catch (_: IllegalArgumentException) {
-            SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: IllegalStateException) {
-            SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: UnsupportedOperationException) {
-            SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+    override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult =
+        withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistReadResult.Unavailable(unavailable)
+            } else {
+                try {
+                    SystemBlocklistReadResult.Success(queryEntries(context))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SecurityException) {
+                    SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
+                } catch (_: IllegalArgumentException) {
+                    SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: IllegalStateException) {
+                    SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: UnsupportedOperationException) {
+                    SystemBlocklistReadResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                }
+            }
         }
-    }
 
     override suspend fun blockNumber(number: String): SystemBlocklistWriteResult {
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return SystemBlocklistWriteResult.Applied
-        unavailableReason()?.let { return SystemBlocklistWriteResult.Unavailable(it) }
-        return try {
-            insertBlockedNumber(context, cleaned)
-            SystemBlocklistWriteResult.Applied
-        } catch (_: SecurityException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
-        } catch (_: IllegalArgumentException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: IllegalStateException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: UnsupportedOperationException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistWriteResult.Unavailable(unavailable)
+            } else {
+                try {
+                    insertBlockedNumber(context, cleaned)
+                    SystemBlocklistWriteResult.Applied
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SecurityException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
+                } catch (_: IllegalArgumentException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: IllegalStateException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: UnsupportedOperationException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                }
+            }
         }
     }
 
     override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult {
         val cleaned = number.trim()
         if (cleaned.isEmpty()) return SystemBlocklistWriteResult.Applied
-        unavailableReason()?.let { return SystemBlocklistWriteResult.Unavailable(it) }
-        return try {
-            deleteBlockedNumber(context, cleaned)
-            SystemBlocklistWriteResult.Applied
-        } catch (_: SecurityException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
-        } catch (_: IllegalArgumentException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: IllegalStateException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: UnsupportedOperationException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+        return withContext(ioDispatcher) {
+            val unavailable = unavailableReason()
+            if (unavailable != null) {
+                SystemBlocklistWriteResult.Unavailable(unavailable)
+            } else {
+                try {
+                    deleteBlockedNumber(context, cleaned)
+                    SystemBlocklistWriteResult.Applied
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SecurityException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
+                } catch (_: IllegalArgumentException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: IllegalStateException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                } catch (_: UnsupportedOperationException) {
+                    SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
+                }
+            }
         }
     }
 }
