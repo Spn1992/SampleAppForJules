@@ -6,9 +6,12 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -261,7 +264,7 @@ class WaveK2FinancePassbookTest {
 
         // Custom nickname appears on the account card
         scrollPassbookToTag("accounts_carousel")
-        composeRule.onNodeWithText("Salary Account").assertIsDisplayed()
+        assertAccountCardLabel(hdfcAccount.accountId, "Salary Account")
 
         // Resetting nickname to blank restores fallback bank label
         scrollPassbookToTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON)
@@ -286,7 +289,16 @@ class WaveK2FinancePassbookTest {
         composeRule.onNodeWithText("Done").performClick()
         composeRule.waitForIdle()
         scrollPassbookToTag("accounts_carousel")
-        composeRule.onNodeWithText(hdfcAccount.displayName).assertIsDisplayed()
+        assertAccountCardLabel(hdfcAccount.accountId, hdfcAccount.displayName)
+    }
+
+    private fun assertAccountCardLabel(
+        accountId: String,
+        label: String,
+    ) {
+        val cardTag = "account_card_$accountId"
+        composeRule.onNode(hasText(label) and hasAnyAncestor(hasTestTag(cardTag)), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(cardTag).assertIsDisplayed().assertContentDescriptionContains(label, substring = true)
     }
 
     private fun scrollPassbookToTag(tag: String) {
