@@ -748,7 +748,6 @@ class PassbookRecurringCommitmentsTest {
         val emiGroup = result.groupedSections.first { it.kind == PassbookCommitmentKind.EMI }
         assertEquals(2, emiGroup.items.size)
         assertEquals(2_500_000L, emiGroup.activeMonthlyPaise)
-        assertEquals(2_500_000L * 12L, emiGroup.activeAnnualizedPaise)
 
         // Direct PassbookRecurringBillsSummary default activeCount also excludes paid-off EMIs
         val directSummary = PassbookRecurringBillsSummary(items = result.items)
@@ -874,7 +873,6 @@ class PassbookRecurringCommitmentsSemanticsTest {
                     cadence = PassbookRecurringCadence.MONTHLY,
                     monthlyEquivalentPaise = (idx + 1) * 50_000L,
                     annualizedPaise = (idx + 1) * 600_000L,
-                    occurrenceCount = 2,
                 )
             }
         return PassbookRecurringBillsSummary(
@@ -891,7 +889,6 @@ class PassbookRecurringCommitmentsSemanticsTest {
                         kind = kind,
                         items = groupItems,
                         activeMonthlyPaise = groupItems.sumOf { it.monthlyEquivalentPaise },
-                        activeAnnualizedPaise = groupItems.sumOf { it.annualizedPaise },
                     )
                 },
         )

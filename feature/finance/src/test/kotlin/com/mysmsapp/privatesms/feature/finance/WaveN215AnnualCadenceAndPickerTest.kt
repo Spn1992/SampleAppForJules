@@ -270,7 +270,6 @@ class WaveN215AnnualCadenceAndPickerTest {
             assertEquals(100_000L, after.totalMonthlyPaise)
             assertEquals(1_200_000L, after.totalAnnualizedPaise)
             assertEquals(100_000L, after.groupedSections.first().activeMonthlyPaise)
-            assertEquals(1_200_000L, after.groupedSections.first().activeAnnualizedPaise)
 
             // Recreate store + ViewModel reading from the same Room DB
             val store2 =

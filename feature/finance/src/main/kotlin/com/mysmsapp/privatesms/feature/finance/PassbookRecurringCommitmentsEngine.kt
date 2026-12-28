@@ -132,7 +132,6 @@ data class PassbookRecurringCommitmentGroup(
     val kind: PassbookCommitmentKind,
     val items: List<PassbookRecurringBillItem>,
     val activeMonthlyPaise: Long,
-    val activeAnnualizedPaise: Long,
 )
 
 private data class SettledDebitSample(
@@ -258,7 +257,6 @@ object PassbookRecurringCommitmentsEngine {
                         kind = kind,
                         items = groupItems,
                         activeMonthlyPaise = active.sumOf { it.monthlyEquivalentPaise },
-                        activeAnnualizedPaise = active.sumOf { it.annualizedPaise },
                     )
                 }
             }
@@ -625,7 +623,6 @@ object PassbookRecurringCommitmentsEngine {
             status = status,
             dateEpochMillis = displayDateMillis,
             accountLast4 = anchorTxn.last4,
-            occurrenceCount = maxOf(1, input.settledDebits.size),
             categoryKey = resolvedCategory.key,
             categoryLabel = resolvedCategory.label,
             cadence = cadence,
@@ -743,7 +740,6 @@ object PassbookRecurringCommitmentsEngine {
             status = status,
             dateEpochMillis = displayDateMillis,
             accountLast4 = MANUAL_CASH_LAST4,
-            occurrenceCount = 1,
             categoryKey = resolvedCategory.key,
             categoryLabel = resolvedCategory.label,
             cadence = template.cadence,

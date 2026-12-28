@@ -335,7 +335,7 @@ class PassbookMerchantRulesEngineTest {
         var totalMatched = 0
         val conflictingIds = LinkedHashSet<String>()
         for (txn in fixture.transactions) {
-            if (!PassbookExpenseCategorizer.matchesMerchantRule(txn, candidatePattern, matchMode)) continue
+            if (!matchesLegacyMerchantRule(txn, candidatePattern, matchMode)) continue
             if (matchMode == PassbookMerchantRuleMatchMode.CONTAINS &&
                 isShadowedInLegacyPreview(txn, candidatePattern, effectiveExactKeys, competingContains)
             ) {
@@ -411,13 +411,41 @@ class PassbookMerchantRulesEngineTest {
                     competing < candidatePattern
                 }
             higher &&
-                PassbookExpenseCategorizer.matchesMerchantRule(
+                matchesLegacyMerchantRule(
                     txn,
                     competing,
                     PassbookMerchantRuleMatchMode.CONTAINS,
                 )
         }
     }
+
+    private fun matchesLegacyMerchantRule(
+        txn: FinancialTransaction,
+        pattern: String,
+        matchMode: PassbookMerchantRuleMatchMode,
+    ): Boolean =
+        when (matchMode) {
+            PassbookMerchantRuleMatchMode.EXACT -> {
+                val canonicalPattern = normalizeExactMerchantRuleKey(pattern)
+                canonicalPattern.isNotEmpty() &&
+                    PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn) == canonicalPattern
+            }
+
+            PassbookMerchantRuleMatchMode.CONTAINS -> {
+                val normalizedPattern = normalizeMerchantRuleKey(pattern)
+                if (normalizedPattern.isEmpty()) {
+                    false
+                } else {
+                    matchesContainsPattern(
+                        normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
+                        normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName),
+                        canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn),
+                        normalizedPattern = normalizedPattern,
+                        alnumPattern = extractMerchantRuleAlphanumericKey(normalizedPattern),
+                    )
+                }
+            }
+        }
 
     private fun sampleTxn(
         id: String,

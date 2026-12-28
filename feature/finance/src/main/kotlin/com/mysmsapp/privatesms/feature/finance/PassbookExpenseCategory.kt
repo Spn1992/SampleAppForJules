@@ -813,34 +813,6 @@ object PassbookExpenseCategorizer {
         compiledRuleIndex: CompiledMerchantRuleIndex,
     ): PassbookMerchantPatternRule? = compiledRuleIndex.findMatchingPatternRule(txn)
 
-    internal fun matchesMerchantRule(
-        txn: FinancialTransaction,
-        pattern: String,
-        matchMode: PassbookMerchantRuleMatchMode,
-    ): Boolean =
-        when (matchMode) {
-            PassbookMerchantRuleMatchMode.EXACT -> {
-                val canonicalPattern = normalizeExactMerchantRuleKey(pattern)
-                canonicalPattern.isNotEmpty() && resolveMerchantRuleLookupKey(txn) == canonicalPattern
-            }
-
-            PassbookMerchantRuleMatchMode.CONTAINS -> {
-                val normalizedPattern = normalizeMerchantRuleKey(pattern)
-                if (normalizedPattern.isEmpty()) {
-                    false
-                } else {
-                    val alnumPattern = extractMerchantRuleAlphanumericKey(normalizedPattern)
-                    matchesContainsPattern(
-                        normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
-                        normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName),
-                        canonicalKey = resolveMerchantRuleLookupKey(txn),
-                        normalizedPattern = normalizedPattern,
-                        alnumPattern = alnumPattern,
-                    )
-                }
-            }
-        }
-
     internal fun computeMerchantRuleMatchPreview(
         transactions: List<FinancialTransaction>,
         categoryKeyOverrides: Map<String, PassbookCategoryKey>,

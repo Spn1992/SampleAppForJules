@@ -84,7 +84,6 @@ class PassbookRecurringFilterAndSheetGuardrailsTest {
             kind = kind,
             items = listOf(item),
             activeMonthlyPaise = item.monthlyEquivalentPaise,
-            activeAnnualizedPaise = item.annualizedPaise,
         )
 
     @Test

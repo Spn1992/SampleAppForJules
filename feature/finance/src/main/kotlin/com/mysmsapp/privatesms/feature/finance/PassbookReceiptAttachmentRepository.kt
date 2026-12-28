@@ -61,16 +61,6 @@ class PassbookReceiptAttachmentRepository(
                 .groupBy { it.transactionId }
         }
 
-    fun observeForTransaction(transactionId: String): Flow<List<PassbookReceiptAttachment>> =
-        dao.observeByTransactionId(transactionId).map { entities ->
-            entities.map(PassbookReceiptAttachmentEntity::toDomain)
-        }
-
-    suspend fun getForTransactionSnapshot(transactionId: String): List<PassbookReceiptAttachment> =
-        withContext(ioDispatcher) {
-            dao.getByTransactionIdSnapshot(transactionId).map(PassbookReceiptAttachmentEntity::toDomain)
-        }
-
     @Suppress("ReturnCount", "LongMethod", "CyclomaticComplexMethod")
     suspend fun attachFromStream(
         transactionId: String,

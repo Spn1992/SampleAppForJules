@@ -994,7 +994,6 @@ private fun sampleRecurringSummary(): PassbookRecurringBillsSummary {
                     kind = PassbookCommitmentKind.SUBSCRIPTION,
                     items = listOf(item),
                     activeMonthlyPaise = 64_900L,
-                    activeAnnualizedPaise = 778_800L,
                 ),
             ),
     )
@@ -1042,7 +1041,6 @@ private fun sampleRecurringSummaryWithAllBadges(remainingInstallments: Int = 4):
                     kind = PassbookCommitmentKind.EMI,
                     items = listOf(item),
                     activeMonthlyPaise = 1_500_000L,
-                    activeAnnualizedPaise = 18_000_000L,
                 ),
             ),
     )
@@ -1106,7 +1104,6 @@ private fun sampleCalendarMonth(
     return PassbookActivityCalendarMonth(
         displayedYearMonth = month,
         navigableYearMonths = listOf(month),
-        activePeriodDateRange = month.atDay(1) to month.atEndOfMonth(),
         isMultiMonthScope = false,
         leadingEmptyCellCount = 0,
         days = days,

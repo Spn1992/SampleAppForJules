@@ -137,7 +137,6 @@ data class PassbookRecurringBillItem(
     val status: PassbookRecurringBillStatus,
     val dateEpochMillis: Long,
     val accountLast4: String,
-    val occurrenceCount: Int = 1,
     val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(category),
     val categoryLabel: String = category.label,
     val cadence: PassbookRecurringCadence = PassbookRecurringCadence.MONTHLY,
