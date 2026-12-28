@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -24,6 +27,8 @@ internal class ComposeDraftStorage(
     private val telephonyThreadRepository: TelephonyThreadRepository?,
     private val ioDispatcher: CoroutineDispatcher,
     private val nowEpochMillis: () -> Long = { System.currentTimeMillis() },
+    private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
+    private val mmsAttachmentUriLoader: MmsAttachmentUriLoader? = null,
 ) {
     private var lastPersistedSingleRecipient: String? = null
 
@@ -39,9 +44,13 @@ internal class ComposeDraftStorage(
                     dao.getByKey(KEY_BODY)?.metadataValue
                 }.getOrNull().orEmpty()
             val savedAttachments =
-                runCatching {
-                    dao.getByKey(KEY_ATTACHMENTS)?.metadataValue
-                }.getOrNull().orEmpty().let(::decodeAttachments)
+                resolveRestoredAttachments(
+                    dao = dao,
+                    rawAttachments =
+                        runCatching {
+                            dao.getByKey(KEY_ATTACHMENTS)?.metadataValue
+                        }.getOrNull(),
+                )
             val savedSubject =
                 runCatching {
                     dao.getByKey(KEY_SUBJECT)?.metadataValue
@@ -94,15 +103,50 @@ internal class ComposeDraftStorage(
     suspend fun clear(
         recipientSnapshot: List<String>,
         roleHeld: Boolean,
+        inMemoryAttachments: List<DraftMmsAttachment> = emptyList(),
     ) {
         val singleRecipient = recipientSnapshot.singleOrNull() ?: lastPersistedSingleRecipient
         withContext(ioDispatcher) {
-            clearInternal(singleRecipient, roleHeld)
+            clearInternal(singleRecipient, roleHeld, inMemoryAttachments)
             if (lastPersistedSingleRecipient != null && lastPersistedSingleRecipient != singleRecipient) {
                 clearInternal(lastPersistedSingleRecipient, roleHeld)
             }
             lastPersistedSingleRecipient = null
         }
+    }
+
+    private suspend fun resolveRestoredAttachments(
+        dao: AppMetadataDao,
+        rawAttachments: String?,
+    ): List<DraftMmsAttachment> {
+        if (rawAttachments.isNullOrBlank()) return emptyList()
+        val decoded = decodeAttachments(rawAttachments)
+        if (draftMmsAttachmentStore == null && mmsAttachmentUriLoader == null) {
+            return decoded
+        }
+        val (readable, unreadable) = decoded.partition(::isRestoredAttachmentReadable)
+        if (unreadable.isNotEmpty()) {
+            draftMmsAttachmentStore?.deleteStagedAttachments(unreadable)
+        }
+        if (readable.isEmpty()) {
+            runCatching { dao.deleteByKey(KEY_ATTACHMENTS) }
+        }
+        return readable
+    }
+
+    private fun isRestoredAttachmentReadable(attachment: DraftMmsAttachment): Boolean {
+        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(attachment.uri)) {
+            val store = draftMmsAttachmentStore
+            if (store != null) {
+                return store.readStagedAttachmentInput(attachment.uri) != null
+            }
+            val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
+            val loader = mmsAttachmentUriLoader ?: return false
+            return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
+        }
+        val loader = mmsAttachmentUriLoader ?: return true
+        val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
+        return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
     }
 
     private suspend fun upsertMetadataDraft(
@@ -124,9 +168,22 @@ internal class ComposeDraftStorage(
                 value = body,
                 nowMillis = now,
             )
+            val existingAttachments =
+                if (draftMmsAttachmentStore != null) {
+                    runCatching { dao.getByKey(KEY_ATTACHMENTS)?.metadataValue }
+                        .getOrNull()
+                        .orEmpty()
+                        .let(::decodeAttachments)
+                } else {
+                    emptyList()
+                }
             if (attachments.isEmpty()) {
+                draftMmsAttachmentStore?.deleteStagedAttachments(existingAttachments)
                 dao.deleteByKey(KEY_ATTACHMENTS)
             } else {
+                val retainedUris = attachments.mapTo(HashSet(attachments.size)) { it.uri }
+                val removed = existingAttachments.filterNot { it.uri in retainedUris }
+                draftMmsAttachmentStore?.deleteStagedAttachments(removed)
                 dao.upsertValue(
                     key = KEY_ATTACHMENTS,
                     value = encodeAttachments(attachments),
@@ -173,7 +230,20 @@ internal class ComposeDraftStorage(
     private suspend fun clearInternal(
         singleRecipient: String?,
         roleHeld: Boolean,
+        inMemoryAttachments: List<DraftMmsAttachment> = emptyList(),
     ) {
+        val existingRaw =
+            if (draftMmsAttachmentStore != null) {
+                runCatching { appMetadataDao?.getByKey(KEY_ATTACHMENTS)?.metadataValue }.getOrNull()
+            } else {
+                null
+            }
+        if (!existingRaw.isNullOrBlank()) {
+            draftMmsAttachmentStore?.deleteStagedAttachments(decodeAttachments(existingRaw))
+        }
+        if (inMemoryAttachments.isNotEmpty()) {
+            draftMmsAttachmentStore?.deleteStagedAttachments(inMemoryAttachments)
+        }
         runCatching { appMetadataDao?.deleteByKey(KEY_RECIPIENTS) }
         runCatching { appMetadataDao?.deleteByKey(KEY_BODY) }
         runCatching { appMetadataDao?.deleteByKey(KEY_ATTACHMENTS) }

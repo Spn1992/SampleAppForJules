@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
@@ -244,11 +245,93 @@ class LiveConversationAttachmentDraftPersistenceTest {
             )
         }
 
+    @Test
+    fun `stages encrypted tink draft that survives URI revocation and deletes on send`() =
+        runBlocking {
+            val draftStore = DraftMmsAttachmentStore.createForTest(context.filesDir)
+            val sourceUri = "content://media/external/images/media/901".toUri()
+            val readableSet = mutableSetOf(sourceUri.toString())
+            val loader = stagedAwareAttachmentLoader(readableSet, draftStore)
+            val sentRequests = mutableListOf<OutboundMmsRequest>()
+            val coordinator = fakeMmsTransportCoordinator(onSend = { sentRequests += it })
+
+            val vm1 =
+                createViewModel(attachmentLoader = loader, mmsTransportCoordinator = coordinator, draftMmsAttachmentStore = draftStore)
+            vm1.bindConversation(senderAddress = "+919820144120", threadId = 901L)
+            vm1.onAddAttachments(listOf(sourceUri))
+
+            val stagedUri =
+                vm1.uiState.value.pendingAttachments
+                    .single()
+                    .uri
+            assertTrue(MmsDraftAttachmentCodec.isStagedDraftTokenUri(stagedUri))
+            assertNotNull(draftStore.inspectStagedToken(stagedUri))
+
+            // Simulate reboot / picker URI permission expiration
+            readableSet.clear()
+
+            val vm2 =
+                createViewModel(attachmentLoader = loader, mmsTransportCoordinator = coordinator, draftMmsAttachmentStore = draftStore)
+            vm2.bindConversation(senderAddress = "+919820144120", threadId = 901L)
+            assertEquals(
+                listOf(stagedUri),
+                vm2.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+
+            vm2.onSendReply()
+            assertEquals(1, sentRequests.size)
+            assertEquals(1, sentRequests.single().attachments.size)
+            assertNull(draftStore.inspectStagedToken(stagedUri))
+            draftStore.clearAllStagedAttachments()
+            Unit
+        }
+
+    @Test
+    fun `deletes encrypted draft tink files on remove schedule and thread vault or trash`() =
+        runBlocking {
+            val draftStore = DraftMmsAttachmentStore.createForTest(context.filesDir)
+            val uriA = "content://media/external/images/media/902".toUri()
+            val uriB = "content://media/external/images/media/903".toUri()
+            val loader = stagedAwareAttachmentLoader(mutableSetOf(uriA.toString(), uriB.toString()), draftStore)
+            val dispatcher = mockk<ScheduledSmsRadioDispatcher>(relaxed = true)
+            val vm =
+                createViewModel(
+                    attachmentLoader = loader,
+                    scheduledSmsRadioDispatcher = dispatcher,
+                    draftMmsAttachmentStore = draftStore,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 902L)
+            vm.onAddAttachments(listOf(uriA, uriB))
+
+            val (tokenA, tokenB) =
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri }
+            vm.onRemoveAttachment(tokenA)
+            assertNull(draftStore.inspectStagedToken(tokenA))
+            assertNotNull(draftStore.inspectStagedToken(tokenB))
+
+            vm.onThreadMovedToVaultOrTrash()
+            assertNull(draftStore.inspectStagedToken(tokenB))
+
+            vm.onAddAttachments(listOf(uriA))
+            val tokenScheduled =
+                vm.uiState.value.pendingAttachments
+                    .single()
+                    .uri
+            vm.onOpenScheduleSheet(nowEpochMillis = 1_700_000_000_000L)
+            vm.onConfirmScheduleReply(nowEpochMillis = 1_700_000_000_000L)
+            assertNull(draftStore.inspectStagedToken(tokenScheduled))
+            draftStore.clearAllStagedAttachments()
+            Unit
+        }
+
     private fun createViewModel(
         attachmentLoader: MmsAttachmentUriLoader,
         mmsTransportCoordinator: MmsTransportCoordinator? = null,
         scheduledSmsRadioDispatcher: ScheduledSmsRadioDispatcher? = null,
         metadataDao: AppMetadataDao = db.appMetadataDao(),
+        draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
     ): LiveConversationViewModel =
         LiveConversationViewModel(
             scopedInboxRepository = scopedRepository,
@@ -263,6 +346,7 @@ class LiveConversationAttachmentDraftPersistenceTest {
             scheduledSmsRadioDispatcher = scheduledSmsRadioDispatcher,
             ioDispatcher = Dispatchers.Unconfined,
             draftSaveDebounceMs = 0L,
+            draftMmsAttachmentStore = draftMmsAttachmentStore,
         )
 
     private class GatedAppMetadataDao(
@@ -334,17 +418,46 @@ private fun fakeTelephonyRepository(): TelephonyThreadRepository =
         override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
     }
 
-private fun fakeMmsTransportCoordinator(): MmsTransportCoordinator =
+private fun stagedAwareAttachmentLoader(
+    readableUris: Set<String>,
+    draftStore: DraftMmsAttachmentStore,
+): MmsAttachmentUriLoader =
+    object : MmsAttachmentUriLoader {
+        override fun inspectUri(uri: Uri): DraftMmsAttachment {
+            val raw = uri.toString()
+            if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                return draftStore.inspectStagedToken(raw)
+                    ?: DraftMmsAttachment(raw, "application/octet-stream", "missing", 0L)
+            }
+            return DraftMmsAttachment(raw, "image/jpeg", "photo.jpg", 2_048L)
+        }
+
+        override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+            val raw = uri.toString()
+            if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                return draftStore.readStagedAttachmentInput(raw)
+            }
+            return if (raw in readableUris) {
+                MmsAttachmentInput("image/jpeg", byteArrayOf(1, 2, 3, 4), "photo.jpg")
+            } else {
+                null
+            }
+        }
+    }
+
+private fun fakeMmsTransportCoordinator(onSend: (OutboundMmsRequest) -> Unit = {}): MmsTransportCoordinator =
     object : MmsTransportCoordinator {
         override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
 
-        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult =
-            MmsSubmissionResult.InFlight(
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+            onSend(request)
+            return MmsSubmissionResult.InFlight(
                 transferId = "tx-1",
                 mmsId = 501L,
                 stagedContentUri = "content://mms/staged/1".toUri(),
                 slotId = "slot-1",
             )
+        }
 
         override fun handleInboundWapPush(
             rawPduBytes: ByteArray,

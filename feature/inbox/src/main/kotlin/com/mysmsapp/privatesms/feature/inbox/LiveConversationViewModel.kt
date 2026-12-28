@@ -110,6 +110,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
@@ -124,6 +125,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeCoordi
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadGrants
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
@@ -264,6 +266,7 @@ class LiveConversationViewModel(
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator? = null,
+    private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -303,6 +306,7 @@ class LiveConversationViewModel(
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
         customQuickRepliesStore: CustomQuickRepliesStore,
         systemBlocklistSyncCoordinator: SystemBlocklistSyncCoordinator,
+        draftMmsAttachmentStore: DraftMmsAttachmentStore,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -341,6 +345,7 @@ class LiveConversationViewModel(
         deletionCleanupCoordinator = deletionCleanupCoordinator,
         customQuickRepliesStore = customQuickRepliesStore,
         systemBlocklistSyncCoordinator = systemBlocklistSyncCoordinator,
+        draftMmsAttachmentStore = draftMmsAttachmentStore,
     )
 
     private val effectiveCapabilityCoordinator: SystemCapabilitySnapshotCoordinator =
@@ -589,6 +594,7 @@ class LiveConversationViewModel(
             onConfirmSendPromoStop = { confirmSendPromoStop() },
             onConfirmLocalPromoMute = { confirmLocalPromoMute() },
             onUndoPromoOptOut = { undoPromoOptOut() },
+            onConversationMovedToVaultOrTrash = { onThreadMovedToVaultOrTrash() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -3382,7 +3388,10 @@ class LiveConversationViewModel(
                 serialized = rawAttachments,
                 appPackageName = appContext?.packageName,
             )
-        val readable = decoded.filter(::isRestoredAttachmentReadable)
+        val (readable, unreadable) = decoded.partition(::isRestoredAttachmentReadable)
+        if (unreadable.isNotEmpty()) {
+            draftMmsAttachmentStore?.deleteStagedAttachments(unreadable)
+        }
         if (readable.isEmpty() && attachmentsKey != null) {
             runCatching { appMetadataDao?.deleteByKey(attachmentsKey) }
                 .onFailure { throwable ->
@@ -3393,6 +3402,15 @@ class LiveConversationViewModel(
     }
 
     private fun isRestoredAttachmentReadable(attachment: DraftMmsAttachment): Boolean {
+        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(attachment.uri)) {
+            val store = draftMmsAttachmentStore
+            if (store != null) {
+                return store.readStagedAttachmentInput(attachment.uri) != null
+            }
+            val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
+            val loader = mmsAttachmentUriLoader ?: return false
+            return runCatching { loader.readAttachmentInput(parsedUri) != null }.getOrDefault(false)
+        }
         val parsedUri = runCatching { attachment.uri.toUri() }.getOrNull() ?: return false
         val loader = mmsAttachmentUriLoader
         if (loader != null) {
@@ -3531,10 +3549,35 @@ class LiveConversationViewModel(
         }
     }
 
+    fun onThreadMovedToVaultOrTrash() {
+        val threadId = boundThreadId
+        val address = boundSenderAddress?.trim().orEmpty()
+        val inMemoryAttachments = _uiState.value.pendingAttachments
+        _replyDraftState.value = ConversationReplyDraftState()
+        _uiState.update { current ->
+            current.copy(
+                replyDraft = "",
+                replySubject = "",
+                pendingAttachments = emptyList(),
+                mmsBudget = null,
+                isDraftSaved = false,
+                mmsStatusMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            clearPersistedDraft(
+                threadId = threadId,
+                address = address,
+                inMemoryAttachments = inMemoryAttachments,
+            )
+        }
+    }
+
     private suspend fun clearPersistedDraft(
         threadId: Long,
         address: String,
         cancelActiveDraftJobs: Boolean = true,
+        inMemoryAttachments: List<DraftMmsAttachment> = _uiState.value.pendingAttachments,
     ) {
         if (cancelActiveDraftJobs) {
             draftSaveJob?.cancel()
@@ -3553,9 +3596,26 @@ class LiveConversationViewModel(
                 appMetadataDao?.deleteByKey(subjectKey)
             }
             if (attachmentsKey != null) {
+                deletePersistedStagedDraftFiles(attachmentsKey)
                 appMetadataDao?.deleteByKey(attachmentsKey)
             }
+            draftMmsAttachmentStore?.deleteStagedAttachments(inMemoryAttachments)
         }
+    }
+
+    private suspend fun deletePersistedStagedDraftFiles(attachmentsKey: String) {
+        val store = draftMmsAttachmentStore ?: return
+        val existingRaw =
+            runCatching { appMetadataDao?.getByKey(attachmentsKey)?.metadataValue }
+                .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+                .getOrNull()
+                ?: return
+        val decoded =
+            MmsDraftAttachmentCodec.decodeAttachments(
+                serialized = existingRaw,
+                appPackageName = appContext?.packageName,
+            )
+        store.deleteStagedAttachments(decoded)
     }
 
     fun onOpenScheduleSheet(nowEpochMillis: Long = System.currentTimeMillis()) {
@@ -4147,11 +4207,15 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val inspected =
                 withContext(ioDispatcher) {
-                    distinctUris.map { uri -> inspectDraftAttachmentWithFallback(uri, loader) }
+                    distinctUris.map { uri -> stageOrInspectDraftAttachment(uri, loader) }
                 }
-            if (bindGeneration.get() != expectedGeneration) return@launch
+            if (bindGeneration.get() != expectedGeneration) {
+                withContext(ioDispatcher) { draftMmsAttachmentStore?.deleteStagedAttachments(inspected) }
+                return@launch
+            }
             var shouldRecalculate = false
             var persistedAttachments: List<DraftMmsAttachment>? = null
+            val skippedStaged = ArrayList<DraftMmsAttachment>()
             _uiState.update { current ->
                 var attachments = current.pendingAttachments
                 var changed = false
@@ -4160,32 +4224,40 @@ class LiveConversationViewModel(
                     if (transition.changed) {
                         attachments = transition.attachments
                         changed = true
-                        if (transition.shouldRecalculateBudget) {
-                            shouldRecalculate = true
-                        }
+                        if (transition.shouldRecalculateBudget) shouldRecalculate = true
+                    } else if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(attachment.uri)) {
+                        skippedStaged += attachment
                     }
                 }
                 if (!changed) {
                     current
                 } else {
                     persistedAttachments = attachments
-                    current.copy(
-                        pendingAttachments = attachments,
-                        mmsStatusMessage = null,
-                    )
+                    current.copy(pendingAttachments = attachments, mmsStatusMessage = null)
                 }
             }
-            if (shouldRecalculate) {
-                recalculateMmsBudget()
+            if (skippedStaged.isNotEmpty()) {
+                withContext(ioDispatcher) { draftMmsAttachmentStore?.deleteStagedAttachments(skippedStaged) }
             }
-            persistedAttachments?.let { updated ->
-                schedulePersistReplyAttachmentsDraft(
-                    threadId = threadId,
-                    address = address,
-                    attachments = updated,
-                )
+            if (shouldRecalculate) recalculateMmsBudget()
+            persistedAttachments?.let { schedulePersistReplyAttachmentsDraft(threadId, address, it) }
+        }
+    }
+
+    private fun stageOrInspectDraftAttachment(
+        uri: Uri,
+        loader: MmsAttachmentUriLoader?,
+    ): DraftMmsAttachment {
+        val inspected = inspectDraftAttachmentWithFallback(uri, loader)
+        val store = draftMmsAttachmentStore
+        if (store != null && loader != null && !MmsDraftAttachmentCodec.isStagedDraftTokenUri(inspected.uri)) {
+            val staged = store.stageFromLoader(uri, loader)
+            if (staged != null) return staged
+            appContext?.contentResolver?.let { resolver ->
+                takeBestEffortPersistableReadGrants(resolver, listOf(uri))
             }
         }
+        return inspected
     }
 
     fun onRemoveAttachment(uriString: String) {
@@ -4209,6 +4281,11 @@ class LiveConversationViewModel(
             recalculateMmsBudget()
         }
         if (changed) {
+            if (draftMmsAttachmentStore != null && MmsDraftAttachmentCodec.isStagedDraftTokenUri(uriString)) {
+                viewModelScope.launch(ioDispatcher) {
+                    draftMmsAttachmentStore.deleteStagedAttachment(uriString)
+                }
+            }
             schedulePersistReplyAttachmentsDraft(
                 threadId = threadId,
                 address = address,

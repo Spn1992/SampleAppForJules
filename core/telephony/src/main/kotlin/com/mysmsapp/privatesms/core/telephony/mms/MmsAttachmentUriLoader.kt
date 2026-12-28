@@ -170,109 +170,136 @@ interface MmsAttachmentUriLoader {
 }
 
 @Singleton
-class AndroidMmsAttachmentUriLoader
+class AndroidMmsAttachmentUriLoader : MmsAttachmentUriLoader {
+    private val context: Context
+    private val draftMmsAttachmentStore: DraftMmsAttachmentStore?
+
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-    ) : MmsAttachmentUriLoader {
-        override fun inspectUri(uri: Uri): DraftMmsAttachment? {
-            val resolver = context.contentResolver
-            val rawMime = runCatching { resolver.getType(uri) }.getOrNull()
-            var displayName: String? = null
-            var sizeBytes = 0L
+        @ApplicationContext context: Context,
+        draftMmsAttachmentStore: DraftMmsAttachmentStore,
+    ) {
+        this.context = context
+        this.draftMmsAttachmentStore = draftMmsAttachmentStore
+    }
 
+    constructor(context: Context) {
+        this.context = context
+        this.draftMmsAttachmentStore = null
+    }
+
+    override fun inspectUri(uri: Uri): DraftMmsAttachment? {
+        val rawUri = uri.toString()
+        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(rawUri)) {
+            return draftMmsAttachmentStore?.inspectStagedToken(rawUri)
+        }
+        if (!MmsDraftAttachmentCodec.isAllowedAttachmentUri(rawUri, context.packageName)) {
+            return null
+        }
+        val resolver = context.contentResolver
+        val rawMime = runCatching { resolver.getType(uri) }.getOrNull()
+        var displayName: String? = null
+        var sizeBytes = 0L
+
+        runCatching {
+            resolver
+                .query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            displayName = cursor.getString(nameIdx)?.trim()
+                        }
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                        }
+                    }
+                }
+        }
+
+        val resolvedName =
+            displayName?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                ?: "attachment"
+        val resolvedMime = normalizeMimeType(rawMime, resolvedName)
+
+        return DraftMmsAttachment(
+            uri = rawUri,
+            contentType = resolvedMime,
+            displayName = resolvedName,
+            sizeBytes = sizeBytes,
+        )
+    }
+
+    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+        val rawUri = uri.toString()
+        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(rawUri)) {
+            return draftMmsAttachmentStore?.readStagedAttachmentInput(rawUri)
+        }
+        if (!MmsDraftAttachmentCodec.isAllowedAttachmentUri(rawUri, context.packageName)) {
+            return null
+        }
+        val draft = inspectUri(uri) ?: return null
+        val bytes =
             runCatching {
-                resolver
-                    .query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) {
-                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                            if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                                displayName = cursor.getString(nameIdx)?.trim()
-                            }
-                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                                sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
-                            }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_READ_BYTES) {
+                            return@use null
                         }
+                        out.write(buffer, 0, read)
                     }
+                    out.toByteArray()
+                }
+            }.getOrNull() ?: return null
+
+        return MmsAttachmentInput(
+            contentType = draft.contentType,
+            bytes = bytes,
+            filename = draft.displayName,
+        )
+    }
+
+    companion object {
+        private const val BUFFER_SIZE = 8 * 1024
+        private const val MAX_READ_BYTES = 25 * 1024 * 1024
+
+        internal fun normalizeMimeType(
+            rawMime: String?,
+            filename: String,
+        ): String {
+            val cleaned = rawMime?.trim()?.lowercase(Locale.ROOT)
+            if (!cleaned.isNullOrBlank() && cleaned != "application/octet-stream") {
+                return cleaned
             }
-
-            val resolvedName =
-                displayName?.takeIf { it.isNotBlank() }
-                    ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-                    ?: "attachment"
-            val resolvedMime = normalizeMimeType(rawMime, resolvedName)
-
-            return DraftMmsAttachment(
-                uri = uri.toString(),
-                contentType = resolvedMime,
-                displayName = resolvedName,
-                sizeBytes = sizeBytes,
-            )
-        }
-
-        override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
-            val draft = inspectUri(uri) ?: return null
-            val bytes =
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buffer = ByteArray(BUFFER_SIZE)
-                        var total = 0
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            total += read
-                            if (total > MAX_READ_BYTES) {
-                                return@use null
-                            }
-                            out.write(buffer, 0, read)
-                        }
-                        out.toByteArray()
-                    }
-                }.getOrNull() ?: return null
-
-            return MmsAttachmentInput(
-                contentType = draft.contentType,
-                bytes = bytes,
-                filename = draft.displayName,
-            )
-        }
-
-        companion object {
-            private const val BUFFER_SIZE = 8 * 1024
-            private const val MAX_READ_BYTES = 25 * 1024 * 1024
-
-            internal fun normalizeMimeType(
-                rawMime: String?,
-                filename: String,
-            ): String {
-                val cleaned = rawMime?.trim()?.lowercase(Locale.ROOT)
-                if (!cleaned.isNullOrBlank() && cleaned != "application/octet-stream") {
-                    return cleaned
-                }
-                val ext = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                return when (ext) {
-                    "jpg", "jpeg" -> "image/jpeg"
-                    "png" -> "image/png"
-                    "webp" -> "image/webp"
-                    "gif" -> "image/gif"
-                    "mp4", "m4v" -> "video/mp4"
-                    "3gp" -> "video/3gpp"
-                    "mp3" -> "audio/mpeg"
-                    "m4a", "aac" -> "audio/mp4"
-                    "ogg" -> "audio/ogg"
-                    "amr" -> "audio/amr"
-                    "vcf" -> "text/x-vcard"
-                    "pdf" -> "application/pdf"
-                    else -> cleaned?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
-                }
+            val ext = filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            return when (ext) {
+                "jpg", "jpeg" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "mp4", "m4v" -> "video/mp4"
+                "3gp" -> "video/3gpp"
+                "mp3" -> "audio/mpeg"
+                "m4a", "aac" -> "audio/mp4"
+                "ogg" -> "audio/ogg"
+                "amr" -> "audio/amr"
+                "vcf" -> "text/x-vcard"
+                "pdf" -> "application/pdf"
+                else -> cleaned?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
             }
         }
     }
+}

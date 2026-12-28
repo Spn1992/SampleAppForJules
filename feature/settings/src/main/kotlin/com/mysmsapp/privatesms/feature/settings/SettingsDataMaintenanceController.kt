@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyDataErasureCleaner
 import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
 import dagger.Binds
 import dagger.Module
@@ -116,13 +117,17 @@ class SettingsDataMaintenanceController internal constructor(
             val vaultDir = File(context.filesDir, VAULT_ATTACHMENTS_DIR)
             val scheduledMmsAttachmentsDir =
                 File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME)
+            val draftMmsAttachmentsDir =
+                File(context.filesDir, DraftMmsAttachmentStore.DRAFT_MMS_ATTACHMENTS_DIR_NAME)
             val cacheDir = context.cacheDir
             val codeCacheDir = context.codeCacheDir
 
             LocalStorageBreakdown(
                 databaseBytes = computeDirectoryBytes(dbDir),
                 vaultAttachmentsBytes =
-                    computeDirectoryBytes(vaultDir) + computeDirectoryBytes(scheduledMmsAttachmentsDir),
+                    computeDirectoryBytes(vaultDir) +
+                        computeDirectoryBytes(scheduledMmsAttachmentsDir) +
+                        computeDirectoryBytes(draftMmsAttachmentsDir),
                 cacheBytes = computeDirectoryBytes(cacheDir) + computeDirectoryBytes(codeCacheDir),
             )
         }
@@ -264,6 +269,11 @@ class SettingsDataMaintenanceController internal constructor(
             runErasureStep("scheduled_mms_attachments") {
                 clearDirectoryContents(
                     File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME),
+                )
+            }
+            runErasureStep("draft_mms_attachments") {
+                clearDirectoryContents(
+                    File(context.filesDir, DraftMmsAttachmentStore.DRAFT_MMS_ATTACHMENTS_DIR_NAME),
                 )
             }
             runErasureStep("attachment_temp") {
