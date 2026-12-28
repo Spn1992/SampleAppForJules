@@ -284,6 +284,18 @@ fun SchedulerRoute(
         editingUuid = uuid
     }
 
+    val screenEditCallbacks =
+        remember(viewModel) {
+            createScheduledSmsEditCallbacks(viewModel = viewModel)
+        }
+    val inlineEditCallbacks =
+        remember(viewModel) {
+            createScheduledSmsEditCallbacks(
+                viewModel = viewModel,
+                onAfterSave = { editingUuid = null },
+            )
+        }
+
     Box(modifier = modifier.fillMaxSize()) {
         SchedulerScreen(
             state = state,
@@ -291,64 +303,10 @@ fun SchedulerRoute(
             onScheduleSmsClick = onScheduleSmsClick,
             onEditScheduledSmsClick = ::openInlineEdit,
             onSaveScheduledSmsEdit = viewModel::onUpdateScheduledMessage,
-            onSaveScheduledSmsEditWithDetails = { uuid, bodyText, scheduledFor, subId, updateSubId, simLabel ->
-                viewModel.onEditScheduledMessage(
-                    scheduleUuid = uuid,
-                    scheduledForEpochMillis = scheduledFor,
-                    bodyText = bodyText,
-                    subId = subId,
-                    updateSubId = updateSubId,
-                    simLabel = simLabel,
-                )
-            },
-            onSaveScheduledSmsEditWithRecurrence = {
-                uuid,
-                bodyText,
-                scheduledFor,
-                subId,
-                updateSubId,
-                simLabel,
-                recurrenceRule,
-                updateRecurrenceRule,
-                ->
-                viewModel.onEditScheduledMessage(
-                    scheduleUuid = uuid,
-                    scheduledForEpochMillis = scheduledFor,
-                    bodyText = bodyText,
-                    subId = subId,
-                    updateSubId = updateSubId,
-                    simLabel = simLabel,
-                    recurrenceRule = recurrenceRule,
-                    updateRecurrenceRule = updateRecurrenceRule,
-                )
-            },
-            onSaveScheduledSmsEditWithRecurrenceEndRules = {
-                uuid,
-                bodyText,
-                scheduledFor,
-                subId,
-                updateSubId,
-                simLabel,
-                recurrenceRule,
-                updateRecurrenceRule,
-                recurrenceEndEpochMillis,
-                recurrenceMaxOccurrences,
-                updateRecurrenceEndRules,
-                ->
-                viewModel.onEditScheduledMessage(
-                    scheduleUuid = uuid,
-                    scheduledForEpochMillis = scheduledFor,
-                    bodyText = bodyText,
-                    subId = subId,
-                    updateSubId = updateSubId,
-                    simLabel = simLabel,
-                    recurrenceRule = recurrenceRule,
-                    updateRecurrenceRule = updateRecurrenceRule,
-                    recurrenceEndEpochMillis = recurrenceEndEpochMillis,
-                    recurrenceMaxOccurrences = recurrenceMaxOccurrences,
-                    updateRecurrenceEndRules = updateRecurrenceEndRules,
-                )
-            },
+            onSaveScheduledSmsEditWithDetails = screenEditCallbacks.onSaveScheduledSmsEditWithDetails,
+            onSaveScheduledSmsEditWithRecurrence = screenEditCallbacks.onSaveScheduledSmsEditWithRecurrence,
+            onSaveScheduledSmsEditWithRecurrenceEndRules =
+                screenEditCallbacks.onSaveScheduledSmsEditWithRecurrenceEndRules,
             onSendNowScheduledSmsClick = viewModel::onSendScheduledMessageNow,
             onSkipNextScheduledSmsClick = viewModel::onSkipNextOccurrence,
             onTogglePauseScheduledSmsClick = viewModel::onTogglePauseScheduledMessage,
@@ -404,67 +362,9 @@ fun SchedulerRoute(
                     editingUuid = null
                     viewModel.onCancelScheduledMessage(uuid)
                 },
-                onSaveEditWithDetails = { uuid, bodyText, scheduledFor, subId, updateSubId, simLabel ->
-                    viewModel.onEditScheduledMessage(
-                        scheduleUuid = uuid,
-                        scheduledForEpochMillis = scheduledFor,
-                        bodyText = bodyText,
-                        subId = subId,
-                        updateSubId = updateSubId,
-                        simLabel = simLabel,
-                    )
-                    editingUuid = null
-                },
-                onSaveEditWithRecurrence = {
-                    uuid,
-                    bodyText,
-                    scheduledFor,
-                    subId,
-                    updateSubId,
-                    simLabel,
-                    recurrenceRule,
-                    updateRecurrenceRule,
-                    ->
-                    viewModel.onEditScheduledMessage(
-                        scheduleUuid = uuid,
-                        scheduledForEpochMillis = scheduledFor,
-                        bodyText = bodyText,
-                        subId = subId,
-                        updateSubId = updateSubId,
-                        simLabel = simLabel,
-                        recurrenceRule = recurrenceRule,
-                        updateRecurrenceRule = updateRecurrenceRule,
-                    )
-                    editingUuid = null
-                },
-                onSaveEditWithRecurrenceEndRules = {
-                    uuid,
-                    bodyText,
-                    scheduledFor,
-                    subId,
-                    updateSubId,
-                    simLabel,
-                    recurrenceRule,
-                    updateRecurrenceRule,
-                    recurrenceEndEpochMillis,
-                    recurrenceMaxOccurrences,
-                    updateRecurrenceEndRules,
-                    ->
-                    viewModel.onEditScheduledMessage(
-                        scheduleUuid = uuid,
-                        scheduledForEpochMillis = scheduledFor,
-                        bodyText = bodyText,
-                        subId = subId,
-                        updateSubId = updateSubId,
-                        simLabel = simLabel,
-                        recurrenceRule = recurrenceRule,
-                        updateRecurrenceRule = updateRecurrenceRule,
-                        recurrenceEndEpochMillis = recurrenceEndEpochMillis,
-                        recurrenceMaxOccurrences = recurrenceMaxOccurrences,
-                        updateRecurrenceEndRules = updateRecurrenceEndRules,
-                    )
-                    editingUuid = null
-                },
+                onSaveEditWithDetails = inlineEditCallbacks.onSaveScheduledSmsEditWithDetails,
+                onSaveEditWithRecurrence = inlineEditCallbacks.onSaveScheduledSmsEditWithRecurrence,
+                onSaveEditWithRecurrenceEndRules = inlineEditCallbacks.onSaveScheduledSmsEditWithRecurrenceEndRules,
             )
         }
 
@@ -487,6 +387,109 @@ fun SchedulerRoute(
         }
     }
 }
+
+private class ScheduledSmsEditCallbacks(
+    val onSaveScheduledSmsEditWithDetails: (
+        scheduleUuid: String,
+        bodyText: String?,
+        scheduledForEpochMillis: Long,
+        subId: Int?,
+        updateSubId: Boolean,
+        simLabel: String?,
+    ) -> Unit,
+    val onSaveScheduledSmsEditWithRecurrence: (
+        scheduleUuid: String,
+        bodyText: String?,
+        scheduledForEpochMillis: Long,
+        subId: Int?,
+        updateSubId: Boolean,
+        simLabel: String?,
+        recurrenceRule: String?,
+        updateRecurrenceRule: Boolean,
+    ) -> Unit,
+    val onSaveScheduledSmsEditWithRecurrenceEndRules: (
+        scheduleUuid: String,
+        bodyText: String?,
+        scheduledForEpochMillis: Long,
+        subId: Int?,
+        updateSubId: Boolean,
+        simLabel: String?,
+        recurrenceRule: String?,
+        updateRecurrenceRule: Boolean,
+        recurrenceEndEpochMillis: Long?,
+        recurrenceMaxOccurrences: Int?,
+        updateRecurrenceEndRules: Boolean,
+    ) -> Unit,
+)
+
+@Suppress("LongMethod")
+private fun createScheduledSmsEditCallbacks(
+    viewModel: SchedulerViewModel,
+    onAfterSave: () -> Unit = {},
+): ScheduledSmsEditCallbacks =
+    ScheduledSmsEditCallbacks(
+        onSaveScheduledSmsEditWithDetails = { uuid, bodyText, scheduledFor, subId, updateSubId, simLabel ->
+            viewModel.onEditScheduledMessage(
+                scheduleUuid = uuid,
+                scheduledForEpochMillis = scheduledFor,
+                bodyText = bodyText,
+                subId = subId,
+                updateSubId = updateSubId,
+                simLabel = simLabel,
+            )
+            onAfterSave()
+        },
+        onSaveScheduledSmsEditWithRecurrence = {
+            uuid,
+            bodyText,
+            scheduledFor,
+            subId,
+            updateSubId,
+            simLabel,
+            recurrenceRule,
+            updateRecurrenceRule,
+            ->
+            viewModel.onEditScheduledMessage(
+                scheduleUuid = uuid,
+                scheduledForEpochMillis = scheduledFor,
+                bodyText = bodyText,
+                subId = subId,
+                updateSubId = updateSubId,
+                simLabel = simLabel,
+                recurrenceRule = recurrenceRule,
+                updateRecurrenceRule = updateRecurrenceRule,
+            )
+            onAfterSave()
+        },
+        onSaveScheduledSmsEditWithRecurrenceEndRules = {
+            uuid,
+            bodyText,
+            scheduledFor,
+            subId,
+            updateSubId,
+            simLabel,
+            recurrenceRule,
+            updateRecurrenceRule,
+            recurrenceEndEpochMillis,
+            recurrenceMaxOccurrences,
+            updateRecurrenceEndRules,
+            ->
+            viewModel.onEditScheduledMessage(
+                scheduleUuid = uuid,
+                scheduledForEpochMillis = scheduledFor,
+                bodyText = bodyText,
+                subId = subId,
+                updateSubId = updateSubId,
+                simLabel = simLabel,
+                recurrenceRule = recurrenceRule,
+                updateRecurrenceRule = updateRecurrenceRule,
+                recurrenceEndEpochMillis = recurrenceEndEpochMillis,
+                recurrenceMaxOccurrences = recurrenceMaxOccurrences,
+                updateRecurrenceEndRules = updateRecurrenceEndRules,
+            )
+            onAfterSave()
+        },
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
