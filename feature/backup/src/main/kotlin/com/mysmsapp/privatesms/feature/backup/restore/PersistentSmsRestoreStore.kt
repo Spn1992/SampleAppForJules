@@ -106,6 +106,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordin
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.feature.backup.BackupArchiveScopeSummary
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
@@ -3074,6 +3075,36 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    override suspend fun reconcileDateScopedPassbookManualRecurringHistory(
+        restoredTemplates: List<PassbookManualRecurringTemplateBackupRecord>,
+        scopeSummary: BackupArchiveScopeSummary,
+    ): Int {
+        val windowStartEpochMs = scopeSummary.startEpochMs ?: return 0
+        val maxArchiveUpdatedAtById = ManualRecurringRestoreReconciler.indexLatestUpdatedAtById(restoredTemplates)
+        if (maxArchiveUpdatedAtById.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookManualRecurringTemplateDao()
+            val persistedTemplates =
+                dao.getTemplatesByIds(maxArchiveUpdatedAtById.keys.toList()).filter { entity ->
+                    val archiveUpdatedAt = maxArchiveUpdatedAtById[entity.id]
+                    archiveUpdatedAt != null && entity.updatedAtEpochMillis <= archiveUpdatedAt
+                }
+            if (persistedTemplates.isEmpty()) return@withRestoreIoContext 0
+            val persistedIds = persistedTemplates.mapTo(HashSet()) { it.id }
+            val existingOccurrences = dao.getAllOccurrencesSnapshot().filter { it.templateId in persistedIds }
+            val toInsert =
+                ManualRecurringRestoreReconciler.collectMissingPreWindowOccurrences(
+                    templates = persistedTemplates,
+                    windowStartEpochMs = windowStartEpochMs,
+                    existingOccurrences = existingOccurrences,
+                )
+            for (chunk in toInsert.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertOccurrences(chunk)
+            }
+            toInsert.size
+        }
+    }
+
     private fun toSanitizedManualRecurringOccurrenceEntity(
         record: PassbookManualRecurringOccurrenceBackupRecord,
         existingTemplateIds: Set<String>,
@@ -4819,3 +4850,105 @@ private fun normalizeManualRecurringOccurrenceStatus(raw: String): String? {
 }
 
 private fun normalizeManualRecurringTagsJson(raw: String): String = raw.trim().takeIf { it.startsWith("[") && it.endsWith("]") } ?: "[]"
+
+private object ManualRecurringRestoreReconciler {
+    private val INDIA_ZONE: java.time.ZoneId = java.time.ZoneId.of("Asia/Kolkata")
+    private const val MAX_RECONCILE_STEPS = 4_000
+
+    fun indexLatestUpdatedAtById(templates: List<PassbookManualRecurringTemplateBackupRecord>): Map<String, Long> {
+        val result = LinkedHashMap<String, Long>()
+        for (record in templates) {
+            val id = record.id.trim()
+            if (id.isEmpty()) continue
+            val updatedAt = record.updatedAtEpochMillis.coerceAtLeast(0L)
+            val existing = result[id]
+            if (existing == null || updatedAt > existing) {
+                result[id] = updatedAt
+            }
+        }
+        return result
+    }
+
+    fun collectMissingPreWindowOccurrences(
+        templates: List<PassbookManualRecurringTemplateEntity>,
+        windowStartEpochMs: Long,
+        existingOccurrences: List<PassbookManualRecurringOccurrenceEntity>,
+    ): List<PassbookManualRecurringOccurrenceEntity> {
+        val preWindowEndDate =
+            java.time.Instant
+                .ofEpochMilli(windowStartEpochMs)
+                .atZone(INDIA_ZONE)
+                .toLocalDate()
+                .minusDays(1L)
+        val existingKeys = existingOccurrences.mapTo(HashSet()) { it.occurrenceKey }
+        val existingComposites = existingOccurrences.mapTo(HashSet()) { it.templateId to it.dueLocalDateIso }
+        val synthesized = ArrayList<PassbookManualRecurringOccurrenceEntity>()
+        for (template in templates) {
+            appendMissingForTemplate(
+                template = template,
+                preWindowEndDate = preWindowEndDate,
+                existingKeys = existingKeys,
+                existingComposites = existingComposites,
+                out = synthesized,
+            )
+        }
+        return synthesized
+    }
+
+    private fun appendMissingForTemplate(
+        template: PassbookManualRecurringTemplateEntity,
+        preWindowEndDate: java.time.LocalDate,
+        existingKeys: Set<String>,
+        existingComposites: Set<Pair<String, String>>,
+        out: MutableList<PassbookManualRecurringOccurrenceEntity>,
+    ) {
+        val startDate = parseIsoLocalDateOrNull(template.startDateIso) ?: return
+        val lastProcessed = parseIsoLocalDateOrNull(template.lastProcessedDueDateIso) ?: return
+        val endDate = parseIsoLocalDateOrNull(template.endDateIso)
+        val reconcileEnd = resolveReconcileEnd(lastProcessed, preWindowEndDate, endDate)
+        if (reconcileEnd.isBefore(startDate)) return
+        var stepIndex = 0
+        while (stepIndex < MAX_RECONCILE_STEPS) {
+            val candidate = advanceDueDate(startDate, stepIndex, template.cadence) ?: break
+            if (candidate.isAfter(reconcileEnd)) break
+            val dueDateIso = candidate.toString()
+            val occurrenceKey = "${template.id}:$dueDateIso"
+            if (occurrenceKey !in existingKeys && (template.id to dueDateIso) !in existingComposites) {
+                out.add(
+                    PassbookManualRecurringOccurrenceEntity(
+                        occurrenceKey = occurrenceKey,
+                        templateId = template.id,
+                        dueLocalDateIso = dueDateIso,
+                        status = "SKIPPED",
+                        postedExpenseId = null,
+                        processedAtEpochMillis = 0L,
+                    ),
+                )
+            }
+            stepIndex += 1
+        }
+    }
+
+    private fun resolveReconcileEnd(
+        lastProcessed: java.time.LocalDate,
+        preWindowEndDate: java.time.LocalDate,
+        endDate: java.time.LocalDate?,
+    ): java.time.LocalDate {
+        val boundedByWindow = if (lastProcessed.isBefore(preWindowEndDate)) lastProcessed else preWindowEndDate
+        return if (endDate != null && endDate.isBefore(boundedByWindow)) endDate else boundedByWindow
+    }
+
+    private fun advanceDueDate(
+        anchorStartDate: java.time.LocalDate,
+        occurrenceIndex: Int,
+        cadence: String,
+    ): java.time.LocalDate? =
+        when (cadence) {
+            "DAILY" -> anchorStartDate.plusDays(occurrenceIndex.toLong())
+            "WEEKLY" -> anchorStartDate.plusWeeks(occurrenceIndex.toLong())
+            "MONTHLY" -> anchorStartDate.plusMonths(occurrenceIndex.toLong())
+            "QUARTERLY" -> anchorStartDate.plusMonths(occurrenceIndex.toLong() * 3L)
+            "ANNUAL" -> anchorStartDate.plusYears(occurrenceIndex.toLong())
+            else -> null
+        }
+}
