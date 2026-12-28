@@ -629,7 +629,7 @@ jobs:
           api-level: ${{ matrix.api-level }}
           target: google_apis
           arch: x86_64
-          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-metrics
           disable-animations: true
           script: ./scripts/ci/verify_restricted_onboarding.sh --flavor offline --mode both --diagnostics-dir "${{ runner.temp }}/instrumented-diagnostics"
 
