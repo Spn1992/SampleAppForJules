@@ -48,7 +48,6 @@ internal data class ProviderMatcher<T>(
 }
 
 internal object SmartCardParsingSupport {
-    const val RULE_VERSION = "smart-card-rules-v1"
     private const val ONE_HOUR_MILLIS = 3_600_000L
     private const val MORNING_ALERT_HOUR = 9
     private const val MORNING_ALERT_MINUTE = 0
@@ -80,7 +79,6 @@ internal object SmartCardParsingSupport {
     ): ExtractedSmartCard =
         ExtractedSmartCard(
             ruleId = spec.ruleId,
-            ruleVersion = RULE_VERSION,
             category = spec.category,
             reminderType = spec.category.reminderType,
             confidence = spec.confidence,

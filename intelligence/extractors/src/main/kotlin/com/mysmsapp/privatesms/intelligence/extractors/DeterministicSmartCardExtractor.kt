@@ -71,7 +71,6 @@ class DeterministicSmartCardExtractor
                 BOOKING_OR_BILL_CUES.none { lower.contains(it) }
 
         companion object {
-            const val RULE_VERSION = SmartCardParsingSupport.RULE_VERSION
             private const val MIN_BODY_LENGTH = 16
             private val AUTOPAY_DEBIT_PHRASES = listOf("will be debited", "scheduled for debit", "pre-debit")
             private val AUTOPAY_MANDATE_CUES = listOf("autopay", "e-mandate", "mandate", "umn")
