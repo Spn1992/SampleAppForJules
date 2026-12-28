@@ -190,6 +190,11 @@ data class ReminderWithSchedules(
         get() = reminder.amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
 }
 
+data class AutoReconciledPaymentsBatchResult(
+    val existingPayments: List<ReminderPaymentEntity>,
+    val insertedRowIds: List<Long>,
+)
+
 data class PendingActiveReminderSchedule(
     @Embedded
     val schedule: ReminderScheduleEntity,
@@ -790,6 +795,59 @@ interface ReminderScheduleDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertReminderPaymentIgnoreConflict(payment: ReminderPaymentEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReminderPaymentsIgnoreConflict(payments: List<ReminderPaymentEntity>): List<Long>
+
+    @Query("SELECT * FROM reminder_payments WHERE reminder_id IN (:reminderIds)")
+    suspend fun getPaymentsByReminderIdsChunk(reminderIds: List<String>): List<ReminderPaymentEntity>
+
+    @Query(
+        """
+        UPDATE reminders
+        SET updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id IN (:reminderIds)
+        """,
+    )
+    suspend fun touchReminderUpdatedAtByIdsChunk(
+        reminderIds: List<String>,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Transaction
+    suspend fun recordAutoReconciledPaymentsBatch(
+        eligibleRemindersById: Map<String, ReminderEntity>,
+        candidatePayments: List<ReminderPaymentEntity>,
+        updatedAtEpochMillis: Long,
+    ): AutoReconciledPaymentsBatchResult {
+        if (candidatePayments.isEmpty()) {
+            return AutoReconciledPaymentsBatchResult(emptyList(), emptyList())
+        }
+        val distinctReminderIds = candidatePayments.map { it.reminderId }.distinct()
+        val existingPayments =
+            if (distinctReminderIds.size <= SQLITE_BIND_CHUNK_SIZE) {
+                getPaymentsByReminderIdsChunk(distinctReminderIds)
+            } else {
+                distinctReminderIds.chunked(SQLITE_BIND_CHUNK_SIZE).flatMap { chunk ->
+                    getPaymentsByReminderIdsChunk(chunk)
+                }
+            }
+        val insertedRowIds = insertReminderPaymentsIgnoreConflict(candidatePayments)
+        val partiallyPaidIds =
+            computePartiallyPaidReminderIds(
+                eligibleRemindersById = eligibleRemindersById,
+                existingPayments = existingPayments,
+                candidatePayments = candidatePayments,
+                insertedRowIds = insertedRowIds,
+            )
+        for (chunk in partiallyPaidIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            touchReminderUpdatedAtByIdsChunk(chunk, updatedAtEpochMillis)
+        }
+        return AutoReconciledPaymentsBatchResult(
+            existingPayments = existingPayments,
+            insertedRowIds = insertedRowIds,
+        )
+    }
+
     @Query(
         """
         SELECT * FROM reminder_payments
@@ -971,6 +1029,50 @@ interface ReminderScheduleDao {
 
     companion object {
         private const val SQLITE_BIND_CHUNK_SIZE = 500
+    }
+}
+
+private fun computePartiallyPaidReminderIds(
+    eligibleRemindersById: Map<String, ReminderEntity>,
+    existingPayments: List<ReminderPaymentEntity>,
+    candidatePayments: List<ReminderPaymentEntity>,
+    insertedRowIds: List<Long>,
+): List<String> {
+    val cumulativePaidByReminderId = sumCurrentCyclePaymentsByReminderId(eligibleRemindersById, existingPayments)
+    val insertedReminderIds = LinkedHashSet<String>()
+    for (index in candidatePayments.indices) {
+        if ((insertedRowIds.getOrNull(index) ?: -1L) == -1L) continue
+        val payment = candidatePayments[index]
+        val reminder = eligibleRemindersById[payment.reminderId] ?: continue
+        insertedReminderIds += payment.reminderId
+        addIfCurrentCycle(cumulativePaidByReminderId, reminder, payment)
+    }
+    return insertedReminderIds.filter { reminderId ->
+        val requiredTotalPaise = eligibleRemindersById[reminderId]?.amountPaise
+        val cumulativePaidPaise = cumulativePaidByReminderId[reminderId] ?: 0L
+        requiredTotalPaise != null && cumulativePaidPaise < requiredTotalPaise
+    }
+}
+
+private fun sumCurrentCyclePaymentsByReminderId(
+    eligibleRemindersById: Map<String, ReminderEntity>,
+    payments: List<ReminderPaymentEntity>,
+): MutableMap<String, Long> {
+    val totals = HashMap<String, Long>(eligibleRemindersById.size)
+    for (payment in payments) {
+        val reminder = eligibleRemindersById[payment.reminderId] ?: continue
+        addIfCurrentCycle(totals, reminder, payment)
+    }
+    return totals
+}
+
+private fun addIfCurrentCycle(
+    totals: MutableMap<String, Long>,
+    reminder: ReminderEntity,
+    payment: ReminderPaymentEntity,
+) {
+    if (payment.cycleEventEpochMillis == reminder.eventEpochMillis) {
+        totals[payment.reminderId] = (totals[payment.reminderId] ?: 0L) + payment.amountPaise.coerceAtLeast(0L)
     }
 }
 
