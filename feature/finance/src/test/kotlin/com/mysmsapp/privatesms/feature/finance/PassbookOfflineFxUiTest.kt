@@ -4,15 +4,22 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -193,5 +200,143 @@ class PassbookOfflineFxUiTest {
         composeRule.onNodeWithTag(PassbookOfflineFxTestTags.DETAIL_OVERRIDE_CLEAR).performClick()
         assertTrue(cleared)
         assertNull(overrideState.resolveRequiredPaise())
+    }
+
+    @Test
+    fun `saving rate with initialCurrencyCode leaves both inputs empty after offlineFxRates updates`() {
+        var rates by mutableStateOf(mapOf("USD" to OfflineFxRate("USD", 83_500_000L, mar15Millis)))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookOfflineFxRatesSheet(
+                    offlineFxRates = rates,
+                    detectedForeignCurrencies = listOf("USD", "EUR"),
+                    initialCurrencyCode = "USD",
+                    onSaveRate = { code, micro -> rates = rates + (code to OfflineFxRate(code, micro, mar15Millis)) },
+                    onRemoveRate = { code -> rates = rates - code },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("USD")),
+        )
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("83.50")),
+        )
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextInput("84.25")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.SAVE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(84_250_000L, rates["USD"]?.rateMicroInrPerUnit)
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+        )
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")),
+        )
+    }
+
+    @Test
+    fun `removing another saved rate mid-edit preserves currencyInput and rateInput`() {
+        var rates by mutableStateOf(mapOf("USD" to OfflineFxRate("USD", 83_500_000L, mar15Millis)))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookOfflineFxRatesSheet(
+                    offlineFxRates = rates,
+                    detectedForeignCurrencies = listOf("USD", "EUR"),
+                    initialCurrencyCode = "USD",
+                    onSaveRate = { code, micro -> rates = rates + (code to OfflineFxRate(code, micro, mar15Millis)) },
+                    onRemoveRate = { code -> rates = rates - code },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).performTextInput("EUR")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextInput("91.25")
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.removeRateButton("USD")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(rates.isEmpty())
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("EUR")),
+        )
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("91.25")),
+        )
+    }
+
+    @Test
+    fun `zero-decimal currency preview displays 1 unit instead of 100 units`() {
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookOfflineFxRatesSheet(
+                    offlineFxRates = emptyMap(),
+                    detectedForeignCurrencies = listOf("JPY", "USD"),
+                    initialCurrencyCode = null,
+                    onSaveRate = { _, _ -> },
+                    onRemoveRate = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).performTextInput("JPY")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextInput("0.56")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.PREVIEW_TEXT).assertTextEquals("Preview: ¥1 = ₹0.56")
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.CURRENCY_INPUT).performTextInput("USD")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.RATE_INPUT).performTextInput("83.50")
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.PREVIEW_TEXT).assertTextEquals("Preview: $1.00 = ₹83.50")
+    }
+
+    @Test
+    fun `invalid billed INR override lists error in unsaved dialog and Keep editing scrolls to foreign INR card`() {
+        val baseState = buildState()
+        val usdTxn = baseState.summary.settledActivity.first { it.currencyCode == "USD" }
+        var selectedId by mutableStateOf<String?>(usdTxn.id)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state = baseState.copy(selectedTransactionId = selectedId),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = { selectedId = it },
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.DETAIL_OVERRIDE_INPUT).performScrollTo().performTextInput("0")
+        composeRule.onNodeWithTag("detail_note_input").performScrollTo()
+        composeRule.onNodeWithTag("detail_close_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_validation_issues").assertIsDisplayed()
+        composeRule.onNodeWithText("Billed INR override:", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("detail_unsaved_keep_editing_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookOfflineFxTestTags.DETAIL_CARD).assertIsDisplayed()
+        assertEquals(usdTxn.id, selectedId)
     }
 }
