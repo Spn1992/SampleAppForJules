@@ -1432,4 +1432,14 @@
     <string name="private_vault_contact_save_failed">Couldn\'t save private contact right now. Please try again.</string>
     <string name="private_vault_conversation_empty_title">Start your encrypted chat</string>
     <string name="private_vault_conversation_empty_body">Messages sent here lock directly into Private Vault and stay hidden from the main inbox and search.</string>
+    <string name="private_vault_date_today">Today</string>
+    <string name="private_vault_date_yesterday">Yesterday</string>
+    <string name="private_vault_thread_search_open_cd">Search in conversation</string>
+    <string name="private_vault_thread_search_label">Search in conversation</string>
+    <string name="private_vault_thread_search_placeholder">Search messages</string>
+    <string name="private_vault_thread_search_close_cd">Close search</string>
+    <string name="private_vault_thread_search_clear_cd">Clear search</string>
+    <string name="private_vault_thread_search_prev_cd">Previous match</string>
+    <string name="private_vault_thread_search_next_cd">Next match</string>
+    <string name="private_vault_thread_search_active_match_state">Current search match</string>
 </resources>

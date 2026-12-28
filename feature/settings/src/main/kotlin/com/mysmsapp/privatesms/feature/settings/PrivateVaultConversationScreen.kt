@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -67,6 +70,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +83,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefault
 import com.mysmsapp.privatesms.core.designsystem.component.JumpToLatestButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
@@ -102,6 +107,7 @@ private enum class PrivateVaultConversationItemType {
     INBOUND,
     OUTBOUND,
     OUTBOUND_FAILED,
+    DAY_HEADER,
 }
 
 /**
@@ -151,12 +157,78 @@ fun PrivateVaultConversationScreen(
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val latestOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
     val latestOnOpenMessageDetails by rememberUpdatedState(onOpenMessageDetails)
+    val locale = LocalLocale.current.platformLocale
+    val todayLabel = stringResource(R.string.private_vault_date_today)
+    val yesterdayLabel = stringResource(R.string.private_vault_date_yesterday)
     val reversedMessages = remember(messages) { messages.asReversed() }
+    val reversedTimeline =
+        remember(messages, locale, todayLabel, yesterdayLabel) {
+            buildPrivateVaultReversedTimeline(
+                messages = messages,
+                dateConfig =
+                    VaultTimelineDateConfig(
+                        locale = locale,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                    ),
+            )
+        }
     val latestMessage = reversedMessages.firstOrNull()
     val latestMessageId = latestMessage?.meta?.messageMetaId
     var previousLatestMessageId by remember(thread.threadKey) { mutableStateOf<Long?>(null) }
     var pendingScrollToLatestAfterSend by remember(thread.threadKey) { mutableStateOf(false) }
     var trackedUnseenInboundIds by remember(thread.threadKey) { mutableStateOf(emptySet<Long>()) }
+
+    // In-memory only (never rememberSaveable) and keyed per thread so closing search,
+    // switching threads, exiting the conversation, or locking the vault clears all state.
+    var isSearchOpen by remember(thread.threadKey) { mutableStateOf(false) }
+    var searchQuery by remember(thread.threadKey) { mutableStateOf("") }
+    var activeMatchIndex by remember(thread.threadKey) { mutableIntStateOf(-1) }
+    var searchJumpNonce by remember(thread.threadKey) { mutableIntStateOf(0) }
+    val searchMatchIds =
+        remember(isSearchOpen, messages, searchQuery) {
+            if (isSearchOpen) computePrivateVaultSearchMatchIds(messages, searchQuery) else emptyList()
+        }
+    val resolvedActiveMatchIndex =
+        when {
+            !isSearchOpen || searchMatchIds.isEmpty() -> -1
+            activeMatchIndex in searchMatchIds.indices -> activeMatchIndex
+            else -> searchMatchIds.lastIndex
+        }
+    val activeMatchMessageId =
+        if (isSearchOpen) searchMatchIds.getOrNull(resolvedActiveMatchIndex) else null
+
+    LaunchedEffect(isSearchOpen, searchMatchIds.size) {
+        if (!isSearchOpen || searchMatchIds.isEmpty()) {
+            activeMatchIndex = -1
+        } else if (activeMatchIndex !in searchMatchIds.indices) {
+            activeMatchIndex = searchMatchIds.lastIndex
+        }
+    }
+
+    LaunchedEffect(isSearchOpen, activeMatchMessageId, searchJumpNonce, reversedTimeline) {
+        if (!isSearchOpen || activeMatchMessageId == null) return@LaunchedEffect
+        val targetIndex = findVaultTimelineIndexForMessage(reversedTimeline, activeMatchMessageId)
+        if (targetIndex >= 0) {
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
+
+    SearchFilterBackHandler(
+        hasActiveQuery = isSearchOpen && searchQuery.isNotEmpty(),
+        hasActiveFilters = isSearchOpen,
+        onClearQuery = {
+            onUserInteraction()
+            searchQuery = ""
+            activeMatchIndex = -1
+        },
+        onClearFilters = {
+            onUserInteraction()
+            isSearchOpen = false
+            searchQuery = ""
+            activeMatchIndex = -1
+        },
+    )
 
     LaunchedEffect(thread.threadKey, latestMessageId, reversedMessages.size, isLoading) {
         if (isLoading || latestMessageId == null) {
@@ -214,10 +286,10 @@ fun PrivateVaultConversationScreen(
             listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
         }
     }
-    val unreadBelowViewportCount by remember(listState, reversedMessages) {
+    val unreadBelowViewportCount by remember(listState, reversedTimeline) {
         derivedStateOf {
             countTrackedVaultUnseenBelowViewport(
-                reversedMessages = reversedMessages,
+                reversedTimeline = reversedTimeline,
                 firstVisibleItemIndex = listState.firstVisibleItemIndex,
                 trackedUnseenIds = trackedUnseenInboundIds,
             )
@@ -236,13 +308,72 @@ fun PrivateVaultConversationScreen(
             }
         },
         topBar = {
-            VaultTopBar(
-                title = thread.displayTitle,
-                onNavigateBack = {
-                    onUserInteraction()
-                    onNavigateBack()
-                },
-            )
+            if (isSearchOpen) {
+                PrivateVaultConversationSearchTopBar(
+                    query = searchQuery,
+                    matchCount = searchMatchIds.size,
+                    activeMatchIndex = resolvedActiveMatchIndex,
+                    onQueryChange = { updated ->
+                        onUserInteraction()
+                        searchQuery = updated
+                        val updatedMatches = computePrivateVaultSearchMatchIds(messages, updated)
+                        activeMatchIndex = if (updatedMatches.isNotEmpty()) updatedMatches.lastIndex else -1
+                        searchJumpNonce += 1
+                    },
+                    onCloseClick = {
+                        onUserInteraction()
+                        isSearchOpen = false
+                        searchQuery = ""
+                        activeMatchIndex = -1
+                    },
+                    onPreviousMatchClick = {
+                        onUserInteraction()
+                        activeMatchIndex =
+                            stepPrivateVaultSearchMatchIndex(
+                                currentIndex = resolvedActiveMatchIndex,
+                                matchCount = searchMatchIds.size,
+                                forward = false,
+                            )
+                        searchJumpNonce += 1
+                    },
+                    onNextMatchClick = {
+                        onUserInteraction()
+                        activeMatchIndex =
+                            stepPrivateVaultSearchMatchIndex(
+                                currentIndex = resolvedActiveMatchIndex,
+                                matchCount = searchMatchIds.size,
+                                forward = true,
+                            )
+                        searchJumpNonce += 1
+                    },
+                )
+            } else {
+                VaultTopBar(
+                    title = thread.displayTitle,
+                    onNavigateBack = {
+                        onUserInteraction()
+                        onNavigateBack()
+                    },
+                    trailingAction = {
+                        IconButton(
+                            onClick = {
+                                onUserInteraction()
+                                isSearchOpen = true
+                            },
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("vault_thread_search_btn"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = stringResource(R.string.private_vault_thread_search_open_cd),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                )
+            }
         },
         bottomBar = {
             PrivateVaultReplyComposerBar(
@@ -340,43 +471,60 @@ fun PrivateVaultConversationScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(
-                            items = reversedMessages,
-                            key = { it.meta.messageMetaId },
-                            contentType = { item ->
-                                when {
-                                    item.sendStatus == VaultMessageSendStatus.FAILED ->
-                                        PrivateVaultConversationItemType.OUTBOUND_FAILED
-                                    item.isOutbound -> PrivateVaultConversationItemType.OUTBOUND
-                                    else -> PrivateVaultConversationItemType.INBOUND
+                            items = reversedTimeline,
+                            key = { it.stableKey },
+                            contentType = { entry ->
+                                when (entry) {
+                                    is PrivateVaultTimelineItem.DayHeader ->
+                                        PrivateVaultConversationItemType.DAY_HEADER
+                                    is PrivateVaultTimelineItem.Message ->
+                                        when {
+                                            entry.item.sendStatus == VaultMessageSendStatus.FAILED ->
+                                                PrivateVaultConversationItemType.OUTBOUND_FAILED
+                                            entry.item.isOutbound -> PrivateVaultConversationItemType.OUTBOUND
+                                            else -> PrivateVaultConversationItemType.INBOUND
+                                        }
                                 }
                             },
-                        ) { item ->
-                            val messageMetaId = item.meta.messageMetaId
-                            val latestItemMeta by rememberUpdatedState(item.meta)
-                            val onRetryItem =
-                                remember(messageMetaId) {
-                                    {
-                                        latestOnUserInteraction()
-                                        latestOnRetryFailedMessage(messageMetaId)
-                                    }
+                        ) { entry ->
+                            when (entry) {
+                                is PrivateVaultTimelineItem.DayHeader -> {
+                                    PrivateVaultDateHeaderPill(
+                                        label = entry.label,
+                                        dateKey = entry.dateKey,
+                                    )
                                 }
-                            val onOpenItemDetails =
-                                remember(messageMetaId) {
-                                    {
-                                        latestOnUserInteraction()
-                                        latestOnOpenMessageDetails(latestItemMeta)
-                                    }
+                                is PrivateVaultTimelineItem.Message -> {
+                                    val item = entry.item
+                                    val messageMetaId = item.meta.messageMetaId
+                                    val latestItemMeta by rememberUpdatedState(item.meta)
+                                    val onRetryItem =
+                                        remember(messageMetaId) {
+                                            {
+                                                latestOnUserInteraction()
+                                                latestOnRetryFailedMessage(messageMetaId)
+                                            }
+                                        }
+                                    val onOpenItemDetails =
+                                        remember(messageMetaId) {
+                                            {
+                                                latestOnUserInteraction()
+                                                latestOnOpenMessageDetails(latestItemMeta)
+                                            }
+                                        }
+                                    PrivateVaultConversationBubble(
+                                        item = item,
+                                        isDefaultSmsApp = isDefaultSmsApp,
+                                        isRetrying = messageMetaId in retryingMessageIds,
+                                        isActiveSearchMatch = messageMetaId == activeMatchMessageId,
+                                        onRetryFailedMessage = onRetryItem,
+                                        onOpenMessageDetails = onOpenItemDetails,
+                                        onUserInteraction = latestOnUserInteraction,
+                                        onOpenPhotoPreview = onOpenPhotoPreview,
+                                        onLoadVaultThumbnail = onLoadVaultThumbnail,
+                                    )
                                 }
-                            PrivateVaultConversationBubble(
-                                item = item,
-                                isDefaultSmsApp = isDefaultSmsApp,
-                                isRetrying = messageMetaId in retryingMessageIds,
-                                onRetryFailedMessage = onRetryItem,
-                                onOpenMessageDetails = onOpenItemDetails,
-                                onUserInteraction = latestOnUserInteraction,
-                                onOpenPhotoPreview = onOpenPhotoPreview,
-                                onLoadVaultThumbnail = onLoadVaultThumbnail,
-                            )
+                            }
                         }
                     }
 
@@ -439,15 +587,16 @@ private fun collectNewlyArrivedVaultInboundIds(
         }
 
 private fun countTrackedVaultUnseenBelowViewport(
-    reversedMessages: List<PrivateVaultConversationItem>,
+    reversedTimeline: List<PrivateVaultTimelineItem>,
     firstVisibleItemIndex: Int,
     trackedUnseenIds: Set<Long>,
 ): Int {
     if (trackedUnseenIds.isEmpty()) return 0
     var count = 0
-    for (index in reversedMessages.indices) {
+    for (index in reversedTimeline.indices) {
         if (index >= firstVisibleItemIndex) break
-        val item = reversedMessages[index]
+        val entry = reversedTimeline[index] as? PrivateVaultTimelineItem.Message ?: continue
+        val item = entry.item
         if (!item.isOutbound && item.meta.messageMetaId in trackedUnseenIds) {
             count += 1
         }
@@ -491,6 +640,7 @@ private fun PrivateVaultConversationBubble(
     item: PrivateVaultConversationItem,
     isDefaultSmsApp: Boolean,
     isRetrying: Boolean,
+    isActiveSearchMatch: Boolean = false,
     onRetryFailedMessage: () -> Unit,
     onOpenMessageDetails: () -> Unit,
     onUserInteraction: () -> Unit,
@@ -502,17 +652,33 @@ private fun PrivateVaultConversationBubble(
     val extended = LocalPrivateSmsExtendedColors.current
     val isOutbound = item.isOutbound
     val isFailed = item.sendStatus == VaultMessageSendStatus.FAILED
+    val activeMatchStateLabel =
+        if (isActiveSearchMatch) {
+            stringResource(R.string.private_vault_thread_search_active_match_state)
+        } else {
+            null
+        }
     val bubbleContainerColor =
         when {
             isFailed -> MaterialTheme.colorScheme.errorContainer
+            isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.tertiaryContainer
+            isActiveSearchMatch -> MaterialTheme.colorScheme.secondaryContainer
             isOutbound -> MaterialTheme.colorScheme.primaryContainer
             else -> extended.surfaceLowest
         }
     val bubbleContentColor =
         when {
             isFailed -> MaterialTheme.colorScheme.onErrorContainer
+            isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.onTertiaryContainer
+            isActiveSearchMatch -> MaterialTheme.colorScheme.onSecondaryContainer
             isOutbound -> MaterialTheme.colorScheme.onPrimaryContainer
             else -> MaterialTheme.colorScheme.onSurface
+        }
+    val bubbleBorder =
+        when {
+            isActiveSearchMatch -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            !isOutbound && !isFailed -> BorderStroke(1.dp, extended.cardBorder)
+            else -> null
         }
     val bubbleShape =
         if (isOutbound) {
@@ -549,18 +715,18 @@ private fun PrivateVaultConversationBubble(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag("vault_thread_msg_${item.meta.messageMetaId}"),
+                .semantics {
+                    if (activeMatchStateLabel != null) {
+                        stateDescription = activeMatchStateLabel
+                    }
+                }.testTag("vault_thread_msg_${item.meta.messageMetaId}"),
         horizontalAlignment = if (isOutbound) Alignment.End else Alignment.Start,
     ) {
         Surface(
             shape = bubbleShape,
             color = bubbleContainerColor,
-            border =
-                if (!isOutbound && !isFailed) {
-                    BorderStroke(1.dp, extended.cardBorder)
-                } else {
-                    null
-                },
+            border = bubbleBorder,
+            shadowElevation = if (isActiveSearchMatch) 2.dp else 0.dp,
             modifier = Modifier.widthIn(max = 312.dp),
         ) {
             Column(
