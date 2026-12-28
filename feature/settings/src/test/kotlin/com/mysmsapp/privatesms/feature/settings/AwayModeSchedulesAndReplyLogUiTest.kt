@@ -12,6 +12,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -287,5 +290,74 @@ class AwayModeSchedulesAndReplyLogUiTest {
         assertTrue(logState.isEmpty())
         composeRule.onNodeWithTag(AwayModeTestTags.REPLY_LOG_EMPTY).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("No automatic replies sent yet.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `deleting last schedule displays empty status with polite live region`() {
+        val singleRule =
+            AwayModeScheduleRule(
+                id = "r-last",
+                label = "Evening Commute",
+                enabled = true,
+                activeDays = setOf(DayOfWeek.MONDAY, DayOfWeek.TUESDAY),
+                startMinutesOfDay = 17 * 60,
+                endMinutesOfDay = 18 * 60,
+                preset = AwayModePreset.DRIVING,
+            )
+        var settingsState by mutableStateOf(
+            AwayModeSettings(
+                isEnabled = true,
+                carrierCostAcknowledged = true,
+                scheduleRules = listOf(singleRule),
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsAwayModeCard(
+                        settings = settingsState,
+                        activeSims = emptyList(),
+                        onToggleEnabled = {},
+                        onConfirmCarrierCostAndEnable = {},
+                        onSelectPreset = {},
+                        onSavePresetMessage = { _, _ -> },
+                        onSetExpiryDurationMinutes = {},
+                        onSelectAudienceScope = {},
+                        onAddDoNotReplyExclusion = {},
+                        onRemoveDoNotReplyExclusion = {},
+                        onSelectCooldownMinutes = {},
+                        onTogglePauseWhileRoaming = {},
+                        onToggleSimEnabled = { _, _ -> },
+                        onDeleteScheduleRule = { ruleId ->
+                            settingsState =
+                                settingsState.copy(
+                                    scheduleRules = settingsState.scheduleRules.filterNot { it.id == ruleId },
+                                )
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AwayModeTestTags.SCHEDULES_EMPTY).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(AwayModeTestTags.scheduleDeleteButton(singleRule.id))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(settingsState.scheduleRules.isEmpty())
+        val emptyNode =
+            composeRule
+                .onNodeWithTag(AwayModeTestTags.SCHEDULES_EMPTY)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        assertEquals(
+            LiveRegionMode.Polite,
+            emptyNode.config.getOrNull(SemanticsProperties.LiveRegion),
+        )
     }
 }
