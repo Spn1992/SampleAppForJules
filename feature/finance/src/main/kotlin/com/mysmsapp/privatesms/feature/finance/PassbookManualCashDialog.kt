@@ -1,17 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,15 +12,8 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.LocalDate
@@ -98,7 +80,6 @@ internal fun toCashDateStartOfDayMillis(epochMillis: Long): Long =
         .toInstant()
         .toEpochMilli()
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun PassbookManualCashEditorSheet(
@@ -185,230 +166,165 @@ internal fun PassbookManualCashEditorSheet(
         }
     }
 
-    MySmsModalBottomSheet(
-        onDismissRequest = requestDismiss,
-        testTag = PassbookManualCashTestTags.DIALOG_SHEET,
-        containerColor = MaterialTheme.colorScheme.surface,
-        scrollable = false,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text =
-                    stringResource(
-                        if (isEditing) R.string.passbook_cash_dialog_edit_title else R.string.passbook_cash_dialog_add_title,
-                    ),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.semantics { heading() },
-            )
-
-            ManualCashDirectionSelector(
-                selectedDirection = selectedDirection,
-                onSelectDirection = { selectedDirection = it },
-            )
-
-            PassbookPrivacyAmountField(
-                state = amountState,
-                label = stringResource(R.string.passbook_cash_amount_label),
-                placeholder = stringResource(R.string.passbook_cash_amount_placeholder),
-                privacyHint = stringResource(R.string.passbook_cash_privacy_preserved_hint),
-                revealContentDescription = stringResource(R.string.passbook_cash_privacy_reveal_cd),
-                hideContentDescription = stringResource(R.string.passbook_cash_privacy_hide_cd),
-                errorMessage =
-                    if (showAmountError) {
-                        stringResource(R.string.passbook_cash_amount_error)
-                    } else {
-                        null
-                    },
-                onUserValueChange = { showAmountError = false },
-                inputTestTag = PassbookManualCashTestTags.AMOUNT_INPUT,
-                errorTestTag = PassbookManualCashTestTags.AMOUNT_ERROR,
-                revealButtonTestTag = PassbookManualCashTestTags.AMOUNT_REVEAL_BUTTON,
-                hintTestTag = PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            PrivateSmsLabeledTextField(
-                value = merchantText,
-                onValueChange = { next ->
-                    merchantText = next
-                    showMerchantError = false
-                },
-                label = stringResource(R.string.passbook_cash_merchant_label),
-                placeholder = stringResource(R.string.passbook_cash_merchant_placeholder),
-                errorMessage =
-                    if (showMerchantError) {
-                        stringResource(R.string.passbook_cash_merchant_error)
-                    } else {
-                        null
-                    },
-                errorTestTag = PassbookManualCashTestTags.MERCHANT_ERROR,
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookManualCashTestTags.MERCHANT_INPUT),
-            )
-
-            PassbookCategoryRadioSelector(
-                sectionTitle = stringResource(R.string.passbook_cash_category_label),
-                nullOptionLabel = stringResource(R.string.passbook_cash_category_auto),
-                selectedCategoryKey = selectedCategoryKey,
-                onSelectCategoryKey = { selectedCategoryKey = it },
-                customCategories = customCategories,
-                nullOptionTestTag = PassbookManualCashTestTags.CATEGORY_AUTO_CHIP,
-                builtInCategoryTestTag = PassbookManualCashTestTags::categoryChip,
-                customCategoryTestTag = PassbookManualCashTestTags::categoryChipByKey,
-            )
-
-            ManualCashDateSelectorField(
-                selectedEpochMillis = selectedEpochMillis,
-                onOpenDatePicker = { showDatePicker = true },
-            )
-
-            if (allowRepeatToggle && onSaveRecurringTemplate != null) {
-                PrivateSmsFilterChip(
-                    selected = isRepeatEnabled,
-                    onClick = { isRepeatEnabled = !isRepeatEnabled },
-                    label = { Text(stringResource(R.string.passbook_manual_recurring_repeat_toggle)) },
-                    role = Role.Switch,
-                    modifier = Modifier.testTag(PassbookManualRecurringTestTags.REPEAT_TOGGLE_CHIP),
-                )
-                if (isRepeatEnabled) {
-                    ManualRecurringScheduleFields(
-                        selectedCadence = selectedCadence,
-                        onSelectCadence = { selectedCadence = it },
-                        selectedPostingMode = selectedPostingMode,
-                        onSelectPostingMode = { selectedPostingMode = it },
-                        endDate = repeatEndDate,
-                        onOpenEndDatePicker = { showRepeatEndDatePicker = true },
-                        onClearEndDate = { repeatEndDate = null },
-                        remainingCountText = remainingCountText,
-                        onRemainingCountChange = { next ->
-                            remainingCountText = next
-                            showRemainingCountError = false
-                        },
-                        showRemainingError = showRemainingCountError,
-                    )
+    PassbookManualEntryFormShell(
+        title =
+            stringResource(
+                if (isEditing) R.string.passbook_cash_dialog_edit_title else R.string.passbook_cash_dialog_add_title,
+            ),
+        sheetTestTag = PassbookManualCashTestTags.DIALOG_SHEET,
+        onRequestDismiss = requestDismiss,
+        onPrimaryActionClick = {
+            val paise = amountState.resolveRequiredPaise()
+            val trimmedMerchant = merchantText.trim()
+            val (remainingValid, parsedRemaining) =
+                if (isRepeatEnabled && allowRepeatToggle) {
+                    parseOptionalRemainingCount(remainingCountText)
+                } else {
+                    true to null
                 }
-            }
-
-            PrivateSmsLabeledTextField(
-                value = noteText,
-                onValueChange = { noteText = it },
-                label = stringResource(R.string.passbook_detail_note_label),
-                placeholder = stringResource(R.string.passbook_detail_note_placeholder),
-                singleLine = false,
-                maxLines = 3,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookManualCashTestTags.NOTE_INPUT),
-            )
-
-            PrivateSmsLabeledTextField(
-                value = tagsText,
-                onValueChange = { tagsText = it },
-                label = stringResource(R.string.passbook_detail_tags_label),
-                placeholder = stringResource(R.string.passbook_detail_tags_placeholder),
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookManualCashTestTags.TAGS_INPUT),
-            )
-
-            if (isEditing && onDelete != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = { showDeleteConfirm = true },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(PassbookManualCashTestTags.DELETE_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_cash_delete_button))
-                }
-            }
-
-            PassbookSheetActionFooter(
-                primaryLabel = stringResource(R.string.passbook_cash_save_button),
-                onDismiss = requestDismiss,
-                onPrimaryClick = {
-                    val paise = amountState.resolveRequiredPaise()
-                    val trimmedMerchant = merchantText.trim()
-                    val (remainingValid, parsedRemaining) =
-                        if (isRepeatEnabled && allowRepeatToggle) {
-                            parseOptionalRemainingCount(remainingCountText)
+            showAmountError = paise == null
+            showMerchantError = trimmedMerchant.isEmpty()
+            showRemainingCountError = !remainingValid
+            if (paise != null && trimmedMerchant.isNotEmpty() && remainingValid) {
+                if (isRepeatEnabled && allowRepeatToggle && onSaveRecurringTemplate != null) {
+                    val startDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
+                    val template =
+                        buildActiveManualRecurringTemplate(
+                            merchantName = trimmedMerchant,
+                            amountPaise = paise,
+                            direction = selectedDirection,
+                            categoryKey = selectedCategoryKey,
+                            note = noteText,
+                            tagsText = tagsText,
+                            cadence = selectedCadence,
+                            startDate = startDate,
+                            endDate = repeatEndDate,
+                            remainingCount = parsedRemaining,
+                            postingMode = selectedPostingMode,
+                        )
+                    onSaveRecurringTemplate(template)
+                    onDismiss()
+                } else {
+                    val updated =
+                        if (existingExpense != null) {
+                            existingExpense.copy(
+                                merchantName = trimmedMerchant,
+                                amountPaise = paise,
+                                category = selectedCategoryKey?.builtInOrNull,
+                                occurredAtEpochMillis = selectedEpochMillis,
+                                note = noteText.trim(),
+                                tags = parseTransactionTags(tagsText),
+                                direction = selectedDirection,
+                            )
                         } else {
-                            true to null
+                            ManualCashExpense(
+                                merchantName = trimmedMerchant,
+                                amountPaise = paise,
+                                category = selectedCategoryKey?.builtInOrNull,
+                                occurredAtEpochMillis = selectedEpochMillis,
+                                note = noteText.trim(),
+                                tags = parseTransactionTags(tagsText),
+                                direction = selectedDirection,
+                            )
                         }
-                    showAmountError = paise == null
-                    showMerchantError = trimmedMerchant.isEmpty()
-                    showRemainingCountError = !remainingValid
-                    if (paise != null && trimmedMerchant.isNotEmpty() && remainingValid) {
-                        if (isRepeatEnabled && allowRepeatToggle && onSaveRecurringTemplate != null) {
-                            val startDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
-                            val template =
-                                ManualRecurringTemplate(
-                                    merchantName = trimmedMerchant,
-                                    amountPaise = paise,
-                                    direction = selectedDirection,
-                                    categoryKey = selectedCategoryKey,
-                                    note = noteText.trim(),
-                                    tags = parseTransactionTags(tagsText),
-                                    cadence = selectedCadence,
-                                    startDate = startDate,
-                                    endDate = repeatEndDate?.takeIf { !it.isBefore(startDate) },
-                                    remainingCount = parsedRemaining,
-                                    postingMode = selectedPostingMode,
-                                    lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,
-                                )
-                            onSaveRecurringTemplate(template)
-                            onDismiss()
-                        } else {
-                            val updated =
-                                if (existingExpense != null) {
-                                    existingExpense.copy(
-                                        merchantName = trimmedMerchant,
-                                        amountPaise = paise,
-                                        category = selectedCategoryKey?.builtInOrNull,
-                                        occurredAtEpochMillis = selectedEpochMillis,
-                                        note = noteText.trim(),
-                                        tags = parseTransactionTags(tagsText),
-                                        direction = selectedDirection,
-                                    )
-                                } else {
-                                    ManualCashExpense(
-                                        merchantName = trimmedMerchant,
-                                        amountPaise = paise,
-                                        category = selectedCategoryKey?.builtInOrNull,
-                                        occurredAtEpochMillis = selectedEpochMillis,
-                                        note = noteText.trim(),
-                                        tags = parseTransactionTags(tagsText),
-                                        direction = selectedDirection,
-                                    )
-                                }
-                            if (onSaveWithCategoryKey != null) {
-                                onSaveWithCategoryKey(updated, selectedCategoryKey)
-                            } else {
-                                onSave(updated)
-                            }
-                            onDismiss()
-                        }
+                    if (onSaveWithCategoryKey != null) {
+                        onSaveWithCategoryKey(updated, selectedCategoryKey)
+                    } else {
+                        onSave(updated)
                     }
-                },
-                cancelButtonTestTag = PassbookManualCashTestTags.CANCEL_BUTTON,
-                primaryButtonTestTag = PassbookManualCashTestTags.SAVE_BUTTON,
+                    onDismiss()
+                }
+            }
+        },
+        cancelButtonTestTag = PassbookManualCashTestTags.CANCEL_BUTTON,
+        primaryButtonTestTag = PassbookManualCashTestTags.SAVE_BUTTON,
+        showDiscardConfirm = showDiscardConfirm,
+        onKeepEditing = { showDiscardConfirm = false },
+        onDiscardChanges = {
+            showDiscardConfirm = false
+            onDismiss()
+        },
+        showDeleteButton = isEditing && onDelete != null,
+        deleteButtonLabel = stringResource(R.string.passbook_cash_delete_button),
+        deleteButtonTestTag = PassbookManualCashTestTags.DELETE_BUTTON,
+        onDeleteClick = { showDeleteConfirm = true },
+    ) {
+        PassbookManualDirectionSelector(
+            selectedDirection = selectedDirection,
+            onSelectDirection = { selectedDirection = it },
+            expenseChipTestTag = PassbookManualCashTestTags.DIRECTION_EXPENSE_CHIP,
+            incomeChipTestTag = PassbookManualCashTestTags.DIRECTION_INCOME_CHIP,
+        )
+
+        PassbookManualEntryAmountAndMerchantFields(
+            amountState = amountState,
+            showAmountError = showAmountError,
+            onAmountUserValueChange = { showAmountError = false },
+            amountInputTestTag = PassbookManualCashTestTags.AMOUNT_INPUT,
+            amountErrorTestTag = PassbookManualCashTestTags.AMOUNT_ERROR,
+            amountRevealButtonTestTag = PassbookManualCashTestTags.AMOUNT_REVEAL_BUTTON,
+            amountHintTestTag = PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT,
+            merchantText = merchantText,
+            onMerchantChange = { next ->
+                merchantText = next
+                showMerchantError = false
+            },
+            showMerchantError = showMerchantError,
+            merchantInputTestTag = PassbookManualCashTestTags.MERCHANT_INPUT,
+            merchantErrorTestTag = PassbookManualCashTestTags.MERCHANT_ERROR,
+        )
+
+        PassbookCategoryRadioSelector(
+            sectionTitle = stringResource(R.string.passbook_cash_category_label),
+            nullOptionLabel = stringResource(R.string.passbook_cash_category_auto),
+            selectedCategoryKey = selectedCategoryKey,
+            onSelectCategoryKey = { selectedCategoryKey = it },
+            customCategories = customCategories,
+            nullOptionTestTag = PassbookManualCashTestTags.CATEGORY_AUTO_CHIP,
+            builtInCategoryTestTag = PassbookManualCashTestTags::categoryChip,
+            customCategoryTestTag = PassbookManualCashTestTags::categoryChipByKey,
+        )
+
+        ManualCashDateSelectorField(
+            selectedEpochMillis = selectedEpochMillis,
+            onOpenDatePicker = { showDatePicker = true },
+        )
+
+        if (allowRepeatToggle && onSaveRecurringTemplate != null) {
+            PrivateSmsFilterChip(
+                selected = isRepeatEnabled,
+                onClick = { isRepeatEnabled = !isRepeatEnabled },
+                label = { Text(stringResource(R.string.passbook_manual_recurring_repeat_toggle)) },
+                role = Role.Switch,
+                modifier = Modifier.testTag(PassbookManualRecurringTestTags.REPEAT_TOGGLE_CHIP),
             )
+            if (isRepeatEnabled) {
+                ManualRecurringScheduleFields(
+                    selectedCadence = selectedCadence,
+                    onSelectCadence = { selectedCadence = it },
+                    selectedPostingMode = selectedPostingMode,
+                    onSelectPostingMode = { selectedPostingMode = it },
+                    endDate = repeatEndDate,
+                    onOpenEndDatePicker = { showRepeatEndDatePicker = true },
+                    onClearEndDate = { repeatEndDate = null },
+                    remainingCountText = remainingCountText,
+                    onRemainingCountChange = { next ->
+                        remainingCountText = next
+                        showRemainingCountError = false
+                    },
+                    showRemainingError = showRemainingCountError,
+                )
+            }
         }
+
+        PassbookManualEntryNoteAndTagsFields(
+            noteText = noteText,
+            onNoteChange = { noteText = it },
+            noteInputTestTag = PassbookManualCashTestTags.NOTE_INPUT,
+            tagsText = tagsText,
+            onTagsChange = { tagsText = it },
+            tagsInputTestTag = PassbookManualCashTestTags.TAGS_INPUT,
+        )
     }
 
     if (showDatePicker) {
@@ -452,56 +368,6 @@ internal fun PassbookManualCashEditorSheet(
                 onDismiss()
             },
         )
-    }
-
-    if (showDiscardConfirm) {
-        PassbookDiscardChangesDialog(
-            onKeepEditing = { showDiscardConfirm = false },
-            onDiscard = {
-                showDiscardConfirm = false
-                onDismiss()
-            },
-        )
-    }
-}
-
-@Composable
-private fun ManualCashDirectionSelector(
-    selectedDirection: TransactionDirection,
-    onSelectDirection: (TransactionDirection) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_cash_direction_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PrivateSmsFilterChip(
-                selected = selectedDirection == TransactionDirection.DEBIT,
-                onClick = { onSelectDirection(TransactionDirection.DEBIT) },
-                label = { Text(stringResource(R.string.passbook_cash_direction_expense)) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(PassbookManualCashTestTags.DIRECTION_EXPENSE_CHIP),
-            )
-            PrivateSmsFilterChip(
-                selected = selectedDirection == TransactionDirection.CREDIT,
-                onClick = { onSelectDirection(TransactionDirection.CREDIT) },
-                label = { Text(stringResource(R.string.passbook_cash_direction_income)) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(PassbookManualCashTestTags.DIRECTION_INCOME_CHIP),
-            )
-        }
     }
 }
 
