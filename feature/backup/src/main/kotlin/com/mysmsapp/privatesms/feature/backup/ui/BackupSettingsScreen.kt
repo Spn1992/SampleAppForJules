@@ -1862,8 +1862,8 @@ private fun BackupRetentionDialog(
                 modifier = Modifier.selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = "Keep by backup count",
+                SectionHeader(
+                    title = stringResource(R.string.backup_retention_section_count),
                     style = MaterialTheme.typography.labelMedium,
                     color = extendedColors.subtleText,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1883,8 +1883,8 @@ private fun BackupRetentionDialog(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
-                Text(
-                    text = "Keep by age (days)",
+                SectionHeader(
+                    title = stringResource(R.string.backup_retention_section_age),
                     style = MaterialTheme.typography.labelMedium,
                     color = extendedColors.subtleText,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1894,7 +1894,7 @@ private fun BackupRetentionDialog(
                         scheduleConfig.retentionMode == BackupRetentionMode.DAYS &&
                             scheduleConfig.maxAgeDays == days
                     RetentionOptionRow(
-                        label = "Keep backups for $days days",
+                        label = stringResource(R.string.backup_retention_keep_days, days),
                         isSelected = isSelected,
                         testTag = "retention_days_option_$days",
                         onClick = { onSelectDays(days) },
@@ -1902,9 +1902,9 @@ private fun BackupRetentionDialog(
                 }
                 val safetyNote =
                     if (showDriveRetentionHint) {
-                        "Always keeps at least 1 newest verified backup across local storage and Google Drive."
+                        stringResource(R.string.backup_retention_safety_note_with_drive)
                     } else {
-                        "Always keeps at least 1 newest verified backup in local storage."
+                        stringResource(R.string.backup_retention_safety_note_local)
                     }
                 Text(
                     text = safetyNote,

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.navigationevent.DirectNavigationEventInput
@@ -257,6 +258,28 @@ class BackupSettingsSemanticsTest {
 
         // Error banner is visible near the top of the screen without scrolling
         composeRule.onNodeWithTag("status_feedback_text").assertIsDisplayed()
+    }
+
+    @Test
+    fun backupRetentionDialog_exposesHeadingSemanticsOnBothSubsectionHeaders() {
+        val state =
+            BackupSettingsUiState(
+                showRetentionDialog = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Keep by backup count")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Keep by age (days)")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
     }
 
     private class TestBackDispatcherOwner : NavigationEventDispatcherOwner {
