@@ -5,7 +5,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -823,7 +822,6 @@ private fun MerchantRulesFilterBar(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MerchantRuleEditorCard(
     isEditing: Boolean,
@@ -1049,7 +1047,6 @@ private fun MerchantRuleLivePreviewCard(preview: PassbookMerchantRuleMatchPrevie
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MerchantRuleListItemCard(
     row: MerchantRuleDisplayRow,
