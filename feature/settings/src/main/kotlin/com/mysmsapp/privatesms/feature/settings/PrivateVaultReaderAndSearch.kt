@@ -56,7 +56,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsSearchTextProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.buildSqlLikeContainsPattern
@@ -159,53 +162,161 @@ internal fun formatVaultReaderTimestamp(
 internal suspend fun loadArchivedVaultMessageContent(
     dao: VaultTrashDao,
     item: MessageMetaRecord,
-): VaultArchivedMessageContent =
-    when (item.protocol) {
-        MessageProtocol.SMS -> {
-            val archived = dao.getArchivedSms(item.messageMetaId)
-            VaultArchivedMessageContent(
-                meta = item,
-                senderAddress = archived?.address?.ifBlank { item.address } ?: item.address,
-                timestampMillis = archived?.dateMillis ?: item.timestampMillis,
-                subject = archived?.subject?.takeIf { it.isNotBlank() },
-                bodyText = archived?.body ?: item.previewSummary,
-                attachments = emptyList(),
-            )
+): VaultArchivedMessageContent = PrivateVaultContentLoader.loadMessageContent(dao = dao, item = item)
+
+/**
+ * Batch-loads full archived SMS and MMS content for a thread via chunked [VaultTrashDao] queries
+ * without decrypting binary blobs to disk or writing to `TelephonyProvider`.
+ *
+ * Callers that already observe SMS envelopes via [VaultTrashDao.observeArchivedSmsForVaultThread]
+ * should pass only MMS records so zero SMS queries are executed.
+ */
+internal suspend fun loadArchivedVaultThreadContent(
+    dao: VaultTrashDao,
+    items: List<MessageMetaRecord>,
+): Map<Long, VaultArchivedMessageContent> = PrivateVaultContentLoader.loadThreadContent(dao = dao, items = items)
+
+private object PrivateVaultContentLoader {
+    suspend fun loadMessageContent(
+        dao: VaultTrashDao,
+        item: MessageMetaRecord,
+    ): VaultArchivedMessageContent =
+        when (item.protocol) {
+            MessageProtocol.SMS -> {
+                mapArchivedSmsContent(
+                    item = item,
+                    archived = dao.getArchivedSms(item.messageMetaId),
+                )
+            }
+
+            MessageProtocol.MMS -> {
+                mapArchivedMmsContent(
+                    item = item,
+                    pdu = dao.getArchivedMmsPdu(item.messageMetaId),
+                    addrs = dao.getArchivedMmsAddrs(item.messageMetaId),
+                    parts = dao.getArchivedMmsParts(item.messageMetaId),
+                )
+            }
         }
 
-        MessageProtocol.MMS -> {
-            val pdu = dao.getArchivedMmsPdu(item.messageMetaId)
-            val addrs = dao.getArchivedMmsAddrs(item.messageMetaId)
-            val parts = dao.getArchivedMmsParts(item.messageMetaId)
-            val sender =
-                addrs
-                    .firstOrNull { it.address.isNotBlank() }
-                    ?.address
-                    ?: item.address
-            val textBody =
-                parts
-                    .filter { it.contentType.equals("text/plain", ignoreCase = true) }
-                    .mapNotNull { it.textContent?.takeIf { text -> text.isNotBlank() } }
-                    .joinToString(separator = "\n\n")
-                    .ifBlank { item.previewSummary }
-            val attachments =
-                parts
-                    .filterNot {
-                        it.contentType.equals("application/smil", ignoreCase = true) ||
-                            (it.contentType.equals("text/plain", ignoreCase = true) && it.encryptedFileRelativePath == null)
-                    }.map { part -> part.toVaultAttachmentMetadata() }
-            val timestampMillis =
-                pdu?.dateSeconds?.takeIf { it > 0L }?.let { it * 1000L } ?: item.timestampMillis
-            VaultArchivedMessageContent(
-                meta = item,
-                senderAddress = sender,
-                timestampMillis = timestampMillis,
-                subject = pdu?.subject?.takeIf { it.isNotBlank() },
-                bodyText = textBody,
-                attachments = attachments,
-            )
+    suspend fun loadThreadContent(
+        dao: VaultTrashDao,
+        items: List<MessageMetaRecord>,
+    ): Map<Long, VaultArchivedMessageContent> {
+        if (items.isEmpty()) return emptyMap()
+        val smsItems = mutableListOf<MessageMetaRecord>()
+        val mmsItems = mutableListOf<MessageMetaRecord>()
+        for (item in items) {
+            when (item.protocol) {
+                MessageProtocol.SMS -> smsItems.add(item)
+                MessageProtocol.MMS -> mmsItems.add(item)
+            }
         }
+
+        val smsById =
+            if (smsItems.isEmpty()) {
+                emptyMap()
+            } else {
+                dao.getArchivedSmsByIds(smsItems.map { it.messageMetaId }).associateBy { it.messageMetaId }
+            }
+
+        val pdusById: Map<Long, ArchivedMmsPduEntity>
+        val addrsById: Map<Long, List<ArchivedMmsAddrEntity>>
+        val partsById: Map<Long, List<ArchivedMmsPartEntity>>
+        if (mmsItems.isEmpty()) {
+            pdusById = emptyMap()
+            addrsById = emptyMap()
+            partsById = emptyMap()
+        } else {
+            val mmsIds = mmsItems.map { it.messageMetaId }
+            pdusById = dao.getArchivedMmsPdusByIds(mmsIds).associateBy { it.messageMetaId }
+            addrsById = dao.getArchivedMmsAddrsByIds(mmsIds).groupBy { it.messageMetaId }
+            partsById = dao.getArchivedMmsPartsByIds(mmsIds).groupBy { it.messageMetaId }
+        }
+
+        val resolved = LinkedHashMap<Long, VaultArchivedMessageContent>(items.size)
+        for (item in items) {
+            resolved[item.messageMetaId] =
+                when (item.protocol) {
+                    MessageProtocol.SMS ->
+                        mapArchivedSmsContent(
+                            item = item,
+                            archived = smsById[item.messageMetaId],
+                        )
+
+                    MessageProtocol.MMS ->
+                        mapArchivedMmsContent(
+                            item = item,
+                            pdu = pdusById[item.messageMetaId],
+                            addrs = addrsById[item.messageMetaId].orEmpty(),
+                            parts = partsById[item.messageMetaId].orEmpty(),
+                        )
+                }
+        }
+        return resolved
     }
+
+    private fun mapArchivedSmsContent(
+        item: MessageMetaRecord,
+        archived: ArchivedSmsEnvelopeEntity?,
+    ): VaultArchivedMessageContent =
+        VaultArchivedMessageContent(
+            meta = item,
+            senderAddress = archived?.address?.ifBlank { item.address } ?: item.address,
+            timestampMillis = archived?.dateMillis ?: item.timestampMillis,
+            subject = archived?.subject?.takeIf { it.isNotBlank() },
+            bodyText = archived?.body ?: item.previewSummary,
+            attachments = emptyList(),
+        )
+
+    private fun mapArchivedMmsContent(
+        item: MessageMetaRecord,
+        pdu: ArchivedMmsPduEntity?,
+        addrs: List<ArchivedMmsAddrEntity>,
+        parts: List<ArchivedMmsPartEntity>,
+    ): VaultArchivedMessageContent {
+        val sender =
+            addrs
+                .firstOrNull { it.address.isNotBlank() }
+                ?.address
+                ?: item.address
+        val textBody =
+            parts
+                .filter { it.contentType.equals("text/plain", ignoreCase = true) }
+                .mapNotNull { it.textContent?.takeIf { text -> text.isNotBlank() } }
+                .joinToString(separator = "\n\n")
+                .ifBlank { item.previewSummary }
+        val attachments =
+            parts
+                .filterNot {
+                    it.contentType.equals("application/smil", ignoreCase = true) ||
+                        (it.contentType.equals("text/plain", ignoreCase = true) && it.encryptedFileRelativePath == null)
+                }.map { part -> part.toVaultAttachmentMetadata() }
+        val timestampMillis =
+            pdu?.dateSeconds?.takeIf { it > 0L }?.let { it * 1000L } ?: item.timestampMillis
+        return VaultArchivedMessageContent(
+            meta = item,
+            senderAddress = sender,
+            timestampMillis = timestampMillis,
+            subject = pdu?.subject?.takeIf { it.isNotBlank() },
+            bodyText = textBody,
+            attachments = attachments,
+        )
+    }
+
+    private fun ArchivedMmsPartEntity.toVaultAttachmentMetadata(): VaultAttachmentMetadata {
+        val isTextPart = contentType.trim().startsWith("text/", ignoreCase = true)
+        return VaultAttachmentMetadata(
+            displayName =
+                fileName?.takeIf { it.isNotBlank() }
+                    ?: name?.takeIf { it.isNotBlank() }
+                    ?: contentLocation?.takeIf { it.isNotBlank() },
+            mimeType = contentType,
+            byteSize = plaintextByteSize,
+            encryptedAttachment = if (isTextPart) null else toDomainPart().encryptedAttachment,
+        )
+    }
+}
 
 /**
  * Query-scoped Private Vault search that avoids hydrating all vaulted bodies into memory.
@@ -842,19 +953,6 @@ internal fun PrivateVaultMessageReaderSheet(
             }
         }
     }
-}
-
-private fun ArchivedMmsPartEntity.toVaultAttachmentMetadata(): VaultAttachmentMetadata {
-    val isTextPart = contentType.trim().startsWith("text/", ignoreCase = true)
-    return VaultAttachmentMetadata(
-        displayName =
-            fileName?.takeIf { it.isNotBlank() }
-                ?: name?.takeIf { it.isNotBlank() }
-                ?: contentLocation?.takeIf { it.isNotBlank() },
-        mimeType = contentType,
-        byteSize = plaintextByteSize,
-        encryptedAttachment = if (isTextPart) null else toDomainPart().encryptedAttachment,
-    )
 }
 
 @Composable

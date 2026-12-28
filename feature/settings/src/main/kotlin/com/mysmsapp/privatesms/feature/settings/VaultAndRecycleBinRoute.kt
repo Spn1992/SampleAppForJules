@@ -810,6 +810,51 @@ private fun VaultDestinationContent(
                     ?.collectAsStateWithLifecycle()
                     ?.value
                     ?: emptySet()
+            val onLoadReaderContent: suspend (MessageMetaRecord) -> VaultArchivedMessageContent? =
+                remember(dao, authSessionManager, feedback, strings) {
+                    { item ->
+                        if (!authSessionManager.isUnlocked.value) {
+                            null
+                        } else {
+                            val content =
+                                runVaultGuarded {
+                                    withContext(Dispatchers.IO) {
+                                        loadArchivedVaultMessageContent(dao = dao, item = item)
+                                    }
+                                }.getOrElse {
+                                    feedback.showErrorFeedback(strings.vaultReaderLoadErrorMsg)
+                                    null
+                                }
+                            withContext(Dispatchers.Main.immediate) { content }
+                        }
+                    }
+                }
+            val onLoadThreadReaderContent: suspend (List<MessageMetaRecord>) -> Map<Long, VaultArchivedMessageContent> =
+                remember(dao, authSessionManager, feedback, strings) {
+                    { items ->
+                        if (!authSessionManager.isUnlocked.value || items.isEmpty()) {
+                            emptyMap()
+                        } else {
+                            runVaultGuarded {
+                                withContext(Dispatchers.IO) {
+                                    loadArchivedVaultThreadContent(dao = dao, items = items)
+                                }
+                            }.getOrElse {
+                                feedback.showErrorFeedback(strings.vaultReaderLoadErrorMsg)
+                                emptyMap()
+                            }
+                        }
+                    }
+                }
+            val onObserveThreadSmsEnvelopes =
+                remember(dao) {
+                    { thread: PrivateVaultThreadSummary ->
+                        dao.observeArchivedSmsForVaultThread(
+                            threadId = thread.threadId,
+                            normalizedAddress = thread.normalizedAddress,
+                        )
+                    }
+                }
             val undoMoveVaultToTrash: (List<Long>) -> Unit = { movedIds ->
                 if (movedIds.isNotEmpty() && authSessionManager.isUnlocked.value) {
                     authSessionManager.onVaultUserInteraction()
@@ -952,22 +997,8 @@ private fun VaultDestinationContent(
                         vaultFilteredMessages = null
                     }
                 },
-                onLoadReaderContent = { item ->
-                    if (!authSessionManager.isUnlocked.value) {
-                        null
-                    } else {
-                        val content =
-                            runVaultGuarded {
-                                withContext(Dispatchers.IO) {
-                                    loadArchivedVaultMessageContent(dao = dao, item = item)
-                                }
-                            }.getOrElse {
-                                feedback.showErrorFeedback(strings.vaultReaderLoadErrorMsg)
-                                null
-                            }
-                        withContext(Dispatchers.Main.immediate) { content }
-                    }
-                },
+                onLoadReaderContent = onLoadReaderContent,
+                onLoadThreadReaderContent = onLoadThreadReaderContent,
                 onDecodeVaultImage = { metadata, maxDimensionPx ->
                     if (!authSessionManager.isUnlocked.value) {
                         null
@@ -1014,12 +1045,7 @@ private fun VaultDestinationContent(
                 activeSims = activeSims,
                 defaultSmsSubId = defaultSmsSubId,
                 enterKeySendsMessage = enterKeySendsMessage,
-                onObserveThreadSmsEnvelopes = { thread ->
-                    dao.observeArchivedSmsForVaultThread(
-                        threadId = thread.threadId,
-                        normalizedAddress = thread.normalizedAddress,
-                    )
-                },
+                onObserveThreadSmsEnvelopes = onObserveThreadSmsEnvelopes,
                 onLoadSendFailureDetails =
                     outboundSmsCustodyHandler?.let { handler ->
                         { messageMetaId ->
