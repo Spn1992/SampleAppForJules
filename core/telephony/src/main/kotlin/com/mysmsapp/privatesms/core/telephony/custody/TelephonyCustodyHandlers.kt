@@ -659,7 +659,7 @@ class InboundMmsPersistenceHandler
                     senderAddress = parsed.fromAddress,
                     subject = parsed.subject,
                     previewText = parsed.subject.orEmpty(),
-                    retryableDownloadPending = retryablePending,
+                    retryableDownloadPending = retryablePending || downloadTriggered,
                     subId = subId,
                     threadId = threadId,
                     receivedAtEpochMs = receivedAtEpochMs,
@@ -684,17 +684,18 @@ class InboundMmsPersistenceHandler
             runCatching { context.contentResolver.update(rowUri, update, null, null) }
         }
 
+        @Suppress("ReturnCount")
         internal suspend fun markMmsDownloadCompletedSuspend(
             mmsId: Long,
             stagingUri: Uri?,
             subId: Int? = null,
             receivedAtEpochMs: Long? = null,
-        ) {
-            if (mmsId <= 0L) return
+        ): Boolean {
+            if (mmsId <= 0L) return false
             if (stagingUri == null) {
                 markMmsDownloadRetryable(mmsId)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
-                return
+                return false
             }
 
             val limits = MmsDecoderLimits()
@@ -702,21 +703,21 @@ class InboundMmsPersistenceHandler
             if (downloadedBytes == null || downloadedBytes.isEmpty()) {
                 markMmsDownloadRetryable(mmsId)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
-                return
+                return false
             }
 
             val retrieveConf = decodeRetrieveConfOrNull(downloadedBytes, limits)
             if (retrieveConf == null) {
                 markMmsDownloadRetryable(mmsId)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
-                return
+                return false
             }
 
             val persistResult = persistFallbackRetrieveConf(mmsId = mmsId, pdu = retrieveConf)
             if (persistResult == null) {
                 markMmsDownloadRetryable(mmsId)
                 logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
-                return
+                return false
             }
 
             runCatching { context.contentResolver.delete(stagingUri, null, null) }
@@ -735,6 +736,7 @@ class InboundMmsPersistenceHandler
                     receivedAtEpochMs = receivedAtEpochMs,
                 ),
             )
+            return true
         }
 
         private fun buildFallbackPostPersistenceRequest(
@@ -832,11 +834,23 @@ class InboundMmsPersistenceHandler
             val subject: String?,
         )
 
+        private fun parentMmsRowExists(rowUri: Uri): Boolean =
+            context.contentResolver
+                .query(
+                    rowUri,
+                    arrayOf(Telephony.Mms._ID),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> cursor.moveToFirst() } == true
+
         private fun persistFallbackRetrieveConf(
             mmsId: Long,
             pdu: RetrieveConfPdu,
         ): FallbackRetrieveConfPersistResult? =
             runCatching {
+                val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+                if (!parentMmsRowExists(rowUri)) return@runCatching null
                 persistFallbackAddresses(mmsId, pdu)
                 pdu.parts.forEachIndexed { index, part ->
                     MmsProviderPersistenceHelper.insertPartRow(context.contentResolver, mmsId, index, part)
@@ -847,9 +861,9 @@ class InboundMmsPersistenceHandler
                         activeSimProvider = activeSimProvider,
                     )
                 val resolvedThreadId = resolveFallbackThreadId(participants)
-                val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
                 val update = buildFallbackRetrieveConfUpdateValues(pdu = pdu, threadId = resolvedThreadId)
-                context.contentResolver.update(rowUri, update, null, null)
+                val updatedRows = context.contentResolver.update(rowUri, update, null, null)
+                if (updatedRows <= 0) return@runCatching null
                 FallbackRetrieveConfPersistResult(threadId = resolvedThreadId)
             }.getOrNull()
 

@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
@@ -1899,12 +1900,16 @@ class TelephonySyncReconciler(
         return normalizedAddress.isNotEmpty() && normalizedAddress in vaultedAddresses
     }
 
+    private fun isUndownloadedNotificationInd(mms: ProviderMmsRecord): Boolean =
+        mms.pdu.pduMessageType == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+
     private fun isMmsVaulted(
         mms: ProviderMmsRecord,
         parsed: ParsedMmsMetaFields,
         vaultedThreadsById: Map<Long, com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
         vaultedAddresses: Set<String>,
     ): Boolean {
+        if (isUndownloadedNotificationInd(mms)) return false
         if (mms.pdu.originalThreadId in vaultedThreadsById) return true
         if (vaultedAddresses.isEmpty()) return false
         val participantMatch =

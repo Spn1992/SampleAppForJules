@@ -450,7 +450,21 @@ class MmsProviderPersistenceUnificationTest {
             selection: String?,
             selectionArgs: Array<out String>?,
             sortOrder: String?,
-        ): Cursor = MatrixCursor(projection ?: arrayOf("_id"))
+        ): Cursor {
+            val cols = projection ?: arrayOf("_id")
+            val cursor = MatrixCursor(cols)
+            val path = uri.path.orEmpty()
+            val singleRowId =
+                if (!path.endsWith("/addr") && !path.endsWith("/part")) {
+                    runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it > 0L }
+                } else {
+                    null
+                }
+            if (singleRowId != null) {
+                cursor.addRow(Array<Any?>(cols.size) { index -> if (cols[index] == "_id") singleRowId else null })
+            }
+            return cursor
+        }
 
         override fun getType(uri: Uri): String? = null
 

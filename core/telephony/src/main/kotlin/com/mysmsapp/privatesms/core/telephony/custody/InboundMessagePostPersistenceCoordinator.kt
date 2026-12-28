@@ -308,7 +308,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     }
 
     suspend fun process(request: InboundPostPersistenceRequest) {
-        val reconciliationReport = reconcileVaultSafelySuspend(request.messageUri)
+        val reconciliationReport =
+            if (shouldSkipVaultReconciliation(context, request)) null else reconcileVaultSafelySuspend(request.messageUri)
         val isTombstoneSuppressed =
             reconciliationReport != null && reconciliationReport.suppressedTombstoneMatches > 0
         val isNewlyAutoVaulted =
@@ -624,6 +625,36 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
             }
         }
     }
+}
+
+private fun shouldSkipVaultReconciliation(
+    context: Context?,
+    request: InboundPostPersistenceRequest,
+): Boolean {
+    if (request !is InboundMmsPostPersistenceRequest) return false
+    return request.retryableDownloadPending || isUndownloadedNotificationIndMms(context, request.mmsUri)
+}
+
+private fun isUndownloadedNotificationIndMms(
+    context: Context?,
+    mmsUri: Uri,
+): Boolean {
+    val appContext = context ?: return false
+    return runCatchingNonCancellation {
+        appContext.contentResolver
+            .query(
+                mmsUri,
+                arrayOf(Telephony.Mms.MESSAGE_TYPE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use false
+                val typeIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_TYPE)
+                if (typeIdx < 0 || cursor.isNull(typeIdx)) return@use false
+                cursor.getInt(typeIdx) == TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND
+            } ?: false
+    }.getOrDefault(false)
 }
 
 private fun stageNotificationThumbnailForMms(

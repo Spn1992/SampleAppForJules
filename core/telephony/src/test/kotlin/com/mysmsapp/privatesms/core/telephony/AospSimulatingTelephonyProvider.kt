@@ -105,6 +105,8 @@ class AospSimulatingTelephonyProvider(
         transactionId: String = "T-GROUP-MMS-001",
         messageIdHeader: String = "<msg-id-001@mms.carrier.in>",
         read: Boolean = true,
+        pduMessageType: Int = 132,
+        status: Int? = null,
     ): Long {
         if (!providerMediaDir.exists()) providerMediaDir.mkdirs()
         val participants = addresses.map { it.address }.toSet()
@@ -124,9 +126,10 @@ class AospSimulatingTelephonyProvider(
                 subject = subject,
                 subjectCharset = 106,
                 contentType = "application/vnd.wap.multipart.related",
-                pduMessageType = 132,
+                pduMessageType = pduMessageType,
                 mmsVersion = 18,
                 priority = 129,
+                status = status,
                 transactionId = transactionId,
                 subId = 1,
                 textOnly = parts.none { it.binaryBytes != null },
