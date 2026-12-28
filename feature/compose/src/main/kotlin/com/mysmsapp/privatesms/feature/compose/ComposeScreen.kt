@@ -1837,10 +1837,13 @@ class ComposeViewModel(
         refreshCarrierGroupMmsCapability(subscriptionId)
         recalculateMmsBudget()
         if (pendingAction is ComposePendingSimPickerAction.Schedule) {
-            dispatchPendingScheduleAfterSimSelection(
+            validateAndDispatchSchedule(
                 snapshot = _uiState.value,
-                scheduledEpochMillis = pendingAction.scheduledEpochMillis,
                 nowEpochMillis = nowEpochMillis,
+                scheduledEpochMillis = pendingAction.scheduledEpochMillis,
+                validateRecipients = false,
+                promptForSimIfNeeded = false,
+                reopenScheduleSheetOnPastTime = true,
             )
             return
         }
@@ -3026,67 +3029,54 @@ class ComposeViewModel(
 
     fun onConfirmScheduleClicked(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = commitPendingRecipientQueryIfPresent()
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        if (!roleHeld) {
-            _uiState.update {
-                it.copy(
-                    isSmsRoleHeld = false,
-                    showScheduleSheet = false,
-                    statusMessage = null,
-                    statusText = ComposeUiText.Resource(R.string.compose_role_required_schedule_error),
-                    isStatusError = true,
-                    lastFailedAction = null,
-                )
-            }
+        validateAndDispatchSchedule(
+            snapshot = snapshot,
+            nowEpochMillis = nowEpochMillis,
+            scheduledEpochMillis = null,
+            validateRecipients = !snapshot.isEditingScheduledSms,
+            promptForSimIfNeeded = true,
+            reopenScheduleSheetOnPastTime = false,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun validateAndDispatchSchedule(
+        snapshot: ComposeUiState,
+        nowEpochMillis: Long,
+        scheduledEpochMillis: Long?,
+        validateRecipients: Boolean,
+        promptForSimIfNeeded: Boolean,
+        reopenScheduleSheetOnPastTime: Boolean,
+    ) {
+        if (!smsRoleController.isSmsRoleHeld()) {
+            reportScheduleStatusError(R.string.compose_role_required_schedule_error, clearSmsRoleHeld = true)
             return
         }
         val recipientList = snapshot.parsedRecipients
-        val isSendActive = snapshot.isSending || snapshot.isSendCountdownActive
-        val hasContent =
-            snapshot.body.isNotBlank() ||
-                snapshot.hasAnyAttachments ||
-                snapshot.hasSubject
-        if (recipientList.isEmpty() || !hasContent || isSendActive) {
+        if (snapshot.isScheduleInputBlocked(recipientList)) {
             return
         }
-        if (!snapshot.isEditingScheduledSms) {
-            val validation = ComposeRecipientValidator.validate(recipientList)
-            if (validation is RecipientValidationResult.Invalid) {
-                _uiState.update {
-                    it.copy(
-                        showScheduleSheet = false,
-                        recipientValidationError = null,
-                        recipientValidationErrorText = validation.errorText,
-                    )
-                }
-                return
-            }
+        if (validateRecipients && hasInvalidScheduleRecipients(recipientList)) {
+            return
         }
         val dispatcher = scheduledSmsRadioDispatcher
         val updaterOverride = scheduledMessageUpdaterOverride
         val creatorOverride = scheduledMessageCreatorOverride
         if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride, creatorOverride)) {
-            _uiState.update {
-                it.copy(
-                    showScheduleSheet = false,
-                    statusMessage = null,
-                    statusText = ComposeUiText.Resource(R.string.compose_scheduler_unavailable_error),
-                    isStatusError = true,
-                    lastFailedAction = null,
-                )
-            }
+            reportScheduleStatusError(R.string.compose_scheduler_unavailable_error)
             return
         }
-
-        val scheduledEpochMillis =
-            SchedulePresetCalculator.computePresetEpochMillis(
-                preset = snapshot.selectedPreset,
-                nowEpochMillis = nowEpochMillis,
-                customEpochMillis = snapshot.customScheduledEpochMillis,
-            )
-        if (!ScheduleSendTimeCalculator.isFutureTimestamp(scheduledEpochMillis, nowEpochMillis)) {
+        val targetScheduledEpochMillis =
+            scheduledEpochMillis
+                ?: SchedulePresetCalculator.computePresetEpochMillis(
+                    preset = snapshot.selectedPreset,
+                    nowEpochMillis = nowEpochMillis,
+                    customEpochMillis = snapshot.customScheduledEpochMillis,
+                )
+        if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetScheduledEpochMillis, nowEpochMillis)) {
             _uiState.update {
                 it.copy(
+                    showScheduleSheet = reopenScheduleSheetOnPastTime || it.showScheduleSheet,
                     scheduleValidationError = null,
                     scheduleValidationErrorText =
                         ComposeUiText.Resource(R.string.compose_schedule_future_time_error),
@@ -3094,12 +3084,12 @@ class ComposeViewModel(
             }
             return
         }
-        if (snapshot.shouldPromptForSimBeforeSend) {
+        if (promptForSimIfNeeded && snapshot.shouldPromptForSimBeforeSend) {
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
                     showSendSimPickerSheet = true,
-                    pendingSimPickerAction = ComposePendingSimPickerAction.Schedule(scheduledEpochMillis),
+                    pendingSimPickerAction = ComposePendingSimPickerAction.Schedule(targetScheduledEpochMillis),
                     scheduleValidationError = null,
                     scheduleValidationErrorText = null,
                 )
@@ -3112,73 +3102,44 @@ class ComposeViewModel(
             updaterOverride = updaterOverride,
             creatorOverride = creatorOverride,
             recipientList = recipientList,
-            scheduledEpochMillis = scheduledEpochMillis,
+            scheduledEpochMillis = targetScheduledEpochMillis,
             nowEpochMillis = nowEpochMillis,
         )
     }
 
-    private fun dispatchPendingScheduleAfterSimSelection(
-        snapshot: ComposeUiState,
-        scheduledEpochMillis: Long,
-        nowEpochMillis: Long,
+    private fun ComposeUiState.isScheduleInputBlocked(recipientList: List<String>): Boolean {
+        val isSendActive = isSending || isSendCountdownActive
+        val hasContent = body.isNotBlank() || hasAnyAttachments || hasSubject
+        return recipientList.isEmpty() || !hasContent || isSendActive
+    }
+
+    private fun hasInvalidScheduleRecipients(recipientList: List<String>): Boolean {
+        val validation = ComposeRecipientValidator.validate(recipientList)
+        if (validation !is RecipientValidationResult.Invalid) return false
+        _uiState.update {
+            it.copy(
+                showScheduleSheet = false,
+                recipientValidationError = null,
+                recipientValidationErrorText = validation.errorText,
+            )
+        }
+        return true
+    }
+
+    private fun reportScheduleStatusError(
+        messageResId: Int,
+        clearSmsRoleHeld: Boolean = false,
     ) {
-        if (!smsRoleController.isSmsRoleHeld()) {
-            _uiState.update {
-                it.copy(
-                    isSmsRoleHeld = false,
-                    showScheduleSheet = false,
-                    statusMessage = null,
-                    statusText = ComposeUiText.Resource(R.string.compose_role_required_schedule_error),
-                    isStatusError = true,
-                    lastFailedAction = null,
-                )
-            }
-            return
+        _uiState.update {
+            it.copy(
+                isSmsRoleHeld = if (clearSmsRoleHeld) false else it.isSmsRoleHeld,
+                showScheduleSheet = false,
+                statusMessage = null,
+                statusText = ComposeUiText.Resource(messageResId),
+                isStatusError = true,
+                lastFailedAction = null,
+            )
         }
-        val recipientList = snapshot.parsedRecipients
-        val isSendActive = snapshot.isSending || snapshot.isSendCountdownActive
-        val hasContent =
-            snapshot.body.isNotBlank() ||
-                snapshot.hasAnyAttachments ||
-                snapshot.hasSubject
-        if (recipientList.isEmpty() || !hasContent || isSendActive) {
-            return
-        }
-        val dispatcher = scheduledSmsRadioDispatcher
-        val updaterOverride = scheduledMessageUpdaterOverride
-        val creatorOverride = scheduledMessageCreatorOverride
-        if (!canDispatchSchedule(snapshot, dispatcher, updaterOverride, creatorOverride)) {
-            _uiState.update {
-                it.copy(
-                    showScheduleSheet = false,
-                    statusMessage = null,
-                    statusText = ComposeUiText.Resource(R.string.compose_scheduler_unavailable_error),
-                    isStatusError = true,
-                    lastFailedAction = null,
-                )
-            }
-            return
-        }
-        if (!ScheduleSendTimeCalculator.isFutureTimestamp(scheduledEpochMillis, nowEpochMillis)) {
-            _uiState.update {
-                it.copy(
-                    showScheduleSheet = true,
-                    scheduleValidationError = null,
-                    scheduleValidationErrorText =
-                        ComposeUiText.Resource(R.string.compose_schedule_future_time_error),
-                )
-            }
-            return
-        }
-        dispatchValidatedSchedule(
-            snapshot = snapshot,
-            dispatcher = dispatcher,
-            updaterOverride = updaterOverride,
-            creatorOverride = creatorOverride,
-            recipientList = recipientList,
-            scheduledEpochMillis = scheduledEpochMillis,
-            nowEpochMillis = nowEpochMillis,
-        )
     }
 
     @Suppress("LongParameterList")
