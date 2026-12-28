@@ -1388,6 +1388,7 @@
     <string name="private_vault_composer_placeholder">Encrypted SMS reply…</string>
     <string name="private_vault_composer_send_cd">Send encrypted vault SMS</string>
     <string name="private_vault_composer_default_sms_required">Set this app as your Default SMS app to send replies from Private Vault.</string>
+    <string name="private_vault_composer_single_sms_recipient_required">Inline replies require a single SMS recipient and are unavailable for group MMS threads.</string>
     <string name="private_vault_reply_send_failed">Could not send reply. Tap Retry in this conversation to try again.</string>
     <string name="private_vault_reply_unavailable">Sending replies is unavailable right now.</string>
 </resources>

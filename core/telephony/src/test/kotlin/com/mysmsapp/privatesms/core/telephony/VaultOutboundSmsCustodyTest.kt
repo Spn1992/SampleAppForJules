@@ -18,6 +18,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
@@ -346,6 +347,95 @@ class VaultOutboundSmsCustodyTest {
             assertTrue(result is OutboundSmsResult.Failed)
             assertEquals(0, gateway.sendCalls)
             assertTrue(vaultDao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
+        }
+
+    @Test
+    fun sendVaultSmsSuspend_rejectsMultiParticipantAndGroupMmsRecipientsBeforePersisting() =
+        runTest {
+            val existingRule =
+                VaultedThreadEntity(
+                    threadId = 77L,
+                    normalizedAddressKey = "+15550001111",
+                    lockedAtMillis = 1_750_000_000_000L,
+                )
+            vaultDao.upsertVaultedThread(existingRule)
+
+            val gateway = RecordingVaultSmsGateway()
+            val handler = createHandler(gateway = gateway, dispatcher = RecordingVaultNotificationDispatcher())
+            val invalidRecipients =
+                listOf(
+                    "+15551112222, +15553334444",
+                    "+15551112222; +15553334444",
+                    "Group MMS",
+                    "group mms",
+                )
+
+            for (invalidRecipient in invalidRecipients) {
+                val result =
+                    handler.sendVaultSmsSuspend(
+                        threadId = 77L,
+                        recipient = invalidRecipient,
+                        displayTitle = "Group Chat",
+                        body = "Should be rejected",
+                        subId = 1,
+                        timestampEpochMs = 1_760_000_050_000L,
+                    )
+                assertTrue("Expected Failed for '$invalidRecipient', got $result", result is OutboundSmsResult.Failed)
+                assertTrue((result as OutboundSmsResult.Failed).failedUris.isEmpty())
+            }
+
+            assertEquals(0, gateway.sendCalls)
+            assertTrue(vaultDao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
+            assertEquals(existingRule, vaultDao.getVaultedThread(77L))
+        }
+
+    @Test
+    fun sendVaultSmsSuspend_preservesExistingVaultedThreadRuleWithNonBlankAddressKey() =
+        runTest {
+            val originalRule =
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15550009999",
+                    lockedAtMillis = 1_750_000_000_000L,
+                )
+            vaultDao.upsertVaultedThread(originalRule)
+
+            val gateway = RecordingVaultSmsGateway()
+            val handler = createHandler(gateway = gateway, dispatcher = RecordingVaultNotificationDispatcher())
+
+            val result =
+                handler.sendVaultSmsSuspend(
+                    threadId = 42L,
+                    recipient = "+15551234567",
+                    displayTitle = "Alex Secret",
+                    body = "Preserve existing rule",
+                    subId = 1,
+                    timestampEpochMs = 1_760_000_060_000L,
+                )
+
+            assertTrue("Expected Sent result, got $result", result is OutboundSmsResult.Sent)
+            val storedRule = vaultDao.getVaultedThread(42L)
+            assertEquals(originalRule, storedRule)
+
+            // When an existing rule has a blank normalized_address_key, it should be populated.
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 43L,
+                    normalizedAddressKey = "",
+                    lockedAtMillis = 1_750_000_000_000L,
+                ),
+            )
+            val blankRuleResult =
+                handler.sendVaultSmsSuspend(
+                    threadId = 43L,
+                    recipient = "+15551234567",
+                    displayTitle = "Alex Secret",
+                    body = "Backfill blank rule",
+                    subId = 1,
+                    timestampEpochMs = 1_760_000_070_000L,
+                )
+            assertTrue("Expected Sent result, got $blankRuleResult", blankRuleResult is OutboundSmsResult.Sent)
+            assertEquals("+15551234567", vaultDao.getVaultedThread(43L)?.normalizedAddressKey)
         }
 
     @Test

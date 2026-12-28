@@ -773,7 +773,11 @@ fun PrivateVaultManagementScreen(
                 retryingMessageIds = retryingMessageIds,
                 onSendReply = {
                     val trimmed = composerDraft.trim()
-                    val canDispatch = isDefaultSmsApp && isRealUnlocked && !isSendingReply
+                    val canDispatch =
+                        isDefaultSmsApp &&
+                            isRealUnlocked &&
+                            !isSendingReply &&
+                            !activeThread.replyAddress.isNullOrBlank()
                     if (trimmed.isNotEmpty() && canDispatch) {
                         val sender = onSendVaultReply
                         if (sender == null) {

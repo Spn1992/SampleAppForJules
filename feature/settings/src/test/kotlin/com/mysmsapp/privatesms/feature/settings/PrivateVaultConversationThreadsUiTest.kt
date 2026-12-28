@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -713,6 +714,154 @@ class PrivateVaultConversationThreadsUiTest {
 
         composeRule.onNodeWithTag("vault_thread_msg_21").assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun groupVaultMessagesByThread_resolvesReplyAddressForMixedAndOneToOneMmsAndNullsGroupMms() {
+        val mixedSms = inboundAlice.copy(messageMetaId = 601L, threadId = 60L, timestampMillis = 1_750_000_010_000L)
+        val mixedLaterMms =
+            mmsBob.copy(
+                messageMetaId = 602L,
+                threadId = 60L,
+                address = "+15551112222, +15553334444",
+                timestampMillis = 1_750_000_020_000L,
+                displayTitle = "Alice Vance",
+            )
+        val singleMmsOnly =
+            mmsBob.copy(
+                messageMetaId = 611L,
+                threadId = 61L,
+                address = "+15553334444",
+                timestampMillis = 1_750_000_030_000L,
+            )
+        val commaGroupMms =
+            mmsBob.copy(
+                messageMetaId = 621L,
+                threadId = 62L,
+                address = "+15551112222, +15553334444",
+                displayTitle = "Family Group",
+                timestampMillis = 1_750_000_040_000L,
+            )
+        val literalGroupMms =
+            mmsBob.copy(
+                messageMetaId = 631L,
+                threadId = 63L,
+                address = "Group MMS",
+                displayTitle = "Group MMS",
+                timestampMillis = 1_750_000_050_000L,
+            )
+        val semicolonMultiMms =
+            mmsBob.copy(
+                messageMetaId = 641L,
+                threadId = 64L,
+                address = "+15551112222; +15553334444",
+                displayTitle = "Semicolon Group",
+                timestampMillis = 1_750_000_060_000L,
+            )
+
+        val summariesByThreadId =
+            groupVaultMessagesByThread(
+                listOf(mixedSms, mixedLaterMms, singleMmsOnly, commaGroupMms, literalGroupMms, semicolonMultiMms),
+            ).associateBy { it.threadId }
+
+        assertEquals("+15551112222", summariesByThreadId.getValue(60L).replyAddress)
+        assertEquals("+15553334444", summariesByThreadId.getValue(61L).replyAddress)
+        assertNull(summariesByThreadId.getValue(62L).replyAddress)
+        assertNull(summariesByThreadId.getValue(63L).replyAddress)
+        assertNull(summariesByThreadId.getValue(64L).replyAddress)
+    }
+
+    @Test
+    fun groupMmsThread_disablesInlineComposerAndShowsSingleRecipientBanner() {
+        val context = RuntimeEnvironment.getApplication()
+        val groupMmsMessage =
+            mmsBob.copy(
+                messageMetaId = 701L,
+                threadId = 70L,
+                address = "+15551112222, +15553334444",
+                displayTitle = "Weekend Crew",
+                previewSummary = "Group photo attached",
+            )
+        val sims =
+            listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Alpha", displayName = "SIM 1", isDefaultSms = true),
+            )
+        var sendInvocations = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(groupMmsMessage),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    activeSims = sims,
+                    defaultSmsSubId = 1,
+                    onSendVaultReply = { _, _, _ ->
+                        sendInvocations += 1
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://sms/799")), resolvedSubId = 1)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_701").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_reply_unsupported_banner").assertIsDisplayed()
+        composeRule
+            .onNodeWithText(context.getString(R.string.private_vault_composer_single_sms_recipient_required))
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_composer_input").assertIsNotEnabled()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsNotEnabled()
+        composeRule.onNodeWithTag("vault_sim_chip_1").assertIsNotEnabled()
+        assertEquals(0, sendInvocations)
+    }
+
+    @Test
+    fun mixedSmsAndMmsThread_keepsInlineComposerEnabledWithSmsReplyAddress() {
+        val mixedSms = inboundAlice.copy(messageMetaId = 801L, threadId = 80L, timestampMillis = 1_750_000_010_000L)
+        val mixedLaterMms =
+            mmsBob.copy(
+                messageMetaId = 802L,
+                threadId = 80L,
+                address = "+15551112222, +15553334444",
+                displayTitle = "Alice Vance",
+                timestampMillis = 1_750_000_020_000L,
+            )
+        val capturedReplyAddresses = mutableListOf<String?>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = true,
+                    vaultMessages = listOf(mixedSms, mixedLaterMms),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    isDefaultSmsApp = true,
+                    onSendVaultReply = { thread, _, subId ->
+                        capturedReplyAddresses += thread.replyAddress
+                        OutboundSmsResult.Sent(listOf(Uri.parse("privatevault://sms/899")), resolvedSubId = subId)
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_802").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_composer_reply_unsupported_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_composer_input").assertIsEnabled().performTextInput("Follow-up SMS")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+15551112222"), capturedReplyAddresses)
     }
 
     private fun sampleConversationMessages(count: Int): List<PrivateVaultConversationItem> =
