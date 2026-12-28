@@ -26,14 +26,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,17 +41,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 
 object PassbookReceiptTestTags {
@@ -69,7 +73,13 @@ object PassbookReceiptTestTags {
     const val VIEWER_CLOSE_BUTTON = "detail_receipt_viewer_close_button"
     const val VIEWER_DELETE_BUTTON = "detail_receipt_viewer_delete_button"
     const val VIEWER_IMAGE = "detail_receipt_viewer_image"
+    const val VIEWER_ZOOM_CONTROLS = "detail_receipt_viewer_zoom_controls"
+    const val VIEWER_ZOOM_OUT = "detail_receipt_viewer_zoom_out"
+    const val VIEWER_ZOOM_RESET = "detail_receipt_viewer_zoom_reset"
+    const val VIEWER_ZOOM_IN = "detail_receipt_viewer_zoom_in"
+    const val VIEWER_ZOOM_LEVEL = "detail_receipt_viewer_zoom_level"
     const val VIEWER_PDF_PAGE = "detail_receipt_viewer_pdf_page"
+    const val VIEWER_PDF_PAGE_INDICATOR = "detail_receipt_viewer_pdf_page_indicator"
     const val VIEWER_PDF_PREV = "detail_receipt_viewer_pdf_prev"
     const val VIEWER_PDF_NEXT = "detail_receipt_viewer_pdf_next"
 
@@ -196,7 +206,7 @@ internal fun PassbookReceiptAttachmentsStrip(
                 .testTag(PassbookReceiptTestTags.STRIP),
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -220,12 +230,7 @@ internal fun PassbookReceiptAttachmentsStrip(
                 )
                 if (isAttaching) {
                     AccessibleProgressIndicator(
-                        contentDescription =
-                            stringResource(
-                                R.string.passbook_receipt_section_title,
-                                attachments.size,
-                                PassbookReceiptVaultCrypto.MAX_RECEIPTS_PER_TRANSACTION,
-                            ),
+                        contentDescription = stringResource(R.string.passbook_receipt_attaching_cd),
                         variant = AccessibleProgressIndicatorVariant.Circular,
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
@@ -239,54 +244,52 @@ internal fun PassbookReceiptAttachmentsStrip(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onAddPhotoClick,
-                    enabled = !isAttaching && !limitReached,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.ADD_PHOTO_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.passbook_receipt_add_photo),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onAddPdfClick,
-                    enabled = !isAttaching && !limitReached,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookReceiptTestTags.ADD_PDF_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PictureAsPdf,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.passbook_receipt_add_pdf),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            val labelMaxLines = adaptiveMaxLines()
+            val labelOverflow = adaptiveTextOverflow()
+            AdaptiveEqualButtonRow(
+                firstButton = { buttonModifier, _ ->
+                    PrivateSmsOutlinedButton(
+                        onClick = onAddPhotoClick,
+                        enabled = !isAttaching && !limitReached,
+                        modifier =
+                            buttonModifier
+                                .testTag(PassbookReceiptTestTags.ADD_PHOTO_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.passbook_receipt_add_photo),
+                            maxLines = labelMaxLines,
+                            overflow = labelOverflow,
+                        )
+                    }
+                },
+                secondButton = { buttonModifier, _ ->
+                    PrivateSmsOutlinedButton(
+                        onClick = onAddPdfClick,
+                        enabled = !isAttaching && !limitReached,
+                        modifier =
+                            buttonModifier
+                                .testTag(PassbookReceiptTestTags.ADD_PDF_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.passbook_receipt_add_pdf),
+                            maxLines = labelMaxLines,
+                            overflow = labelOverflow,
+                        )
+                    }
+                },
+            )
 
             if (!feedbackMessage.isNullOrBlank()) {
                 Row(
@@ -294,14 +297,14 @@ internal fun PassbookReceiptAttachmentsStrip(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = feedbackMessage,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
+                        liveRegionMode = LiveRegionMode.Polite,
                         modifier =
                             Modifier
                                 .weight(1f)
-                                .semantics { liveRegion = LiveRegionMode.Polite }
                                 .testTag(PassbookReceiptTestTags.FEEDBACK_TEXT),
                     )
                     IconButton(
@@ -361,47 +364,23 @@ internal fun PassbookReceiptDeleteConfirmDialog(
     onDismiss: () -> Unit,
     secure: Boolean = false,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties =
-            DialogProperties(
-                securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+    if (secure) {
+        FlagSecureScreenEffect(enabled = true)
+    }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.passbook_receipt_delete_confirm_title),
+        impactSummary =
+            stringResource(
+                R.string.passbook_receipt_delete_confirm_body,
+                displayName,
             ),
-        modifier = Modifier.testTag(PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG),
-        title = { Text(stringResource(R.string.passbook_receipt_delete_confirm_title)) },
-        text = {
-            Text(
-                stringResource(
-                    R.string.passbook_receipt_delete_confirm_body,
-                    displayName,
-                ),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookReceiptTestTags.DELETE_CONFIRM_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_receipt_delete_confirm_action),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookReceiptTestTags.DELETE_CANCEL_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_receipt_cancel_action))
-            }
-        },
+        confirmLabel = stringResource(R.string.passbook_receipt_delete_confirm_action),
+        cancelLabel = stringResource(R.string.passbook_receipt_cancel_action),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dialogTestTag = PassbookReceiptTestTags.DELETE_CONFIRM_DIALOG,
+        confirmTestTag = PassbookReceiptTestTags.DELETE_CONFIRM_BUTTON,
+        dismissTestTag = PassbookReceiptTestTags.DELETE_CANCEL_BUTTON,
     )
 }
 
@@ -420,54 +399,69 @@ private fun ReceiptAttachmentChip(
     val sizeText = formatReceiptByteSize(attachment.plaintextByteSize)
     val previewCd = stringResource(R.string.passbook_receipt_preview_cd, attachment.displayName, typeLabel, sizeText)
     val deleteCd = stringResource(R.string.passbook_receipt_delete_cd, attachment.displayName)
+    val labelMaxLines = adaptiveMaxLines()
+    val labelOverflow = adaptiveTextOverflow()
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag(PassbookReceiptTestTags.chipTag(attachment.attachmentId)),
+                .heightIn(min = 48.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onPreviewClick)
-                    .semantics { contentDescription = previewCd }
-                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = if (attachment.isPdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Description,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = attachment.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReceiptTestTags.chipTag(attachment.attachmentId))
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onPreviewClick,
+                        ).clearAndSetSemantics {
+                            role = Role.Button
+                            contentDescription = previewCd
+                        }.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (attachment.isPdf) Icons.Outlined.PictureAsPdf else Icons.Outlined.Description,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text =
-                        if (attachment.isPdf && attachment.pageCount != null) {
-                            "$typeLabel • ${attachment.pageCount}p • $sizeText"
-                        } else {
-                            "$typeLabel • $sizeText"
-                        },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = attachment.displayName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = labelMaxLines,
+                        overflow = labelOverflow,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text =
+                            if (attachment.isPdf && attachment.pageCount != null) {
+                                "$typeLabel • ${attachment.pageCount}p • $sizeText"
+                            } else {
+                                "$typeLabel • $sizeText"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = labelMaxLines,
+                        overflow = labelOverflow,
+                    )
+                }
             }
             IconButton(
                 onClick = onDeleteClick,
