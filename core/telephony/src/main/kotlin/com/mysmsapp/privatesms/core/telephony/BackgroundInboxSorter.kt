@@ -766,7 +766,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             val effectivePageSize = batchSize.coerceAtLeast(1)
             val passHiddenFilters = loadPassHiddenFilters()
             val vaultedMmsFilter = passHiddenFilters.vaultedMmsFilter
-            val vaultedFilterChanged = lastVaultedMmsFilter != null && lastVaultedMmsFilter != vaultedMmsFilter
+            val previousVaultedMmsFilter = lastVaultedMmsFilter
+            val vaultedFilterChanged = previousVaultedMmsFilter != null && previousVaultedMmsFilter != vaultedMmsFilter
             lastVaultedMmsFilter = vaultedMmsFilter
             activePassVaultedMmsFilter = vaultedMmsFilter
             val hydrationState = hydratePersistedSummariesIfNeeded()
@@ -887,14 +888,25 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     return@withContext emptyList()
                 }
             }
-            if (vaultedFilterChanged && !didFullRebuildForDeletion) {
-                rebuildThreadAccumulatorsFromProvider(
-                    pageSize = effectivePageSize,
-                    nowMs = nowMs,
-                    passResolvedContacts = passResolvedContacts,
-                    vaultedMmsFilter = vaultedMmsFilter,
-                )
-                didFullRebuildForDeletion = true
+            if (vaultedFilterChanged && previousVaultedMmsFilter != null && !didFullRebuildForDeletion) {
+                val targetedRefreshed =
+                    refreshAffectedThreadsOnVaultedFilterChange(
+                        previousFilter = previousVaultedMmsFilter,
+                        currentFilter = vaultedMmsFilter,
+                        nowMs = nowMs,
+                        dirtyThreadKeys = dirtyThreadKeys,
+                        removedThreadKeys = removedThreadKeys,
+                        passResolvedContacts = passResolvedContacts,
+                    )
+                if (!targetedRefreshed) {
+                    rebuildThreadAccumulatorsFromProvider(
+                        pageSize = effectivePageSize,
+                        nowMs = nowMs,
+                        passResolvedContacts = passResolvedContacts,
+                        vaultedMmsFilter = vaultedMmsFilter,
+                    )
+                    didFullRebuildForDeletion = true
+                }
                 if (!accessGuard.canReadHistoricalTelephony()) {
                     return@withContext emptyList()
                 }
@@ -1461,6 +1473,174 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             }
         }
         return true
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun refreshAffectedThreadsOnVaultedFilterChange(
+        previousFilter: VaultedMmsFilter,
+        currentFilter: VaultedMmsFilter,
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+        removedThreadKeys: MutableSet<String>,
+        passResolvedContacts: MutableMap<String, ContactSummary?>,
+    ): Boolean {
+        val hasNewlyVaultedEntries =
+            (currentFilter.vaultedThreadIds - previousFilter.vaultedThreadIds).isNotEmpty() ||
+                (currentFilter.vaultedNormalizedAddresses - previousFilter.vaultedNormalizedAddresses).isNotEmpty()
+        val removedThreadIds =
+            (previousFilter.vaultedThreadIds - currentFilter.vaultedThreadIds)
+                .filter { it > 0L }
+        val removedNormalizedAddresses =
+            previousFilter.vaultedNormalizedAddresses - currentFilter.vaultedNormalizedAddresses
+
+        if (removedNormalizedAddresses.isNotEmpty() && removedThreadIds.isEmpty()) {
+            return false
+        }
+        if (removedThreadIds.size > BULK_DELETION_REBUILD_THRESHOLD) {
+            return false
+        }
+
+        val smsByThreadId: Map<Long, List<RawProviderMessage>>
+        val mmsByThreadId: Map<Long, List<RawProviderMessage>>
+        if (removedThreadIds.isNotEmpty()) {
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return false
+            }
+            smsByThreadId = querySmsForThreadsSafely(removedThreadIds) ?: return false
+            if (!accessGuard.canReadHistoricalTelephony()) {
+                return false
+            }
+            mmsByThreadId = queryMmsForThreadsSafely(removedThreadIds, currentFilter) ?: return false
+        } else {
+            smsByThreadId = emptyMap()
+            mmsByThreadId = emptyMap()
+        }
+
+        evictVaultedAndStaleThreadsLocked(
+            currentFilter = currentFilter,
+            hasNewlyVaultedEntries = hasNewlyVaultedEntries,
+            removedThreadIds = removedThreadIds,
+            dirtyThreadKeys = dirtyThreadKeys,
+            removedThreadKeys = removedThreadKeys,
+        )
+
+        if (removedThreadIds.isNotEmpty()) {
+            reingestUnvaultedThreads(
+                removedThreadIds = removedThreadIds,
+                smsByThreadId = smsByThreadId,
+                mmsByThreadId = mmsByThreadId,
+                currentFilter = currentFilter,
+                nowMs = nowMs,
+                dirtyThreadKeys = dirtyThreadKeys,
+                removedThreadKeys = removedThreadKeys,
+                passResolvedContacts = passResolvedContacts,
+            )
+        }
+        return true
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun reingestUnvaultedThreads(
+        removedThreadIds: List<Long>,
+        smsByThreadId: Map<Long, List<RawProviderMessage>>,
+        mmsByThreadId: Map<Long, List<RawProviderMessage>>,
+        currentFilter: VaultedMmsFilter,
+        nowMs: Long,
+        dirtyThreadKeys: MutableSet<String>,
+        removedThreadKeys: MutableSet<String>,
+        passResolvedContacts: MutableMap<String, ContactSummary?>,
+    ) {
+        val unvaultedMessages = ArrayList<RawProviderMessage>()
+        for (threadId in removedThreadIds) {
+            val threadKey = "thread:$threadId"
+            val threadMessages =
+                filterVaultedMmsMessages(
+                    messages = smsByThreadId[threadId].orEmpty() + mmsByThreadId[threadId].orEmpty(),
+                    vaultedMmsFilter = currentFilter,
+                )
+            if (threadMessages.isEmpty()) {
+                removedThreadKeys += threadKey
+                dirtyThreadKeys += threadKey
+            } else {
+                unvaultedMessages += threadMessages
+                dirtyThreadKeys += threadKey
+            }
+        }
+        if (unvaultedMessages.isNotEmpty()) {
+            processPage(
+                page = unvaultedMessages,
+                ingestIntoStore = false,
+                evaluateWithPersistedRules = true,
+                nowMs = nowMs,
+                dirtyThreadKeys = dirtyThreadKeys,
+                passResolvedContacts = passResolvedContacts,
+            )
+        }
+    }
+
+    private fun evictVaultedAndStaleThreadsLocked(
+        currentFilter: VaultedMmsFilter,
+        hasNewlyVaultedEntries: Boolean,
+        removedThreadIds: List<Long>,
+        dirtyThreadKeys: MutableSet<String>,
+        removedThreadKeys: MutableSet<String>,
+    ) {
+        val evictedKeys = HashSet<String>()
+        val newlyVaultedKeys = HashSet<String>()
+        synchronized(threadCacheLock) {
+            if (hasNewlyVaultedEntries && !currentFilter.isEmpty) {
+                collectVaultedCacheKeysLocked(currentFilter, newlyVaultedKeys)
+                evictedKeys.addAll(newlyVaultedKeys)
+            }
+            for (threadId in removedThreadIds) {
+                val threadKey = "thread:$threadId"
+                if (threadAccumulators.containsKey(threadKey) || draftByThreadKey.containsKey(threadKey)) {
+                    evictedKeys += threadKey
+                }
+            }
+            if (evictedKeys.isNotEmpty()) {
+                for (threadKey in evictedKeys) {
+                    val removedAcc = threadAccumulators.remove(threadKey)
+                    removedAcc?.latestMessageSnapshot()?.stableSmsId?.let(trackedMessageIds::remove)
+                    draftByThreadKey.remove(threadKey)
+                }
+                val messageIterator = messageThreadKeyById.entries.iterator()
+                while (messageIterator.hasNext()) {
+                    val entry = messageIterator.next()
+                    if (entry.value in evictedKeys) {
+                        trackedMessageIds.remove(entry.key)
+                        messageIterator.remove()
+                    }
+                }
+                accumulatorVersion += 1L
+            }
+        }
+        if (newlyVaultedKeys.isNotEmpty()) {
+            removedThreadKeys.addAll(newlyVaultedKeys)
+            dirtyThreadKeys.addAll(newlyVaultedKeys)
+        }
+    }
+
+    private fun collectVaultedCacheKeysLocked(
+        currentFilter: VaultedMmsFilter,
+        target: MutableSet<String>,
+    ) {
+        for ((threadKey, acc) in threadAccumulators) {
+            val latest = acc.latestMessageSnapshot()
+            val threadId = latest?.threadId ?: threadKey.removePrefix("thread:").toLongOrNull() ?: 0L
+            val address =
+                latest?.sender
+                    ?: threadKey.removePrefix("sender:").takeIf { threadKey.startsWith("sender:") }.orEmpty()
+            if (currentFilter.isVaulted(threadId = threadId, address = address)) {
+                target += threadKey
+            }
+        }
+        for ((threadKey, draft) in draftByThreadKey) {
+            val threadId = draft.threadId ?: threadKey.removePrefix("thread:").toLongOrNull() ?: 0L
+            if (currentFilter.isVaulted(threadId = threadId, address = draft.senderAddress)) {
+                target += threadKey
+            }
+        }
     }
 
     private fun putClassificationCacheEntryLocked(
