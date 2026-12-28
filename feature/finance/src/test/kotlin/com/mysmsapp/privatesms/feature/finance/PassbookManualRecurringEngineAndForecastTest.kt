@@ -413,4 +413,103 @@ class PassbookManualRecurringEngineAndForecastTest {
         assertEquals(2_000_000L, withIncome30d?.totalProjectedIncomePaise)
         assertEquals(5_500_000L, withIncome30d?.endingLiquidBalancePaise)
     }
+
+    @Test
+    fun forwardCashflow_includesOverdueManualDebitsAndExcludesProcessedOrPaused() {
+        val refMillis = istMillis(2026, 3, 10)
+        val processedFebKey = PassbookManualRecurringScheduleEngine.occurrenceKey("mrt_rent", LocalDate.of(2026, 2, 5))
+        val templates =
+            listOf(
+                sampleTemplate(
+                    id = "mrt_rent",
+                    merchantName = "House Rent",
+                    amountPaise = 1_500_000L,
+                    startDate = LocalDate.of(2026, 2, 5),
+                ),
+                sampleTemplate(
+                    id = "mrt_paused",
+                    merchantName = "Paused Club",
+                    amountPaise = 400_000L,
+                    startDate = LocalDate.of(2026, 3, 1),
+                    lifecycleState = PassbookCommitmentLifecycleState.PAUSED,
+                ),
+            )
+
+        val forecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = listOf(sampleBankAccount(refMillis)),
+                    referenceTimeMillis = refMillis,
+                    manualRecurringTemplates = templates,
+                    processedOccurrenceKeys = setOf(processedFebKey),
+                ),
+            )
+
+        assertEquals(1, forecast.overdueBillCount)
+        assertEquals(1_500_000L, forecast.overdueBillsPaise)
+        assertEquals(3_000_000L, forecast.billsOnly30d.totalProjectedBillsPaise)
+        assertEquals(2_000_000L, forecast.safeToSpend30dPaise)
+
+        val bills30d = forecast.billsOnly30d.bills
+        assertEquals(listOf(LocalDate.of(2026, 3, 5), LocalDate.of(2026, 4, 5)), bills30d.map { it.dueDate })
+        assertTrue(bills30d.first().isOverdue)
+        assertEquals(PassbookCalendarBillSource.MANUAL_RECURRING, bills30d.first().source)
+        assertFalse(bills30d.last().isOverdue)
+        assertTrue(bills30d.none { it.title == "Paused Club" })
+        for (horizon in PassbookForecastHorizon.entries) {
+            val horizonForecast = forecast.forecastFor(horizon, includeRecurringIncome = false)
+            assertEquals(1, horizonForecast.overdueBillCount)
+            assertEquals(1_500_000L, horizonForecast.overdueBillsPaise)
+        }
+    }
+
+    @Test
+    fun forwardCashflow_surfacesUnpaidPastOccurrencesWhenEndDateBeforeTodayUntilProcessed() {
+        val refMillis = istMillis(2026, 3, 10)
+        val janKey = PassbookManualRecurringScheduleEngine.occurrenceKey("mrt_ended", LocalDate.of(2026, 1, 15))
+        val febKey = PassbookManualRecurringScheduleEngine.occurrenceKey("mrt_ended", LocalDate.of(2026, 2, 15))
+        val endedTemplate =
+            sampleTemplate(
+                id = "mrt_ended",
+                merchantName = "Short Course EMI",
+                amountPaise = 250_000L,
+                startDate = LocalDate.of(2026, 1, 15),
+                endDate = LocalDate.of(2026, 2, 15),
+            )
+
+        val unpaidForecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = listOf(sampleBankAccount(refMillis)),
+                    referenceTimeMillis = refMillis,
+                    manualRecurringTemplates = listOf(endedTemplate),
+                    processedOccurrenceKeys = setOf(janKey),
+                ),
+            )
+
+        assertEquals(1, unpaidForecast.overdueBillCount)
+        assertEquals(250_000L, unpaidForecast.overdueBillsPaise)
+        assertEquals(4_750_000L, unpaidForecast.safeToSpend30dPaise)
+        assertEquals(listOf(LocalDate.of(2026, 2, 15)), unpaidForecast.billsOnly30d.bills.map { it.dueDate })
+        assertTrue(
+            unpaidForecast.billsOnly30d.bills
+                .single()
+                .isOverdue,
+        )
+
+        val fullyProcessedForecast =
+            PassbookForwardCashflowCalculator.computeForecast(
+                PassbookForwardCashflowInput(
+                    accounts = listOf(sampleBankAccount(refMillis)),
+                    referenceTimeMillis = refMillis,
+                    manualRecurringTemplates = listOf(endedTemplate),
+                    processedOccurrenceKeys = setOf(janKey, febKey),
+                ),
+            )
+
+        assertEquals(0, fullyProcessedForecast.overdueBillCount)
+        assertEquals(0L, fullyProcessedForecast.overdueBillsPaise)
+        assertEquals(5_000_000L, fullyProcessedForecast.safeToSpend30dPaise)
+        assertTrue(fullyProcessedForecast.billsOnly30d.bills.isEmpty())
+    }
 }
