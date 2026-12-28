@@ -314,7 +314,6 @@ interface PassbookDao {
               FROM suppression_tombstone
               WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
           )
-        ORDER BY m.timestampEpochMillis DESC
         """,
     )
     suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity>
@@ -426,7 +425,6 @@ interface PassbookDao {
             ON m.smsId = a.messageId
         WHERE a.passbookEligible = 1
           AND a.phishingFlagged = 0
-        ORDER BY m.timestampEpochMillis DESC
         """,
     )
     suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity>
