@@ -5,7 +5,6 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
-import com.mysmsapp.privatesms.core.model.BackupRetentionMode
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -273,19 +272,14 @@ class BackupOrchestrator
                         }
                     }
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
-                    val retainedOlderLimit =
-                        if (retentionPolicy.mode == BackupRetentionMode.DAYS) {
-                            Int.MAX_VALUE
-                        } else {
-                            (schedule.keepLastN - 1).coerceAtLeast(0)
-                        }
                     val preScannedArchiveBlobs =
                         safStorage.scanRetainedArchiveBlobs(
                             treeUri = safConfig.treeUri,
                             passphrase = passphrase,
                             recoveryKey = recoveryKey,
                             blobIndex = blobIndex,
-                            retainedOlderArchiveLimit = retainedOlderLimit,
+                            retentionPolicy = retentionPolicy,
+                            nowEpochMs = nowEpochMs,
                         )
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
                     val safResult =

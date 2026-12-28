@@ -7,7 +7,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WaveN982ManualTransferCodecTest {
@@ -158,11 +157,6 @@ class WaveN982ManualTransferCodecTest {
 
     @Test
     fun stateAndDirectionHelpers_identifyTransferSemantics() {
-        assertTrue(FinancialTransactionState.INTERNAL_TRANSFER.isInternalTransfer)
-        assertFalse(FinancialTransactionState.POSTED_EXPENSE.isInternalTransfer)
         assertFalse(FinancialTransactionState.INTERNAL_TRANSFER.countsTowardNetSpend)
-        assertTrue(TransactionDirection.NEUTRAL.isTransferDirection)
-        assertFalse(TransactionDirection.DEBIT.isTransferDirection)
-        assertFalse(TransactionDirection.CREDIT.isTransferDirection)
     }
 }

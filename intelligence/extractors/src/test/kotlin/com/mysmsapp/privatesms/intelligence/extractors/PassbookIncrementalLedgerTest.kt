@@ -42,7 +42,11 @@ class PassbookIncrementalLedgerTest {
         assertEquals(expected.netSpendPaise, runningSummary.netSpendPaise)
         assertEquals(expected.settledExpenseCount, runningSummary.settledExpenseCount)
         assertEquals(expected.excludedMandateCapPaise, runningSummary.excludedMandateCapPaise)
-        assertEquals(expected.expiredOptOutMandatePaise, runningSummary.expiredOptOutMandatePaise)
+        assertEquals(
+            expected.expiredMandates.sumOf { it.amountPaise },
+            runningSummary.expiredMandates.sumOf { it.amountPaise },
+        )
+        assertEquals(expected.expiredMandates.size, runningSummary.expiredMandates.size)
         assertEquals(expected.allTransactions.size, runningSummary.allTransactions.size)
 
         val expectedBySource = expected.allTransactions.associateBy { it.sourceSmsId }

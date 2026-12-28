@@ -12,11 +12,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -295,6 +304,72 @@ class ConversationThreadSearchAndIsolationTest {
 
         composeRule.onNodeWithTag("conversation_thread_search_close").performClick()
         composeRule.onNodeWithTag("conversation_search_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `in-conversation search bar focuses input on mount supports IME Search and exposes spoken live counter`() {
+        val messages =
+            listOf(
+                sampleEvaluated("m1", "First invoice due tomorrow"),
+                sampleEvaluated("m2", "Second invoice pending"),
+                sampleEvaluated("m3", "Third invoice paid"),
+            )
+        val uiState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                messages = messages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(state = uiState)
+                }
+            }
+        }
+
+        // WCAG 2.2 SC 2.4.3: Opening thread search focuses the search field immediately
+        composeRule.onNodeWithTag("conversation_search_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_thread_search_input").assertIsDisplayed().assertIsFocused()
+
+        // Type query and verify polite live-region counter exposes spoken contentDescription
+        composeRule.onNodeWithTag("conversation_thread_search_input").performTextInput("invoice")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_thread_search_counter")
+            .assertIsDisplayed()
+            .assertTextEquals("3 / 3")
+            .assertContentDescriptionEquals("Match 3 of 3")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // WCAG 2.2 SC 2.1.1: IME Search advances to next match (wraps 3/3 -> 1/3)
+        composeRule.onNodeWithTag("conversation_thread_search_input").performImeAction()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_thread_search_counter")
+            .assertTextEquals("1 / 3")
+            .assertContentDescriptionEquals("Match 1 of 3")
+
+        // Zero matches exposes "No matches" and IME Search is a safe no-op
+        composeRule.onNodeWithTag("conversation_thread_search_input").performTextClearance()
+        composeRule.onNodeWithTag("conversation_thread_search_input").performTextInput("nomatchxyz")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_thread_search_counter")
+            .assertIsDisplayed()
+            .assertTextEquals("0 / 0")
+            .assertContentDescriptionEquals("No matches")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.onNodeWithTag("conversation_thread_search_input").performImeAction()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("conversation_thread_search_counter")
+            .assertTextEquals("0 / 0")
+            .assertContentDescriptionEquals("No matches")
     }
 
     @Test

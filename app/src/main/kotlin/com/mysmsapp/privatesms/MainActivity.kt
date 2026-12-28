@@ -98,6 +98,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -1439,7 +1440,7 @@ class MainActivity : FragmentActivity() {
                             mutableStateOf(contactsResolver.hasReadContactsPermission())
                         }
                         var lastContactsCacheGen by remember {
-                            mutableStateOf((contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L)
+                            mutableLongStateOf((contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L)
                         }
                         LifecycleResumeEffect(contactsResolver, onboardingState) {
                             val currentPerm = contactsResolver.hasReadContactsPermission()
@@ -4945,7 +4946,7 @@ fun InboxHomeScreen(
     LaunchedEffect(isStarredTabActive) {
         latestOnStarredTabActiveChange(isStarredTabActive)
     }
-    var starredNowEpochMs by remember(nowEpochMsProvider) { mutableStateOf(nowEpochMsProvider()) }
+    var starredNowEpochMs by remember(nowEpochMsProvider) { mutableLongStateOf(nowEpochMsProvider()) }
     LaunchedEffect(isStarredTabActive, nowEpochMsProvider) {
         if (!isStarredTabActive) return@LaunchedEffect
         starredNowEpochMs = nowEpochMsProvider()

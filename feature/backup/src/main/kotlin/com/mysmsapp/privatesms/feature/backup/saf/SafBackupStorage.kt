@@ -662,6 +662,8 @@ class SafBackupStorage(
         recoveryKey: RecoveryKey,
         blobIndex: SafBlobIndex? = null,
         retainedOlderArchiveLimit: Int = Int.MAX_VALUE,
+        retentionPolicy: BackupRetentionPolicy? = null,
+        nowEpochMs: Long? = null,
     ): RetainedArchiveBlobScan {
         val existingOnDisk = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
         if (existingOnDisk.isEmpty()) {
@@ -671,9 +673,11 @@ class SafBackupStorage(
         val knownRefs = LinkedHashMap<String, SidecarBlobReference>()
         val referencedShasByArchiveUri = LinkedHashMap<String, Set<String>>()
         val unauthenticatedArchiveUris = LinkedHashSet<String>()
+        val archivesToScan = filterArchivesForPreScan(gateway.listArchives(treeUri), retentionPolicy, nowEpochMs)
+        val earlyExitLimit = if (retentionPolicy != null) 0 else retainedOlderArchiveLimit
 
-        for ((index, archive) in gateway.listArchives(treeUri).withIndex()) {
-            if (index >= retainedOlderArchiveLimit && knownRefs.size >= existingOnDisk.size) {
+        for ((index, archive) in archivesToScan.withIndex()) {
+            if (index >= earlyExitLimit && knownRefs.size >= existingOnDisk.size) {
                 break
             }
             try {
@@ -690,6 +694,31 @@ class SafBackupStorage(
             unauthenticatedArchiveUris = unauthenticatedArchiveUris,
         )
     }
+
+    private fun filterArchivesForPreScan(
+        archives: List<SafArchiveEntry>,
+        retentionPolicy: BackupRetentionPolicy?,
+        nowEpochMs: Long?,
+    ): List<SafArchiveEntry> {
+        if (retentionPolicy?.mode != BackupRetentionMode.DAYS || nowEpochMs == null) {
+            return archives
+        }
+        val cutoffEpochMs = computeDaysRetentionCutoffEpochMs(retentionPolicy, nowEpochMs)
+        return archives.filterNot { entry -> isExpiredForDaysRetention(entry, cutoffEpochMs) }
+    }
+
+    private fun computeDaysRetentionCutoffEpochMs(
+        retentionPolicy: BackupRetentionPolicy,
+        nowEpochMs: Long,
+    ): Long {
+        val maxAgeDays = retentionPolicy.maxAgeDays.coerceAtLeast(1)
+        return nowEpochMs - (maxAgeDays.toLong() * BackupRetentionPolicy.MILLIS_PER_DAY)
+    }
+
+    private fun isExpiredForDaysRetention(
+        entry: SafArchiveEntry,
+        cutoffEpochMs: Long,
+    ): Boolean = entry.lastModifiedEpochMs > 0L && entry.lastModifiedEpochMs < cutoffEpochMs
 
     private fun recordKnownBlobRefs(
         existingOnDisk: Set<String>,
@@ -853,11 +882,10 @@ class SafBackupStorage(
                     if (allArchives.size <= keepCount) emptyList() else allArchives.drop(keepCount)
                 }
                 BackupRetentionMode.DAYS -> {
-                    val maxAgeDays = retentionPolicy.maxAgeDays.coerceAtLeast(1)
-                    val cutoffEpochMs = nowEpochMs - (maxAgeDays.toLong() * BackupRetentionPolicy.MILLIS_PER_DAY)
+                    val cutoffEpochMs = computeDaysRetentionCutoffEpochMs(retentionPolicy, nowEpochMs)
                     val newestFirst = allArchives.sortedByDescending { it.lastModifiedEpochMs }
                     newestFirst.drop(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES).filter { entry ->
-                        entry.lastModifiedEpochMs > 0L && entry.lastModifiedEpochMs < cutoffEpochMs
+                        isExpiredForDaysRetention(entry, cutoffEpochMs)
                     }
                 }
             }

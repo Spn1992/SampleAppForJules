@@ -54,4 +54,6 @@
     <string name="reminder_snooze_past_error">Choose a future snooze time.</string>
     <string name="reminder_snooze_custom_confirm">Snooze to custom time</string>
     <string name="reminder_dialog_cancel">Cancel</string>
+    <string name="reminder_bill_payment_amount_error">Enter a payment amount greater than zero.</string>
+    <string name="reminder_bill_payment_progress_cd_format">Bill payment progress: %1$d%%</string>
 </resources>
