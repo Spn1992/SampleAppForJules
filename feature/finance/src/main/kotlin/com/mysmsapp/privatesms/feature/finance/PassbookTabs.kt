@@ -294,7 +294,6 @@ internal fun PassbookTrackersScopeCaption(modifier: Modifier = Modifier) {
             text = caption,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
             softWrap = true,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         )

@@ -10,17 +10,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -222,6 +225,57 @@ private fun assertNoVisualOverflow(
             "hOverflow=${layout.didOverflowHeight}, ellipsized=$ellipsized)",
         hasActualClipping,
     )
+}
+
+private fun assertStackedModeToggleReflowAndSelection(composeRule: ComposeContentTestRule) {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val listLabel = app.getString(R.string.passbook_activity_mode_list)
+    val calendarLabel = app.getString(R.string.passbook_activity_mode_calendar)
+    val toggleBounds =
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.MODE_TOGGLE)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+    val listNode =
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.LIST_MODE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+    val calendarNode =
+        composeRule
+            .onNodeWithTag(PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON)
+            .assertIsDisplayed()
+            .assertIsNotSelected()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+    val listBounds = listNode.fetchSemanticsNode().boundsInRoot
+    val calendarBounds = calendarNode.fetchSemanticsNode().boundsInRoot
+    assertTrue("Expected stacked Calendar segment below List segment", calendarBounds.top >= listBounds.bottom - 1f)
+    assertTrue(
+        "Expected List segment within toggle bounds",
+        listBounds.left >= toggleBounds.left - 1f && listBounds.right <= toggleBounds.right + 1f,
+    )
+    assertTrue(
+        "Expected Calendar segment within toggle bounds",
+        calendarBounds.left >= toggleBounds.left - 1f && calendarBounds.right <= toggleBounds.right + 1f,
+    )
+    assertNoVisualOverflow(
+        getTextLayoutResult(composeRule.onNodeWithText(listLabel, useUnmergedTree = true), "List mode label"),
+        "List mode label",
+    )
+    assertNoVisualOverflow(
+        getTextLayoutResult(composeRule.onNodeWithText(calendarLabel, useUnmergedTree = true), "Calendar mode label"),
+        "Calendar mode label",
+    )
+    calendarNode.performClick()
+    calendarNode.assertIsSelected()
+    listNode.assertIsNotSelected()
+    listNode.performClick()
+    listNode.assertIsSelected()
+    calendarNode.assertIsNotSelected()
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -861,5 +915,26 @@ class PassbookActivityCalendarComposeTest {
         assertEquals(1, clearAllCount)
         composeRule.onNodeWithTag("passbook_lazy_list").performScrollToKey("txn_swiggy_10")
         composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h1180dp-xxhdpi")
+    fun activityViewModeToggle_at320dpAnd200PercentFontScale_stacksVerticallyWithoutOverflowAndSwitchesModes() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            var mode by remember { mutableStateOf(PassbookActivityViewMode.LIST) }
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    PassbookActivityViewModeToggle(
+                        selectedMode = mode,
+                        onSelectMode = { mode = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertStackedModeToggleReflowAndSelection(composeRule)
     }
 }
