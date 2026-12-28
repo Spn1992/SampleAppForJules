@@ -833,6 +833,24 @@ data class PassbookCsvImportedTransactionBackupRecord(
     val updatedAtEpochMillis: Long,
 )
 
+@Serializable
+data class PassbookReceiptAttachmentBackupRecord(
+    val attachmentId: String,
+    val transactionId: String,
+    val sourceSmsFingerprint: String? = null,
+    val sourceSmsProtocol: String? = null,
+    val displayName: String,
+    val mimeType: String,
+    val plaintextByteSize: Long,
+    val sha256Hex: String,
+    val imageWidth: Int? = null,
+    val imageHeight: Int? = null,
+    val pageCount: Int? = null,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+    val payloadBase64: String,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -867,6 +885,7 @@ data class RestoredOrganizationCounts(
     val passbookNetWorthSnapshotsRestored: Int = 0,
     val passbookCsvImportBatchesRestored: Int = 0,
     val passbookCsvImportedTransactionsRestored: Int = 0,
+    val passbookReceiptAttachmentsRestored: Int = 0,
     val trai1909ReportsRestored: Int = 0,
 ) {
     val totalItems: Int
@@ -904,6 +923,7 @@ data class RestoredOrganizationCounts(
                 passbookNetWorthSnapshotsRestored +
                 passbookCsvImportBatchesRestored +
                 passbookCsvImportedTransactionsRestored +
+                passbookReceiptAttachmentsRestored +
                 trai1909ReportsRestored
 }
 

@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.KeystoreDirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyDataErasureCleaner
@@ -264,6 +265,11 @@ class SettingsDataMaintenanceController internal constructor(
             runErasureStep("scheduled_mms_attachments") {
                 clearDirectoryContents(
                     File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME),
+                )
+            }
+            runErasureStep("passbook_receipts") {
+                clearDirectoryContents(
+                    File(context.filesDir, PassbookReceiptVaultCrypto.PASSBOOK_RECEIPTS_DIR_NAME),
                 )
             }
             runErasureStep("attachment_temp") {

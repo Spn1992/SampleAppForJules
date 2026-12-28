@@ -284,6 +284,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_receipt_attachment")
+    data class PassbookReceiptAttachment(
+        val record: PassbookReceiptAttachmentBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("passbook_smart_reminder")
     data class PassbookSmartReminder(
         val record: PassbookSmartReminderBackupRecord,

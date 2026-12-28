@@ -1057,6 +1057,13 @@ class BackupOrchestrator
                                         ndjsonWriter = ndjsonWriter,
                                         scopeFilter = scopeFilter,
                                     )
+                                    PassbookReceiptBackupEmitter.writeRecords(
+                                        dataSource = dataSource,
+                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                        ndjsonWriter = ndjsonWriter,
+                                        scopeFilter = scopeFilter,
+                                    )
                                     for (smartReminder in passbookSmartReminders) {
                                         val enriched =
                                             enrichSmartReminderRecord(
@@ -1662,6 +1669,45 @@ private suspend fun writePassbookNetWorthAndCsvRecords(
         ndjsonWriter = ndjsonWriter,
         scopeFilter = scopeFilter,
     )
+}
+
+private object PassbookReceiptBackupEmitter {
+    suspend fun writeRecords(
+        dataSource: StreamingBackupDataSource,
+        smsFingerprintsByProviderId: Map<Long, String>,
+        mmsFingerprintsByProviderId: Map<Long, String>,
+        ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+        scopeFilter: BackupScopeFilter,
+    ) {
+        if (scopeFilter.hasThreadFilter) return
+        dataSource.passbookReceiptAttachments().collect { attachment ->
+            currentCoroutineContext().ensureActive()
+            if (!matchesScopedStandaloneRecord(attachment.updatedAtEpochMillis, scopeFilter)) {
+                return@collect
+            }
+            val enriched =
+                if (attachment.sourceSmsFingerprint.isNullOrBlank()) {
+                    val parsed = CanonicalMessageIdCodec.parseTransactionId(attachment.transactionId)
+                    val fingerprint =
+                        when (parsed?.protocol) {
+                            CanonicalMessageIdCodec.PROTOCOL_SMS -> smsFingerprintsByProviderId[parsed.providerId]
+                            CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
+                            else -> null
+                        }
+                    if (fingerprint != null) {
+                        attachment.copy(
+                            sourceSmsFingerprint = fingerprint,
+                            sourceSmsProtocol = parsed?.protocol,
+                        )
+                    } else {
+                        attachment
+                    }
+                } else {
+                    attachment
+                }
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookReceiptAttachment(enriched))
+        }
+    }
 }
 
 private suspend fun writePassbookCsvImportRecords(

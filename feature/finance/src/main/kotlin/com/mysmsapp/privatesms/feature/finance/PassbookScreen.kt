@@ -83,6 +83,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -157,6 +158,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.launch
@@ -5158,6 +5160,16 @@ private fun TransactionDetailOverlay(
         mutableStateOf(initialExcluded)
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
+    val receiptCallbacks = LocalPassbookReceiptHostCallbacks.current
+    val receiptPickerLaunchers =
+        rememberPassbookReceiptPickerLaunchers(
+            context = LocalContext.current,
+            isFinanceLocked = receiptCallbacks?.isFinanceLocked == true,
+            onAttachReceipt = receiptCallbacks?.onAttachReceipt,
+        )
+    val receiptAttachments = receiptCallbacks?.attachmentsByTransactionId?.get(transaction.id).orEmpty()
+    val canAttachReceipt = receiptCallbacks != null && !receiptCallbacks.isFinanceLocked && receiptCallbacks.onAttachReceipt != null
+    var previewingReceipt by remember(transaction.id) { mutableStateOf<PassbookReceiptAttachment?>(null) }
     var isSheetRevealed by remember(transaction.id, hideBalances) { mutableStateOf(false) }
     val isEffectivelyMasked = hideBalances && !isSheetRevealed
     val personalShareState =
@@ -5591,6 +5603,17 @@ private fun TransactionDetailOverlay(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,
     ) {
+        FlagSecureScreenEffect(enabled = true)
+        val detailSheetView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(detailSheetView) {
+            val sheetWindow = (detailSheetView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val token = sheetWindow?.let(FlagSecureWindowController::acquireFlagSecureToken)
+            onDispose {
+                if (sheetWindow != null && token != null) {
+                    FlagSecureWindowController.releaseFlagSecure(sheetWindow, token)
+                }
+            }
+        }
         Column(
             modifier =
                 Modifier
@@ -5791,6 +5814,19 @@ private fun TransactionDetailOverlay(
                             .testTag("detail_note_input"),
                 )
 
+                if (canAttachReceipt || receiptAttachments.isNotEmpty()) {
+                    PassbookReceiptAttachmentsStrip(
+                        attachments = receiptAttachments,
+                        isAttaching = receiptCallbacks?.isAttaching == true,
+                        feedbackMessage = receiptCallbacks?.feedbackMessage,
+                        onAddPhotoClick = { receiptPickerLaunchers.launchPhotoPicker(transaction.id) },
+                        onAddPdfClick = { receiptPickerLaunchers.launchPdfPicker(transaction.id) },
+                        onPreviewAttachment = { attachment -> previewingReceipt = attachment },
+                        onDeleteAttachment = { attachmentId -> receiptCallbacks?.onDeleteReceipt?.invoke(attachmentId) },
+                        onDismissFeedback = { receiptCallbacks?.onDismissFeedback?.invoke() },
+                    )
+                }
+
                 TransactionDetailMoreDetailsSection(
                     expanded = isMoreDetailsExpanded,
                     summary = moreDetailsSummary,
@@ -5864,6 +5900,17 @@ private fun TransactionDetailOverlay(
                 onSave = { commitBufferedChanges(true) },
             )
         }
+    }
+
+    val activePreview = previewingReceipt
+    val loadReceiptBytes = receiptCallbacks?.onLoadReceiptBytes
+    if (activePreview != null && loadReceiptBytes != null) {
+        PassbookReceiptViewerDialog(
+            attachment = activePreview,
+            loadReceiptBytes = loadReceiptBytes,
+            onDelete = { attachmentId -> receiptCallbacks.onDeleteReceipt?.invoke(attachmentId) },
+            onDismiss = { previewingReceipt = null },
+        )
     }
 
     val activeUnsavedAction = pendingUnsavedAction

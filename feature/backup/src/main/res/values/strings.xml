@@ -455,6 +455,10 @@
         <item quantity="one">%1$d manual account</item>
         <item quantity="other">%1$d manual accounts</item>
     </plurals>
+    <plurals name="backup_restore_org_receipt_attachments">
+        <item quantity="one">%1$d receipt</item>
+        <item quantity="other">%1$d receipts</item>
+    </plurals>
     <plurals name="backup_restore_org_net_worth_snapshots">
         <item quantity="one">%1$d net worth snapshot</item>
         <item quantity="other">%1$d net worth snapshots</item>

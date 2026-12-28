@@ -6,11 +6,13 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
+import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.SqlCipherLegacyDatabaseOpener
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -51,6 +53,57 @@ class SettingsDataErasureRegressionTest {
     fun tearDown() {
         database.close()
     }
+
+    @Test
+    fun `eraseAllAppManagedData wipes passbook_receipts files and passbook_receipt_attachments rows`() =
+        runTest {
+            val receiptsDir = File(context.filesDir, PassbookReceiptVaultCrypto.PASSBOOK_RECEIPTS_DIR_NAME)
+            receiptsDir.mkdirs()
+            val encryptedFile = File(receiptsDir, "rcpt_erase_1.enc").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+            database.passbookReceiptAttachmentDao().upsert(
+                PassbookReceiptAttachmentEntity(
+                    attachmentId = "rcpt_erase_1",
+                    transactionId = "txn_sms:9049",
+                    displayName = "bill.png",
+                    mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                    relativeFilePath = "${PassbookReceiptVaultCrypto.PASSBOOK_RECEIPTS_DIR_NAME}/rcpt_erase_1.enc",
+                    plaintextByteSize = 4L,
+                    encryptedByteSize = 32L,
+                    sha256Hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    createdAtEpochMillis = 1_798_300_000_000L,
+                    updatedAtEpochMillis = 1_798_300_000_000L,
+                ),
+            )
+            assertTrue(encryptedFile.exists())
+            assertEquals(1, database.passbookReceiptAttachmentDao().getAllSnapshot().size)
+
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                    erasureHooks =
+                        SettingsErasureHooks(
+                            eraseTelephonyState = {},
+                            notifyAllAppDataErased = {},
+                            clearDirectBootIndexFallback = {},
+                        ),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            assertFalse("Expected encrypted receipt file to be deleted on full erasure", encryptedFile.exists())
+            assertTrue(
+                "Expected passbook_receipts directory to be empty",
+                !receiptsDir.exists() || receiptsDir.listFiles().isNullOrEmpty(),
+            )
+            assertTrue(
+                "Expected passbook_receipt_attachments table to be empty",
+                database.passbookReceiptAttachmentDao().getAllSnapshot().isEmpty(),
+            )
+        }
 
     @Test
     fun `eraseAllAppManagedData runs telephony cleaner and notifier before fallback direct boot index clear`() =

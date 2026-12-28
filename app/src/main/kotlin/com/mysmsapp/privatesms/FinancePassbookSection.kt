@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,9 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
+import com.mysmsapp.privatesms.feature.finance.LocalPassbookReceiptHostCallbacks
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptHostCallbacks
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.finance.runIfFinanceLockUnlocked
@@ -275,8 +279,10 @@ internal fun FinancePassbookSection(
     onOpenOffersClick: () -> Unit = {},
     onOpenBillReminder: (String) -> Unit = {},
     passbookViewModel: PassbookViewModel = hiltViewModel(),
+    passbookReceiptViewModel: PassbookReceiptAttachmentViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
+    val receiptUiState by passbookReceiptViewModel.uiState.collectAsStateWithLifecycle()
     val isFinanceUnlocked by financeAuthSessionManager.isFinanceUnlocked.collectAsStateWithLifecycle()
     val isFinancePinConfigured by financeAuthSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val hasFinancePinStorageReadError by financeAuthSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
@@ -342,244 +348,258 @@ internal fun FinancePassbookSection(
         }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        PassbookScreen(
-            state = passbookState,
-            onToggleHideBalances = passbookViewModel::toggleHideBalances,
-            onHeaderLockClick = {
-                val mode =
-                    when {
-                        passbookState.isFinanceLocked -> PassbookAuthMode.UNLOCK
-                        passbookState.isFinanceLockEnabled -> PassbookAuthMode.DISABLE_LOCK
-                        else -> {
-                            passbookAuthFeedback = null
-                            passbookPinError = null
-                            PassbookAuthMode.ENABLE_LOCK
+        CompositionLocalProvider(
+            LocalPassbookReceiptHostCallbacks provides
+                PassbookReceiptHostCallbacks(
+                    attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
+                    isAttaching = receiptUiState.isAttaching,
+                    feedbackMessage = receiptUiState.feedbackMessage,
+                    isFinanceLocked = passbookState.isFinanceLocked,
+                    onAttachReceipt = passbookReceiptViewModel::attachReceipt,
+                    onDeleteReceipt = passbookReceiptViewModel::deleteReceipt,
+                    onLoadReceiptBytes = passbookReceiptViewModel::loadDecryptedReceiptBytes,
+                    onDismissFeedback = passbookReceiptViewModel::dismissFeedback,
+                ),
+        ) {
+            PassbookScreen(
+                state = passbookState,
+                onToggleHideBalances = passbookViewModel::toggleHideBalances,
+                onHeaderLockClick = {
+                    val mode =
+                        when {
+                            passbookState.isFinanceLocked -> PassbookAuthMode.UNLOCK
+                            passbookState.isFinanceLockEnabled -> PassbookAuthMode.DISABLE_LOCK
+                            else -> {
+                                passbookAuthFeedback = null
+                                passbookPinError = null
+                                PassbookAuthMode.ENABLE_LOCK
+                            }
                         }
+                    launchPassbookBiometric(mode)
+                },
+                onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
+                onUnlockWithPin = {
+                    passbookPinError = null
+                    if (isFinancePinConfigured && !hasFinancePinStorageReadError) {
+                        passbookAuthMode = PassbookAuthMode.UNLOCK
+                    } else {
+                        launchPassbookBiometric(PassbookAuthMode.RECOVER_PIN)
                     }
-                launchPassbookBiometric(mode)
-            },
-            onUnlockWithBiometrics = { launchPassbookBiometric(PassbookAuthMode.UNLOCK) },
-            onUnlockWithPin = {
-                passbookPinError = null
-                if (isFinancePinConfigured && !hasFinancePinStorageReadError) {
-                    passbookAuthMode = PassbookAuthMode.UNLOCK
-                } else {
-                    launchPassbookBiometric(PassbookAuthMode.RECOVER_PIN)
-                }
-            },
-            onSelectTransaction = passbookViewModel::selectTransaction,
-            onApplyOverride = passbookViewModel::applyTransactionOverride,
-            onApplyOverrideWithAmount = passbookViewModel::applyTransactionOverride,
-            onOpenSourceSms = onOpenSourceSms,
-            onToggleAccountFilter = passbookViewModel::toggleAccountFilter,
-            onOpenOffersClick = onOpenOffersClick,
-            onOpenBillReminder = onOpenBillReminder,
-            authFeedbackMessage = passbookAuthFeedback,
-            onPreviousMonthClick = passbookViewModel::previousMonth,
-            onNextMonthClick = passbookViewModel::nextMonth,
-            onSelectPeriodScope = passbookViewModel::setPeriodScope,
-            onPreviousPeriodClick = passbookViewModel::previousPeriod,
-            onNextPeriodClick = passbookViewModel::nextPeriod,
-            onSetAmountRangeFilter = { minPaise, maxPaise ->
-                passbookViewModel.setAmountRangeFilter(minPaise, maxPaise)
-            },
-            onSearchQueryChange = passbookViewModel::setSearchQuery,
-            onSelectDirectionFilter = passbookViewModel::setDirectionFilter,
-            onSelectActivitySortOrder = passbookViewModel::setActivitySortOrder,
-            onToggleCategoryFilter = passbookViewModel::toggleCategoryFilter,
-            onToggleCategoryKeyFilter = passbookViewModel::toggleCategoryKeyFilter,
-            onToggleCurrencyFilter = passbookViewModel::toggleCurrencyFilter,
-            onToggleTagFilter = passbookViewModel::toggleTagFilter,
-            onToggleMerchantFilter = passbookViewModel::toggleMerchantFilter,
-            onToggleTrendMonthFilter = passbookViewModel::toggleTrendMonthFilter,
-            onToggleRecurringBillFilter = passbookViewModel::toggleRecurringBillFilter,
-            onClearAllFilters = passbookViewModel::clearActivityFilters,
-            onRequestExportCsv = passbookViewModel::openExportCsvDialog,
-            onDismissExportCsvDialog = passbookViewModel::dismissExportCsvDialog,
-            onConfirmExportToStream = passbookViewModel::exportStatementToStream,
-            onRetryLoad = passbookViewModel::retryLoad,
-            onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
-            onSetCategoryOverride = passbookViewModel::setCategoryOverride,
-            onSaveTransactionCategorySplitsAnnotation = passbookViewModel::setTransactionAnnotation,
-            onSaveOfflineFxRate = passbookViewModel::setOfflineFxRate,
-            onRemoveOfflineFxRate = passbookViewModel::removeOfflineFxRate,
-            onSaveTransactionBilledInrOverride = passbookViewModel::setTransactionBilledInrOverride,
-            onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
-            onSetCashWalletOpeningBalance = passbookViewModel::setCashWalletOpeningBalance,
-            onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
-            onDismissBudgetAlert = passbookViewModel::dismissBudgetAlert,
-            onSaveBudgetWithRollover = passbookViewModel::setBudgetForCategoryKey,
-            onSaveBudgetForScope = passbookViewModel::setBudgetForScope,
-            onClearBudgetForScope = passbookViewModel::clearBudgetForScope,
-            loadHistoricalBudgetSpend = loadHistoricalBudgetSpend,
-            loadRolloverHistory = loadRolloverHistory,
-            onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
-            selectedTab = passbookState.selectedTab,
-            onSelectTab = passbookViewModel::selectTab,
-            unacknowledgedIntrusionCount = if (isFinanceUnlocked) financeUnacknowledgedFailedAttempts else 0,
-            intrusionAuditEntries = if (isFinanceUnlocked) financeIntrusionAuditEntries else emptyList(),
-            onDismissIntrusionAlert = {
-                financeAuthSessionManager.runIfFinanceLockUnlocked { acknowledgeIntrusionAlerts() }
-            },
-            onClearIntrusionHistory = {
-                financeAuthSessionManager.runIfFinanceLockUnlocked { clearIntrusionAuditLog() }
-            },
-            onToggleActivitySelectionMode = passbookViewModel::toggleActivitySelectionMode,
-            onToggleTransactionSelection = passbookViewModel::toggleTransactionSelection,
-            onSelectAllVisibleActivity = passbookViewModel::selectAllVisibleActivityTransactions,
-            onClearTransactionSelection = passbookViewModel::clearTransactionSelection,
-            onBulkSetCategoryKeyOverride = passbookViewModel::bulkSetCategoryKeyOverride,
-            onBulkAddTags = passbookViewModel::bulkAddTags,
-            onBulkSetExcludedFromSpend = passbookViewModel::bulkSetExcludedFromSpend,
-            onUndoBulkAction = passbookViewModel::undoBulkAction,
-            onDismissBulkActionFeedback = passbookViewModel::dismissBulkActionFeedback,
-            onSelectActivityViewMode = passbookViewModel::setActivityViewMode,
-            onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
-            onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
-            onNavigateCalendarMonth = passbookViewModel::navigateCalendarMonth,
-            onCreateSavingsGoal = { name, targetPaise, targetDateMillis, note, currencyCode ->
-                passbookViewModel.createSavingsGoal(
-                    name = name,
-                    targetAmountPaise = targetPaise,
-                    targetDateEpochMillis = targetDateMillis,
-                    note = note,
-                    currencyCode = currencyCode,
-                )
-            },
-            onUpdateSavingsGoal = { goalId, name, targetPaise, targetDateMillis, note, currencyCode ->
-                passbookViewModel.updateSavingsGoal(
-                    goalId = goalId,
-                    name = name,
-                    targetAmountPaise = targetPaise,
-                    targetDateEpochMillis = targetDateMillis,
-                    note = note,
-                    currencyCode = currencyCode,
-                )
-            },
-            onSetSavingsGoalArchived = { goalId, archived ->
-                passbookViewModel.setSavingsGoalArchived(goalId = goalId, archived = archived)
-            },
-            onDeleteSavingsGoal = { goalId ->
-                passbookViewModel.deleteSavingsGoal(goalId = goalId)
-            },
-            onLogSavingsGoalContribution = { goalId, amountPaise, note ->
-                passbookViewModel.logSavingsGoalContribution(
-                    goalId = goalId,
-                    amountPaise = amountPaise,
-                    note = note,
-                )
-            },
-            onDeleteSavingsGoalContribution = { contributionId ->
-                passbookViewModel.deleteSavingsGoalContribution(contributionId = contributionId)
-            },
-            onCreateIouEntry = { counterpartyName, direction, principalPaise, sourceTxId, dueDateMillis, note, currencyCode ->
-                passbookViewModel.createIouEntry(
-                    counterpartyName = counterpartyName,
-                    direction = direction,
-                    principalAmountPaise = principalPaise,
-                    sourceTransactionId = sourceTxId,
-                    dueDateEpochMillis = dueDateMillis,
-                    note = note,
-                    currencyCode = currencyCode,
-                )
-            },
-            onUpdateIouEntry = { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note, currencyCode ->
-                passbookViewModel.updateIouEntry(
-                    iouId = iouId,
-                    counterpartyName = counterpartyName,
-                    direction = direction,
-                    principalAmountPaise = principalPaise,
-                    dueDateEpochMillis = dueDateMillis,
-                    note = note,
-                    currencyCode = currencyCode,
-                )
-            },
-            onDeleteIouEntry = { iouId ->
-                passbookViewModel.deleteIouEntry(iouId = iouId)
-            },
-            onRecordIouSettlement = { iouId, amountPaise, repaymentTxId, note ->
-                passbookViewModel.recordIouSettlement(
-                    iouId = iouId,
-                    amountPaise = amountPaise,
-                    repaymentTransactionId = repaymentTxId,
-                    note = note,
-                )
-            },
-            onDeleteIouSettlement = { settlementId ->
-                passbookViewModel.deleteIouSettlement(settlementId = settlementId)
-            },
-            onSaveTransactionBillSplit = {
-                transactionId,
-                transactionAmountPaise,
-                splitMode,
-                currencyCode,
-                participants,
-                note,
-                allowDeleteSettledIouIds,
-                ->
-                passbookViewModel.saveTransactionBillSplit(
-                    transactionId = transactionId,
-                    transactionAmountPaise = transactionAmountPaise,
-                    splitMode = splitMode,
-                    currencyCode = currencyCode,
-                    participants = participants,
-                    note = note,
-                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
-                )
-            },
-            onClearTransactionBillSplit = { transactionId, allowDeleteSettledIouIds ->
-                passbookViewModel.clearTransactionBillSplit(
-                    transactionId = transactionId,
-                    allowDeleteSettledIouIds = allowDeleteSettledIouIds,
-                )
-            },
-            onCreateManualAccount = { name, side, category, balancePaise, note ->
-                passbookViewModel.createManualAccount(
-                    name = name,
-                    side = side,
-                    category = category,
-                    currentBalancePaise = balancePaise,
-                    note = note,
-                )
-            },
-            onUpdateManualAccount = { accountId, name, side, category, balancePaise, note ->
-                passbookViewModel.updateManualAccount(
-                    accountId = accountId,
-                    name = name,
-                    side = side,
-                    category = category,
-                    currentBalancePaise = balancePaise,
-                    note = note,
-                )
-            },
-            onSetManualAccountHidden = { accountId, hidden ->
-                passbookViewModel.setManualAccountHidden(accountId = accountId, hidden = hidden)
-            },
-            onDeleteManualAccount = { accountId ->
-                passbookViewModel.deleteManualAccount(accountId = accountId)
-            },
-            onOpenCsvImportSheet = passbookViewModel::openCsvImportSheet,
-            onDismissCsvImportSheet = passbookViewModel::dismissCsvImportSheet,
-            onLoadCsvForImport = passbookViewModel::loadCsvForImport,
-            onUpdateCsvColumnMapping = passbookViewModel::updateCsvColumnMapping,
-            onProceedToCsvImportPreview = passbookViewModel::proceedToCsvImportPreview,
-            onReturnToCsvColumnMapping = passbookViewModel::returnToCsvColumnMapping,
-            onToggleCsvDuplicateInclusion = { lineNumber, _ ->
-                passbookViewModel.toggleCsvDuplicateInclusion(lineNumber)
-            },
-            onConfirmCsvImportCommit = passbookViewModel::confirmCsvImportCommit,
-            onUndoCsvImportBatch = passbookViewModel::undoCsvImportBatch,
-            onExportCsvStarterTemplate = passbookViewModel::exportCsvStarterTemplate,
-            onExportCsvErrorReport = passbookViewModel::exportCsvErrorReport,
-            onDismissCsvImportFeedback = passbookViewModel::dismissCsvImportFeedback,
-            onSaveManualRecurringTemplate = { template ->
-                passbookViewModel.saveManualRecurringTemplate(template)
-            },
-            onDeleteManualRecurringTemplate = passbookViewModel::deleteManualRecurringTemplate,
-            onConfirmDueManualRecurringOccurrence = passbookViewModel::confirmDueManualRecurringOccurrence,
-            onConfirmEditedDueManualRecurringOccurrence = passbookViewModel::confirmEditedDueManualRecurringOccurrence,
-            onSkipDueManualRecurringOccurrence = passbookViewModel::skipDueManualRecurringOccurrence,
-        )
+                },
+                onSelectTransaction = passbookViewModel::selectTransaction,
+                onApplyOverride = passbookViewModel::applyTransactionOverride,
+                onApplyOverrideWithAmount = passbookViewModel::applyTransactionOverride,
+                onOpenSourceSms = onOpenSourceSms,
+                onToggleAccountFilter = passbookViewModel::toggleAccountFilter,
+                onOpenOffersClick = onOpenOffersClick,
+                onOpenBillReminder = onOpenBillReminder,
+                authFeedbackMessage = passbookAuthFeedback,
+                onPreviousMonthClick = passbookViewModel::previousMonth,
+                onNextMonthClick = passbookViewModel::nextMonth,
+                onSelectPeriodScope = passbookViewModel::setPeriodScope,
+                onPreviousPeriodClick = passbookViewModel::previousPeriod,
+                onNextPeriodClick = passbookViewModel::nextPeriod,
+                onSetAmountRangeFilter = { minPaise, maxPaise ->
+                    passbookViewModel.setAmountRangeFilter(minPaise, maxPaise)
+                },
+                onSearchQueryChange = passbookViewModel::setSearchQuery,
+                onSelectDirectionFilter = passbookViewModel::setDirectionFilter,
+                onSelectActivitySortOrder = passbookViewModel::setActivitySortOrder,
+                onToggleCategoryFilter = passbookViewModel::toggleCategoryFilter,
+                onToggleCategoryKeyFilter = passbookViewModel::toggleCategoryKeyFilter,
+                onToggleCurrencyFilter = passbookViewModel::toggleCurrencyFilter,
+                onToggleTagFilter = passbookViewModel::toggleTagFilter,
+                onToggleMerchantFilter = passbookViewModel::toggleMerchantFilter,
+                onToggleTrendMonthFilter = passbookViewModel::toggleTrendMonthFilter,
+                onToggleRecurringBillFilter = passbookViewModel::toggleRecurringBillFilter,
+                onClearAllFilters = passbookViewModel::clearActivityFilters,
+                onRequestExportCsv = passbookViewModel::openExportCsvDialog,
+                onDismissExportCsvDialog = passbookViewModel::dismissExportCsvDialog,
+                onConfirmExportToStream = passbookViewModel::exportStatementToStream,
+                onRetryLoad = passbookViewModel::retryLoad,
+                onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
+                onSetCategoryOverride = passbookViewModel::setCategoryOverride,
+                onSaveTransactionCategorySplitsAnnotation = passbookViewModel::setTransactionAnnotation,
+                onSaveOfflineFxRate = passbookViewModel::setOfflineFxRate,
+                onRemoveOfflineFxRate = passbookViewModel::removeOfflineFxRate,
+                onSaveTransactionBilledInrOverride = passbookViewModel::setTransactionBilledInrOverride,
+                onSetCreditCardConfig = passbookViewModel::setAccountCreditCardConfig,
+                onSetCashWalletOpeningBalance = passbookViewModel::setCashWalletOpeningBalance,
+                onClearCashWalletOpeningBalance = passbookViewModel::clearCashWalletOpeningBalance,
+                onDismissBudgetAlert = passbookViewModel::dismissBudgetAlert,
+                onSaveBudgetWithRollover = passbookViewModel::setBudgetForCategoryKey,
+                onSaveBudgetForScope = passbookViewModel::setBudgetForScope,
+                onClearBudgetForScope = passbookViewModel::clearBudgetForScope,
+                loadHistoricalBudgetSpend = loadHistoricalBudgetSpend,
+                loadRolloverHistory = loadRolloverHistory,
+                onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
+                selectedTab = passbookState.selectedTab,
+                onSelectTab = passbookViewModel::selectTab,
+                unacknowledgedIntrusionCount = if (isFinanceUnlocked) financeUnacknowledgedFailedAttempts else 0,
+                intrusionAuditEntries = if (isFinanceUnlocked) financeIntrusionAuditEntries else emptyList(),
+                onDismissIntrusionAlert = {
+                    financeAuthSessionManager.runIfFinanceLockUnlocked { acknowledgeIntrusionAlerts() }
+                },
+                onClearIntrusionHistory = {
+                    financeAuthSessionManager.runIfFinanceLockUnlocked { clearIntrusionAuditLog() }
+                },
+                onToggleActivitySelectionMode = passbookViewModel::toggleActivitySelectionMode,
+                onToggleTransactionSelection = passbookViewModel::toggleTransactionSelection,
+                onSelectAllVisibleActivity = passbookViewModel::selectAllVisibleActivityTransactions,
+                onClearTransactionSelection = passbookViewModel::clearTransactionSelection,
+                onBulkSetCategoryKeyOverride = passbookViewModel::bulkSetCategoryKeyOverride,
+                onBulkAddTags = passbookViewModel::bulkAddTags,
+                onBulkSetExcludedFromSpend = passbookViewModel::bulkSetExcludedFromSpend,
+                onUndoBulkAction = passbookViewModel::undoBulkAction,
+                onDismissBulkActionFeedback = passbookViewModel::dismissBulkActionFeedback,
+                onSelectActivityViewMode = passbookViewModel::setActivityViewMode,
+                onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
+                onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
+                onNavigateCalendarMonth = passbookViewModel::navigateCalendarMonth,
+                onCreateSavingsGoal = { name, targetPaise, targetDateMillis, note, currencyCode ->
+                    passbookViewModel.createSavingsGoal(
+                        name = name,
+                        targetAmountPaise = targetPaise,
+                        targetDateEpochMillis = targetDateMillis,
+                        note = note,
+                        currencyCode = currencyCode,
+                    )
+                },
+                onUpdateSavingsGoal = { goalId, name, targetPaise, targetDateMillis, note, currencyCode ->
+                    passbookViewModel.updateSavingsGoal(
+                        goalId = goalId,
+                        name = name,
+                        targetAmountPaise = targetPaise,
+                        targetDateEpochMillis = targetDateMillis,
+                        note = note,
+                        currencyCode = currencyCode,
+                    )
+                },
+                onSetSavingsGoalArchived = { goalId, archived ->
+                    passbookViewModel.setSavingsGoalArchived(goalId = goalId, archived = archived)
+                },
+                onDeleteSavingsGoal = { goalId ->
+                    passbookViewModel.deleteSavingsGoal(goalId = goalId)
+                },
+                onLogSavingsGoalContribution = { goalId, amountPaise, note ->
+                    passbookViewModel.logSavingsGoalContribution(
+                        goalId = goalId,
+                        amountPaise = amountPaise,
+                        note = note,
+                    )
+                },
+                onDeleteSavingsGoalContribution = { contributionId ->
+                    passbookViewModel.deleteSavingsGoalContribution(contributionId = contributionId)
+                },
+                onCreateIouEntry = { counterpartyName, direction, principalPaise, sourceTxId, dueDateMillis, note, currencyCode ->
+                    passbookViewModel.createIouEntry(
+                        counterpartyName = counterpartyName,
+                        direction = direction,
+                        principalAmountPaise = principalPaise,
+                        sourceTransactionId = sourceTxId,
+                        dueDateEpochMillis = dueDateMillis,
+                        note = note,
+                        currencyCode = currencyCode,
+                    )
+                },
+                onUpdateIouEntry = { iouId, counterpartyName, direction, principalPaise, dueDateMillis, note, currencyCode ->
+                    passbookViewModel.updateIouEntry(
+                        iouId = iouId,
+                        counterpartyName = counterpartyName,
+                        direction = direction,
+                        principalAmountPaise = principalPaise,
+                        dueDateEpochMillis = dueDateMillis,
+                        note = note,
+                        currencyCode = currencyCode,
+                    )
+                },
+                onDeleteIouEntry = { iouId ->
+                    passbookViewModel.deleteIouEntry(iouId = iouId)
+                },
+                onRecordIouSettlement = { iouId, amountPaise, repaymentTxId, note ->
+                    passbookViewModel.recordIouSettlement(
+                        iouId = iouId,
+                        amountPaise = amountPaise,
+                        repaymentTransactionId = repaymentTxId,
+                        note = note,
+                    )
+                },
+                onDeleteIouSettlement = { settlementId ->
+                    passbookViewModel.deleteIouSettlement(settlementId = settlementId)
+                },
+                onSaveTransactionBillSplit = {
+                    transactionId,
+                    transactionAmountPaise,
+                    splitMode,
+                    currencyCode,
+                    participants,
+                    note,
+                    allowDeleteSettledIouIds,
+                    ->
+                    passbookViewModel.saveTransactionBillSplit(
+                        transactionId = transactionId,
+                        transactionAmountPaise = transactionAmountPaise,
+                        splitMode = splitMode,
+                        currencyCode = currencyCode,
+                        participants = participants,
+                        note = note,
+                        allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                    )
+                },
+                onClearTransactionBillSplit = { transactionId, allowDeleteSettledIouIds ->
+                    passbookViewModel.clearTransactionBillSplit(
+                        transactionId = transactionId,
+                        allowDeleteSettledIouIds = allowDeleteSettledIouIds,
+                    )
+                },
+                onCreateManualAccount = { name, side, category, balancePaise, note ->
+                    passbookViewModel.createManualAccount(
+                        name = name,
+                        side = side,
+                        category = category,
+                        currentBalancePaise = balancePaise,
+                        note = note,
+                    )
+                },
+                onUpdateManualAccount = { accountId, name, side, category, balancePaise, note ->
+                    passbookViewModel.updateManualAccount(
+                        accountId = accountId,
+                        name = name,
+                        side = side,
+                        category = category,
+                        currentBalancePaise = balancePaise,
+                        note = note,
+                    )
+                },
+                onSetManualAccountHidden = { accountId, hidden ->
+                    passbookViewModel.setManualAccountHidden(accountId = accountId, hidden = hidden)
+                },
+                onDeleteManualAccount = { accountId ->
+                    passbookViewModel.deleteManualAccount(accountId = accountId)
+                },
+                onOpenCsvImportSheet = passbookViewModel::openCsvImportSheet,
+                onDismissCsvImportSheet = passbookViewModel::dismissCsvImportSheet,
+                onLoadCsvForImport = passbookViewModel::loadCsvForImport,
+                onUpdateCsvColumnMapping = passbookViewModel::updateCsvColumnMapping,
+                onProceedToCsvImportPreview = passbookViewModel::proceedToCsvImportPreview,
+                onReturnToCsvColumnMapping = passbookViewModel::returnToCsvColumnMapping,
+                onToggleCsvDuplicateInclusion = { lineNumber, _ ->
+                    passbookViewModel.toggleCsvDuplicateInclusion(lineNumber)
+                },
+                onConfirmCsvImportCommit = passbookViewModel::confirmCsvImportCommit,
+                onUndoCsvImportBatch = passbookViewModel::undoCsvImportBatch,
+                onExportCsvStarterTemplate = passbookViewModel::exportCsvStarterTemplate,
+                onExportCsvErrorReport = passbookViewModel::exportCsvErrorReport,
+                onDismissCsvImportFeedback = passbookViewModel::dismissCsvImportFeedback,
+                onSaveManualRecurringTemplate = { template ->
+                    passbookViewModel.saveManualRecurringTemplate(template)
+                },
+                onDeleteManualRecurringTemplate = passbookViewModel::deleteManualRecurringTemplate,
+                onConfirmDueManualRecurringOccurrence = passbookViewModel::confirmDueManualRecurringOccurrence,
+                onConfirmEditedDueManualRecurringOccurrence = passbookViewModel::confirmEditedDueManualRecurringOccurrence,
+                onSkipDueManualRecurringOccurrence = passbookViewModel::skipDueManualRecurringOccurrence,
+            )
+        }
 
         val activeMode = passbookAuthMode
         if (activeMode != null) {

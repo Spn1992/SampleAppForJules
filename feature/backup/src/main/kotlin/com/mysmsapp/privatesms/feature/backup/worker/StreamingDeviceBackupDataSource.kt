@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 import android.content.Context
 import android.database.Cursor
 import android.provider.Telephony
+import android.util.Base64
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
@@ -35,6 +36,7 @@ import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
@@ -66,6 +68,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceB
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookReceiptAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
@@ -127,6 +130,7 @@ internal class StreamingDeviceBackupDataSource(
     override val createdAtEpochMs: Long,
     private val simMetadataProvider: BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context),
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor> = emptySet(),
+    private val receiptVaultCrypto: PassbookReceiptVaultCrypto = PassbookReceiptVaultCrypto(context),
 ) : StreamingBackupDataSource,
     ScheduledMmsAttachmentStreamProvider,
     PassbookRefundLinkBackupDataSource {
@@ -1210,6 +1214,49 @@ internal class StreamingDeviceBackupDataSource(
                         note = entity.note,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookReceiptAttachments(): Flow<PassbookReceiptAttachmentBackupRecord> =
+        flow {
+            val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                val decryptedBytes =
+                    runCatching {
+                        receiptVaultCrypto.decryptReceipt(
+                            relativeFilePath = entity.relativeFilePath,
+                            attachmentId = entity.attachmentId,
+                            mimeType = entity.mimeType,
+                            expectedSha256Hex = entity.sha256Hex,
+                        )
+                    }.getOrNull() ?: continue
+                if (decryptedBytes.isEmpty() ||
+                    decryptedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES
+                ) {
+                    continue
+                }
+                val computedSha256 = PassbookReceiptVaultCrypto.computeSha256Hex(decryptedBytes)
+                if (!computedSha256.equals(entity.sha256Hex, ignoreCase = true)) {
+                    continue
+                }
+                val payloadBase64 = Base64.encodeToString(decryptedBytes, Base64.NO_WRAP)
+                emit(
+                    PassbookReceiptAttachmentBackupRecord(
+                        attachmentId = entity.attachmentId,
+                        transactionId = entity.transactionId,
+                        displayName = entity.displayName,
+                        mimeType = entity.mimeType,
+                        plaintextByteSize = decryptedBytes.size.toLong(),
+                        sha256Hex = computedSha256,
+                        imageWidth = entity.imageWidth,
+                        imageHeight = entity.imageHeight,
+                        pageCount = entity.pageCount,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        payloadBase64 = payloadBase64,
                     ),
                 )
             }
