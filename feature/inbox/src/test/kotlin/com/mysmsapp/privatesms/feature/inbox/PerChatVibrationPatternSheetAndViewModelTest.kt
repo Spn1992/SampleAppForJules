@@ -404,6 +404,8 @@ class PerChatVibrationPatternSheetAndViewModelTest {
                         throw IllegalStateException("Simulated SQLCipher write failure")
 
                     override suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>) = Unit
+
+                    override suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int = 0
                 }
             val failingVm = buildViewModel(preferenceDao = failingDao)
             failingVm.bindConversation(senderAddress = "+15550717", threadId = 717L)

@@ -154,15 +154,14 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.launchGuarded
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
-import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
-import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
@@ -1613,7 +1612,7 @@ class MainActivity : FragmentActivity() {
                                     fun runThreadTriageAction(
                                         targetThreads: List<InboxThreadSummary>,
                                         @PluralsRes feedbackPluralsRes: Int,
-                                        updateAction: suspend () -> List<Pair<String, ThreadTriageStateEntity?>>,
+                                        updateAction: suspend () -> ThreadTriageRollbackSnapshot,
                                     ) {
                                         resumeScope.launch(Dispatchers.IO) {
                                             val result = runSuspendCatching { updateAction() }
@@ -2775,17 +2774,16 @@ class MainActivity : FragmentActivity() {
                                                         R.plurals.inbox_feedback_unmuted_conversations
                                                     },
                                             ) {
-                                                val previous =
+                                                if (muted) {
                                                     updateThreadTriageFlags(targetThreads) { existing, now ->
                                                         existing.copy(
-                                                            isMuted = muted,
+                                                            isMuted = true,
                                                             updatedAtMillis = now,
                                                         )
                                                     }
-                                                if (!muted) {
-                                                    clearStaleSnoozeOnUnmute(targetThreads)
+                                                } else {
+                                                    clearSnoozeThreads(targetThreads)
                                                 }
-                                                previous
                                             }
                                         },
                                         onSnoozeThreads = { targetThreads, preset ->
@@ -3717,8 +3715,8 @@ class MainActivity : FragmentActivity() {
     private suspend fun updateThreadTriageFlags(
         threads: List<InboxThreadSummary>,
         transform: (ThreadTriageStateEntity, Long) -> ThreadTriageStateEntity,
-    ): List<Pair<String, ThreadTriageStateEntity?>> {
-        if (threads.isEmpty()) return emptyList()
+    ): ThreadTriageRollbackSnapshot {
+        if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
         val dao = privateSmsDatabase.get().threadTriageStateDao()
         val previous =
             updateThreadTriageFlagsInDao(
@@ -3727,56 +3725,57 @@ class MainActivity : FragmentActivity() {
                 transform = transform,
             )
         backgroundInboxSorter.refreshInboxIfAuthorized()
-        return previous
+        return ThreadTriageRollbackSnapshot(triageStates = previous)
     }
 
-    private suspend fun restoreThreadTriageSnapshots(previous: List<Pair<String, ThreadTriageStateEntity?>>) {
+    private suspend fun restoreThreadTriageSnapshots(previous: ThreadTriageRollbackSnapshot) {
         if (previous.isEmpty()) return
-        val dao = privateSmsDatabase.get().threadTriageStateDao()
-        restoreThreadTriageSnapshotsInDao(dao = dao, previous = previous)
+        val db = privateSmsDatabase.get()
+        db.withTransaction {
+            restoreThreadTriageRollbackSnapshotInDaos(
+                threadTriageStateDao = db.threadTriageStateDao(),
+                appMetadataDao = db.appMetadataDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                snapshot = previous,
+            )
+        }
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
     private suspend fun snoozeThreads(
         threads: List<InboxThreadSummary>,
         preset: ChatSnoozePreset,
-    ): List<Pair<String, ThreadTriageStateEntity?>> {
-        if (threads.isEmpty()) return emptyList()
+    ): ThreadTriageRollbackSnapshot {
+        if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
         val db = privateSmsDatabase.get()
         val previous =
-            snoozeThreadsInDaos(
-                appMetadataDao = db.appMetadataDao(),
-                threadTriageStateDao = db.threadTriageStateDao(),
-                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
-                threads = threads,
-                preset = preset,
-            )
+            db.withTransaction {
+                snoozeThreadsInDaos(
+                    appMetadataDao = db.appMetadataDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    threads = threads,
+                    preset = preset,
+                )
+            }
         backgroundInboxSorter.refreshInboxIfAuthorized()
         return previous
     }
 
-    private suspend fun clearSnoozeThreads(threads: List<InboxThreadSummary>): List<Pair<String, ThreadTriageStateEntity?>> {
-        if (threads.isEmpty()) return emptyList()
+    private suspend fun clearSnoozeThreads(threads: List<InboxThreadSummary>): ThreadTriageRollbackSnapshot {
+        if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
         val db = privateSmsDatabase.get()
         val previous =
-            clearThreadsSnoozeInDaos(
-                appMetadataDao = db.appMetadataDao(),
-                threadTriageStateDao = db.threadTriageStateDao(),
-                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
-                threads = threads,
-            )
+            db.withTransaction {
+                clearThreadsSnoozeInDaos(
+                    appMetadataDao = db.appMetadataDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    threads = threads,
+                )
+            }
         backgroundInboxSorter.refreshInboxIfAuthorized()
         return previous
-    }
-
-    private suspend fun clearStaleSnoozeOnUnmute(threads: List<InboxThreadSummary>) {
-        if (threads.isEmpty()) return
-        val db = privateSmsDatabase.get()
-        clearStaleSnoozeOnUnmuteInDaos(
-            appMetadataDao = db.appMetadataDao(),
-            conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
-            threads = threads,
-        )
     }
 
     private suspend fun toggleThreadsReadState(
@@ -7344,10 +7343,10 @@ internal suspend fun snoozeThreadsInDaos(
     threads: List<InboxThreadSummary>,
     preset: ChatSnoozePreset,
     nowMillis: Long = System.currentTimeMillis(),
-): List<Pair<String, ThreadTriageStateEntity?>> {
-    if (threads.isEmpty()) return emptyList()
+): ThreadTriageRollbackSnapshot {
+    if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
     val untilMillis = computeChatSnoozeUntilEpochMillis(preset = preset, nowMillis = nowMillis)
-    val previous =
+    val triageSnapshots =
         updateThreadTriageFlagsInDao(
             dao = threadTriageStateDao,
             threads = threads,
@@ -7358,33 +7357,25 @@ internal suspend fun snoozeThreadsInDaos(
                 updatedAtMillis = now,
             )
         }
-    for (thread in threads) {
-        val threadIdOpt = thread.threadId.takeIf { it > 0L }
-        val sender = thread.senderAddress
-        appMetadataDao.upsertValue(
-            key = resolveInboxSnoozeMetadataKey(thread),
-            value = untilMillis.toString(),
+    val metadataSnapshots =
+        upsertSnoozeMetadataInDao(
+            appMetadataDao = appMetadataDao,
+            threads = threads,
+            untilMillis = untilMillis,
             nowMillis = nowMillis,
         )
-        val canonicalPrefKey =
-            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
-                ?: thread.threadKey
-        val existingPref =
-            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
-                dao = conversationNotificationPreferenceDao,
-                threadId = threadIdOpt,
-                sender = sender,
-            )
-        conversationNotificationPreferenceDao.upsert(
-            (existingPref ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
-                alertLevel = ConversationAlertLevel.MUTED.name,
-                isMuted = true,
-                mutedUntilEpochMillis = untilMillis,
-                updatedAtEpochMillis = nowMillis,
-            ),
+    val preferenceSnapshots =
+        upsertSnoozePreferencesInDao(
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            threads = threads,
+            untilMillis = untilMillis,
+            nowMillis = nowMillis,
         )
-    }
-    return previous
+    return ThreadTriageRollbackSnapshot(
+        triageStates = triageSnapshots,
+        appMetadata = metadataSnapshots,
+        notificationPreferences = preferenceSnapshots,
+    )
 }
 
 @Suppress("LongParameterList")
@@ -7394,9 +7385,9 @@ internal suspend fun clearThreadsSnoozeInDaos(
     conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
     threads: List<InboxThreadSummary>,
     nowMillis: Long = System.currentTimeMillis(),
-): List<Pair<String, ThreadTriageStateEntity?>> {
-    if (threads.isEmpty()) return emptyList()
-    val previous =
+): ThreadTriageRollbackSnapshot {
+    if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
+    val triageSnapshots =
         updateThreadTriageFlagsInDao(
             dao = threadTriageStateDao,
             threads = threads,
@@ -7407,13 +7398,14 @@ internal suspend fun clearThreadsSnoozeInDaos(
                 updatedAtMillis = now,
             )
         }
-    clearStaleSnoozeOnUnmuteInDaos(
-        appMetadataDao = appMetadataDao,
-        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
-        threads = threads,
-        nowMillis = nowMillis,
-    )
-    return previous
+    val clearedStores =
+        clearStaleSnoozeOnUnmuteInDaos(
+            appMetadataDao = appMetadataDao,
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            threads = threads,
+            nowMillis = nowMillis,
+        )
+    return clearedStores.copy(triageStates = triageSnapshots)
 }
 
 internal suspend fun clearStaleSnoozeOnUnmuteInDaos(
@@ -7421,39 +7413,21 @@ internal suspend fun clearStaleSnoozeOnUnmuteInDaos(
     conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
     threads: List<InboxThreadSummary>,
     nowMillis: Long = System.currentTimeMillis(),
-) {
-    if (threads.isEmpty()) return
-    for (thread in threads) {
-        val threadIdOpt = thread.threadId.takeIf { it > 0L }
-        val sender = thread.senderAddress
-        val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadIdOpt, sender)
-        snoozeKeys.forEach { key -> appMetadataDao.deleteByKey(key) }
-        val existingPref =
-            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
-                dao = conversationNotificationPreferenceDao,
-                threadId = threadIdOpt,
-                sender = sender,
-            )
-        if (existingPref != null && existingPref.hasMutedOrTimedSnoozeState()) {
-            val updatedAlertLevel =
-                if (existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true)) {
-                    ConversationAlertLevel.DEFAULT.name
-                } else {
-                    existingPref.alertLevel
-                }
-            conversationNotificationPreferenceDao.upsert(
-                existingPref.copy(
-                    alertLevel = updatedAlertLevel,
-                    isMuted = false,
-                    mutedUntilEpochMillis = null,
-                    updatedAtEpochMillis = nowMillis,
-                ),
-            )
-        }
-    }
+): ThreadTriageRollbackSnapshot {
+    if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
+    val metadataSnapshots =
+        clearSnoozeMetadataInDao(
+            appMetadataDao = appMetadataDao,
+            threads = threads,
+        )
+    val preferenceSnapshots =
+        clearSnoozePreferencesInDao(
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            threads = threads,
+            nowMillis = nowMillis,
+        )
+    return ThreadTriageRollbackSnapshot(
+        appMetadata = metadataSnapshots,
+        notificationPreferences = preferenceSnapshots,
+    )
 }
-
-private fun ConversationNotificationPreferenceEntity.hasMutedOrTimedSnoozeState(): Boolean =
-    isMuted ||
-        alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true) ||
-        mutedUntilEpochMillis != null
