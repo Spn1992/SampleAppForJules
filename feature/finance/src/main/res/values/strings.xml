@@ -946,8 +946,13 @@
     <string name="passbook_iou_entry_due_date">Due %1$s</string>
     <string name="passbook_iou_entry_linked_tx">Linked to transaction</string>
     <string name="passbook_iou_settle_cta">Settle</string>
+    <string name="passbook_iou_settle_cd">Settle %1$s IOU with %2$s, %3$s</string>
+    <string name="passbook_iou_settle_due_date_cd">Settle %1$s IOU with %2$s, %3$s, due %4$s</string>
     <string name="passbook_iou_view_history_cta">View settlement history</string>
-    <string name="passbook_iou_edit_cd">Edit IOU with %1$s</string>
+    <string name="passbook_iou_view_history_cd">View settlement history for %1$s IOU with %2$s, %3$s</string>
+    <string name="passbook_iou_view_history_due_date_cd">View settlement history for %1$s IOU with %2$s, %3$s, due %4$s</string>
+    <string name="passbook_iou_edit_cd">Edit %1$s IOU with %2$s, %3$s</string>
+    <string name="passbook_iou_edit_due_date_cd">Edit %1$s IOU with %2$s, %3$s, due %4$s</string>
     <string name="passbook_iou_editor_create_title">Add IOU</string>
     <string name="passbook_iou_editor_edit_title">Edit IOU</string>
     <string name="passbook_iou_editor_counterparty_label">Friend or counterparty</string>
