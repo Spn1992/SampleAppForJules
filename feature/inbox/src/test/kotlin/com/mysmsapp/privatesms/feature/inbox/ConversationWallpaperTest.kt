@@ -119,10 +119,6 @@ class ConversationWallpaperTest {
 
         val photo = ChatWallpaperConfig.photo("wp_abc123.jpg", dimInDarkTheme = true, dimAmount = 0.25f)
         assertEquals(photo, ChatWallpaperConfig.fromStorageJson(photo.toStorageJson()))
-        assertFalse(photo.isBackupEligible)
-        assertTrue(solid.isBackupEligible)
-        assertTrue(gradient.isBackupEligible)
-        assertTrue(pattern.isBackupEligible)
 
         val traversal = ChatWallpaperConfig.fromStorageJson("""{"v":1,"kind":"PHOTO","photoFileName":"../secret.jpg"}""")
         assertEquals(ChatWallpaperConfig.DEFAULT, traversal)

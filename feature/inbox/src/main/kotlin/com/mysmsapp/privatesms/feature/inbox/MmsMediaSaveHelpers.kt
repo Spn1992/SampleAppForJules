@@ -10,7 +10,6 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
-import androidx.annotation.StringRes
 import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
@@ -45,7 +44,6 @@ internal data class MmsMediaStoreDestination(
     val collectionUri: Uri,
     val relativePath: String,
     val destinationLabel: String,
-    @StringRes val destinationLabelResId: Int,
 )
 
 internal fun resolveSaveFilename(
@@ -92,28 +90,24 @@ internal fun resolveMediaStoreDestination(
                 collectionUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_PICTURES,
                 destinationLabel = context?.getString(R.string.inbox_media_save_destination_gallery) ?: "Gallery",
-                destinationLabelResId = R.string.inbox_media_save_destination_gallery,
             )
         normalizedMime.startsWith("video/") ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_MOVIES,
                 destinationLabel = context?.getString(R.string.inbox_media_save_destination_gallery) ?: "Gallery",
-                destinationLabelResId = R.string.inbox_media_save_destination_gallery,
             )
         normalizedMime.startsWith("audio/") ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_MUSIC,
                 destinationLabel = context?.getString(R.string.inbox_media_save_destination_music) ?: "Music",
-                destinationLabelResId = R.string.inbox_media_save_destination_music,
             )
         else ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_DOWNLOADS,
                 destinationLabel = context?.getString(R.string.inbox_media_save_destination_downloads) ?: "Downloads",
-                destinationLabelResId = R.string.inbox_media_save_destination_downloads,
             )
     }
 

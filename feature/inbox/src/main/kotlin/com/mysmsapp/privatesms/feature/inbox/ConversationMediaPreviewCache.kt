@@ -202,10 +202,6 @@ internal object ConversationMediaPreviewCache {
         store.putVCardName(uriKey, formattedName)
     }
 
-    fun onTrimMemory(level: Int) {
-        store.handleTrimMemory(level)
-    }
-
     fun evictAll() {
         store.evictAll()
     }

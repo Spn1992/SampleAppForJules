@@ -254,9 +254,6 @@ data class ChatWallpaperConfig(
     val isDefault: Boolean
         get() = kind == ChatWallpaperKind.DEFAULT
 
-    val isBackupEligible: Boolean
-        get() = kind == ChatWallpaperKind.SOLID || kind == ChatWallpaperKind.GRADIENT || kind == ChatWallpaperKind.PATTERN
-
     val sanitizedDimAmount: Float
         get() = sanitizeDimAmount(dimAmount)
 
