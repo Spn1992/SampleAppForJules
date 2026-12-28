@@ -83,4 +83,33 @@ internal object SuppressionSqlPredicates {
             )
         )
         """
+
+    /**
+     * SQL predicate excluding `sms_message_meta` rows whose `smsId` (`sms:<id>` or `mms:<id>`)
+     * matches a `VAULT_OWNED` or `TRASH_OWNED` row in `suppression_tombstone`.
+     *
+     * Uses a correlated `NOT EXISTS` probe seeking the covering index
+     * `index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id` per candidate
+     * row while preserving exact string equality so malformed or leading-zero IDs (e.g.,
+     * `sms:0123`, `sms:abc`) do not falsely match integer `CAST` values.
+     *
+     * **Required table alias:** Callers MUST alias `sms_message_meta` as `m` (e.g.,
+     * `FROM sms_message_meta AS m`) so all `m.smsId` references resolve at Room compile time.
+     */
+    internal const val SMS_MESSAGE_META_NOT_SUPPRESSED_SQL =
+        """
+        NOT EXISTS (
+            SELECT 1 FROM suppression_tombstone st
+            WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+              AND st.protocol = CASE
+                  WHEN m.smsId LIKE 'sms:%' THEN 'SMS'
+                  WHEN m.smsId LIKE 'mms:%' THEN 'MMS'
+              END
+              AND st.suppressed_provider_id = CAST(SUBSTR(m.smsId, 5) AS INTEGER)
+              AND (
+                  (st.protocol = 'SMS' AND m.smsId = 'sms:' || st.suppressed_provider_id)
+                  OR (st.protocol = 'MMS' AND m.smsId = 'mms:' || st.suppressed_provider_id)
+              )
+        )
+        """
 }

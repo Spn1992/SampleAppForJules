@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.database.SuppressionSqlPredicates.OFFER_NOT_SUPPRESSED_SQL
+import com.mysmsapp.privatesms.core.database.SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.TransactionDirection
@@ -267,17 +268,10 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT smsId, senderAddress, previewBody, timestampEpochMillis, category, simSlot
-        FROM sms_message_meta
-        WHERE smsId NOT IN (
-            SELECT CASE protocol
-                WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
-                WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
-            END
-            FROM suppression_tombstone
-            WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-        )
-        ORDER BY timestampEpochMillis DESC
+        SELECT m.smsId, m.senderAddress, m.previewBody, m.timestampEpochMillis, m.category, m.simSlot
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
         LIMIT :limit
         """,
     )
@@ -312,14 +306,7 @@ interface PassbookDao {
         WHERE m.smsId IN (:smsIds)
           AND a.passbookEligible = 1
           AND a.phishingFlagged = 0
-          AND m.smsId NOT IN (
-              SELECT CASE protocol
-                  WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
-                  WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
-              END
-              FROM suppression_tombstone
-              WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-          )
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
         """,
     )
     suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity>

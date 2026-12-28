@@ -507,4 +507,141 @@ class CoreDatabaseLoopFindingsRegressionTest {
             // Golden Message Safety: source SMS row remains untouched
             assertNotNull(passbookDao.getSmsById("sms:701"))
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Wave N998 - observeRecentQuarantineCandidates correlated NOT EXISTS preserves exact id parity and avoids LIST SUBQUERY`() =
+        runTest {
+            val now = 1_766_200_000_000L
+            val passbookDao = db.passbookDao()
+            val vaultDao = db.vaultTrashDao()
+
+            val ids =
+                listOf(
+                    "sms:202",
+                    "sms:0202",
+                    "sms:202extra",
+                    "sms:abc",
+                    "SMS:202",
+                    "202",
+                    "unprefixed-202",
+                    "mms:202",
+                    "mms:203",
+                    "mms:0203",
+                    "sms:203",
+                    "sms:0",
+                    "sms:204",
+                )
+            passbookDao.upsertSmsMessages(
+                ids.mapIndexed { idx, id ->
+                    SmsMessageMetaEntity(
+                        smsId = id,
+                        senderAddress = "+91980000${1000 + idx}",
+                        previewBody = "Preview $id",
+                        timestampEpochMillis = now + (idx + 1) * 1_000L,
+                        simSlot = 0,
+                        category = SmsCategory.GENERAL.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                },
+            )
+
+            // Suppress SMS 202 (VAULT_OWNED), MMS 203 (TRASH_OWNED), and SMS 0 (VAULT_OWNED).
+            // Seed PROVIDER_BACKED for SMS 204 to confirm only VAULT_OWNED / TRASH_OWNED are hidden.
+            val tombstones =
+                listOf(
+                    Triple(MessageProtocol.SMS, 202L, MessageStorageState.VAULT_OWNED),
+                    Triple(MessageProtocol.MMS, 203L, MessageStorageState.TRASH_OWNED),
+                    Triple(MessageProtocol.SMS, 0L, MessageStorageState.VAULT_OWNED),
+                    Triple(MessageProtocol.SMS, 204L, MessageStorageState.PROVIDER_BACKED),
+                )
+            tombstones.forEachIndexed { idx, (protocol, providerId, state) ->
+                val metaId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            protocol = protocol,
+                            providerMessageId = providerId,
+                            threadId = 300L + idx,
+                            address = "+919800009$idx",
+                            displayTitle = "Sender $idx",
+                            timestampMillis = now + idx * 1_000L,
+                            isRead = true,
+                            storageState = state,
+                            previewSummary = "Secret $idx",
+                            createdAtMillis = now,
+                            updatedAtMillis = now,
+                        ),
+                    )
+                vaultDao.upsertSuppressionTombstone(
+                    SuppressionTombstoneEntity(
+                        messageMetaId = metaId,
+                        protocol = protocol,
+                        suppressedProviderId = providerId,
+                        suppressedProviderUri = "content://${protocol.name.lowercase()}/$providerId",
+                        envelopeFingerprint = "fp-n998-$protocol-$providerId",
+                        ownershipState = state,
+                        createdAtMillis = now,
+                    ),
+                )
+            }
+
+            // Verify exact filtering parity and descending timestamp order
+            val candidates = passbookDao.observeRecentQuarantineCandidates(limit = 50).first()
+            assertEquals(
+                listOf(
+                    "sms:204",
+                    "sms:203",
+                    "mms:0203",
+                    "mms:202",
+                    "unprefixed-202",
+                    "202",
+                    "SMS:202",
+                    "sms:abc",
+                    "sms:202extra",
+                    "sms:0202",
+                ),
+                candidates.map { it.smsId },
+            )
+
+            val plan =
+                explainQueryPlan(
+                    db.openHelper.writableDatabase,
+                    """
+                    SELECT m.smsId, m.senderAddress, m.previewBody, m.timestampEpochMillis, m.category, m.simSlot
+                    FROM sms_message_meta AS m
+                    WHERE ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
+                    ORDER BY m.timestampEpochMillis DESC
+                    LIMIT 50
+                    """.trimIndent(),
+                )
+            assertTrue("Expected CORRELATED SCALAR SUBQUERY, got: $plan", plan.contains("CORRELATED SCALAR SUBQUERY"))
+            assertTrue(
+                "Expected covering-index three-column seek on suppression_tombstone, got: $plan",
+                plan.contains(
+                    "USING COVERING INDEX index_suppression_tombstone_ownership_state_protocol_suppressed_provider_id " +
+                        "(ownership_state=? AND protocol=? AND suppressed_provider_id=?)",
+                ),
+            )
+            assertFalse("Must not materialize LIST SUBQUERY, got: $plan", plan.contains("LIST SUBQUERY"))
+        }
+
+    private fun explainQueryPlan(
+        sqliteDb: SupportSQLiteDatabase,
+        sql: String,
+    ): String {
+        val details = mutableListOf<String>()
+        sqliteDb.query("EXPLAIN QUERY PLAN $sql").use { cursor ->
+            val detailCol = cursor.getColumnIndex("detail")
+            val index = if (detailCol >= 0) detailCol else cursor.columnCount - 1
+            while (cursor.moveToNext()) {
+                details +=
+                    cursor
+                        .getString(index)
+                        .replace("SEARCH TABLE ", "SEARCH ")
+                        .replace("SCAN TABLE ", "SCAN ")
+            }
+        }
+        return details.joinToString(separator = " | ")
+    }
 }
