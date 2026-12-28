@@ -154,7 +154,7 @@ internal fun lockAppSessionsOnBackground(
     }
     var shouldCancelBudgetAlertNotifications = false
     financeAuthSessionManager?.let { authManager ->
-        authManager.lockSession()
+        authManager.lockSessionOnBackground()
         if (!shouldCancelAllNotifications && authManager.isFinanceLocked()) {
             shouldCancelBudgetAlertNotifications = true
         }

@@ -1482,6 +1482,24 @@ fun PassbookScreen(
             showIntrusionLogSheet = false
         }
     }
+    val receiptCallbacks = LocalPassbookReceiptHostCallbacks.current
+    val receiptPickerGraceCallbacks = LocalPassbookReceiptPickerGraceCallbacks.current
+    var expiredReceiptPickerFeedback by rememberSaveable { mutableStateOf<String?>(null) }
+    val receiptPickerLaunchers =
+        rememberPassbookReceiptPickerLaunchers(
+            context = context,
+            isFinanceLocked = state.isFinanceLocked || receiptCallbacks?.isFinanceLocked == true,
+            onAttachReceipt = receiptCallbacks?.onAttachReceipt,
+            onBeforeLaunchPicker = {
+                expiredReceiptPickerFeedback = null
+                receiptPickerGraceCallbacks?.onBeforeLaunchPicker?.invoke()
+            },
+            onPickerReturned = receiptPickerGraceCallbacks?.onPickerReturned,
+            onPickerBlockedWhileLocked = { message ->
+                expiredReceiptPickerFeedback = message
+            },
+        )
+    val effectiveAuthFeedbackMessage = authFeedbackMessage ?: expiredReceiptPickerFeedback
 
     Box(
         modifier =
@@ -1515,7 +1533,7 @@ fun PassbookScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     LockedPassbookCard(
-                        authFeedbackMessage = authFeedbackMessage,
+                        authFeedbackMessage = effectiveAuthFeedbackMessage,
                         onUnlockWithBiometrics = onUnlockWithBiometrics,
                         onUnlockWithPin = onUnlockWithPin,
                     )
@@ -1703,7 +1721,7 @@ fun PassbookScreen(
                                 hasLoadError = resolvedLoadErrorMessage != null,
                                 isFinanceLockEnabled = state.isFinanceLockEnabled,
                                 hasIntrusionAlert = canShowFinanceIntrusionAudit && unacknowledgedIntrusionCount > 0,
-                                hasAuthFeedback = !authFeedbackMessage.isNullOrBlank(),
+                                hasAuthFeedback = !effectiveAuthFeedbackMessage.isNullOrBlank(),
                                 isExportingCsv = state.isExportingCsv,
                                 hasCsvFeedback = !effectiveCsvFeedback.isNullOrBlank(),
                                 showPeriodHeader = effectiveSelectedTab != PassbookTab.TRACKERS,
@@ -1780,23 +1798,17 @@ fun PassbookScreen(
                                     )
                                 },
                                 authFeedbackBanner = {
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.errorContainer,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                                .semantics { liveRegion = LiveRegionMode.Polite }
-                                                .testTag("passbook_auth_feedback"),
-                                    ) {
-                                        Text(
-                                            text = checkNotNull(authFeedbackMessage),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        )
-                                    }
+                                    PassbookAuthFeedbackBanner(
+                                        message = checkNotNull(effectiveAuthFeedbackMessage),
+                                        onDismiss =
+                                            if (authFeedbackMessage.isNullOrBlank() &&
+                                                !expiredReceiptPickerFeedback.isNullOrBlank()
+                                            ) {
+                                                { expiredReceiptPickerFeedback = null }
+                                            } else {
+                                                null
+                                            },
+                                    )
                                 },
                                 csvExportingBanner = {
                                     AccessibleStatusBanner(
@@ -3099,6 +3111,7 @@ fun PassbookScreen(
                 onOpenSourceSms = { smsId ->
                     onOpenSourceSms(smsId)
                 },
+                receiptPickerLaunchers = receiptPickerLaunchers,
             )
         }
 
@@ -3676,6 +3689,55 @@ internal fun FinanceLockActiveBanner(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookAuthFeedbackBanner(
+    message: String,
+    onDismiss: (() -> Unit)?,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("passbook_auth_feedback"),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            if (onDismiss != null) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag(PassbookReceiptTestTags.LOCKED_PICKER_FEEDBACK_DISMISS_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.passbook_receipt_dismiss_feedback_cd),
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
     }
@@ -5138,6 +5200,7 @@ private fun TransactionDetailOverlay(
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onSaveOverrideWithAmount: ((FinancialTransactionState, String?, Long?) -> Unit)? = null,
     onOpenSourceSms: (String) -> Unit,
+    receiptPickerLaunchers: PassbookReceiptPickerLaunchers,
 ) {
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
     var merchantInput by remember(transaction.id) { mutableStateOf(transaction.merchantDisplayName) }
@@ -5170,12 +5233,6 @@ private fun TransactionDetailOverlay(
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
     val receiptCallbacks = LocalPassbookReceiptHostCallbacks.current
-    val receiptPickerLaunchers =
-        rememberPassbookReceiptPickerLaunchers(
-            context = LocalContext.current,
-            isFinanceLocked = receiptCallbacks?.isFinanceLocked == true,
-            onAttachReceipt = receiptCallbacks?.onAttachReceipt,
-        )
     val receiptAttachments = receiptCallbacks?.attachmentsByTransactionId?.get(transaction.id).orEmpty()
     val canAttachReceipt = receiptCallbacks != null && !receiptCallbacks.isFinanceLocked && receiptCallbacks.onAttachReceipt != null
     var previewingReceipt by remember(transaction.id) { mutableStateOf<PassbookReceiptAttachment?>(null) }

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -35,7 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -82,11 +86,23 @@ object PassbookReceiptTestTags {
     const val VIEWER_PDF_PAGE_INDICATOR = "detail_receipt_viewer_pdf_page_indicator"
     const val VIEWER_PDF_PREV = "detail_receipt_viewer_pdf_prev"
     const val VIEWER_PDF_NEXT = "detail_receipt_viewer_pdf_next"
+    const val LOCKED_PICKER_FEEDBACK_DISMISS_BUTTON = "passbook_locked_receipt_picker_feedback_dismiss"
 
     fun chipTag(attachmentId: String): String = "detail_receipt_chip_$attachmentId"
 
     fun deleteButtonTag(attachmentId: String): String = "detail_receipt_delete_$attachmentId"
 }
+
+internal const val RECEIPT_PICKER_LOCKED_FEEDBACK_MESSAGE =
+    "Finance Passbook locked while the receipt picker was open. Unlock and select the receipt again."
+
+data class PassbookReceiptPickerGraceCallbacks(
+    val onBeforeLaunchPicker: () -> Unit = {},
+    val onPickerReturned: () -> Boolean = { true },
+)
+
+val LocalPassbookReceiptPickerGraceCallbacks =
+    staticCompositionLocalOf<PassbookReceiptPickerGraceCallbacks?> { null }
 
 internal class PassbookReceiptPickerLaunchers(
     val launchPhotoPicker: (String) -> Unit,
@@ -98,54 +114,90 @@ internal fun rememberPassbookReceiptPickerLaunchers(
     context: Context,
     isFinanceLocked: Boolean,
     onAttachReceipt: ((String, String, String, () -> java.io.InputStream?) -> Unit)?,
+    onBeforeLaunchPicker: (() -> Unit)? = null,
+    onPickerReturned: (() -> Boolean)? = null,
+    onPickerBlockedWhileLocked: ((String) -> Unit)? = null,
 ): PassbookReceiptPickerLaunchers {
-    var pendingTransactionId by remember { mutableStateOf<String?>(null) }
+    var pendingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentIsFinanceLocked by rememberUpdatedState(isFinanceLocked)
+    val currentOnAttachReceipt by rememberUpdatedState(onAttachReceipt)
+    val currentOnBeforeLaunch by rememberUpdatedState(onBeforeLaunchPicker)
+    val currentOnPickerReturned by rememberUpdatedState(onPickerReturned)
+    val currentOnPickerBlockedWhileLocked by rememberUpdatedState(onPickerBlockedWhileLocked)
+
+    fun handlePickerResult(
+        uri: Uri?,
+        fallback: Pair<String, String>,
+    ) {
+        val targetTxnId = pendingTransactionId
+        pendingTransactionId = null
+        val unlockedAfterConsume = currentOnPickerReturned?.invoke() ?: !currentIsFinanceLocked
+        val effectivelyLocked = currentIsFinanceLocked || !unlockedAfterConsume
+        if (uri == null || targetTxnId == null) {
+            return
+        }
+        if (effectivelyLocked) {
+            currentOnPickerBlockedWhileLocked?.invoke(RECEIPT_PICKER_LOCKED_FEEDBACK_MESSAGE)
+            return
+        }
+        dispatchPickedReceiptUri(
+            context = context,
+            uri = uri,
+            transactionId = targetTxnId,
+            fallback = fallback,
+            onAttachReceipt = currentOnAttachReceipt,
+        )
+    }
 
     val pickPhotoLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.PickVisualMedia(),
         ) { photoUri: Uri? ->
-            val targetTxnId = pendingTransactionId
-            pendingTransactionId = null
-            if (photoUri != null && targetTxnId != null && !isFinanceLocked) {
-                dispatchPickedReceiptUri(
-                    context = context,
-                    uri = photoUri,
-                    transactionId = targetTxnId,
-                    fallback = "receipt.jpg" to PassbookReceiptVaultCrypto.MIME_IMAGE_JPEG,
-                    onAttachReceipt = onAttachReceipt,
-                )
-            }
+            handlePickerResult(
+                uri = photoUri,
+                fallback = "receipt.jpg" to PassbookReceiptVaultCrypto.MIME_IMAGE_JPEG,
+            )
         }
 
     val openPdfLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument(),
         ) { pdfUri: Uri? ->
-            val targetTxnId = pendingTransactionId
-            pendingTransactionId = null
-            if (pdfUri != null && targetTxnId != null && !isFinanceLocked) {
-                dispatchPickedReceiptUri(
-                    context = context,
-                    uri = pdfUri,
-                    transactionId = targetTxnId,
-                    fallback = "receipt.pdf" to PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
-                    onAttachReceipt = onAttachReceipt,
-                )
-            }
+            handlePickerResult(
+                uri = pdfUri,
+                fallback = "receipt.pdf" to PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+            )
         }
 
     return remember(pickPhotoLauncher, openPdfLauncher) {
         PassbookReceiptPickerLaunchers(
             launchPhotoPicker = { transactionId ->
-                pendingTransactionId = transactionId
-                pickPhotoLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                if (!currentIsFinanceLocked) {
+                    pendingTransactionId = transactionId
+                    currentOnBeforeLaunch?.invoke()
+                    try {
+                        pickPhotoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    } catch (e: ActivityNotFoundException) {
+                        pendingTransactionId = null
+                        currentOnPickerReturned?.invoke()
+                        throw e
+                    }
+                }
             },
             launchPdfPicker = { transactionId ->
-                pendingTransactionId = transactionId
-                openPdfLauncher.launch(arrayOf(PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF))
+                if (!currentIsFinanceLocked) {
+                    pendingTransactionId = transactionId
+                    currentOnBeforeLaunch?.invoke()
+                    try {
+                        openPdfLauncher.launch(arrayOf(PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF))
+                    } catch (e: ActivityNotFoundException) {
+                        pendingTransactionId = null
+                        currentOnPickerReturned?.invoke()
+                        throw e
+                    }
+                }
             },
         )
     }
