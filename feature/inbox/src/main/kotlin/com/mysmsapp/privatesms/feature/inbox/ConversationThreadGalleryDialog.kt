@@ -95,6 +95,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
@@ -2073,7 +2075,7 @@ internal fun ThreadGalleryFileItemCard(
 }
 
 @Composable
-private fun ThreadGalleryStarredTab(
+internal fun ThreadGalleryStarredTab(
     items: List<ThreadGalleryStarredItem>,
     onShowInChat: (String) -> Unit,
     onUnstarMessage: ((String) -> Unit)?,
@@ -2169,39 +2171,42 @@ private fun ThreadGalleryStarredTab(
                     }
                 },
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = extended.starAccent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = senderDisplayName,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
-                    if (dateText.isNotEmpty()) {
-                        Text(
-                            text = dateText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
+                val senderMaxLines = adaptiveMaxLines()
+                val senderOverflow = adaptiveTextOverflow()
+                val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
+                AdaptiveHeaderRow(
+                    titleContent = { titleModifier ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = titleModifier,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = extended.starAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = senderDisplayName,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.onSurface,
+                                maxLines = senderMaxLines,
+                                overflow = senderOverflow,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    },
+                    trailingContent = {
+                        if (dateText.isNotEmpty()) {
+                            Text(
+                                text = dateText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    },
+                )
                 Text(
                     text = item.body,
                     style = MaterialTheme.typography.bodyMedium,

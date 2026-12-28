@@ -177,6 +177,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveReflowChip
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsBottomNavBar
@@ -6090,11 +6091,20 @@ internal fun InboxCategoryChip(
             tabLabel = label,
             unreadCount = unreadCount,
         )
-    Surface(
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clip(CircleShape)
+    AdaptiveReflowChip(
+        label = label,
+        containerColor = visuals.containerColor,
+        contentColor = visuals.labelColor,
+        border = visuals.border,
+        labelStyle =
+            MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        horizontalSpacing = 6.dp,
+        modifier = modifier,
+        interactionModifier =
+            Modifier
                 .semantics {
                     contentDescription = chipContentDescription
                 }.selectable(
@@ -6102,47 +6112,38 @@ internal fun InboxCategoryChip(
                     role = role,
                     onClick = onClick,
                 ),
-        shape = CircleShape,
-        color = visuals.containerColor,
-        border = visuals.border,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (resolvedIcon != null) {
-                Icon(
-                    imageVector = resolvedIcon.imageVector,
-                    contentDescription = null,
-                    tint = visuals.iconTint,
-                    modifier = Modifier.size(16.dp),
-                )
-            } else if (resolvedAccent != null && !isSelected) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(resolvedAccent.indicator(isDarkTheme)),
-                )
-            }
-            Text(
-                text = label,
-                style =
-                    MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    ),
-                color = visuals.labelColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        leadingContent =
+            when {
+                resolvedIcon != null -> {
+                    {
+                        Icon(
+                            imageVector = resolvedIcon.imageVector,
+                            contentDescription = null,
+                            tint = visuals.iconTint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                resolvedAccent != null && !isSelected -> {
+                    {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(resolvedAccent.indicator(isDarkTheme)),
+                        )
+                    }
+                }
+                else -> null
+            },
+        trailingContent = {
             InboxUnreadCountBadge(
                 count = unreadCount,
                 isSelected = isSelected,
             )
-        }
-    }
+        },
+    )
 }
 
 internal const val SORTING_ANNOUNCEMENT_BATCH_SIZE = 50

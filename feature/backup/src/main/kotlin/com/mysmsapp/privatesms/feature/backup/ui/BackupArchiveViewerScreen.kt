@@ -639,39 +639,39 @@ private fun ArchiveViewerSearchHitCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val highlightedSender =
-                    remember(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor) {
-                        buildHighlightedText(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor)
-                    }
-                Text(
-                    text = highlightedSender,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                if (hit.timestampEpochMs > 0L) {
-                    val zoneId = ZoneId.systemDefault()
-                    val formattedTimestamp =
-                        remember(hit.timestampEpochMs, locale, zoneId) {
-                            formatBackupArchiveTimestamp(
-                                epochMs = hit.timestampEpochMs,
-                                zoneId = zoneId,
-                                locale = locale,
-                            )
-                        }
-                    Text(
-                        text = formattedTimestamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val highlightedSender =
+                remember(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor) {
+                    buildHighlightedText(hit.senderLabel, hit.senderMatchRanges, highlightColor, highlightTextColor)
                 }
-            }
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Text(
+                        text = highlightedSender,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = titleModifier,
+                    )
+                },
+                trailingContent = {
+                    if (hit.timestampEpochMs > 0L) {
+                        val zoneId = ZoneId.systemDefault()
+                        val formattedTimestamp =
+                            remember(hit.timestampEpochMs, locale, zoneId) {
+                                formatBackupArchiveTimestamp(
+                                    epochMs = hit.timestampEpochMs,
+                                    zoneId = zoneId,
+                                    locale = locale,
+                                )
+                            }
+                        Text(
+                            text = formattedTimestamp,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+            )
             val highlightedBody =
                 remember(hit.body, hit.bodyMatchRanges, highlightColor, highlightTextColor) {
                     buildHighlightedText(hit.body, hit.bodyMatchRanges, highlightColor, highlightTextColor)
