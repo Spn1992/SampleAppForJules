@@ -11,7 +11,10 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.io.OutputStream
+import java.io.SequenceInputStream
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -34,9 +37,11 @@ import kotlin.math.abs
 object PassbookCsvImportEngine {
     const val ERROR_REPORT_HEADER: String = "line_number,error_reason,raw_row"
     private const val UNKNOWN_LAST4: String = "0000"
-    private const val DEFAULT_IMPORTED_INSTITUTION: String = "Imported Statement"
+    internal const val DEFAULT_IMPORTED_INSTITUTION: String = "Imported Statement"
     private const val DUPLICATE_TIME_WINDOW_MILLIS: Long = 24L * 60L * 60L * 1000L
     private const val SAMPLE_PREVIEW_ROW_LIMIT: Int = 5
+    private const val FORMAT_SNIFF_BUFFER_BYTES: Int = 4096
+    private const val UTF8_BOM_CHAR: Char = '\uFEFF'
     private val PASSBOOK_HEADER_COLUMNS: List<String> =
         PassbookCsvExporter.CSV_HEADER.split(",").map { it.trim().lowercase(Locale.US) }
 
@@ -136,6 +141,261 @@ object PassbookCsvImportEngine {
             DateTimeFormatter.ofPattern("MM-dd-yy", Locale.US),
             DateTimeFormatter.ofPattern("M-d-yy", Locale.US),
         )
+
+    enum class StatementImportFormat {
+        CSV,
+        OFX_QFX,
+        QIF,
+    }
+
+    internal data class LoadedStatementImport(
+        val format: StatementImportFormat,
+        val csvRecords: List<CsvStreamRecord> = emptyList(),
+        val qifRecords: List<QifRawRecord> = emptyList(),
+        val preview: CsvImportDryRunPreview? = null,
+    )
+
+    fun sniffStatementFormat(
+        fileName: String,
+        leadingBytes: ByteArray,
+        length: Int = leadingBytes.size,
+    ): StatementImportFormat {
+        val safeLen = length.coerceIn(0, leadingBytes.size)
+        val prefix =
+            if (safeLen > 0) {
+                String(leadingBytes, 0, safeLen, Charsets.UTF_8)
+                    .removePrefix(UTF8_BOM_CHAR.toString())
+                    .trimStart()
+            } else {
+                ""
+            }
+        val upperPrefix = prefix.uppercase(Locale.US)
+        val firstNonBlankLine =
+            upperPrefix
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }
+                .orEmpty()
+
+        val hasOfxSignature =
+            upperPrefix.startsWith("OFXHEADER:") ||
+                upperPrefix.contains("<?OFX") ||
+                upperPrefix.contains("<OFX>") ||
+                upperPrefix.contains("<OFX ") ||
+                upperPrefix.contains("<STMTTRN>") ||
+                upperPrefix.contains("<BANKMSGSRSV1>") ||
+                upperPrefix.contains("<CREDITCARDMSGSRSV1>")
+        if (hasOfxSignature) {
+            return StatementImportFormat.OFX_QFX
+        }
+
+        val hasQifSignature =
+            firstNonBlankLine.startsWith("!TYPE:") ||
+                firstNonBlankLine.startsWith("!ACCOUNT") ||
+                firstNonBlankLine.startsWith("!OPTION:") ||
+                firstNonBlankLine.startsWith("!CLEAR:")
+        if (hasQifSignature) {
+            return StatementImportFormat.QIF
+        }
+
+        val lowerExt = fileName.trim().substringAfterLast('.', "").lowercase(Locale.US)
+        return when (lowerExt) {
+            "ofx", "qfx" -> StatementImportFormat.OFX_QFX
+            "qif" -> StatementImportFormat.QIF
+            else -> StatementImportFormat.CSV
+        }
+    }
+
+    internal data class StatementImportLimits(
+        val maxRows: Int = Rfc4180StreamingCsvReader.MAX_ROWS,
+        val maxBytes: Long = Rfc4180StreamingCsvReader.MAX_TOTAL_INPUT_BYTES,
+    )
+
+    internal fun parseAndBuildDryRunPreview(
+        fileName: String,
+        inputStream: InputStream,
+        existingIndex: DuplicateLookupIndex,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        limits: StatementImportLimits = StatementImportLimits(),
+    ): LoadedStatementImport {
+        val maxRows = limits.maxRows
+        val maxBytes = limits.maxBytes
+        val bounded = Rfc4180StreamingCsvReader.boundedInputStream(inputStream = inputStream, maxBytes = maxBytes)
+        val sniffBuffer = ByteArray(FORMAT_SNIFF_BUFFER_BYTES)
+        var sniffRead = 0
+        while (sniffRead < sniffBuffer.size) {
+            val count = bounded.read(sniffBuffer, sniffRead, sniffBuffer.size - sniffRead)
+            if (count <= 0) break
+            sniffRead += count
+        }
+        val format = sniffStatementFormat(fileName = fileName, leadingBytes = sniffBuffer, length = sniffRead)
+        val replayStream: InputStream =
+            SequenceInputStream(
+                ByteArrayInputStream(sniffBuffer, 0, sniffRead),
+                bounded,
+            )
+
+        return when (format) {
+            StatementImportFormat.CSV -> {
+                val parsedRecords =
+                    Rfc4180StreamingCsvReader.readAll(
+                        inputStream = replayStream,
+                        maxRows = maxRows,
+                        maxBytes = maxBytes,
+                    )
+                val preview =
+                    if (parsedRecords.size <= 1) {
+                        null
+                    } else {
+                        buildDryRunPreview(
+                            fileName = fileName,
+                            records = parsedRecords,
+                            existingIndex = existingIndex,
+                            zoneId = zoneId,
+                        )
+                    }
+                LoadedStatementImport(
+                    format = format,
+                    csvRecords = parsedRecords,
+                    preview = preview,
+                )
+            }
+            StatementImportFormat.OFX_QFX -> {
+                val parsed =
+                    OfxStatementParser.parse(
+                        inputStream = replayStream,
+                        zoneId = zoneId,
+                        maxRows = maxRows,
+                        maxBytes = maxBytes,
+                    )
+                val preview =
+                    if (parsed.totalTransactionBlocks == 0) {
+                        null
+                    } else {
+                        buildOfxDryRunPreview(
+                            fileName = fileName,
+                            parseResult = parsed,
+                            existingIndex = existingIndex,
+                            zoneId = zoneId,
+                        )
+                    }
+                LoadedStatementImport(
+                    format = format,
+                    preview = preview,
+                )
+            }
+            StatementImportFormat.QIF -> {
+                val qifRecords =
+                    QifStatementParser.readRawRecords(
+                        inputStream = replayStream,
+                        maxRows = maxRows,
+                        maxBytes = maxBytes,
+                    )
+                val preview =
+                    if (qifRecords.isEmpty()) {
+                        null
+                    } else {
+                        buildQifDryRunPreview(
+                            fileName = fileName,
+                            qifRecords = qifRecords,
+                            existingIndex = existingIndex,
+                            dateOrderOverride = CsvDateOrder.AUTO,
+                            zoneId = zoneId,
+                        )
+                    }
+                LoadedStatementImport(
+                    format = format,
+                    qifRecords = qifRecords,
+                    preview = preview,
+                )
+            }
+        }
+    }
+
+    internal fun buildOfxDryRunPreview(
+        fileName: String,
+        parseResult: OfxParseResult,
+        existingIndex: DuplicateLookupIndex,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview {
+        val safeFileName = AccountMaskValidator.redactAccountRuns(fileName.trim().ifEmpty { "statement.ofx" })
+        val annotated = annotateCandidatesWithDuplicates(parseResult.candidates, existingIndex, zoneId)
+        return CsvImportDryRunPreview(
+            fileName = safeFileName,
+            detectedPreset = CsvImportSourcePreset.OFX_QFX,
+            headers = emptyList(),
+            sampleRows = emptyList(),
+            mapping = CsvColumnMapping(),
+            totalDataRows = parseResult.totalTransactionBlocks,
+            candidates = annotated,
+            errors = parseResult.errors,
+            hasAmbiguousDates = false,
+        )
+    }
+
+    internal fun buildQifDryRunPreview(
+        fileName: String,
+        qifRecords: List<QifRawRecord>,
+        existingIndex: DuplicateLookupIndex,
+        dateOrderOverride: CsvDateOrder = CsvDateOrder.AUTO,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview {
+        val safeFileName = AccountMaskValidator.redactAccountRuns(fileName.trim().ifEmpty { "statement.qif" })
+        val inference = QifStatementParser.inferDateOrder(qifRecords)
+        val effectiveDateOrder =
+            when (dateOrderOverride) {
+                CsvDateOrder.AUTO -> inference.inferredOrder
+                CsvDateOrder.DMY, CsvDateOrder.MDY -> dateOrderOverride
+            }
+        val (rawCandidates, errors) =
+            QifStatementParser.buildCandidatesAndErrors(
+                records = qifRecords,
+                dateOrder = effectiveDateOrder,
+                zoneId = zoneId,
+            )
+        val annotated = annotateCandidatesWithDuplicates(rawCandidates, existingIndex, zoneId)
+        return CsvImportDryRunPreview(
+            fileName = safeFileName,
+            detectedPreset = CsvImportSourcePreset.QIF,
+            headers = emptyList(),
+            sampleRows = emptyList(),
+            mapping = CsvColumnMapping(dateOrder = dateOrderOverride),
+            totalDataRows = qifRecords.size,
+            candidates = annotated,
+            errors = errors,
+            hasAmbiguousDates = inference.isAmbiguous,
+        )
+    }
+
+    private fun annotateCandidatesWithDuplicates(
+        rawCandidates: List<CsvParsedRowCandidate>,
+        existingIndex: DuplicateLookupIndex,
+        zoneId: ZoneId,
+    ): List<CsvParsedRowCandidate> {
+        val intraFileIndex = DuplicateLookupIndex()
+        val annotatedList = ArrayList<CsvParsedRowCandidate>(rawCandidates.size)
+        for (candidate in rawCandidates) {
+            val candidateFp = DuplicateFingerprint.fromCandidate(candidate, zoneId)
+            val duplicateMatch =
+                detectDuplicate(
+                    candidateFp = candidateFp,
+                    existingIndex = existingIndex,
+                    intraFileIndex = intraFileIndex,
+                )
+            val annotated =
+                if (duplicateMatch != null) {
+                    candidate.copy(
+                        duplicateReason = duplicateMatch.first,
+                        includeInImport = false,
+                    )
+                } else {
+                    candidate.copy(includeInImport = true)
+                }
+            annotatedList.add(annotated)
+            intraFileIndex.add(candidateFp)
+        }
+        return annotatedList
+    }
 
     fun detectPresetAndMapping(headers: List<String>): Pair<CsvImportSourcePreset, CsvColumnMapping> {
         val normalized = headers.map(::normalizeHeader)
@@ -718,7 +978,7 @@ object PassbookCsvImportEngine {
         return FinancialTransactionState.POSTED_EXPENSE
     }
 
-    private fun extractSafeLast4OrUnknown(rawToken: String): String {
+    internal fun extractSafeLast4OrUnknown(rawToken: String): String {
         val cleaned = stripCsvFormulaQuote(rawToken)
         return try {
             val extracted = AccountMaskValidator.extractSafeLast4(cleaned)

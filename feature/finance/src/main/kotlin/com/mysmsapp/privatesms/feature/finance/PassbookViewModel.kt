@@ -3538,6 +3538,10 @@ class PassbookViewModel(
         private set
 
     @Volatile
+    internal var cachedQifImportRecords: List<QifRawRecord> = emptyList()
+        private set
+
+    @Volatile
     internal var cachedCsvImportFileName: String = ""
         private set
 
@@ -7759,6 +7763,7 @@ class PassbookViewModel(
             csvMappingPreviewJob = null
         }
         cachedCsvImportRecords = emptyList()
+        cachedQifImportRecords = emptyList()
         cachedCsvImportFileName = ""
         cachedCsvDuplicateIndex = null
     }
@@ -7802,28 +7807,21 @@ class PassbookViewModel(
     private suspend fun readAndPreviewCsvStream(
         fileName: String,
         openInputStream: () -> InputStream?,
-    ): Triple<List<CsvStreamRecord>, CsvImportDryRunPreview?, PassbookCsvImportEngine.DuplicateLookupIndex?>? =
+    ): Pair<PassbookCsvImportEngine.LoadedStatementImport, PassbookCsvImportEngine.DuplicateLookupIndex?>? =
         withContext(ioDispatcher) {
             val stream = openInputStream() ?: return@withContext null
-            val parsedRecords =
-                stream.use { rawStream ->
-                    Rfc4180StreamingCsvReader.readAll(
-                        Rfc4180StreamingCsvReader.boundedInputStream(rawStream),
-                    )
-                }
-            if (parsedRecords.size <= 1) {
-                return@withContext Triple(parsedRecords, null, null)
-            }
             val existing = loadAllTransactionsForDuplicateCheck()
             val duplicateIndex =
                 PassbookCsvImportEngine.DuplicateLookupIndex.fromTransactions(existing)
-            val dryRun =
-                PassbookCsvImportEngine.buildDryRunPreview(
-                    fileName = fileName,
-                    records = parsedRecords,
-                    existingIndex = duplicateIndex,
-                )
-            Triple(parsedRecords, dryRun, duplicateIndex)
+            val loaded =
+                stream.use { rawStream ->
+                    PassbookCsvImportEngine.parseAndBuildDryRunPreview(
+                        fileName = fileName,
+                        inputStream = rawStream,
+                        existingIndex = duplicateIndex,
+                    )
+                }
+            loaded to duplicateIndex
         }
 
     @Suppress("TooGenericExceptionCaught", "LongMethod")
@@ -7846,25 +7844,29 @@ class PassbookViewModel(
         csvImportLoadJob =
             viewModelScope.launch {
                 try {
-                    val loaded = readAndPreviewCsvStream(fileName, openInputStream)
+                    val loadedPair = readAndPreviewCsvStream(fileName, openInputStream)
                     if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
                         clearCsvImportSession(cancelJobs = false)
                         return@launch
                     }
-                    if (loaded == null) {
+                    if (loadedPair == null) {
                         updateCsvImportFeedback(CsvImportFeedback.ReadFileFailed)
                         return@launch
                     }
-                    val (records, preview, duplicateIndex) = loaded
+                    val (loaded, duplicateIndex) = loadedPair
+                    val preview = loaded.preview
                     if (preview == null || duplicateIndex == null) {
                         updateCsvImportFeedback(CsvImportFeedback.EmptyFile)
                         return@launch
                     }
-                    cachedCsvImportRecords = records
+                    cachedCsvImportRecords = loaded.csvRecords
+                    cachedQifImportRecords = loaded.qifRecords
                     cachedCsvImportFileName = fileName
                     cachedCsvDuplicateIndex = duplicateIndex
                     val nextStep =
-                        if (preview.detectedPreset.autoSkipsColumnMapping && preview.mapping.isReadyForPreview) {
+                        if (preview.detectedPreset.autoSkipsColumnMapping &&
+                            (!preview.detectedPreset.supportsColumnMapping || preview.mapping.isReadyForPreview)
+                        ) {
                             CsvImportWizardStep.PREVIEW
                         } else {
                             CsvImportWizardStep.COLUMN_MAPPING
@@ -7905,8 +7907,9 @@ class PassbookViewModel(
                     current.csvImportState.copy(preview = existingPreview.copy(mapping = mapping)),
             )
         }
+        val qifRecords = cachedQifImportRecords
         val records = cachedCsvImportRecords
-        if (records.size <= 1) {
+        if (qifRecords.isEmpty() && records.size <= 1) {
             return
         }
         val fileName = cachedCsvImportFileName
@@ -7923,12 +7926,21 @@ class PassbookViewModel(
                         }
                 val recomputed =
                     withContext(defaultDispatcher) {
-                        PassbookCsvImportEngine.buildDryRunPreview(
-                            fileName = fileName,
-                            records = records,
-                            existingIndex = duplicateIndex,
-                            mappingOverride = mapping,
-                        )
+                        if (qifRecords.isNotEmpty()) {
+                            PassbookCsvImportEngine.buildQifDryRunPreview(
+                                fileName = fileName,
+                                qifRecords = qifRecords,
+                                existingIndex = duplicateIndex,
+                                dateOrderOverride = mapping.dateOrder,
+                            )
+                        } else {
+                            PassbookCsvImportEngine.buildDryRunPreview(
+                                fileName = fileName,
+                                records = records,
+                                existingIndex = duplicateIndex,
+                                mappingOverride = mapping,
+                            )
+                        }
                     }
                 if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return@launch
                 _uiState.update { current ->
@@ -7943,7 +7955,9 @@ class PassbookViewModel(
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
         _uiState.update { current ->
             val preview = current.csvImportState.preview ?: return@update current
-            if (!preview.mapping.isReadyForPreview) return@update current
+            if (preview.detectedPreset.supportsColumnMapping && !preview.mapping.isReadyForPreview) {
+                return@update current
+            }
             current.copy(
                 csvImportState = current.csvImportState.copy(step = CsvImportWizardStep.PREVIEW),
             )
@@ -7953,7 +7967,8 @@ class PassbookViewModel(
     fun returnToCsvColumnMapping() {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
         _uiState.update { current ->
-            if (current.csvImportState.preview == null) return@update current
+            val preview = current.csvImportState.preview ?: return@update current
+            if (!preview.detectedPreset.supportsColumnMapping) return@update current
             current.copy(
                 csvImportState = current.csvImportState.copy(step = CsvImportWizardStep.COLUMN_MAPPING),
             )

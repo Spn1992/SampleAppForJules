@@ -76,6 +76,7 @@ internal object PassbookCsvImportTestTags {
     const val SHEET = "passbook_csv_import_sheet"
     const val CLOSE_BUTTON = "passbook_csv_import_close_btn"
     const val PICK_FILE_BUTTON = "passbook_csv_import_pick_file_btn"
+    const val SUPPORTED_FORMATS_LABEL = "passbook_csv_import_supported_formats_label"
     const val CHOOSE_ANOTHER_FILE_BUTTON = "passbook_csv_import_choose_another_file_btn"
     const val TEMPLATE_BUTTON = "passbook_csv_import_template_btn"
     const val FEEDBACK_BANNER = "passbook_csv_import_feedback_banner"
@@ -183,6 +184,13 @@ internal fun PassbookCsvImportSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
+            Text(
+                text = stringResource(R.string.passbook_csv_import_supported_formats),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookCsvImportTestTags.SUPPORTED_FORMATS_LABEL),
+            )
+
             uiState.feedback?.let { feedback ->
                 CsvImportFeedbackBanner(
                     feedback = feedback,
@@ -247,6 +255,7 @@ internal fun PassbookCsvImportSheet(
                             preview = preview,
                             hideBalances = hideBalances,
                             isBusy = uiState.isBusy,
+                            onUpdateMapping = onUpdateMapping,
                             onReturnToMapping = onReturnToMapping,
                             onChooseAnotherFile = onPickCsvFile,
                             onToggleDuplicateInclusion = onToggleDuplicateInclusion,
@@ -824,6 +833,7 @@ private fun CsvImportPreviewStep(
     preview: CsvImportDryRunPreview,
     hideBalances: Boolean,
     isBusy: Boolean,
+    onUpdateMapping: (CsvColumnMapping) -> Unit,
     onReturnToMapping: () -> Unit,
     onChooseAnotherFile: () -> Unit,
     onToggleDuplicateInclusion: (Int, Boolean) -> Unit,
@@ -859,14 +869,37 @@ private fun CsvImportPreviewStep(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(
-                onClick = onReturnToMapping,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookCsvImportTestTags.EDIT_MAPPING_BUTTON),
+            if (preview.detectedPreset.supportsColumnMapping) {
+                TextButton(
+                    onClick = onReturnToMapping,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookCsvImportTestTags.EDIT_MAPPING_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_csv_import_edit_mapping_cta))
+                }
+            }
+        }
+
+        if (preview.detectedPreset == CsvImportSourcePreset.QIF && preview.hasAmbiguousDates) {
+            Text(
+                text = stringResource(R.string.passbook_csv_import_qif_date_order_label),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
             ) {
-                Text(stringResource(R.string.passbook_csv_import_edit_mapping_cta))
+                CsvDateOrder.entries.forEach { order ->
+                    RadioChip(
+                        selected = preview.mapping.dateOrder == order,
+                        onClick = { onUpdateMapping(preview.mapping.copy(dateOrder = order)) },
+                        label = { Text(stringResource(order.labelResId)) },
+                        modifier = Modifier.testTag(PassbookCsvImportTestTags.dateOrderChip(order)),
+                    )
+                }
             }
         }
 

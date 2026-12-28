@@ -19,11 +19,16 @@ enum class CsvImportSourcePreset(
     PASSBOOK_EXPORT(R.string.passbook_csv_import_preset_passbook),
     BLUECOINS_STANDARD(R.string.passbook_csv_import_preset_bluecoins_standard),
     BLUECOINS_ADVANCED(R.string.passbook_csv_import_preset_bluecoins_advanced),
+    OFX_QFX(R.string.passbook_csv_import_preset_ofx_qfx),
+    QIF(R.string.passbook_csv_import_preset_qif),
     CUSTOM_CSV(R.string.passbook_csv_import_preset_custom),
     ;
 
     val autoSkipsColumnMapping: Boolean
         get() = this != CUSTOM_CSV
+
+    val supportsColumnMapping: Boolean
+        get() = this != OFX_QFX && this != QIF
 
     companion object {
         fun fromPersistedNameOrDefault(raw: String?): CsvImportSourcePreset =
@@ -126,6 +131,7 @@ data class CsvImportDryRunPreview(
     val totalDataRows: Int,
     val candidates: List<CsvParsedRowCandidate>,
     val errors: List<CsvRowValidationError>,
+    val hasAmbiguousDates: Boolean = false,
 ) {
     val probableDuplicateCount: Int
         get() = candidates.count { it.isProbableDuplicate }
