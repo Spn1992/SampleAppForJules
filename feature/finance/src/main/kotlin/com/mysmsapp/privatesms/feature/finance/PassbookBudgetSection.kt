@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -921,7 +922,7 @@ internal fun PassbookBudgetEditorDialog(
     }
     var merchantInput by remember(initialMerchantText) { mutableStateOf(initialMerchantText) }
     var merchantSearchQuery by remember(initialScopeType) { mutableStateOf("") }
-    var merchantSelectionToken by remember(initialScopeType) { mutableStateOf(0) }
+    var merchantSelectionToken by remember(initialScopeType) { mutableIntStateOf(0) }
     var showMerchantError by remember(scopeType) { mutableStateOf(false) }
     var lockedMerchantFormBaseline by remember(scopeType, merchantSelectionToken) {
         mutableStateOf<MerchantFormBaseline?>(null)

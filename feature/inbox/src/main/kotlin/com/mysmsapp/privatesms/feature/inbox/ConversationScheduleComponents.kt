@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -454,7 +455,7 @@ internal fun EditScheduledMessageDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     var bodyText by remember(scheduled.scheduleUuid) { mutableStateOf(scheduled.bodyText) }
-    var targetEpochMillis by remember(scheduled.scheduleUuid) { mutableStateOf(scheduled.scheduledForEpochMillis) }
+    var targetEpochMillis by remember(scheduled.scheduleUuid) { mutableLongStateOf(scheduled.scheduledForEpochMillis) }
     val initialRecurrenceOption =
         remember(scheduled.scheduleUuid, scheduled.recurrenceRule) {
             ScheduleSendRecurrenceOption.fromRule(scheduled.recurrenceRule)
