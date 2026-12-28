@@ -465,6 +465,11 @@ class WaveN857VaultedQuickReplyCustodyTest {
                         threadId: Long?,
                         normalizedAddressKey: String?,
                     ): Boolean = error("Simulated SQLCipher transient error")
+
+                    override suspend fun isThreadOrNormalizedAddressesVaulted(
+                        threadId: Long?,
+                        normalizedAddressKeys: Collection<String>,
+                    ): Boolean = error("Simulated SQLCipher transient error")
                 }
             val recordedSends = mutableListOf<Triple<Int, String, String>>()
             val dispatcher = RecordingNotificationDispatcher()
@@ -518,6 +523,11 @@ class WaveN857VaultedQuickReplyCustodyTest {
                     override suspend fun isThreadOrNormalizedAddressVaulted(
                         threadId: Long?,
                         normalizedAddressKey: String?,
+                    ): Boolean = throw CancellationException("Coroutine cancelled during vault lookup")
+
+                    override suspend fun isThreadOrNormalizedAddressesVaulted(
+                        threadId: Long?,
+                        normalizedAddressKeys: Collection<String>,
                     ): Boolean = throw CancellationException("Coroutine cancelled during vault lookup")
                 }
             val cancellingHandler =
