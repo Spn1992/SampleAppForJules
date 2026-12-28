@@ -10,10 +10,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -23,6 +26,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
@@ -543,5 +548,37 @@ class AccessibleProgressAndStatePlaceholderTest {
             .onNodeWithTag("inline_status_static")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
+    fun `AccessibleInlineStatusText supports Error tone with Polite liveRegion and neutral default`() {
+        lateinit var scheme: ColorScheme
+        composeRule.setContent {
+            MySmsTheme {
+                scheme = MaterialTheme.colorScheme
+                Column {
+                    AccessibleInlineStatusText(
+                        text = "Warning message",
+                        modifier = Modifier.testTag("inline_status_neutral"),
+                    )
+                    AccessibleInlineStatusText(
+                        text = "Warning message",
+                        tone = AccessibleInlineStatusTone.Error,
+                        modifier = Modifier.testTag("inline_status_error"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(scheme.onSurfaceVariant, AccessibleInlineStatusTone.Neutral.defaultColor(scheme))
+        assertEquals(scheme.error, AccessibleInlineStatusTone.Error.defaultColor(scheme))
+        composeRule
+            .onNodeWithTag("inline_status_error")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        val neutralBitmap = composeRule.onNodeWithTag("inline_status_neutral").captureToImage().asAndroidBitmap()
+        val errorBitmap = composeRule.onNodeWithTag("inline_status_error").captureToImage().asAndroidBitmap()
+        assertFalse(neutralBitmap.sameAs(errorBitmap))
     }
 }

@@ -2,6 +2,10 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
 import android.content.pm.ActivityInfo
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -72,10 +76,12 @@ class WaveN744XmlMmsMediaDialogUiTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertIsOn()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
         composeRule
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_SIZE_NOTE)
             .performScrollTo()
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING).assertDoesNotExist()
 
         // Switching back to CSV hides it again
@@ -118,6 +124,13 @@ class WaveN744XmlMmsMediaDialogUiTest {
             .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING)
             .performScrollTo()
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_MMS_MEDIA_CHECKBOX)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
 
         composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_CONFIRM_BTN).performClick()
         composeRule.waitForIdle()
@@ -153,5 +166,47 @@ class WaveN744XmlMmsMediaDialogUiTest {
 
         assertEquals(PlaintextExportFormat.XML, confirmedFormat)
         assertEquals(true, confirmedIncludeMmsMedia)
+    }
+
+    @Test
+    fun recheckingMmsMediaCheckbox_restoresSizeNoteWithPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(
+                    state = BackupSettingsUiState(showPlaintextExportDialog = true),
+                    canExportRealVault = false,
+                    showVaultPlaintextExportOption = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("export_format_xml").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_MMS_MEDIA_CHECKBOX)
+            .performScrollTo()
+            .performClick()
+            .assertIsOff()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_INCLUDE_MMS_MEDIA_CHECKBOX)
+            .performScrollTo()
+            .performClick()
+            .assertIsOn()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_OMISSION_WARNING).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(BackupWaveU2TestTags.EXPORT_PLAINTEXT_MMS_MEDIA_SIZE_NOTE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 }

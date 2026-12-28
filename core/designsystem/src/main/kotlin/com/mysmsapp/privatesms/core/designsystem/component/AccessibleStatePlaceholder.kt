@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -320,21 +321,45 @@ fun AccessibleSearchEmptyStateCard(
 }
 
 /**
+ * Visual tone for [AccessibleInlineStatusText], mapping neutral status notes to
+ * `onSurfaceVariant` and error warnings to `error`.
+ */
+enum class AccessibleInlineStatusTone {
+    Neutral,
+    Error,
+    ;
+
+    internal fun defaultColor(colorScheme: ColorScheme): Color =
+        when (this) {
+            Neutral -> colorScheme.onSurfaceVariant
+            Error -> colorScheme.error
+        }
+}
+
+/**
  * Lightweight inline status text applying [LiveRegionMode.Polite] by default for compact
- * zero-match messages inside pickers and inline lists without shifting focus.
+ * status notes and warnings inside dialogs, sheets, pickers, and inline lists without
+ * shifting focus.
  */
 @Composable
 fun AccessibleInlineStatusText(
     text: String,
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.bodySmall,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    color: Color = Color.Unspecified,
     liveRegionMode: LiveRegionMode? = LiveRegionMode.Polite,
+    tone: AccessibleInlineStatusTone = AccessibleInlineStatusTone.Neutral,
 ) {
+    val resolvedColor =
+        if (color != Color.Unspecified) {
+            color
+        } else {
+            tone.defaultColor(MaterialTheme.colorScheme)
+        }
     Text(
         text = text,
         style = style,
-        color = color,
+        color = resolvedColor,
         modifier =
             modifier.semantics {
                 if (liveRegionMode != null) {
