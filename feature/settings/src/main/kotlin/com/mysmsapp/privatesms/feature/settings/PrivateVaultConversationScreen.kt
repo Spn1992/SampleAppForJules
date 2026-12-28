@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,6 +68,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -83,10 +85,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -842,11 +846,8 @@ private fun PrivateVaultReplyComposerBar(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            val fontScale = LocalDensity.current.fontScale
+            val attachMediaButton: @Composable () -> Unit = {
                 if (onAttachVisualMediaClick != null) {
                     IconButton(
                         onClick = onAttachVisualMediaClick,
@@ -862,6 +863,8 @@ private fun PrivateVaultReplyComposerBar(
                         )
                     }
                 }
+            }
+            val attachDocumentButton: @Composable () -> Unit = {
                 if (onAttachDocumentClick != null) {
                     IconButton(
                         onClick = onAttachDocumentClick,
@@ -877,6 +880,8 @@ private fun PrivateVaultReplyComposerBar(
                         )
                     }
                 }
+            }
+            val composerInputField: @Composable (Modifier) -> Unit = { inputModifier ->
                 PrivateSmsLabeledTextField(
                     value = draftText,
                     onValueChange = onDraftChange,
@@ -891,14 +896,15 @@ private fun PrivateVaultReplyComposerBar(
                             onSendReply = onSendReply,
                         ),
                     modifier =
-                        Modifier
-                            .weight(1f)
+                        inputModifier
                             .vaultEnterToSendKeyEvent(
                                 enabled = enterKeySendsMessage,
                                 canSend = canSend,
                                 onSendClick = onSendReply,
                             ).testTag("vault_composer_input"),
                 )
+            }
+            val sendButton: @Composable () -> Unit = {
                 FilledIconButton(
                     onClick = onSendReply,
                     enabled = canSend,
@@ -911,6 +917,43 @@ private fun PrivateVaultReplyComposerBar(
                         imageVector = Icons.AutoMirrored.Filled.Send,
                         contentDescription = stringResource(R.string.private_vault_composer_send_cd),
                     )
+                }
+            }
+
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val shouldReflow =
+                    shouldReflowAdaptiveLayout(
+                        maxWidth = maxWidth,
+                        fontScale = fontScale,
+                    )
+                if (shouldReflow) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        composerInputField(Modifier.fillMaxWidth())
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            attachMediaButton()
+                            attachDocumentButton()
+                            sendButton()
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        attachMediaButton()
+                        attachDocumentButton()
+                        composerInputField(Modifier.weight(1f))
+                        sendButton()
+                    }
                 }
             }
 
@@ -974,6 +1017,7 @@ private fun VaultStagedAttachmentChipsRow(
     enabled: Boolean,
     onRemoveAttachment: (String) -> Unit,
 ) {
+    val expandForLargeText = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1000,21 +1044,32 @@ private fun VaultStagedAttachmentChipsRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(start = 10.dp, end = 2.dp),
                 ) {
+                    val textColumnModifier =
+                        if (expandForLargeText) {
+                            Modifier
+                                .weight(1f, fill = false)
+                                .padding(vertical = 6.dp)
+                        } else {
+                            Modifier
+                                .widthIn(max = 180.dp)
+                                .padding(vertical = 6.dp)
+                        }
+                    val textMaxLines = if (expandForLargeText) Int.MAX_VALUE else 1
                     Column(
-                        modifier = Modifier.widthIn(max = 180.dp).padding(vertical = 6.dp),
+                        modifier = textColumnModifier,
                     ) {
                         Text(
                             text = attachment.displayName,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
+                            maxLines = textMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = mediaLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                            maxLines = 1,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = textMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
