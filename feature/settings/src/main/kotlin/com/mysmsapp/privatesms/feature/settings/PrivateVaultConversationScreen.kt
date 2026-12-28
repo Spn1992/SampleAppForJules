@@ -24,13 +24,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -58,11 +56,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -79,6 +79,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.JumpToLatestButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
@@ -155,10 +156,11 @@ fun PrivateVaultConversationScreen(
     val reversedMessages = remember(messages) { messages.asReversed() }
     val latestMessage = reversedMessages.firstOrNull()
     val latestMessageId = latestMessage?.meta?.messageMetaId
-    var previousLatestMessageId by remember { mutableStateOf<Long?>(null) }
-    var pendingScrollToLatestAfterSend by remember { mutableStateOf(false) }
+    var previousLatestMessageId by remember(thread.threadKey) { mutableStateOf<Long?>(null) }
+    var pendingScrollToLatestAfterSend by remember(thread.threadKey) { mutableStateOf(false) }
+    var trackedUnseenInboundIds by remember(thread.threadKey) { mutableStateOf(emptySet<Long>()) }
 
-    LaunchedEffect(latestMessageId, reversedMessages.size, isLoading) {
+    LaunchedEffect(thread.threadKey, latestMessageId, reversedMessages.size, isLoading) {
         if (isLoading || latestMessageId == null) {
             return@LaunchedEffect
         }
@@ -172,15 +174,55 @@ fun PrivateVaultConversationScreen(
                 isNearBottom || pendingScrollToLatestAfterSend || latestMessage.isOutbound
             if (shouldScrollToLatest) {
                 listState.scrollToItem(0)
+                trackedUnseenInboundIds = emptySet()
+            } else {
+                val newlyArrivedInboundIds =
+                    collectNewlyArrivedVaultInboundIds(
+                        reversedMessages = reversedMessages,
+                        previousLatestId = prevLatestId,
+                    )
+                if (newlyArrivedInboundIds.isNotEmpty()) {
+                    trackedUnseenInboundIds = trackedUnseenInboundIds + newlyArrivedInboundIds
+                }
             }
             pendingScrollToLatestAfterSend = false
         }
         previousLatestMessageId = latestMessageId
     }
 
+    LaunchedEffect(listState, thread.threadKey) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            Triple(
+                layoutInfo.totalItemsCount,
+                listState.canScrollBackward && listState.firstVisibleItemIndex > 0,
+                layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }.toSet(),
+            )
+        }.collect { (totalItemsCount, isScrolledUp, visibleKeys) ->
+            if (totalItemsCount <= 0 || trackedUnseenInboundIds.isEmpty()) return@collect
+            if (!isScrolledUp) {
+                trackedUnseenInboundIds = emptySet()
+            } else if (visibleKeys.isNotEmpty()) {
+                val remaining = trackedUnseenInboundIds - visibleKeys
+                if (remaining.size != trackedUnseenInboundIds.size) {
+                    trackedUnseenInboundIds = remaining
+                }
+            }
+        }
+    }
+
     val showJumpToLatest by remember(listState) {
         derivedStateOf {
             listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
+        }
+    }
+    val unreadBelowViewportCount by remember(listState, reversedMessages) {
+        derivedStateOf {
+            countTrackedVaultUnseenBelowViewport(
+                reversedMessages = reversedMessages,
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                trackedUnseenIds = trackedUnseenInboundIds,
+            )
         }
     }
 
@@ -246,6 +288,7 @@ fun PrivateVaultConversationScreen(
                 onSendReply = {
                     onUserInteraction()
                     pendingScrollToLatestAfterSend = true
+                    trackedUnseenInboundIds = emptySet()
                     if (reversedMessages.isNotEmpty() && listState.canScrollBackward) {
                         coroutineScope.launch {
                             listState.animateScrollToItem(0)
@@ -339,8 +382,10 @@ fun PrivateVaultConversationScreen(
 
                     if (showJumpToLatest) {
                         PrivateVaultJumpToLatestButton(
+                            unreadCount = unreadBelowViewportCount,
                             onClick = {
                                 onUserInteraction()
+                                trackedUnseenInboundIds = emptySet()
                                 coroutineScope.launch {
                                     listState.animateScrollToItem(0)
                                 }
@@ -359,35 +404,55 @@ fun PrivateVaultConversationScreen(
 
 @Composable
 private fun PrivateVaultJumpToLatestButton(
+    unreadCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = colors.surfaceContainerHigh,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, extended.controlBorder),
-        shadowElevation = 4.dp,
-        modifier =
-            modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .semantics { role = Role.Button }
-                .testTag("private_vault_jump_to_latest_button"),
-    ) {
-        Box(
-            modifier = Modifier.size(48.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowDown,
-                contentDescription = stringResource(R.string.private_vault_jump_to_latest_cd),
-                tint = colors.onSurface,
+    val contentDescription =
+        if (unreadCount > 0) {
+            pluralStringResource(
+                id = R.plurals.private_vault_jump_to_latest_unread_cd,
+                count = unreadCount,
+                unreadCount,
             )
+        } else {
+            stringResource(R.string.private_vault_jump_to_latest_cd)
+        }
+    JumpToLatestButton(
+        unreadCount = unreadCount,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        buttonTestTag = "private_vault_jump_to_latest_button",
+        badgeTestTag = "private_vault_jump_to_latest_badge",
+    )
+}
+
+private fun collectNewlyArrivedVaultInboundIds(
+    reversedMessages: List<PrivateVaultConversationItem>,
+    previousLatestId: Long,
+): List<Long> =
+    reversedMessages
+        .takeWhile { it.meta.messageMetaId != previousLatestId }
+        .mapNotNull { item ->
+            if (!item.isOutbound) item.meta.messageMetaId else null
+        }
+
+private fun countTrackedVaultUnseenBelowViewport(
+    reversedMessages: List<PrivateVaultConversationItem>,
+    firstVisibleItemIndex: Int,
+    trackedUnseenIds: Set<Long>,
+): Int {
+    if (trackedUnseenIds.isEmpty()) return 0
+    var count = 0
+    for (index in reversedMessages.indices) {
+        if (index >= firstVisibleItemIndex) break
+        val item = reversedMessages[index]
+        if (!item.isOutbound && item.meta.messageMetaId in trackedUnseenIds) {
+            count += 1
         }
     }
+    return count
 }
 
 @Composable
