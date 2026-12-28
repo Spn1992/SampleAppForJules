@@ -198,6 +198,67 @@ class PinnedMessageVaultIsolationDaoTest {
             assertEquals(siblingThreadId, remaining.single().threadId)
         }
 
+    @Test
+    fun multiPinThread_tombstoningOnePinHidesOnlyThatPin_andVaultingThreadClearsAllPins() =
+        runTest {
+            val now = 1_765_500_000_000L
+            val threadId = 777L
+            pinnedDao.pinMessages(
+                listOf(
+                    samplePin(threadId = threadId, messageId = "sms:7771", now = now, preview = "Pin 1"),
+                    samplePin(threadId = threadId, messageId = "sms:7772", now = now + 1_000L, preview = "Pin 2"),
+                    samplePin(threadId = threadId, messageId = "sms:7773", now = now + 2_000L, preview = "Pin 3"),
+                ),
+            )
+            assertEquals(
+                listOf("sms:7773", "sms:7772", "sms:7771"),
+                pinnedDao.getPinnedMessages(threadId).map { it.messageId },
+            )
+
+            // Tombstoning only sms:7772 hides it from visible queries while leaving sms:7773 and sms:7771 visible.
+            val meta2 = insertProviderBackedMeta(threadId = threadId, providerId = 7772L, protocol = MessageProtocol.SMS, now = now)
+            vaultTrashDao.upsertSuppressionTombstone(
+                sampleTombstone(meta2.messageMetaId, MessageProtocol.SMS, 7772L, MessageStorageState.TRASH_OWNED, now),
+            )
+            assertEquals(
+                listOf("sms:7773", "sms:7771"),
+                pinnedDao.getPinnedMessages(threadId).map { it.messageId },
+            )
+            assertEquals(
+                listOf("sms:7773", "sms:7771"),
+                pinnedDao.observePinnedMessages(threadId).first().map { it.messageId },
+            )
+
+            // Vaulting the thread via commitHideSnapshotsBatchBeforeProviderDelete clears all pins in that thread.
+            val meta1 = insertProviderBackedMeta(threadId = threadId, providerId = 7771L, protocol = MessageProtocol.SMS, now = now)
+            vaultTrashDao.commitHideSnapshotsBatchBeforeProviderDelete(
+                smsItems =
+                    listOf(
+                        SmsHideSnapshotBatchItem(
+                            updatedMeta = meta1.copy(storageState = MessageStorageState.VAULT_OWNED, providerMessageId = null),
+                            smsEnvelope = sampleArchivedSms(meta1.messageMetaId, threadId = threadId, providerId = 7771L, now = now),
+                            tombstone =
+                                sampleTombstone(
+                                    meta1.messageMetaId,
+                                    MessageProtocol.SMS,
+                                    7771L,
+                                    MessageStorageState.VAULT_OWNED,
+                                    now,
+                                ),
+                            vaultThreadRule =
+                                VaultedThreadEntity(
+                                    threadId = threadId,
+                                    normalizedAddressKey = "+15550100777",
+                                    lockedAtMillis = now,
+                                ),
+                        ),
+                    ),
+                mmsItems = emptyList(),
+            )
+            assertEquals(emptyList<PinnedMessageEntity>(), pinnedDao.getPinnedMessages(threadId))
+            assertEquals(emptyList<PinnedMessageEntity>(), pinnedDao.getAllPinnedMessages().filter { it.threadId == threadId })
+        }
+
     private suspend fun assertSmsTransitionClearsPin(
         threadId: Long,
         providerId: Long,

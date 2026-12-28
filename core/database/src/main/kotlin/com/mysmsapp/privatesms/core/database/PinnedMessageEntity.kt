@@ -4,11 +4,11 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
-import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 private const val PINNED_DELETE_CHUNK_SIZE = 500
 
@@ -25,25 +25,26 @@ private const val VISIBLE_PINNED_MESSAGE_SQL = """
           WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
             AND protocol IN ('SMS', 'MMS')
       )
-    LIMIT 1
+    ORDER BY pinned_at_epoch_millis DESC, message_id ASC
 """
 
 /**
- * Persists a single active pinned message per conversation thread.
+ * Persists active pinned messages per conversation thread.
  *
- * Uses `thread_id` as the primary key so pinning a new message in the same thread atomically
- * replaces any previous pin via `@Upsert`, while keeping TelephonyProvider rows completely
- * read-only (Golden Message Safety).
+ * Uses a composite `(thread_id, message_id)` primary key so multiple messages can be pinned in the
+ * same conversation without overwriting earlier pins, while keeping TelephonyProvider rows
+ * completely read-only (Golden Message Safety).
  */
 @Entity(
     tableName = "pinned_messages",
+    primaryKeys = ["thread_id", "message_id"],
     indices = [
+        Index(value = ["thread_id", "pinned_at_epoch_millis"]),
         Index(value = ["message_id"]),
         Index(value = ["pinned_at_epoch_millis"]),
     ],
 )
 data class PinnedMessageEntity(
-    @PrimaryKey
     @ColumnInfo(name = "thread_id")
     val threadId: Long,
     @ColumnInfo(name = "message_id")
@@ -60,10 +61,14 @@ data class PinnedMessageEntity(
 @Suppress("TooManyFunctions")
 interface PinnedMessageDao {
     @Query(VISIBLE_PINNED_MESSAGE_SQL)
-    fun observePinnedMessage(threadId: Long): Flow<PinnedMessageEntity?>
+    fun observePinnedMessages(threadId: Long): Flow<List<PinnedMessageEntity>>
 
     @Query(VISIBLE_PINNED_MESSAGE_SQL)
-    suspend fun getPinnedMessage(threadId: Long): PinnedMessageEntity?
+    suspend fun getPinnedMessages(threadId: Long): List<PinnedMessageEntity>
+
+    fun observePinnedMessage(threadId: Long): Flow<PinnedMessageEntity?> = observePinnedMessages(threadId).map { it.firstOrNull() }
+
+    suspend fun getPinnedMessage(threadId: Long): PinnedMessageEntity? = getPinnedMessages(threadId).firstOrNull()
 
     @Query("SELECT message_id FROM pinned_messages")
     suspend fun getPinnedMessageIds(): List<String>

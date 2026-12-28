@@ -236,6 +236,92 @@ class WaveN277PinnedMessageBackupParityTest {
             assertEquals(0, legacyOutcome.organizationCounts.pinnedMessagesRestored)
         }
 
+    @Test
+    fun `multi-pin thread round-trips all active pins without overwriting while excluding vaulted and trashed pins`() =
+        runBlocking {
+            val safRoot = tempFolder.newFolder("saf_multipin_roundtrip")
+            val cryptoRoot = tempFolder.newFolder("crypto_multipin_roundtrip")
+            val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMultiPinBackups"
+            val logger = PrivacySafeLogger()
+            val safStorage =
+                SafBackupStorage(
+                    DirectoryBackedSafTreeGateway(safRoot).apply { grantPersistablePermission(treeUri) },
+                    logger,
+                )
+            val attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper())
+            val providerGateway = FakeTelephonyProviderGateway()
+            val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
+            val passphrase = "multipin-parity-roundtrip-pass!".toCharArray()
+
+            seedMultiPinAndNonActivePins()
+
+            val orchestrator =
+                buildOrchestrator(
+                    treeUri,
+                    passphrase,
+                    safStorage,
+                    providerGateway,
+                    attachmentCrypto,
+                    dispatcherProvider,
+                    logger,
+                )
+            assertNotNull(orchestrator.runBackupNow(nowEpochMs = 1_766_000_500_000L).safResult)
+
+            resetDeviceStateForRestore(providerGateway, cryptoRoot)
+
+            val restoreStore =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = logger,
+                    dispatcherProvider = dispatcherProvider,
+                    providerGateway = providerGateway,
+                    attachmentCrypto = TinkStreamingAttachmentCrypto(cryptoRoot, PassThroughMasterKeyWrapper()),
+                )
+            val restoreManager = BackupRestoreManager(restoreStore, logger, dispatcherProvider = dispatcherProvider)
+            val latestBackup = safStorage.listBackups(treeUri).first()
+            val outcome =
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(treeUri, latestBackup.uriString) },
+                    credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                    blobSource = SafSidecarBlobSource(safStorage, treeUri),
+                ) as RestoreOutcome.Completed
+
+            assertEquals(3, outcome.organizationCounts.pinnedMessagesRestored)
+            val restoredPins = database.pinnedMessageDao().getAllPinnedMessages()
+            assertEquals(3, restoredPins.size)
+            assertEquals(
+                listOf("Parking pass QR", "Meeting at 221B Baker St", "Gate code 4829"),
+                restoredPins.map { it.previewText },
+            )
+            assertEquals(1, restoredPins.map { it.threadId }.distinct().size)
+        }
+
+    private suspend fun seedMultiPinAndNonActivePins() {
+        val address = "+919820144120"
+        val threadId = 42L
+        smsProvider.insertRow(address, "Gate code 4829", 1_766_000_001_000L, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        smsProvider.insertRow(address, "Meeting at 221B Baker St", 1_766_000_002_000L, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        smsProvider.insertRow(address, "Parking pass QR", 1_766_000_003_000L, Telephony.Sms.MESSAGE_TYPE_INBOX)
+        val rows = smsProvider.rows.toList()
+        rows.forEach { row ->
+            insertMeta(threadId, address, row.id, MessageStorageState.PROVIDER_BACKED, row.body)
+        }
+        insertMeta(200L, "+919820144200", 9001L, MessageStorageState.VAULT_OWNED, "Vaulted secret")
+        insertMeta(300L, "+919820144300", 9002L, MessageStorageState.TRASH_OWNED, "Trashed item")
+        database.pinnedMessageDao().pinMessages(
+            listOf(
+                PinnedMessageEntity(threadId, "sms:${rows[0].id}", rows[0].body, 1_766_000_001_000L, 1_766_000_010_000L),
+                PinnedMessageEntity(threadId, "sms:${rows[1].id}", rows[1].body, 1_766_000_002_000L, 1_766_000_020_000L),
+                PinnedMessageEntity(threadId, "sms:${rows[2].id}", rows[2].body, 1_766_000_003_000L, 1_766_000_030_000L),
+                PinnedMessageEntity(200L, "sms:9001", "Vaulted secret", 1_766_000_004_000L, 1_766_000_040_000L),
+                PinnedMessageEntity(300L, "sms:9002", "Trashed item", 1_766_000_005_000L, 1_766_000_050_000L),
+            ),
+        )
+    }
+
     private suspend fun seedActiveAndNonActivePins(): Long {
         smsProvider.insertRow("+919820144120", "Flight ticket PNR ABC123", 1_766_000_001_000L, Telephony.Sms.MESSAGE_TYPE_INBOX)
         val originalSmsId = smsProvider.rows.single().id
