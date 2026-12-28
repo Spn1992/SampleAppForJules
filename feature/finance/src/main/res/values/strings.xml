@@ -1026,6 +1026,7 @@
     <string name="passbook_csv_import_recent_batches_empty">No CSV imports yet. Pick a Passbook export, Bluecoins CSV, or any bank statement CSV.</string>
     <string name="passbook_csv_import_batch_meta">%1$s · %2$d imported · %3$d skipped · %4$d errors</string>
     <string name="passbook_csv_import_undo_batch_cta">Undo</string>
+    <string name="passbook_csv_import_undo_batch_cd">Undo import %1$s</string>
     <string name="passbook_csv_import_undo_confirm_title">Undo import batch?</string>
     <string name="passbook_csv_import_undo_confirm_body">This will permanently remove all %1$d transactions imported from %2$s. Your SMS-derived transactions and other imports will not be touched.</string>
     <string name="passbook_csv_import_undo_confirm_action">Undo batch</string>
