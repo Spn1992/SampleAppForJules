@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
@@ -89,6 +90,7 @@ class ShipmentDeliveryScheduleCoordinatorTest {
         dbFile.delete()
     }
 
+    @Suppress("LongMethod")
     @Test
     fun `newer shipment-keyed delivery update refreshes title, time, sourceMessageId, and replaces stale alarm`() =
         runTest {
@@ -99,7 +101,18 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             val todayTrigger = t1 + 6L * 60L * 60L * 1000L
 
             coordinator.scheduleExtractedReminders(
-                requests = listOf(deliveryRequest(shipmentId, 101L, "Amazon", "Arriving tomorrow", tomorrowTrigger, "AWB12345", t1)),
+                requests =
+                    listOf(
+                        deliveryRequest(
+                            shipmentId,
+                            101L,
+                            "Amazon",
+                            DeliveryStage.SCHEDULED,
+                            tomorrowTrigger,
+                            "AWB12345",
+                            t1,
+                        ),
+                    ),
                 nowEpochMillis = t1,
             )
             val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -108,12 +121,24 @@ class ShipmentDeliveryScheduleCoordinatorTest {
 
             val t2 = t1 + 3_600_000L
             coordinator.scheduleExtractedReminders(
-                requests = listOf(deliveryRequest(shipmentId, 102L, "Amazon", "Out for delivery", todayTrigger, "AWB12345", t2)),
+                requests =
+                    listOf(
+                        deliveryRequest(
+                            shipmentId,
+                            102L,
+                            "Amazon",
+                            DeliveryStage.OUT_FOR_DELIVERY,
+                            todayTrigger,
+                            "AWB12345",
+                            t2,
+                        ),
+                    ),
                 nowEpochMillis = t2,
             )
 
             val refreshed = database.reminderScheduleDao().getReminderWithSchedules(shipmentId)!!
-            assertEquals("Amazon Package Delivery · Out for delivery", refreshed.reminder.title)
+            assertEquals("Amazon Package Delivery", refreshed.reminder.title)
+            assertEquals(DeliveryStage.OUT_FOR_DELIVERY.name, refreshed.reminder.deliveryStage)
             assertEquals(todayTrigger, refreshed.reminder.eventEpochMillis)
             assertEquals(102L, refreshed.reminder.sourceMessageId)
             assertEquals(t1, refreshed.reminder.createdAtEpochMillis)
@@ -125,15 +150,25 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             coordinator.scheduleExtractedReminders(
                 requests =
                     listOf(
-                        deliveryRequest(shipmentId, 100L, "Amazon", "Arriving tomorrow", tomorrowTrigger, "AWB12345", t1 - 60_000L),
+                        deliveryRequest(
+                            shipmentId,
+                            100L,
+                            "Amazon",
+                            DeliveryStage.SCHEDULED,
+                            tomorrowTrigger,
+                            "AWB12345",
+                            t1 - 60_000L,
+                        ),
                     ),
                 nowEpochMillis = t2 + 60_000L,
             )
             val afterStale = database.reminderScheduleDao().getReminderWithSchedules(shipmentId)!!
-            assertEquals("Amazon Package Delivery · Out for delivery", afterStale.reminder.title)
+            assertEquals("Amazon Package Delivery", afterStale.reminder.title)
+            assertEquals(DeliveryStage.OUT_FOR_DELIVERY.name, afterStale.reminder.deliveryStage)
             assertEquals(102L, afterStale.reminder.sourceMessageId)
         }
 
+    @Suppress("LongMethod")
     @Test
     fun `intra-batch reverse-ordered delivery updates pick newest message and preserve dismissed or completed state`() =
         runTest {
@@ -153,25 +188,50 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             coordinator.scheduleExtractedReminders(
                 requests =
                     listOf(
-                        deliveryRequest(activeId, 302L, "Blue Dart", "Out for delivery", now + 2 * 3_600_000L, "AWB55555", now),
+                        deliveryRequest(
+                            activeId,
+                            302L,
+                            "Blue Dart",
+                            DeliveryStage.OUT_FOR_DELIVERY,
+                            now + 2 * 3_600_000L,
+                            "AWB55555",
+                            now,
+                        ),
                         deliveryRequest(
                             activeId,
                             301L,
                             "Blue Dart",
-                            "Arriving tomorrow",
+                            DeliveryStage.SCHEDULED,
                             now + 24 * 3_600_000L,
                             "AWB55555",
                             now - 12 * 3_600_000L,
                         ),
-                        deliveryRequest(dismissedId, 303L, "Amazon", "Out for delivery", now + 3_600_000L, "AWB66666", now),
-                        deliveryRequest(completedId, 304L, "Flipkart", "Out for delivery", now + 3_600_000L, "AWB77777", now),
+                        deliveryRequest(
+                            dismissedId,
+                            303L,
+                            "Amazon",
+                            DeliveryStage.OUT_FOR_DELIVERY,
+                            now + 3_600_000L,
+                            "AWB66666",
+                            now,
+                        ),
+                        deliveryRequest(
+                            completedId,
+                            304L,
+                            "Flipkart",
+                            DeliveryStage.OUT_FOR_DELIVERY,
+                            now + 3_600_000L,
+                            "AWB77777",
+                            now,
+                        ),
                     ),
                 nowEpochMillis = now,
             )
 
             val dao = database.reminderScheduleDao()
             val active = dao.getReminderWithSchedules(activeId)!!.reminder
-            assertEquals("Blue Dart Package Delivery · Out for delivery", active.title)
+            assertEquals("Blue Dart Package Delivery", active.title)
+            assertEquals(DeliveryStage.OUT_FOR_DELIVERY.name, active.deliveryStage)
             assertEquals(302L, active.sourceMessageId)
 
             val dismissed = dao.getReminderWithSchedules(dismissedId)!!.reminder
@@ -190,7 +250,7 @@ class ShipmentDeliveryScheduleCoordinatorTest {
         reminderId: String,
         sourceMessageId: Long,
         provider: String,
-        stage: String,
+        stage: DeliveryStage,
         eventMillis: Long,
         tracking: String,
         smsTimestampMillis: Long,
@@ -199,13 +259,14 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             reminderId = reminderId,
             sourceMessageId = sourceMessageId,
             reminderType = ReminderType.DELIVERY,
-            title = "$provider Package Delivery · $stage",
+            title = "$provider Package Delivery",
             providerName = provider,
             eventEpochMillis = eventMillis,
             triggerEpochMillisList = listOf(eventMillis),
             referenceCode = "Track $tracking",
             status = ReminderStatus.ACTIVE,
             sourceMessageTimestampEpochMillis = smsTimestampMillis,
+            deliveryStage = stage,
         )
 
     @Suppress("LongParameterList")
@@ -244,13 +305,14 @@ class ShipmentDeliveryScheduleCoordinatorTest {
                             reminderId = deliveryId,
                             sourceMessageId = 500L,
                             reminderType = ReminderType.DELIVERY,
-                            title = "Amazon Package Delivery · Out for delivery",
+                            title = "Amazon Package Delivery",
                             providerName = "Amazon",
                             eventEpochMillis = now + 3_600_000L,
                             triggerEpochMillisList = listOf(now + 3_600_000L),
                             referenceCode = "Track AWB99999",
                             status = ReminderStatus.ACTIVE,
                             sourceMessageTimestampEpochMillis = now,
+                            deliveryStage = DeliveryStage.OUT_FOR_DELIVERY,
                         ),
                         ExtractedReminderRequest(
                             reminderId = billId,
@@ -279,7 +341,9 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             assertEquals(1, completedCount)
 
             val dao = database.reminderScheduleDao()
-            assertEquals(ReminderStatus.COMPLETED.name, dao.getReminderWithSchedules(deliveryId)!!.reminder.status)
+            val completedDelivery = dao.getReminderWithSchedules(deliveryId)!!.reminder
+            assertEquals(ReminderStatus.COMPLETED.name, completedDelivery.status)
+            assertEquals(DeliveryStage.DELIVERED.name, completedDelivery.deliveryStage)
             assertEquals(ReminderStatus.ACTIVE.name, dao.getReminderWithSchedules(billId)!!.reminder.status)
             assertTrue(coordinator.getOpenDeliveryRemindersForReconciliation().isEmpty())
 
@@ -287,6 +351,70 @@ class ShipmentDeliveryScheduleCoordinatorTest {
             assertEquals(1, directBootIndexStore.readEntries().size)
             val alarmManager = context.getSystemService(AlarmManager::class.java)
             assertEquals(1, shadowOf(alarmManager).scheduledAlarms.size)
+        }
+
+    @Test
+    fun `manual completion and reopen update deliveryStage and normalize unedited legacy delivery titles`() =
+        runTest {
+            val coordinator = createCoordinator(testScheduler)
+            val now = 1_766_300_000_000L
+            val legacyUneditedId = "rem-legacy-unedited-delivery"
+            val userEditedId = "rem-user-edited-delivery"
+
+            database.reminderScheduleDao().upsertReminders(
+                listOf(
+                    ReminderEntity(
+                        reminderId = legacyUneditedId,
+                        sourceMessageId = 700L,
+                        reminderType = ReminderType.DELIVERY.name,
+                        title = "Amazon Package Delivery · Out for delivery",
+                        providerName = "Amazon",
+                        eventEpochMillis = now + 3_600_000L,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = now - 60_000L,
+                        updatedAtEpochMillis = now - 30_000L,
+                        userModifiedAtEpochMillis = null,
+                        deliveryStage = DeliveryStage.OUT_FOR_DELIVERY.name,
+                    ),
+                    ReminderEntity(
+                        reminderId = userEditedId,
+                        sourceMessageId = 701L,
+                        reminderType = ReminderType.DELIVERY.name,
+                        title = "Gift box · Out for delivery",
+                        providerName = "Amazon",
+                        eventEpochMillis = now + 3_600_000L,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = now - 60_000L,
+                        updatedAtEpochMillis = now - 30_000L,
+                        userModifiedAtEpochMillis = now - 10_000L,
+                        deliveryStage = DeliveryStage.OUT_FOR_DELIVERY.name,
+                    ),
+                ),
+            )
+
+            coordinator.markReminderCompleted(legacyUneditedId, nowEpochMillis = now)
+            coordinator.markReminderCompleted(userEditedId, nowEpochMillis = now)
+
+            val dao = database.reminderScheduleDao()
+            val completedLegacy = dao.getReminderWithSchedules(legacyUneditedId)!!.reminder
+            assertEquals(ReminderStatus.COMPLETED.name, completedLegacy.status)
+            assertEquals(DeliveryStage.DELIVERED.name, completedLegacy.deliveryStage)
+            val completedEdited = dao.getReminderWithSchedules(userEditedId)!!.reminder
+            assertEquals(ReminderStatus.COMPLETED.name, completedEdited.status)
+            assertEquals(DeliveryStage.DELIVERED.name, completedEdited.deliveryStage)
+
+            coordinator.reopenReminder(legacyUneditedId, nowEpochMillis = now + 10_000L)
+            coordinator.reopenReminder(userEditedId, nowEpochMillis = now + 10_000L)
+
+            val reopenedLegacy = dao.getReminderWithSchedules(legacyUneditedId)!!.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, reopenedLegacy.status)
+            assertEquals(DeliveryStage.SCHEDULED.name, reopenedLegacy.deliveryStage)
+            assertEquals("Amazon Package Delivery", reopenedLegacy.title)
+
+            val reopenedEdited = dao.getReminderWithSchedules(userEditedId)!!.reminder
+            assertEquals(ReminderStatus.ACTIVE.name, reopenedEdited.status)
+            assertEquals(DeliveryStage.SCHEDULED.name, reopenedEdited.deliveryStage)
+            assertEquals("Gift box · Out for delivery", reopenedEdited.title)
         }
 
     private fun createCoordinator(testScheduler: TestCoroutineScheduler): DirectBootScheduleCoordinator =

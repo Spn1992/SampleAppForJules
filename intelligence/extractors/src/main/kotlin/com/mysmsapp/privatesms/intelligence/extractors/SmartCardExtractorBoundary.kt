@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import java.time.ZoneId
@@ -57,6 +58,7 @@ data class ExtractedSmartCard(
     val sourceMessageNumericId: Long? = null,
     val alertTriggerEpochMillis: List<Long> = listOf(eventEpochMillis),
     val shipmentGroupingKey: String? = null,
+    val deliveryStage: DeliveryStage? = null,
 )
 
 interface SmartCardExtractorBoundary {

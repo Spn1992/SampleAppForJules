@@ -46,6 +46,7 @@ internal fun buildExtractedReminderRequest(
         referenceCode = extracted.referenceCode,
         status = status,
         sourceMessageTimestampEpochMillis = sourceMessageTimestampEpochMillis,
+        deliveryStage = extracted.deliveryStage,
     )
 }
 

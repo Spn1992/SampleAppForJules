@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.DeliveryStage
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -27,6 +28,7 @@ internal data class SmartCardSpec(
     val amountPaise: Long? = null,
     val referenceCode: String? = null,
     val shipmentGroupingKey: String? = null,
+    val deliveryStage: DeliveryStage? = null,
 )
 
 internal data class ProviderMatcher<T>(
@@ -97,6 +99,7 @@ internal object SmartCardParsingSupport {
                     zoneId = ctx.zoneId,
                 ),
             shipmentGroupingKey = spec.shipmentGroupingKey,
+            deliveryStage = spec.deliveryStage,
         )
 
     fun extractAmountPaise(body: String): Long? {

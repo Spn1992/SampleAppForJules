@@ -3407,6 +3407,31 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v60 -> v61: Non-destructive additive migration adding nullable `delivery_stage` (`TEXT`) to
+     * `reminders` so package delivery cards persist structured stage transitions (`SCHEDULED`,
+     * `OUT_FOR_DELIVERY`, `DELIVERED`) separately from their base courier title.
+     */
+    val MIGRATION_60_61: Migration =
+        object : Migration(60, 61) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`reminders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("delivery_stage" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `reminders` ADD COLUMN `delivery_stage` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3468,6 +3493,7 @@ object DatabaseMigrations {
             MIGRATION_57_58,
             MIGRATION_58_59,
             MIGRATION_59_60,
+            MIGRATION_60_61,
         )
 }
 
@@ -3523,7 +3549,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 60,
+    version = 61,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

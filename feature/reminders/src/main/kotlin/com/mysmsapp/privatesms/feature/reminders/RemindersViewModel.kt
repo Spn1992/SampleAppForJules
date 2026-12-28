@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Provider
@@ -224,6 +225,7 @@ class RemindersViewModel(
     private val searchQueryFlow = MutableStateFlow("")
     private val isClearingCompletedFlow = MutableStateFlow(false)
     internal var currentTimeMillisProvider: () -> Long = System::currentTimeMillis
+    internal var zoneIdProvider: () -> ZoneId = ZoneId::systemDefault
     internal var searchFieldsMatcher: SearchFieldsMatcher = ::matchesSearchFields
     private val currentTimeMillisFlow = MutableStateFlow(currentTimeMillisProvider())
     private val uiEventsChannel = Channel<RemindersUiEvent>(Channel.BUFFERED)
@@ -330,6 +332,7 @@ class RemindersViewModel(
             pendingSnoozeFlow,
             currentTimeMillisFlow,
         ) { reminders, canScheduleExactAlarms, pendingCompletionIds, pendingSnoozes, nowEpochMillis ->
+            val zoneId = zoneIdProvider()
             MappedReminderSections(
                 suggestedReminders =
                     reminders
@@ -340,6 +343,7 @@ class RemindersViewModel(
                                 canScheduleExactAlarms = canScheduleExactAlarms,
                                 isSuggested = true,
                                 nowEpochMillis = nowEpochMillis,
+                                zoneId = zoneId,
                             )
                         },
                 activeReminders =
@@ -353,6 +357,7 @@ class RemindersViewModel(
                                 canScheduleExactAlarms = canScheduleExactAlarms,
                                 isSuggested = false,
                                 nowEpochMillis = nowEpochMillis,
+                                zoneId = zoneId,
                                 stagedSnoozePreviewMillis =
                                     pendingSnoozes[bundle.reminder.reminderId]?.previewSnoozedUntilMillis,
                             )
@@ -1144,11 +1149,13 @@ class RemindersViewModel(
     ): String {
         if (titleOverride != null) return titleOverride
         return withContext(dispatcherProvider.io) {
-            reminderDao
-                .getReminderWithSchedules(reminderId)
-                ?.reminder
-                ?.title
-                .orEmpty()
+            val reminder = reminderDao.getReminderWithSchedules(reminderId)?.reminder ?: return@withContext ""
+            val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
+            DeliveryReminderPresentationSupport.normalizeDisplayTitle(
+                rawTitle = reminder.title,
+                reminderType = type,
+                userModifiedAtEpochMillis = reminder.userModifiedAtEpochMillis,
+            )
         }
     }
 
@@ -1164,11 +1171,20 @@ class RemindersViewModel(
             withContext(dispatcherProvider.io) {
                 reminderDao.getReminderWithSchedules(reminderId)?.reminder
             }
-        val resolvedTitle = titleOverride ?: existing?.title.orEmpty()
         val resolvedType =
             reminderTypeOverride
                 ?: existing?.let(ReminderCategoryAssistSupport::resolveEffectiveReminderType)
                 ?: ReminderType.CUSTOM
+        val resolvedTitle =
+            titleOverride
+                ?: existing
+                    ?.let {
+                        DeliveryReminderPresentationSupport.normalizeDisplayTitle(
+                            rawTitle = it.title,
+                            reminderType = resolvedType,
+                            userModifiedAtEpochMillis = it.userModifiedAtEpochMillis,
+                        )
+                    }.orEmpty()
         return resolvedTitle to resolvedType
     }
 
@@ -1259,15 +1275,19 @@ private fun resolvePrimarySchedule(bundle: ReminderWithSchedules): ReminderSched
         .ifEmpty { bundle.schedules }
         .minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
 
+@Suppress("LongParameterList")
 private fun mapReminderCard(
     bundle: ReminderWithSchedules,
     canScheduleExactAlarms: Boolean,
     isSuggested: Boolean,
     nowEpochMillis: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
     stagedSnoozePreviewMillis: Long? = null,
 ): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
+    val (displayTitle, deliveryStatusDisplay) =
+        DeliveryReminderPresentationSupport.resolveOpenPresentation(reminder, type, nowEpochMillis, zoneId)
     val primarySchedule = resolvePrimarySchedule(bundle)
     val hydrated = stagedSnoozePreviewMillis == null && bundle.schedules.any { it.firedInDirectBoot }
     val triggerTime =
@@ -1293,11 +1313,12 @@ private fun mapReminderCard(
     return ReminderCardUiModel(
         reminderId = reminder.reminderId,
         reminderType = type,
-        title = reminder.title,
+        title = displayTitle,
         subtitle = subtitle,
         scheduleSummary = "",
         subtitleDisplay = subtitleDisplay,
         scheduleDisplay = ReminderScheduleDisplay.Active(formattedTriggerTime, modeRes),
+        deliveryStatusDisplay = deliveryStatusDisplay,
         hydratedFromDirectBoot = hydrated,
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
@@ -1309,7 +1330,7 @@ private fun mapReminderCard(
         smartAssistActions =
             SmartAssistActionHelper.deriveActions(
                 reminderType = type,
-                title = reminder.title,
+                title = displayTitle,
                 providerName = reminder.providerName,
                 referenceCode = reminder.referenceCode,
             ),
@@ -1338,11 +1359,18 @@ private fun resolveReminderModeRes(
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
+    val displayTitle =
+        DeliveryReminderPresentationSupport.normalizeDisplayTitle(
+            rawTitle = reminder.title,
+            reminderType = type,
+            userModifiedAtEpochMillis = reminder.userModifiedAtEpochMillis,
+        )
     val isPaidViaPassbook = type == ReminderType.BILL && !reminder.matchedTransactionId.isNullOrBlank()
     val completedRes =
         when {
             isPaidViaPassbook -> R.string.reminders_completed_paid_via_passbook
             type == ReminderType.BILL -> R.string.reminders_completed_paid
+            type == ReminderType.DELIVERY -> R.string.reminders_completed_delivered
             else -> R.string.reminders_completed_done
         }
     val formattedUpdatedAt = TelephonyTimeFormatters.formatDateTime(reminder.updatedAtEpochMillis)
@@ -1356,11 +1384,12 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
     return ReminderCardUiModel(
         reminderId = reminder.reminderId,
         reminderType = type,
-        title = reminder.title,
+        title = displayTitle,
         subtitle = subtitle,
         scheduleSummary = "",
         subtitleDisplay = subtitleDisplay,
         scheduleDisplay = ReminderScheduleDisplay.Completed(completedRes, formattedUpdatedAt),
+        deliveryStatusDisplay = if (type == ReminderType.DELIVERY) DeliveryStatusDisplay.Delivered else null,
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
         eventEpochMillis = reminder.eventEpochMillis,
@@ -1414,7 +1443,10 @@ private fun ReminderCardUiModel.matchesTrimmedSearchQuery(
         providerName,
         referenceCode,
         amountPaise,
-    )
+    ) ||
+        DeliveryReminderPresentationSupport
+            .searchableStatusText(deliveryStatusDisplay)
+            ?.contains(trimmedQuery, ignoreCase = true) == true
 
 private fun SmartReminderItem.matchesTrimmedSearchQuery(
     trimmedQuery: String,
