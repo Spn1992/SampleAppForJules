@@ -38,8 +38,10 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.feature.finance.LocalPassbookReceiptHostCallbacks
+import com.mysmsapp.privatesms.feature.finance.LocalPassbookReceiptPickerGraceCallbacks
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptHostCallbacks
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptPickerGraceCallbacks
 import com.mysmsapp.privatesms.feature.finance.PassbookScreen
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.finance.runIfFinanceLockUnlocked
@@ -360,9 +362,24 @@ internal fun FinancePassbookSection(
             { passbookViewModel.rolloverHistoryForEditorPreview(passbookState) }
         }
 
+    val receiptPickerGraceCallbacks =
+        remember(financeAuthSessionManager) {
+            PassbookReceiptPickerGraceCallbacks(
+                onBeforeLaunchPicker = {
+                    financeAuthSessionManager.armExternalPickerGraceWindow()
+                },
+                onPickerReturned = {
+                    financeAuthSessionManager.consumeExternalPickerGraceWindow()
+                    !financeAuthSessionManager.isFinanceLockEnabled.value ||
+                        financeAuthSessionManager.isFinanceUnlocked.value
+                },
+            )
+        }
+
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalPassbookReceiptHostCallbacks provides receiptHostCallbacks,
+            LocalPassbookReceiptPickerGraceCallbacks provides receiptPickerGraceCallbacks,
         ) {
             PassbookScreen(
                 state = passbookState,
@@ -651,10 +668,10 @@ private fun FinancePassbookLifecycleEffects(
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
                         onClearAuthOverlay()
-                        financeAuthSessionManager.lockSession()
+                        financeAuthSessionManager.lockSessionOnBackground()
                     }
                     Lifecycle.Event.ON_RESUME -> {
-                        financeAuthSessionManager.checkAutoLockOnTimeout()
+                        financeAuthSessionManager.onForegroundResume()
                     }
                     else -> Unit
                 }

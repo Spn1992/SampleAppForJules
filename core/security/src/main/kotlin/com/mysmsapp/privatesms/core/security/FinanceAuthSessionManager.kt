@@ -41,6 +41,8 @@ class FinanceAuthSessionManager(
     private var persistedFinanceLockEnabled: Boolean = false
     private var financeLockMutatedBeforeHydration: Boolean = false
     private var sessionUnlockedBeforeHydration: Boolean = false
+    private var externalPickerGraceDeadlineMillis: Long? = null
+    private var externalPickerBackgroundDeferred: Boolean = false
 
     private val _isFinanceLockEnabled = MutableStateFlow(false)
     val isFinanceLockEnabled: StateFlow<Boolean> = _isFinanceLockEnabled.asStateFlow()
@@ -92,6 +94,9 @@ class FinanceAuthSessionManager(
             if (!sessionCore.isHydratedOnceLocked) {
                 financeLockMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
+            }
+            if (!enabled || !unlockCurrentSession) {
+                clearExternalPickerGraceLocked()
             }
             _isFinanceUnlocked.value = !enabled || unlockCurrentSession
         }
@@ -146,10 +151,14 @@ class FinanceAuthSessionManager(
         sessionCore.withStateLock {
             val now = clockMillis()
             val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            if (enforceExpiredGraceLocked(now, lockActive)) {
+                return@withStateLock
+            }
             if (_isFinanceUnlocked.value &&
                 lockActive &&
                 now - lastActivityMillis > inactivityTimeoutMillis
             ) {
+                clearExternalPickerGraceLocked()
                 _isFinanceUnlocked.value = false
             } else if (_isFinanceUnlocked.value) {
                 lastActivityMillis = now
@@ -161,10 +170,14 @@ class FinanceAuthSessionManager(
         sessionCore.withStateLock {
             val now = clockMillis()
             val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            if (enforceExpiredGraceLocked(now, lockActive)) {
+                return@withStateLock
+            }
             if (_isFinanceUnlocked.value &&
                 lockActive &&
                 now - lastActivityMillis >= inactivityTimeoutMillis
             ) {
+                clearExternalPickerGraceLocked()
                 _isFinanceUnlocked.value = false
             }
         }
@@ -177,11 +190,98 @@ class FinanceAuthSessionManager(
                 return@withStateLock null
             }
             val now = clockMillis()
-            (inactivityTimeoutMillis - (now - lastActivityMillis)).coerceAtLeast(0L)
+            val inactivityRemaining = (inactivityTimeoutMillis - (now - lastActivityMillis)).coerceAtLeast(0L)
+            val graceDeadline = externalPickerGraceDeadlineMillis
+            if (externalPickerBackgroundDeferred && graceDeadline != null) {
+                minOf(inactivityRemaining, (graceDeadline - now).coerceAtLeast(0L))
+            } else {
+                inactivityRemaining
+            }
         }
+
+    fun armExternalPickerGraceWindow(graceMillis: Long = DEFAULT_EXTERNAL_PICKER_GRACE_MILLIS): Boolean =
+        sessionCore.withStateLock {
+            if (graceMillis <= 0L || !_isFinanceUnlocked.value) {
+                clearExternalPickerGraceLocked()
+                return@withStateLock false
+            }
+            val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            if (lockActive && now - lastActivityMillis >= inactivityTimeoutMillis) {
+                clearExternalPickerGraceLocked()
+                _isFinanceUnlocked.value = false
+                return@withStateLock false
+            }
+            val requestedDeadline = safeAddMillis(now, graceMillis)
+            val inactivityDeadline =
+                if (lockActive) {
+                    safeAddMillis(lastActivityMillis, inactivityTimeoutMillis)
+                } else {
+                    Long.MAX_VALUE
+                }
+            externalPickerGraceDeadlineMillis = minOf(requestedDeadline, inactivityDeadline)
+            externalPickerBackgroundDeferred = false
+            true
+        }
+
+    fun lockSessionOnBackground(): Boolean =
+        sessionCore.withStateLock {
+            val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            val deadline = externalPickerGraceDeadlineMillis
+            val graceActive = deadline != null && now < deadline
+            val inactivityExpired = lockActive && now - lastActivityMillis >= inactivityTimeoutMillis
+            if (_isFinanceUnlocked.value && graceActive && !inactivityExpired) {
+                externalPickerBackgroundDeferred = true
+                return@withStateLock false
+            }
+            clearExternalPickerGraceLocked()
+            _isFinanceUnlocked.value = false
+            true
+        }
+
+    fun consumeExternalPickerGraceWindow(): Boolean =
+        sessionCore.withStateLock {
+            val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            val deadline = externalPickerGraceDeadlineMillis
+            val wasDeferredInBackground = externalPickerBackgroundDeferred
+            clearExternalPickerGraceLocked()
+            if (!_isFinanceUnlocked.value) {
+                return@withStateLock false
+            }
+            val inactivityExpired = lockActive && now - lastActivityMillis >= inactivityTimeoutMillis
+            val graceExpired = deadline != null && now >= deadline
+            val expiredWhileDeferred = graceExpired && wasDeferredInBackground && lockActive
+            if (inactivityExpired || expiredWhileDeferred) {
+                _isFinanceUnlocked.value = false
+                return@withStateLock false
+            }
+            deadline != null && !graceExpired
+        }
+
+    fun onForegroundResume() {
+        sessionCore.withStateLock {
+            val now = clockMillis()
+            val lockActive = persistedFinanceLockEnabled || sessionCore.hasReadErrorLocked
+            val deadline = externalPickerGraceDeadlineMillis
+            val wasDeferredInBackground = externalPickerBackgroundDeferred
+            clearExternalPickerGraceLocked()
+            if (!_isFinanceUnlocked.value) {
+                return@withStateLock
+            }
+            val inactivityExpired = lockActive && now - lastActivityMillis >= inactivityTimeoutMillis
+            val graceExpired = deadline != null && now >= deadline
+            val expiredWhileDeferred = graceExpired && wasDeferredInBackground && lockActive
+            if (inactivityExpired || expiredWhileDeferred) {
+                _isFinanceUnlocked.value = false
+            }
+        }
+    }
 
     fun lockSession() {
         sessionCore.withStateLock {
+            clearExternalPickerGraceLocked()
             _isFinanceUnlocked.value = false
         }
     }
@@ -190,6 +290,7 @@ class FinanceAuthSessionManager(
         sessionCore.clearForErasure {
             lastActivityMillis = 0L
             persistedFinanceLockEnabled = false
+            clearExternalPickerGraceLocked()
             if (!sessionCore.isHydratedOnceLocked) {
                 financeLockMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
@@ -197,6 +298,31 @@ class FinanceAuthSessionManager(
             _isFinanceUnlocked.value = false
         }
     }
+
+    private fun clearExternalPickerGraceLocked() {
+        externalPickerGraceDeadlineMillis = null
+        externalPickerBackgroundDeferred = false
+    }
+
+    private fun enforceExpiredGraceLocked(
+        now: Long,
+        lockActive: Boolean,
+    ): Boolean {
+        val deadline = externalPickerGraceDeadlineMillis ?: return false
+        if (now < deadline) return false
+        val wasDeferredInBackground = externalPickerBackgroundDeferred
+        clearExternalPickerGraceLocked()
+        if (wasDeferredInBackground && lockActive) {
+            _isFinanceUnlocked.value = false
+            return true
+        }
+        return false
+    }
+
+    private fun safeAddMillis(
+        base: Long,
+        delta: Long,
+    ): Long = if (Long.MAX_VALUE - base < delta) Long.MAX_VALUE else base + delta
 
     private inner class FinancePinSessionAdapter : PinSessionAdapter<FinancePinRecord> {
         override fun readRecord(): FinancePinRecord = pinStore.read()
@@ -265,5 +391,6 @@ class FinanceAuthSessionManager(
         const val MAX_PIN_LENGTH = PinAuthSessionCore.MAX_PIN_LENGTH
         const val DEFAULT_INACTIVITY_TIMEOUT_MILLIS = PinAuthSessionCore.DEFAULT_INACTIVITY_TIMEOUT_MILLIS
         const val DEFAULT_PBKDF2_ITERATIONS = PinAuthSessionCore.DEFAULT_PBKDF2_ITERATIONS
+        const val DEFAULT_EXTERNAL_PICKER_GRACE_MILLIS = 60_000L
     }
 }
