@@ -174,6 +174,25 @@ internal class StreamingDeviceBackupDataSource(
         return merged.also { cachedNormalizedAddressByThreadId = it }
     }
 
+    private fun createThreadKeyAddressLookup(threadKeys: Sequence<String>): (String) -> String? {
+        val addressByThreadId =
+            if (threadKeys.any { it.startsWith(THREAD_KEY_PREFIX) }) {
+                getOrLoadNormalizedAddressByThreadId()
+            } else {
+                emptyMap()
+            }
+        return { threadKey ->
+            if (threadKey.startsWith(THREAD_KEY_PREFIX)) {
+                threadKey
+                    .removePrefix(THREAD_KEY_PREFIX)
+                    .toLongOrNull()
+                    ?.let { addressByThreadId[it] }
+            } else {
+                null
+            }
+        }
+    }
+
     override suspend fun loadSettings(): Map<String, String> {
         cachedSettings?.let { return it }
         currentCoroutineContext().ensureActive()
@@ -470,24 +489,9 @@ internal class StreamingDeviceBackupDataSource(
     override fun threadTriageStates(): Flow<ThreadTriageStateBackupRecord> =
         flow {
             val entities = database.threadTriageStateDao().getAll()
-            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
-            val addressByThreadId =
-                if (hasThreadIdKeys) {
-                    getOrLoadNormalizedAddressByThreadId()
-                } else {
-                    emptyMap()
-                }
+            val lookupNormalizedAddress = createThreadKeyAddressLookup(entities.asSequence().map { it.threadKey })
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
-                val normalizedAddressKey =
-                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
-                        entity.threadKey
-                            .removePrefix(THREAD_KEY_PREFIX)
-                            .toLongOrNull()
-                            ?.let { addressByThreadId[it] }
-                    } else {
-                        null
-                    }
                 emit(
                     ThreadTriageStateBackupRecord(
                         threadKey = entity.threadKey,
@@ -497,7 +501,7 @@ internal class StreamingDeviceBackupDataSource(
                         isArchived = entity.isArchived,
                         isMuted = entity.isMuted,
                         updatedAtMillis = entity.updatedAtMillis,
-                        normalizedAddressKey = normalizedAddressKey,
+                        normalizedAddressKey = lookupNormalizedAddress(entity.threadKey),
                     ),
                 )
             }
@@ -510,24 +514,9 @@ internal class StreamingDeviceBackupDataSource(
                     .conversationNotificationPreferenceDao()
                     .observeAll(limit = Int.MAX_VALUE)
                     .first()
-            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
-            val addressByThreadId =
-                if (hasThreadIdKeys) {
-                    getOrLoadNormalizedAddressByThreadId()
-                } else {
-                    emptyMap()
-                }
+            val lookupNormalizedAddress = createThreadKeyAddressLookup(entities.asSequence().map { it.threadKey })
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
-                val normalizedAddressKey =
-                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
-                        entity.threadKey
-                            .removePrefix(THREAD_KEY_PREFIX)
-                            .toLongOrNull()
-                            ?.let { addressByThreadId[it] }
-                    } else {
-                        null
-                    }
                 emit(
                     ConversationNotificationPreferenceBackupRecord(
                         threadKey = entity.threadKey,
@@ -538,7 +527,7 @@ internal class StreamingDeviceBackupDataSource(
                         bypassDnd = entity.bypassDnd,
                         customChannelId = entity.customChannelId,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
-                        normalizedAddressKey = normalizedAddressKey,
+                        normalizedAddressKey = lookupNormalizedAddress(entity.threadKey),
                         mutedUntilEpochMillis = entity.mutedUntilEpochMillis,
                         vibrationPattern = entity.vibrationPattern,
                     ),
@@ -554,30 +543,15 @@ internal class StreamingDeviceBackupDataSource(
                     .getAll()
                     .filter { it.toWindow().isEnabled }
             if (entities.isEmpty()) return@flow
-            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
-            val addressByThreadId =
-                if (hasThreadIdKeys) {
-                    getOrLoadNormalizedAddressByThreadId()
-                } else {
-                    emptyMap()
-                }
+            val lookupNormalizedAddress = createThreadKeyAddressLookup(entities.asSequence().map { it.threadKey })
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
-                val normalizedAddressKey =
-                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
-                        entity.threadKey
-                            .removePrefix(THREAD_KEY_PREFIX)
-                            .toLongOrNull()
-                            ?.let { addressByThreadId[it] }
-                    } else {
-                        null
-                    }
                 emit(
                     ThreadAutoDeleteTimerBackupRecord(
                         threadKey = entity.threadKey,
                         retentionDays = entity.retentionDays,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
-                        normalizedAddressKey = normalizedAddressKey,
+                        normalizedAddressKey = lookupNormalizedAddress(entity.threadKey),
                     ),
                 )
             }
@@ -587,31 +561,16 @@ internal class StreamingDeviceBackupDataSource(
         flow {
             val byThreadKey = loadThreadCustomizationsByKey(database.appMetadataDao())
             if (byThreadKey.isEmpty()) return@flow
-            val hasThreadIdKeys = byThreadKey.keys.any { it.startsWith(THREAD_KEY_PREFIX) }
-            val addressByThreadId =
-                if (hasThreadIdKeys) {
-                    getOrLoadNormalizedAddressByThreadId()
-                } else {
-                    emptyMap()
-                }
+            val lookupNormalizedAddress = createThreadKeyAddressLookup(byThreadKey.keys.asSequence())
             for ((threadKey, entry) in byThreadKey) {
                 currentCoroutineContext().ensureActive()
-                val normalizedAddressKey =
-                    if (threadKey.startsWith(THREAD_KEY_PREFIX)) {
-                        threadKey
-                            .removePrefix(THREAD_KEY_PREFIX)
-                            .toLongOrNull()
-                            ?.let { addressByThreadId[it] }
-                    } else {
-                        null
-                    }
                 emit(
                     ThreadCustomizationBackupRecord(
                         threadKey = threadKey,
                         customGroupName = entry.customGroupName,
                         chatThemeColor = entry.chatThemeColor,
                         updatedAtEpochMillis = entry.updatedAtEpochMillis,
-                        normalizedAddressKey = normalizedAddressKey,
+                        normalizedAddressKey = lookupNormalizedAddress(threadKey),
                         repeatUnreadIntervalMinutes = entry.repeatUnreadIntervalMinutes,
                         chatWallpaper = entry.chatWallpaper,
                         pinnedSubscriptionId = entry.pinnedSubscriptionId,
