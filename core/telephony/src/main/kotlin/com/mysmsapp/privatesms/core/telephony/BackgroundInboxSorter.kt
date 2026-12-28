@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -31,6 +32,7 @@ import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordRuleMatchSpec
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -378,6 +380,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val trustedSenderDaoLazy: Lazy<TrustedSenderDao?>,
     private val keywordSortingRuleDaoLazy: Lazy<KeywordSortingRuleDao?>,
     private val unknownSenderQuarantineRemediatorLazy: Lazy<UnknownSenderQuarantineRemediator?> = Lazy { null },
+    private val vaultTrashDaoLazy: Lazy<VaultTrashDao?> = Lazy { null },
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -396,6 +399,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         trustedSenderDao: TrustedSenderDao? = null,
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         unknownSenderQuarantineRemediator: UnknownSenderQuarantineRemediator? = null,
+        vaultTrashDao: VaultTrashDao? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -413,6 +417,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         trustedSenderDaoLazy = Lazy { trustedSenderDao },
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao },
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator },
+        vaultTrashDaoLazy = Lazy { vaultTrashDao },
     )
 
     constructor(
@@ -456,6 +461,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         trustedSenderDao: Lazy<TrustedSenderDao>,
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         unknownSenderQuarantineRemediator: Lazy<UnknownSenderQuarantineRemediator>,
+        vaultTrashDao: Lazy<VaultTrashDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -473,6 +479,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         trustedSenderDaoLazy = Lazy { trustedSenderDao.get() },
         keywordSortingRuleDaoLazy = Lazy { keywordSortingRuleDao.get() },
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator.get() },
+        vaultTrashDaoLazy = Lazy { vaultTrashDao.get() },
     )
 
     private val threadCacheLock = Any()
@@ -1818,7 +1825,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     )
 
     @Suppress("ComplexCondition", "CyclomaticComplexMethod", "LongMethod")
-    private fun refreshUnreadAndDraftsFromProvider(dirtyThreadKeys: MutableSet<String>): UnreadAndDraftRefreshResult {
+    private suspend fun refreshUnreadAndDraftsFromProvider(dirtyThreadKeys: MutableSet<String>): UnreadAndDraftRefreshResult {
         val hasCachedThreads = synchronized(threadCacheLock) { threadAccumulators.isNotEmpty() }
         val hasSmsWatermark = watermarkStore.getLastSmsId() > 0L
         if ((!hasCachedThreads && !hasSmsWatermark) || !accessGuard.canReadHistoricalTelephony()) {
@@ -1902,7 +1909,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         )
     }
 
-    private fun collectUnreadSmsAndDrafts(
+    private suspend fun collectUnreadSmsAndDrafts(
         unreadByKey: MutableMap<String, Int>,
         failedByKey: MutableMap<String, Int>,
         latestDraftByKey: MutableMap<String, RawProviderMessage>,
@@ -1967,7 +1974,77 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
-    private fun collectDraftSmsMessages(latestDraftByKey: MutableMap<String, RawProviderMessage>): Boolean {
+    private data class HiddenDraftFilter(
+        val hiddenThreadIds: Set<Long> = emptySet(),
+        val hiddenNormalizedAddresses: Set<String> = emptySet(),
+    ) {
+        fun isHidden(
+            threadId: Long,
+            address: String,
+        ): Boolean {
+            if (threadId > 0L && threadId in hiddenThreadIds) return true
+            if (hiddenNormalizedAddresses.isEmpty() || address.isBlank()) return false
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(address)
+            if (normalized.isNotEmpty() && normalized in hiddenNormalizedAddresses) return true
+            val groupingKey = SenderAddressNormalizer.normalizeForGrouping(address)
+            return groupingKey.isNotEmpty() && groupingKey in hiddenNormalizedAddresses
+        }
+
+        companion object {
+            val EMPTY = HiddenDraftFilter()
+        }
+    }
+
+    private fun resolveVaultTrashDaoOrNull(): VaultTrashDao? =
+        try {
+            vaultTrashDaoLazy.get()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
+    private fun addNormalizedHiddenAddress(
+        target: MutableSet<String>,
+        raw: String,
+    ) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        SenderAddressNormalizer.DEFAULT
+            .normalize(trimmed)
+            .takeIf { it.isNotEmpty() }
+            ?.let(target::add)
+        SenderAddressNormalizer.normalizeForGrouping(trimmed).takeIf { it.isNotEmpty() }?.let(target::add)
+    }
+
+    private suspend fun loadHiddenDraftFilter(): HiddenDraftFilter {
+        val dao = resolveVaultTrashDaoOrNull() ?: return HiddenDraftFilter.EMPTY
+        return try {
+            val hiddenThreadIds = HashSet<Long>()
+            val hiddenAddresses = HashSet<String>()
+            dao.getDistinctVaultOwnedThreadIds().filterTo(hiddenThreadIds) { it > 0L }
+            dao.getDistinctVaultedAddresses().forEach { addNormalizedHiddenAddress(hiddenAddresses, it) }
+            dao.getAllVaultedThreads().forEach { rule ->
+                if (rule.threadId > 0L) hiddenThreadIds.add(rule.threadId)
+                addNormalizedHiddenAddress(hiddenAddresses, rule.normalizedAddressKey)
+            }
+            dao.getDistinctTrashedThreadAddresses().forEach { trashed ->
+                if (trashed.threadId > 0L) hiddenThreadIds.add(trashed.threadId)
+                addNormalizedHiddenAddress(hiddenAddresses, trashed.address)
+            }
+            HiddenDraftFilter(
+                hiddenThreadIds = hiddenThreadIds,
+                hiddenNormalizedAddresses = hiddenAddresses,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            HiddenDraftFilter.EMPTY
+        }
+    }
+
+    private suspend fun collectDraftSmsMessages(latestDraftByKey: MutableMap<String, RawProviderMessage>): Boolean {
+        val hiddenFilter = loadHiddenDraftFilter()
         var queried = false
         runCatching {
             context.contentResolver
@@ -1985,6 +2062,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
                         val tid = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
                         val addr = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+                        if (hiddenFilter.isHidden(threadId = tid, address = addr)) continue
                         val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
                         val timestamps = cursor.readSmsTimestamps()
                         val effectiveDate =

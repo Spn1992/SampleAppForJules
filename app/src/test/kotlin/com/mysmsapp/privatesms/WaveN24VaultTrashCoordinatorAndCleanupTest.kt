@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
@@ -64,6 +65,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
     private lateinit var reconciler: TelephonySyncReconciler
     private lateinit var sorter: RecordingBackgroundInboxSorter
     private lateinit var dispatcher: RecordingNotificationDispatcher
+    private lateinit var threadRepository: RecordingDraftThreadRepository
     private lateinit var coordinator: ConversationVaultTrashCoordinator
 
     @Before
@@ -80,6 +82,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
         reconciler = TelephonySyncReconciler(db.vaultTrashDao(), provider, stateMachine)
         sorter = RecordingBackgroundInboxSorter()
         dispatcher = RecordingNotificationDispatcher()
+        threadRepository = RecordingDraftThreadRepository()
         coordinator =
             ConversationVaultTrashCoordinator(
                 context = context,
@@ -88,6 +91,7 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
                 telephonySyncReconciler = Lazy { reconciler },
                 backgroundInboxSorter = sorter,
                 smsNotificationDispatcher = Lazy { dispatcher },
+                telephonyThreadRepository = Lazy { threadRepository },
             )
     }
 
@@ -383,6 +387,168 @@ class WaveN24VaultTrashCoordinatorAndCleanupTest {
             assertNull(db.pinnedMessageDao().getPinnedMessage(73L))
             assertEquals("sms:$siblingSmsId", db.pinnedMessageDao().getPinnedMessage(74L)?.messageId)
         }
+
+    @Test
+    fun `transitionThreadsInVaultTrash purges Telephony drafts and all app_metadata draft keys on lockToVault`() =
+        runTest {
+            provider.addSms(threadId = 81L, address = "+91 98000 00081", body = "Vault draft thread")
+            provider.addSms(threadId = 82L, address = "+919800000082", body = "Sibling active thread")
+            reconciler.reconcileWithProvider()
+
+            val dao = db.appMetadataDao()
+            val now = 1_730_000_000_081L
+            dao.upsertValue("reply_draft:thread:81", "Secret reply", now)
+            dao.upsertValue("reply_draft_subject:thread:81", "Secret subject", now)
+            dao.upsertValue("reply_draft_attachments:thread:81", "[\"att1\"]", now)
+            dao.upsertValue("reply_draft:addr:+91 98000 00081", "Raw addr reply", now)
+            dao.upsertValue("reply_draft_subject:addr:+919800000081", "Normalized addr subject", now)
+            dao.upsertValue("reply_draft_attachments:addr:+919800000081", "[\"att2\"]", now)
+            // Sibling thread draft must remain untouched
+            dao.upsertValue("reply_draft:thread:82", "Keep sibling draft", now)
+
+            val transitioned =
+                coordinator.transitionThreadsInVaultTrash(
+                    threads = listOf(sampleThreadSummary(threadId = 81L, sender = "+91 98000 00081", snippet = "Vault draft thread")),
+                    moveToTrash = false,
+                )
+
+            assertEquals(1, transitioned.size)
+            assertEquals(listOf(81L to "+91 98000 00081"), threadRepository.clearedDrafts)
+            assertNull(dao.getByKey("reply_draft:thread:81"))
+            assertNull(dao.getByKey("reply_draft_subject:thread:81"))
+            assertNull(dao.getByKey("reply_draft_attachments:thread:81"))
+            assertNull(dao.getByKey("reply_draft:addr:+91 98000 00081"))
+            assertNull(dao.getByKey("reply_draft_subject:addr:+919800000081"))
+            assertNull(dao.getByKey("reply_draft_attachments:addr:+919800000081"))
+            assertEquals("Keep sibling draft", dao.getByKey("reply_draft:thread:82")?.metadataValue)
+        }
+
+    @Test
+    fun `transitionThreadsInVaultTrash purges drafts for all batch-trashed threads while preserving siblings`() =
+        runTest {
+            provider.addSms(threadId = 91L, address = "+919800000091", body = "Trash one")
+            provider.addSms(threadId = 92L, address = "+919800000092", body = "Trash two")
+            provider.addSms(threadId = 93L, address = "+919800000093", body = "Keep sibling")
+            reconciler.reconcileWithProvider()
+
+            val dao = db.appMetadataDao()
+            val now = 1_730_000_000_091L
+            dao.upsertValue("reply_draft:thread:91", "Draft 91", now)
+            dao.upsertValue("reply_draft_subject:thread:91", "Subj 91", now)
+            dao.upsertValue("reply_draft_attachments:thread:91", "[\"a91\"]", now)
+            dao.upsertValue("reply_draft:thread:92", "Draft 92", now)
+            dao.upsertValue("reply_draft:addr:+919800000092", "Addr 92", now)
+            dao.upsertValue("reply_draft:thread:93", "Draft 93", now)
+
+            val transitioned =
+                coordinator.transitionThreadsInVaultTrash(
+                    threads =
+                        listOf(
+                            sampleThreadSummary(threadId = 91L, sender = "+919800000091", snippet = "Trash one"),
+                            sampleThreadSummary(threadId = 92L, sender = "+919800000092", snippet = "Trash two"),
+                        ),
+                    moveToTrash = true,
+                )
+
+            assertEquals(2, transitioned.size)
+            assertEquals(
+                listOf(91L to "+919800000091", 92L to "+919800000092"),
+                threadRepository.clearedDrafts,
+            )
+            assertNull(dao.getByKey("reply_draft:thread:91"))
+            assertNull(dao.getByKey("reply_draft_subject:thread:91"))
+            assertNull(dao.getByKey("reply_draft_attachments:thread:91"))
+            assertNull(dao.getByKey("reply_draft:thread:92"))
+            assertNull(dao.getByKey("reply_draft:addr:+919800000092"))
+            assertEquals("Draft 93", dao.getByKey("reply_draft:thread:93")?.metadataValue)
+        }
+
+    @Test
+    fun `transitionSenderInVaultTrash purges address-only drafts and contains clearDraft failures`() =
+        runTest {
+            provider.addSms(threadId = 101L, address = "AD-HDFCBK", body = "Address-only trash test")
+            reconciler.reconcileWithProvider()
+
+            val dao = db.appMetadataDao()
+            val now = 1_730_000_000_101L
+            dao.upsertValue("reply_draft:addr:ad-hdfcbk", "Pending addr reply", now)
+            dao.upsertValue("reply_draft_subject:addr:ad-hdfcbk", "Pending addr subject", now)
+            dao.upsertValue("reply_draft_attachments:addr:ad-hdfcbk", "[\"a101\"]", now)
+
+            threadRepository.throwOnClearDraft = true
+            val transitioned =
+                coordinator.transitionSenderInVaultTrash(
+                    senderAddress = "AD-HDFCBK",
+                    threadId = -1L,
+                    moveToTrash = true,
+                )
+
+            assertEquals(1, transitioned.size)
+            assertEquals(listOf(-1L to "AD-HDFCBK"), threadRepository.clearedDrafts)
+            assertNull(dao.getByKey("reply_draft:addr:ad-hdfcbk"))
+            assertNull(dao.getByKey("reply_draft_subject:addr:ad-hdfcbk"))
+            assertNull(dao.getByKey("reply_draft_attachments:addr:ad-hdfcbk"))
+            assertEquals(listOf(null to "AD-HDFCBK"), dispatcher.canceledConversations)
+            assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `lazyConversationVaultTrashCoordinator guards uninitialized telephonyThreadRepository`() =
+        runTest {
+            provider.addSms(threadId = 102L, address = "+919800000102", body = "Uninitialized repo test")
+            reconciler.reconcileWithProvider()
+            val dao = db.appMetadataDao()
+            dao.upsertValue("reply_draft:thread:102", "Metadata draft", 1_730_000_000_102L)
+
+            lateinit var uninitializedRepo: Lazy<TelephonyThreadRepository>
+            val factoryCoordinator by context.lazyConversationVaultTrashCoordinator(
+                privateSmsDatabase = { Lazy { db } },
+                vaultTrashStateMachine = { Lazy { stateMachine } },
+                telephonySyncReconciler = { Lazy { reconciler } },
+                backgroundInboxSorter = { sorter },
+                smsNotificationDispatcher = { Lazy { dispatcher } },
+                telephonyThreadRepository = { uninitializedRepo },
+            )
+
+            val moved =
+                factoryCoordinator.transitionSenderInVaultTrash(
+                    senderAddress = "+919800000102",
+                    threadId = 102L,
+                    moveToTrash = false,
+                )
+
+            assertEquals(1, moved.size)
+            assertNull(dao.getByKey("reply_draft:thread:102"))
+            assertEquals(listOf(102L to "+919800000102"), dispatcher.canceledConversations)
+        }
+}
+
+private class RecordingDraftThreadRepository : TelephonyThreadRepository {
+    val clearedDrafts = mutableListOf<Pair<Long, String?>>()
+    var throwOnClearDraft = false
+
+    override suspend fun resolveThreadId(address: String): Long? = null
+
+    override suspend fun loadMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ) = emptyList<com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord>()
+
+    override suspend fun markThreadAsRead(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int = 0
+
+    override suspend fun clearDraft(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int {
+        clearedDrafts.add(threadId to fallbackAddress)
+        if (throwOnClearDraft) {
+            error("Simulated clearDraft provider failure")
+        }
+        return 1
+    }
 }
 
 private class RecordingNotificationDispatcher : SmsNotificationDispatcher {

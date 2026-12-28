@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
@@ -86,6 +87,9 @@ class BubbleConversationActivity : FragmentActivity() {
     lateinit var telephonySyncReconciler: Lazy<TelephonySyncReconciler>
 
     @Inject
+    lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
+
+    @Inject
     lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
 
     @Inject
@@ -113,6 +117,7 @@ class BubbleConversationActivity : FragmentActivity() {
         telephonySyncReconciler = { telephonySyncReconciler },
         backgroundInboxSorter = { backgroundInboxSorter },
         smsNotificationDispatcher = { smsNotificationDispatcher },
+        telephonyThreadRepository = { telephonyThreadRepository },
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
