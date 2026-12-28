@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -535,6 +536,49 @@ class BudgetRolloverHistoryResolverTest {
         } finally {
             viewModelTeardown.cancelAndJoinAll()
             db.close()
+        }
+    }
+
+    @Test
+    fun passbookBudgetCalculator_resolveEffectiveBudgets_appliesOverridePrecedenceCanonicalKeysAndPositiveLimits() {
+        val canonicalMerchant = PassbookMonthlyBudgetEntity.merchantScopeKey("Swiggy")
+        val foodScope = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name)
+        val travelScope = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.TRAVEL.name)
+        val recurring = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+        val overall = PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        val budgets =
+            listOf(
+                PassbookBudgetConfig(overall, recurring, 100_000L),
+                PassbookBudgetConfig(overall, "2026-04", 150_000L),
+                PassbookBudgetConfig(overall, "2026-03", 200_000L),
+                PassbookBudgetConfig("${PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX}  SWIGGY  ", recurring, 25_000L),
+                PassbookBudgetConfig("${PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX} swiggy ", "2026-04", 40_000L),
+                PassbookBudgetConfig(foodScope, recurring, 50_000L),
+                PassbookBudgetConfig(travelScope, recurring, 0L),
+                PassbookBudgetConfig(foodScope, "2026-04", -5_000L),
+            )
+
+        val effective = PassbookBudgetCalculator.resolveEffectiveBudgets("2026-04", budgets)
+        assertEquals(setOf(overall, canonicalMerchant, foodScope), effective.keys)
+        assertEquals(150_000L, effective[overall]?.limitPaise)
+        assertEquals("2026-04", effective[overall]?.yearMonth)
+        assertEquals(40_000L, effective[canonicalMerchant]?.limitPaise)
+        assertEquals(canonicalMerchant, effective[canonicalMerchant]?.scopeKey)
+        assertEquals(50_000L, effective[foodScope]?.limitPaise)
+        assertNull(effective[travelScope])
+
+        val recurringOnly = PassbookBudgetCalculator.resolveEffectiveBudgets("", budgets)
+        assertEquals(100_000L, recurringOnly[overall]?.limitPaise)
+        assertEquals(25_000L, recurringOnly[canonicalMerchant]?.limitPaise)
+        assertEquals(canonicalMerchant, recurringOnly[canonicalMerchant]?.scopeKey)
+    }
+
+    @Test
+    fun passbookBudgetCalculator_parseYearMonthOrNull_trimsWhitespaceAndHandlesBlankOrMalformed() {
+        assertEquals(YearMonth.of(2026, 4), PassbookBudgetCalculator.parseYearMonthOrNull("2026-04"))
+        assertEquals(YearMonth.of(2025, 12), PassbookBudgetCalculator.parseYearMonthOrNull("  2025-12 \t "))
+        listOf(null, "", "   ", "2026-13", "2026/04", "not-a-month").forEach { raw ->
+            assertNull(PassbookBudgetCalculator.parseYearMonthOrNull(raw))
         }
     }
 
