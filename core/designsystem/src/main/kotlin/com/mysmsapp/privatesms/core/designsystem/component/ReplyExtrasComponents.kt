@@ -152,82 +152,85 @@ fun QuickReplyTemplateStrip(
 ) {
     if (templates.isEmpty() && onManageTemplates == null) return
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-    Column(
+    BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(stripTestTag),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (templates.isNotEmpty()) {
-            val templatesModifier =
-                if (maxTemplatesHeight != Dp.Unspecified) {
-                    Modifier
-                        .heightIn(max = maxTemplatesHeight)
-                        .verticalScroll(rememberScrollState())
-                        .testTag(templatesRowTestTag)
-                } else {
-                    Modifier.testTag(templatesRowTestTag)
-                }
-            PrivateSmsChipFlowRow(
-                modifier = templatesModifier,
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
-            ) {
-                templates.forEachIndexed { index, template ->
-                    AssistChip(
-                        onClick = { onSelectTemplate(template) },
-                        label = {
-                            Text(
-                                text = template,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        border =
-                            AssistChipDefaults.assistChipBorder(
-                                enabled = true,
-                                borderColor = controlBorder,
-                                borderWidth = 1.dp,
-                            ),
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(chipTestTag(index)),
-                    )
+        val availableWidth = maxWidth
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (templates.isNotEmpty()) {
+                val templatesModifier =
+                    if (maxTemplatesHeight != Dp.Unspecified) {
+                        Modifier
+                            .heightIn(max = maxTemplatesHeight)
+                            .verticalScroll(rememberScrollState())
+                            .testTag(templatesRowTestTag)
+                    } else {
+                        Modifier.testTag(templatesRowTestTag)
+                    }
+                PrivateSmsChipFlowRow(
+                    modifier = templatesModifier,
+                    horizontalSpacing = 8.dp,
+                    verticalSpacing = 8.dp,
+                ) {
+                    templates.forEachIndexed { index, template ->
+                        AssistChip(
+                            onClick = { onSelectTemplate(template) },
+                            label = {
+                                AdaptiveChipLabel(
+                                    text = template,
+                                    availableWidth = availableWidth,
+                                )
+                            },
+                            border =
+                                AssistChipDefaults.assistChipBorder(
+                                    enabled = true,
+                                    borderColor = controlBorder,
+                                    borderWidth = 1.dp,
+                                ),
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(chipTestTag(index)),
+                        )
+                    }
                 }
             }
-        }
-        if (onManageTemplates != null) {
-            val manageChipCd = stringResource(R.string.quick_reply_manage_chip_cd)
-            AssistChip(
-                onClick = onManageTemplates,
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                },
-                label = {
-                    Text(
-                        text = manageChipLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                border =
-                    AssistChipDefaults.assistChipBorder(
-                        enabled = true,
-                        borderColor = controlBorder,
-                        borderWidth = 1.dp,
-                    ),
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics { contentDescription = manageChipCd }
-                        .testTag(manageChipTestTag),
-            )
+            if (onManageTemplates != null) {
+                val manageChipCd = stringResource(R.string.quick_reply_manage_chip_cd)
+                AssistChip(
+                    onClick = onManageTemplates,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    label = {
+                        AdaptiveChipLabel(
+                            text = manageChipLabel,
+                            availableWidth = availableWidth,
+                        )
+                    },
+                    border =
+                        AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = controlBorder,
+                            borderWidth = 1.dp,
+                        ),
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = manageChipCd }
+                            .testTag(manageChipTestTag),
+                )
+            }
         }
     }
 }
