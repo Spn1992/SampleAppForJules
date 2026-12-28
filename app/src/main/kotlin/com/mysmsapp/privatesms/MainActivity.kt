@@ -3123,13 +3123,16 @@ class MainActivity : FragmentActivity() {
 
                                 composable<OffersDestination> {
                                     val offersIsSmsRoleHeld = smsRoleController.isSmsRoleHeld()
-                                    val offersActiveSimLabel =
-                                        remember {
-                                            runCatching {
-                                                val sims = activeSimProvider.get().getActiveSims()
-                                                sims.firstOrNull { it.isDefaultSms }?.chipLabel
-                                                    ?: sims.firstOrNull()?.chipLabel
-                                            }.getOrNull()
+                                    val offersActiveSimLabel by
+                                        produceState<String?>(initialValue = null, key1 = activeSimProvider) {
+                                            value =
+                                                withContext(Dispatchers.IO) {
+                                                    runCatchingNonCancellation {
+                                                        val sims = activeSimProvider.get().getActiveSims()
+                                                        sims.firstOrNull { it.isDefaultSms }?.chipLabel
+                                                            ?: sims.firstOrNull()?.chipLabel
+                                                    }.getOrNull()
+                                                }
                                         }
                                     OffersRoute(
                                         onBackClick = { navController.popBackStack() },
