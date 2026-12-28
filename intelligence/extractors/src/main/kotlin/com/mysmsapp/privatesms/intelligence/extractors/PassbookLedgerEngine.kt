@@ -784,6 +784,32 @@ open class PassbookLedgerEngine(
     }
 
     /**
+     * Builds the descending settled-activity list (`POSTED_EXPENSE`, `CREDIT_CARD_UPI_SPEND`,
+     * `INTERNAL_TRANSFER`) from persisted [transactions] with [userOverrides] applied, matching
+     * [buildSummaryFromPersistedRows] without recomputing accounts, reminders, or monthly totals.
+     */
+    open fun buildSettledActivityFromPersistedRows(
+        transactions: List<FinancialTransaction>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+    ): List<FinancialTransaction> {
+        if (transactions.isEmpty()) return emptyList()
+        val (rowTimeOrder, _) = inspectRowTimeOrderAndMax(transactions)
+        val overriddenRows = applyUserOverrides(transactions, userOverrides)
+        val descendingVisibleRows = collectVisibleRowsDescending(overriddenRows, rowTimeOrder)
+        return descendingVisibleRows.filter { row ->
+            when (row.state) {
+                FinancialTransactionState.POSTED_EXPENSE,
+                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                FinancialTransactionState.INTERNAL_TRANSFER,
+                -> true
+                FinancialTransactionState.MANDATE_REGISTRATION,
+                FinancialTransactionState.UPCOMING_MANDATE,
+                -> false
+            }
+        }
+    }
+
+    /**
      * Computes live active-cycle `(cycleTotalSpendPaise, cycleUpiSpendPaise)` for a single credit card
      * account from [rows] (already having [UserTransactionOverride] applied) using
      * [CreditCardCycleCalculator.activeCycleWindow].
