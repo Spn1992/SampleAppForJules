@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -247,6 +248,129 @@ class WaveL2InboxConversationPerfAndLoadingTest {
 
         composeRule.onNodeWithTag("conversation_unread_divider").assertIsDisplayed()
         composeRule.onNodeWithText("22 unread messages").assertIsDisplayed()
+    }
+
+    @Test
+    fun `ConversationMoveRuleScreen jump-to-latest badge tracks inbound arrivals, excludes scheduled, and resets on click`() {
+        val now = 1_710_000_000_000L
+        val initialMessages =
+            (1..25).map { idx ->
+                sampleEvaluated(
+                    id = "msg-$idx",
+                    body = "Badge test message number $idx with enough text to fill vertical space.",
+                    timestampEpochMs = now + idx * 60_000L,
+                )
+            }
+        var uiState by mutableStateOf(
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = initialMessages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isInitialLoading = false,
+            ),
+        )
+        composeRule.setContent { MySmsTheme { ConversationMoveRuleScreen(state = uiState) } }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_message_list").performScrollToIndex(20)
+        composeRule.waitForIdle()
+        assertJumpToLatestBadgeState(expectedCount = 0)
+
+        val inbound1 = sampleEvaluated("msg-26", "Newly arrived inbound 26 while scrolled up.", now + 26 * 60_000L)
+        uiState = uiState.copy(messages = initialMessages + inbound1)
+        composeRule.waitForIdle()
+        assertJumpToLatestBadgeState(expectedCount = 1, expectedBadgeLabel = "1")
+
+        val inbound2 = sampleEvaluated("msg-27", "Newly arrived inbound 27 while scrolled up.", now + 27 * 60_000L)
+        val pendingScheduled =
+            InlineScheduledMessageUiModel(
+                scheduleUuid = "sched-exclude-1",
+                bodyText = "Scheduled outbound message",
+                scheduledForEpochMillis = now + 3_600_000L,
+            )
+        uiState =
+            uiState.copy(
+                messages = initialMessages + inbound1 + inbound2,
+                pendingScheduledMessages = listOf(pendingScheduled),
+            )
+        composeRule.waitForIdle()
+        assertJumpToLatestBadgeState(expectedCount = 2, expectedBadgeLabel = "2")
+
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("conversation_message_list").performScrollToIndex(20)
+        composeRule.waitForIdle()
+        assertJumpToLatestBadgeState(expectedCount = 0)
+    }
+
+    private fun assertJumpToLatestBadgeState(
+        expectedCount: Int,
+        expectedBadgeLabel: String? = null,
+    ) {
+        val expectedCd =
+            if (expectedCount > 0) {
+                context.resources.getQuantityString(R.plurals.inbox_jump_to_latest_unread_cd, expectedCount, expectedCount)
+            } else {
+                context.getString(R.string.inbox_jump_to_latest_cd)
+            }
+        composeRule
+            .onNodeWithTag("conversation_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(expectedCd)
+        if (expectedCount > 0) {
+            composeRule.onNodeWithTag("conversation_jump_to_latest_badge").assertIsDisplayed()
+            val label = expectedBadgeLabel ?: expectedCount.toString()
+            composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText(label, useUnmergedTree = false).assertDoesNotExist()
+        } else {
+            composeRule.onNodeWithTag("conversation_jump_to_latest_badge").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `ConversationMoveRuleScreen jump-to-latest badge caps display at 999+ and resets on click`() {
+        val now = 1_710_000_000_000L
+        val messages =
+            (1..1_020).map { idx ->
+                sampleEvaluated(
+                    id = "msg-$idx",
+                    body = "Unread cap test message #$idx",
+                    timestampEpochMs = now + idx * 1_000L,
+                )
+            }
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = messages,
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                firstUnreadMessageId = "msg-20",
+                unreadMessageCount = 1_001,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("conversation_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(
+                context.resources.getQuantityString(R.plurals.inbox_jump_to_latest_unread_cd, 1_000, 1_000),
+            )
+        composeRule.onNodeWithTag("conversation_jump_to_latest_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("999+", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("999+", useUnmergedTree = false).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_jump_to_latest_button").assertDoesNotExist()
     }
 
     @Test

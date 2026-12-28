@@ -740,6 +740,107 @@ class PrivateVaultConversationThreadsUiTest {
     }
 
     @Test
+    fun scrolledUpConversation_jumpToLatestBadgeTracksInboundArrivalsAndResetsOnClick() {
+        val context = RuntimeEnvironment.getApplication()
+        var messages by mutableStateOf(sampleConversationMessages(count = 20))
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(messages = messages)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(context.getString(R.string.private_vault_jump_to_latest_cd))
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertDoesNotExist()
+
+        val incoming1 = sampleConversationMessage(id = 21L, isOutbound = false, body = "Vault inbound 21")
+        messages = messages + incoming1
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(
+                context.resources.getQuantityString(R.plurals.private_vault_jump_to_latest_unread_cd, 1, 1),
+            )
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1", useUnmergedTree = false).assertDoesNotExist()
+
+        val incoming2 = sampleConversationMessage(id = 22L, isOutbound = false, body = "Vault inbound 22")
+        val incoming3 = sampleConversationMessage(id = 23L, isOutbound = false, body = "Vault inbound 23")
+        messages = messages + incoming2 + incoming3
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(
+                context.resources.getQuantityString(R.plurals.private_vault_jump_to_latest_unread_cd, 3, 3),
+            )
+        composeRule.onNodeWithText("3", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("3", useUnmergedTree = false).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("private_vault_conversation_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(context.getString(R.string.private_vault_jump_to_latest_cd))
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertDoesNotExist()
+    }
+
+    @Test
+    fun scrolledUpConversation_jumpToLatestBadgeCapsAt999PlusAndResetsOnClick() {
+        val context = RuntimeEnvironment.getApplication()
+        var messages by mutableStateOf(sampleConversationMessages(count = 20))
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(messages = messages)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("private_vault_conversation_list").performScrollToIndex(15)
+        composeRule.waitForIdle()
+
+        var nextId = 21L
+        repeat(20) {
+            val batch =
+                (0 until 50).map { offset ->
+                    val id = nextId + offset
+                    sampleConversationMessage(id = id, isOutbound = false, body = "Burst inbound $id")
+                }
+            nextId += 50L
+            messages = messages + batch
+            composeRule.waitForIdle()
+        }
+
+        composeRule
+            .onNodeWithTag("private_vault_jump_to_latest_button")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals(
+                context.resources.getQuantityString(R.plurals.private_vault_jump_to_latest_unread_cd, 1_000, 1_000),
+            )
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("999+", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("999+", useUnmergedTree = false).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_jump_to_latest_button").assertDoesNotExist()
+    }
+
+    @Test
     fun groupVaultMessagesByThread_resolvesReplyAddressForMixedAndOneToOneMmsAndNullsGroupMms() {
         val mixedSms = inboundAlice.copy(messageMetaId = 601L, threadId = 60L, timestampMillis = 1_750_000_010_000L)
         val mixedLaterMms =

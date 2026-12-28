@@ -60,7 +60,6 @@ import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -191,6 +190,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentat
 import com.mysmsapp.privatesms.core.designsystem.component.DecorativeInitialsCircle
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
+import com.mysmsapp.privatesms.core.designsystem.component.JumpToLatestButton
 import com.mysmsapp.privatesms.core.designsystem.component.MultiNumberContactPickerDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -3387,12 +3387,40 @@ private fun ConversationMessageTimelineViewport(
     var previousNewestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var hasAnchoredInitialUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var hasSeededInitialUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var trackedUnseenInboundIds by remember(state.threadHeader.rawSender) { mutableStateOf(emptySet<String>()) }
     var lastScrolledHighlightKey by remember(state.threadHeader.rawSender) {
         mutableStateOf<Pair<String, Int>?>(null)
     }
 
     val currentTimelineItems by rememberUpdatedState(reversedTimelineItems)
     val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
+    val isAwaitingInitialUnreadAnchor =
+        !hasAnchoredInitialUnread &&
+            effectiveHighlightedMessageId.isNullOrBlank() &&
+            !state.firstUnreadMessageId.isNullOrBlank() &&
+            reversedTimelineItems.any { it is ConversationTimelineItem.UnreadDivider }
+
+    LaunchedEffect(
+        state.threadHeader.rawSender,
+        state.firstUnreadMessageId,
+        state.unreadMessageCount,
+        reversedTimelineItems,
+    ) {
+        if (hasSeededInitialUnread || state.unreadMessageCount <= 0 || reversedTimelineItems.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val seededIds =
+            seedInitialUnreadInboundIds(
+                reversedTimelineItems = reversedTimelineItems,
+                firstUnreadMessageId = state.firstUnreadMessageId,
+                unreadMessageCount = state.unreadMessageCount,
+            )
+        if (seededIds.isNotEmpty()) {
+            trackedUnseenInboundIds = trackedUnseenInboundIds + seededIds
+            hasSeededInitialUnread = true
+        }
+    }
 
     LaunchedEffect(
         effectiveHighlightedMessageId,
@@ -3441,21 +3469,56 @@ private fun ConversationMessageTimelineViewport(
     }
 
     LaunchedEffect(reversedTimelineItems, scheduledCount, state.isInitialLoading) {
-        val currentNewestKey =
+        val currentNewestMessage =
             reversedTimelineItems
-                .firstOrNull { it is ConversationTimelineItem.MessageItem }
-                ?.key
+                .firstOrNull { it is ConversationTimelineItem.MessageItem } as? ConversationTimelineItem.MessageItem
+        val currentNewestKey = currentNewestMessage?.key
         val prevNewestKey = previousNewestMessageKey
         val newestChanged = prevNewestKey != null && currentNewestKey != null && prevNewestKey != currentNewestKey
-        if (newestChanged &&
-            listState.firstVisibleItemIndex <= scheduledCount + 1 &&
-            !listState.isScrollInProgress
-        ) {
-            listState.scrollToItem(0)
+        if (newestChanged) {
+            val isNearBottom =
+                listState.firstVisibleItemIndex <= scheduledCount + 1 &&
+                    !listState.isScrollInProgress
+            val isNewestOutbound = currentNewestMessage.entry.outboundMeta != null
+            if (isNearBottom || isNewestOutbound) {
+                listState.scrollToItem(0)
+                trackedUnseenInboundIds = emptySet()
+            } else {
+                val newlyArrivedInboundIds =
+                    collectNewlyArrivedInboundIds(
+                        reversedTimelineItems = reversedTimelineItems,
+                        previousNewestKey = prevNewestKey,
+                    )
+                if (newlyArrivedInboundIds.isNotEmpty()) {
+                    trackedUnseenInboundIds = trackedUnseenInboundIds + newlyArrivedInboundIds
+                }
+            }
         }
         previousNewestMessageKey = currentNewestKey
         if (reversedTimelineItems.isNotEmpty() && !state.isInitialLoading) {
             hasInitializedScroll = true
+        }
+    }
+
+    LaunchedEffect(listState, isAwaitingInitialUnreadAnchor, state.threadHeader.rawSender) {
+        if (isAwaitingInitialUnreadAnchor) return@LaunchedEffect
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            Triple(
+                layoutInfo.totalItemsCount,
+                listState.canScrollBackward,
+                layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet(),
+            )
+        }.collect { (totalItemsCount, canScrollBackward, visibleKeys) ->
+            if (totalItemsCount <= 0 || trackedUnseenInboundIds.isEmpty()) return@collect
+            if (!canScrollBackward) {
+                trackedUnseenInboundIds = emptySet()
+            } else if (visibleKeys.isNotEmpty()) {
+                val remaining = trackedUnseenInboundIds - visibleKeys
+                if (remaining.size != trackedUnseenInboundIds.size) {
+                    trackedUnseenInboundIds = remaining
+                }
+            }
         }
     }
 
@@ -3493,6 +3556,16 @@ private fun ConversationMessageTimelineViewport(
     val showJumpToLatest by remember(listState) {
         derivedStateOf {
             listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
+        }
+    }
+    val unreadBelowViewportCount by remember(listState, reversedTimelineItems, scheduledCount) {
+        derivedStateOf {
+            countTrackedUnseenInboundBelowViewport(
+                reversedTimelineItems = reversedTimelineItems,
+                scheduledCount = scheduledCount,
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                trackedUnseenIds = trackedUnseenInboundIds,
+            )
         }
     }
     val availableSimsHolder =
@@ -3681,7 +3754,9 @@ private fun ConversationMessageTimelineViewport(
 
                 if (showJumpToLatest) {
                     ConversationJumpToLatestButton(
+                        unreadCount = unreadBelowViewportCount,
                         onClick = {
+                            trackedUnseenInboundIds = emptySet()
                             coroutineScope.launch {
                                 listState.animateScrollToItem(0)
                             }
@@ -5017,35 +5092,97 @@ private fun ConversationEmptyState(
 
 @Composable
 private fun ConversationJumpToLatestButton(
+    unreadCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = colors.surfaceContainerHigh,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, extended.controlBorder),
-        shadowElevation = 4.dp,
-        modifier =
-            modifier
-                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .semantics { role = Role.Button }
-                .testTag("conversation_jump_to_latest_button"),
-    ) {
-        Box(
-            modifier = Modifier.size(48.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.KeyboardArrowDown,
-                contentDescription = stringResource(R.string.inbox_jump_to_latest_cd),
-                tint = colors.onSurface,
+    val contentDescription =
+        if (unreadCount > 0) {
+            pluralStringResource(
+                id = R.plurals.inbox_jump_to_latest_unread_cd,
+                count = unreadCount,
+                unreadCount,
             )
+        } else {
+            stringResource(R.string.inbox_jump_to_latest_cd)
+        }
+    JumpToLatestButton(
+        unreadCount = unreadCount,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        buttonTestTag = "conversation_jump_to_latest_button",
+        badgeTestTag = "conversation_jump_to_latest_badge",
+    )
+}
+
+private fun seedInitialUnreadInboundIds(
+    reversedTimelineItems: List<ConversationTimelineItem>,
+    firstUnreadMessageId: String?,
+    unreadMessageCount: Int,
+): Set<String> {
+    if (unreadMessageCount <= 0 || reversedTimelineItems.isEmpty()) return emptySet()
+    val firstUnreadIndex =
+        firstUnreadMessageId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { targetId ->
+                reversedTimelineItems.indexOfFirst { item ->
+                    item is ConversationTimelineItem.MessageItem &&
+                        item.entry.item.sms.messageId == targetId
+                }
+            }
+            ?: -1
+    if (firstUnreadIndex >= 0) {
+        return reversedTimelineItems
+            .subList(0, firstUnreadIndex + 1)
+            .mapNotNull { item ->
+                val messageItem = item as? ConversationTimelineItem.MessageItem ?: return@mapNotNull null
+                if (messageItem.entry.outboundMeta == null) messageItem.entry.item.sms.messageId else null
+            }.toSet()
+    }
+    if (firstUnreadMessageId.isNullOrBlank()) {
+        return reversedTimelineItems
+            .asSequence()
+            .filterIsInstance<ConversationTimelineItem.MessageItem>()
+            .filter { it.entry.outboundMeta == null }
+            .take(unreadMessageCount)
+            .map { it.entry.item.sms.messageId }
+            .toSet()
+    }
+    return emptySet()
+}
+
+private fun collectNewlyArrivedInboundIds(
+    reversedTimelineItems: List<ConversationTimelineItem>,
+    previousNewestKey: String,
+): List<String> =
+    reversedTimelineItems
+        .takeWhile { it.key != previousNewestKey }
+        .mapNotNull { item ->
+            val messageItem = item as? ConversationTimelineItem.MessageItem ?: return@mapNotNull null
+            if (messageItem.entry.outboundMeta == null) messageItem.entry.item.sms.messageId else null
+        }
+
+private fun countTrackedUnseenInboundBelowViewport(
+    reversedTimelineItems: List<ConversationTimelineItem>,
+    scheduledCount: Int,
+    firstVisibleItemIndex: Int,
+    trackedUnseenIds: Set<String>,
+): Int {
+    if (trackedUnseenIds.isEmpty()) return 0
+    var count = 0
+    for (index in reversedTimelineItems.indices) {
+        val listIndex = scheduledCount + index
+        if (listIndex >= firstVisibleItemIndex) break
+        val item = reversedTimelineItems[index]
+        if (item is ConversationTimelineItem.MessageItem &&
+            item.entry.outboundMeta == null &&
+            item.entry.item.sms.messageId in trackedUnseenIds
+        ) {
+            count += 1
         }
     }
+    return count
 }
 
 private fun isIncomingSenderChanged(
