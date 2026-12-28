@@ -6,9 +6,13 @@ import android.content.Intent
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AutoReconciledPaymentsBatchResult
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -43,7 +47,9 @@ import javax.inject.Provider
 class BillPaymentLedgerCoordinatorTest {
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var db: PrivateSmsDatabase
+    private lateinit var activeReminderDao: ReminderScheduleDao
     private lateinit var coordinator: DirectBootScheduleCoordinator
+    private val recordedSqlQueries = mutableListOf<String>()
 
     private val dueEpoch = 1_799_000_000_000L
 
@@ -56,13 +62,16 @@ class BillPaymentLedgerCoordinatorTest {
             .noBackupFilesDir
             .listFiles()
             ?.forEach { it.deleteRecursively() }
+        recordedSqlQueries.clear()
         db =
             Room
                 .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
                 .setQueryExecutor(Runnable::run)
                 .setTransactionExecutor(Runnable::run)
+                .setQueryCallback({ sqlQuery, _ -> recordedSqlQueries += sqlQuery }, Runnable::run)
                 .build()
+        activeReminderDao = db.reminderScheduleDao()
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         val indexStore =
             DirectBootTriggerIndexStore(
@@ -154,7 +163,7 @@ class BillPaymentLedgerCoordinatorTest {
                 exactAlarmCapability = exactAlarmCapability,
                 userUnlockedChecker = userUnlockedChecker,
                 fallbackWorkScheduler = fallbackWorkScheduler,
-                reminderDaoProvider = Provider { db.reminderScheduleDao() },
+                reminderDaoProvider = Provider { activeReminderDao },
                 ledgerDaoProvider = Provider { db.scheduledMessageLedgerDao() },
                 radioDispatcherProvider = Provider { dispatcher },
                 ioDispatcher = testDispatcher,
@@ -311,6 +320,245 @@ class BillPaymentLedgerCoordinatorTest {
             assertTrue(nextCycle.currentCyclePayments.isEmpty())
         }
 
+    @Test
+    fun `batch auto reconciliation handles mixed partial full duplicate prior cycle and ineligible bills`() =
+        runTest {
+            val initialUpdatedAt = dueEpoch - 86_400_000L
+            val syncNow = dueEpoch - 50_000L
+            seedMixedBatchScenario(initialUpdatedAt)
+
+            val insertedCount =
+                coordinator.recordAutoReconciledBillPayments(
+                    paymentsByReminderId = mixedBatchPayments(),
+                    nowEpochMillis = syncNow,
+                )
+            assertEquals(5, insertedCount)
+
+            val partial = db.reminderScheduleDao().getReminderWithSchedules("bill-partial")!!
+            assertEquals(ReminderStatus.ACTIVE.name, partial.reminder.status)
+            assertEquals(200_000L, partial.paidAmountPaise)
+            assertEquals(300_000L, partial.remainingAmountPaise)
+            assertEquals(syncNow, partial.reminder.updatedAtEpochMillis)
+            assertNull(partial.reminder.matchedTransactionId)
+
+            val full = db.reminderScheduleDao().getReminderWithSchedules("bill-full")!!
+            assertEquals(ReminderStatus.COMPLETED.name, full.reminder.status)
+            assertEquals("txn-full-b", full.reminder.matchedTransactionId)
+            assertEquals(500_000L, full.paidAmountPaise)
+            assertEquals(0L, full.remainingAmountPaise)
+
+            val priorCycle = db.reminderScheduleDao().getReminderWithSchedules("bill-prior-cycle")!!
+            assertEquals(ReminderStatus.ACTIVE.name, priorCycle.reminder.status)
+            assertEquals(200_000L, priorCycle.paidAmountPaise)
+            assertEquals(2, priorCycle.payments.size)
+            assertEquals(syncNow, priorCycle.reminder.updatedAtEpochMillis)
+
+            val preDup = db.reminderScheduleDao().getReminderWithSchedules("bill-pre-dup")!!
+            assertEquals(ReminderStatus.ACTIVE.name, preDup.reminder.status)
+            assertEquals(200_000L, preDup.paidAmountPaise)
+            assertEquals(initialUpdatedAt, preDup.reminder.updatedAtEpochMillis)
+
+            val intraDup = db.reminderScheduleDao().getReminderWithSchedules("bill-intra-dup")!!
+            assertEquals(ReminderStatus.ACTIVE.name, intraDup.reminder.status)
+            assertEquals(300_000L, intraDup.paidAmountPaise)
+            assertEquals(1, intraDup.currentCyclePayments.size)
+            assertEquals(syncNow, intraDup.reminder.updatedAtEpochMillis)
+
+            val completed = db.reminderScheduleDao().getReminderWithSchedules("bill-completed")!!
+            assertEquals(0, completed.payments.size)
+            val delivery = db.reminderScheduleDao().getReminderWithSchedules("delivery-1")!!
+            assertEquals(0, delivery.payments.size)
+        }
+
+    @Test
+    fun `batch auto reconciliation bounds SQLite queries and transactions across multiple bills`() =
+        runTest {
+            val billCount = 10
+            val syncNow = dueEpoch - 25_000L
+            val paymentsByReminderId = LinkedHashMap<String, List<AutoReconciledBillPayment>>(billCount)
+            for (index in 1..billCount) {
+                val reminderId = "bill-batch-$index"
+                seedBillReminder(reminderId = reminderId, amountPaise = 500_000L, recurrenceRule = null)
+                paymentsByReminderId[reminderId] =
+                    listOf(
+                        AutoReconciledBillPayment("txn-$index-a", dueEpoch - 200_000L, 100_000L),
+                        AutoReconciledBillPayment("txn-$index-b", dueEpoch - 100_000L, 200_000L),
+                    )
+            }
+
+            val countingDao = CountingReminderScheduleDao(db.reminderScheduleDao())
+            activeReminderDao = countingDao
+            recordedSqlQueries.clear()
+
+            val insertedCount =
+                coordinator.recordAutoReconciledBillPayments(
+                    paymentsByReminderId = paymentsByReminderId,
+                    nowEpochMillis = syncNow,
+                )
+
+            assertEquals(billCount * 2, insertedCount)
+            assertEquals(0, countingDao.getReminderWithSchedulesCalls)
+            assertEquals(0, countingDao.singleInsertCalls)
+            assertEquals(0, countingDao.singleStatusUpdateCalls)
+            assertEquals(1, countingDao.batchGetRemindersCalls)
+            assertEquals(1, countingDao.batchPaymentsTransactionCalls)
+
+            val selectQueries =
+                recordedSqlQueries.count { query ->
+                    val normalized = query.trimStart()
+                    normalized.startsWith("SELECT", ignoreCase = true) &&
+                        normalized.contains("FROM ", ignoreCase = true) &&
+                        !normalized.contains("room_table_modification_log", ignoreCase = true)
+                }
+            val topLevelWriteTransactions = countTopLevelWriteTransactions(recordedSqlQueries)
+            val updateReminderQueries =
+                recordedSqlQueries.count { it.trimStart().startsWith("UPDATE reminders", ignoreCase = true) }
+            assertEquals("Unexpected SQL queries: $recordedSqlQueries", 2, selectQueries)
+            assertEquals("Unexpected write transactions: $recordedSqlQueries", 1, topLevelWriteTransactions)
+            assertEquals("Unexpected UPDATE reminders: $recordedSqlQueries", 1, updateReminderQueries)
+
+            for (index in 1..billCount) {
+                val bundle = db.reminderScheduleDao().getReminderWithSchedules("bill-batch-$index")!!
+                assertEquals(ReminderStatus.ACTIVE.name, bundle.reminder.status)
+                assertEquals(300_000L, bundle.paidAmountPaise)
+                assertEquals(syncNow, bundle.reminder.updatedAtEpochMillis)
+            }
+        }
+
+    private suspend fun seedMixedBatchScenario(initialUpdatedAt: Long) {
+        seedBillReminder(reminderId = "bill-partial", amountPaise = 500_000L, recurrenceRule = null)
+        seedBillReminder(reminderId = "bill-full", amountPaise = 500_000L, recurrenceRule = null)
+        seedBillReminder(reminderId = "bill-prior-cycle", amountPaise = 500_000L, recurrenceRule = "FREQ=MONTHLY")
+        seedBillReminder(reminderId = "bill-pre-dup", amountPaise = 500_000L, recurrenceRule = null)
+        seedBillReminder(reminderId = "bill-intra-dup", amountPaise = 500_000L, recurrenceRule = null)
+        db.reminderScheduleDao().upsertReminder(
+            ReminderEntity(
+                reminderId = "bill-completed",
+                reminderType = ReminderType.BILL.name,
+                status = ReminderStatus.COMPLETED.name,
+                title = "Completed Bill",
+                providerName = "HDFC Bank",
+                amountPaise = 500_000L,
+                eventEpochMillis = dueEpoch,
+                createdAtEpochMillis = initialUpdatedAt,
+                updatedAtEpochMillis = initialUpdatedAt,
+            ),
+        )
+        db.reminderScheduleDao().upsertReminder(
+            ReminderEntity(
+                reminderId = "delivery-1",
+                reminderType = ReminderType.DELIVERY.name,
+                status = ReminderStatus.ACTIVE.name,
+                title = "Package Delivery",
+                providerName = "Amazon",
+                amountPaise = 500_000L,
+                eventEpochMillis = dueEpoch,
+                createdAtEpochMillis = initialUpdatedAt,
+                updatedAtEpochMillis = initialUpdatedAt,
+            ),
+        )
+        db.reminderScheduleDao().insertReminderPaymentIgnoreConflict(
+            ReminderPaymentEntity(
+                paymentId = "pay-prior-cycle",
+                reminderId = "bill-prior-cycle",
+                amountPaise = 400_000L,
+                paidAtEpochMillis = dueEpoch - 2_592_000_000L,
+                sourceType = ReminderPaymentSource.AUTO_RECONCILED,
+                linkedTransactionId = "txn-prior-cycle",
+                cycleEventEpochMillis = dueEpoch - 2_592_000_000L,
+                createdAtEpochMillis = initialUpdatedAt,
+            ),
+        )
+        db.reminderScheduleDao().insertReminderPaymentIgnoreConflict(
+            ReminderPaymentEntity(
+                paymentId = "pay-existing-dup",
+                reminderId = "bill-pre-dup",
+                amountPaise = 200_000L,
+                paidAtEpochMillis = dueEpoch - 300_000L,
+                sourceType = ReminderPaymentSource.AUTO_RECONCILED,
+                linkedTransactionId = "txn-existing",
+                cycleEventEpochMillis = dueEpoch,
+                createdAtEpochMillis = initialUpdatedAt,
+            ),
+        )
+    }
+
+    private fun mixedBatchPayments(): Map<String, List<AutoReconciledBillPayment>> =
+        mapOf(
+            "bill-partial" to
+                listOf(
+                    AutoReconciledBillPayment("txn-partial-1", dueEpoch - 200_000L, 200_000L),
+                    AutoReconciledBillPayment("txn-partial-zero", dueEpoch - 150_000L, 0L),
+                ),
+            "bill-full" to
+                listOf(
+                    AutoReconciledBillPayment("txn-full-b", dueEpoch - 100_000L, 300_000L),
+                    AutoReconciledBillPayment("txn-full-a", dueEpoch - 200_000L, 200_000L),
+                ),
+            "bill-prior-cycle" to
+                listOf(AutoReconciledBillPayment("txn-cycle-2-part", dueEpoch - 120_000L, 200_000L)),
+            "bill-pre-dup" to
+                listOf(AutoReconciledBillPayment("txn-existing", dueEpoch - 300_000L, 200_000L)),
+            "bill-intra-dup" to
+                listOf(
+                    AutoReconciledBillPayment("txn-dup", dueEpoch - 180_000L, 300_000L),
+                    AutoReconciledBillPayment("txn-dup", dueEpoch - 180_000L, 300_000L),
+                ),
+            "bill-completed" to
+                listOf(AutoReconciledBillPayment("txn-completed", dueEpoch - 100_000L, 500_000L)),
+            "delivery-1" to
+                listOf(AutoReconciledBillPayment("txn-delivery", dueEpoch - 100_000L, 500_000L)),
+            "missing-bill" to
+                listOf(AutoReconciledBillPayment("txn-missing", dueEpoch - 100_000L, 500_000L)),
+        )
+
+    private class CountingReminderScheduleDao(
+        private val delegate: ReminderScheduleDao,
+    ) : ReminderScheduleDao by delegate {
+        var getReminderWithSchedulesCalls = 0
+        var singleInsertCalls = 0
+        var singleStatusUpdateCalls = 0
+        var batchGetRemindersCalls = 0
+        var batchPaymentsTransactionCalls = 0
+
+        override suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules? {
+            getReminderWithSchedulesCalls++
+            return delegate.getReminderWithSchedules(reminderId)
+        }
+
+        override suspend fun insertReminderPaymentIgnoreConflict(payment: ReminderPaymentEntity): Long {
+            singleInsertCalls++
+            return delegate.insertReminderPaymentIgnoreConflict(payment)
+        }
+
+        override suspend fun updateReminderStatus(
+            reminderId: String,
+            status: String,
+            updatedAtEpochMillis: Long,
+        ) {
+            singleStatusUpdateCalls++
+            delegate.updateReminderStatus(reminderId, status, updatedAtEpochMillis)
+        }
+
+        override suspend fun getRemindersByIds(reminderIds: List<String>): List<ReminderEntity> {
+            batchGetRemindersCalls++
+            return delegate.getRemindersByIds(reminderIds)
+        }
+
+        override suspend fun recordAutoReconciledPaymentsBatch(
+            eligibleRemindersById: Map<String, ReminderEntity>,
+            candidatePayments: List<ReminderPaymentEntity>,
+            updatedAtEpochMillis: Long,
+        ): AutoReconciledPaymentsBatchResult {
+            batchPaymentsTransactionCalls++
+            return delegate.recordAutoReconciledPaymentsBatch(
+                eligibleRemindersById = eligibleRemindersById,
+                candidatePayments = candidatePayments,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+    }
+
     private suspend fun seedBillReminder(
         reminderId: String,
         amountPaise: Long,
@@ -333,4 +581,30 @@ class BillPaymentLedgerCoordinatorTest {
             ),
         )
     }
+}
+
+private fun countTopLevelWriteTransactions(queries: List<String>): Int {
+    var depth = 0
+    var currentHasWrite = false
+    var writeTransactions = 0
+    for (rawQuery in queries) {
+        val normalized = rawQuery.trimStart()
+        when {
+            normalized.startsWith("BEGIN", ignoreCase = true) -> {
+                if (depth == 0) currentHasWrite = false
+                depth++
+            }
+            normalized.startsWith("END TRANSACTION", ignoreCase = true) -> {
+                if (depth > 0) depth--
+                if (depth == 0 && currentHasWrite) writeTransactions++
+            }
+            depth > 0 &&
+                (
+                    normalized.startsWith("INSERT", ignoreCase = true) ||
+                        normalized.startsWith("UPDATE", ignoreCase = true) ||
+                        normalized.startsWith("DELETE", ignoreCase = true)
+                ) -> currentHasWrite = true
+        }
+    }
+    return writeTransactions
 }

@@ -791,35 +791,43 @@ class DirectBootScheduleCoordinator(
         paymentsByReminderId: Map<String, List<AutoReconciledBillPayment>>,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Int {
-        if (paymentsByReminderId.isEmpty()) return 0
+        val nonEmptyPaymentsByReminderId = paymentsByReminderId.filterValues { it.isNotEmpty() }
+        if (nonEmptyPaymentsByReminderId.isEmpty()) return 0
         var anyCompleted = false
         val recordedCount =
             withContext(ioDispatcher) {
                 if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
                 val reminderDao = reminderDaoProvider.get()
-                var totalInserted = 0
-                val settledByReminderId = LinkedHashMap<String, AutoReconciledBillPayment>()
-                for ((reminderId, payments) in paymentsByReminderId) {
-                    if (payments.isEmpty()) continue
-                    val outcome =
-                        appendAutoReconciledPaymentsForReminder(
-                            reminderDao = reminderDao,
-                            reminderId = reminderId,
-                            payments = payments,
-                            nowEpochMillis = nowEpochMillis,
-                        )
-                    totalInserted += outcome.insertedCount
-                    outcome.settlingPayment?.let { settledByReminderId[outcome.canonicalReminderId] = it }
-                }
-                if (settledByReminderId.isNotEmpty()) {
+                val existingById = loadExistingRemindersById(reminderDao, nonEmptyPaymentsByReminderId.keys)
+                val preparedBatch =
+                    buildAutoReconcilePaymentCandidates(
+                        paymentsByReminderId = nonEmptyPaymentsByReminderId,
+                        existingById = existingById,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                if (preparedBatch.candidates.isEmpty()) return@withContext 0
+                val batchResult =
+                    reminderDao.recordAutoReconciledPaymentsBatch(
+                        eligibleRemindersById = preparedBatch.eligibleRemindersById,
+                        candidatePayments = preparedBatch.candidates.map { it.entity },
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                val outcome =
+                    resolveAutoReconciledBatchOutcome(
+                        eligibleRemindersById = preparedBatch.eligibleRemindersById,
+                        candidates = preparedBatch.candidates,
+                        existingPayments = batchResult.existingPayments,
+                        insertedRowIds = batchResult.insertedRowIds,
+                    )
+                if (outcome.settledByReminderId.isNotEmpty()) {
                     anyCompleted =
                         completeAutoReconciledBillsLocked(
                             reminderDao = reminderDao,
-                            matchedPaymentsByReminderId = settledByReminderId,
+                            matchedPaymentsByReminderId = outcome.settledByReminderId,
                             nowEpochMillis = nowEpochMillis,
                         ) > 0
                 }
-                totalInserted
+                outcome.totalInserted
             }
         if (anyCompleted) {
             reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
@@ -827,46 +835,149 @@ class DirectBootScheduleCoordinator(
         return recordedCount
     }
 
-    private data class AutoReconcileAppendOutcome(
-        val canonicalReminderId: String,
-        val insertedCount: Int,
-        val settlingPayment: AutoReconciledBillPayment?,
+    private data class AutoReconcilePaymentCandidate(
+        val entity: ReminderPaymentEntity,
+        val sourcePayment: AutoReconciledBillPayment,
     )
 
-    private suspend fun appendAutoReconciledPaymentsForReminder(
-        reminderDao: ReminderScheduleDao,
-        reminderId: String,
-        payments: List<AutoReconciledBillPayment>,
+    private data class PreparedAutoReconcileBatch(
+        val eligibleRemindersById: Map<String, ReminderEntity>,
+        val candidates: List<AutoReconcilePaymentCandidate>,
+    )
+
+    private data class AutoReconciledBatchOutcome(
+        val totalInserted: Int,
+        val settledByReminderId: Map<String, AutoReconciledBillPayment>,
+    )
+
+    private fun buildAutoReconcilePaymentCandidates(
+        paymentsByReminderId: Map<String, List<AutoReconciledBillPayment>>,
+        existingById: Map<String, ReminderEntity>,
         nowEpochMillis: Long,
-    ): AutoReconcileAppendOutcome {
-        val bundle =
-            reminderDao.getReminderWithSchedules(reminderId)
-                ?: return AutoReconcileAppendOutcome(reminderId, 0, null)
-        val reminder = bundle.reminder
-        val totalBillPaise = reminder.amountPaise
-        if (!isOpenBillEligibleForPayment(reminder, totalBillPaise)) {
-            return AutoReconcileAppendOutcome(reminder.reminderId, 0, null)
+    ): PreparedAutoReconcileBatch {
+        val eligibleRemindersById = LinkedHashMap<String, ReminderEntity>(paymentsByReminderId.size)
+        val groupedPaymentsByCanonicalId =
+            LinkedHashMap<String, MutableList<AutoReconciledBillPayment>>(paymentsByReminderId.size)
+        for ((reminderId, payments) in paymentsByReminderId) {
+            val reminder = existingById[reminderId.lowercase()] ?: continue
+            if (!isOpenBillEligibleForPayment(reminder, reminder.amountPaise)) continue
+            eligibleRemindersById[reminder.reminderId] = reminder
+            groupedPaymentsByCanonicalId.getOrPut(reminder.reminderId) { mutableListOf() }.addAll(payments)
         }
-        val requiredTotalPaise = totalBillPaise ?: return AutoReconcileAppendOutcome(reminder.reminderId, 0, null)
-        val (inserted, latestPayment) =
-            insertAutoReconciledPayments(
-                reminderDao = reminderDao,
+        val candidates = mutableListOf<AutoReconcilePaymentCandidate>()
+        for ((canonicalReminderId, rawPayments) in groupedPaymentsByCanonicalId) {
+            val reminder = eligibleRemindersById[canonicalReminderId] ?: continue
+            appendAutoReconcileCandidatesForReminder(
                 reminder = reminder,
-                totalBillPaise = requiredTotalPaise,
-                payments = payments,
+                rawPayments = rawPayments,
                 nowEpochMillis = nowEpochMillis,
+                destination = candidates,
             )
-        if (inserted == 0 || latestPayment == null) {
-            return AutoReconcileAppendOutcome(reminder.reminderId, 0, null)
         }
-        val refreshedBundle = reminderDao.getReminderWithSchedules(reminder.reminderId)
-        val cumulativePaidPaise = refreshedBundle?.paidAmountPaise ?: 0L
-        return if (cumulativePaidPaise >= requiredTotalPaise) {
-            AutoReconcileAppendOutcome(reminder.reminderId, inserted, latestPayment)
-        } else {
-            reminderDao.updateReminderStatus(reminder.reminderId, reminder.status, nowEpochMillis)
-            AutoReconcileAppendOutcome(reminder.reminderId, inserted, null)
+        return PreparedAutoReconcileBatch(
+            eligibleRemindersById = eligibleRemindersById,
+            candidates = candidates,
+        )
+    }
+
+    private fun appendAutoReconcileCandidatesForReminder(
+        reminder: ReminderEntity,
+        rawPayments: List<AutoReconciledBillPayment>,
+        nowEpochMillis: Long,
+        destination: MutableList<AutoReconcilePaymentCandidate>,
+    ) {
+        val totalBillPaise = reminder.amountPaise ?: return
+        val sortedPayments =
+            rawPayments.sortedWith(
+                compareBy<AutoReconciledBillPayment> { it.paymentEpochMillis }.thenBy { it.matchedTransactionId },
+            )
+        for (payment in sortedPayments) {
+            val amountPaise = payment.amountPaise ?: totalBillPaise
+            if (amountPaise <= 0L) continue
+            destination +=
+                AutoReconcilePaymentCandidate(
+                    entity =
+                        ReminderPaymentEntity(
+                            paymentId = UUID.randomUUID().toString().lowercase(),
+                            reminderId = reminder.reminderId,
+                            amountPaise = amountPaise,
+                            paidAtEpochMillis = payment.paymentEpochMillis,
+                            sourceType = ReminderPaymentSource.AUTO_RECONCILED,
+                            note = null,
+                            linkedTransactionId = payment.matchedTransactionId.takeIf { it.isNotBlank() },
+                            cycleEventEpochMillis = reminder.eventEpochMillis,
+                            createdAtEpochMillis = nowEpochMillis,
+                        ),
+                    sourcePayment = payment,
+                )
         }
+    }
+
+    private fun resolveAutoReconciledBatchOutcome(
+        eligibleRemindersById: Map<String, ReminderEntity>,
+        candidates: List<AutoReconcilePaymentCandidate>,
+        existingPayments: List<ReminderPaymentEntity>,
+        insertedRowIds: List<Long>,
+    ): AutoReconciledBatchOutcome {
+        val cumulativePaidByReminderId = sumExistingCurrentCyclePayments(eligibleRemindersById, existingPayments)
+        var totalInserted = 0
+        val latestInsertedByReminderId = LinkedHashMap<String, AutoReconciledBillPayment>()
+        for (index in candidates.indices) {
+            if ((insertedRowIds.getOrNull(index) ?: -1L) == -1L) continue
+            totalInserted++
+            val candidate = candidates[index]
+            val reminder = eligibleRemindersById[candidate.entity.reminderId] ?: continue
+            latestInsertedByReminderId[reminder.reminderId] = candidate.sourcePayment
+            addCurrentCyclePaymentTotal(cumulativePaidByReminderId, reminder, candidate.entity)
+        }
+        val settledByReminderId =
+            selectSettledAutoReconciledPayments(
+                eligibleRemindersById = eligibleRemindersById,
+                latestInsertedByReminderId = latestInsertedByReminderId,
+                cumulativePaidByReminderId = cumulativePaidByReminderId,
+            )
+        return AutoReconciledBatchOutcome(
+            totalInserted = totalInserted,
+            settledByReminderId = settledByReminderId,
+        )
+    }
+
+    private fun sumExistingCurrentCyclePayments(
+        eligibleRemindersById: Map<String, ReminderEntity>,
+        existingPayments: List<ReminderPaymentEntity>,
+    ): MutableMap<String, Long> {
+        val totals = HashMap<String, Long>(eligibleRemindersById.size)
+        for (payment in existingPayments) {
+            val reminder = eligibleRemindersById[payment.reminderId] ?: continue
+            addCurrentCyclePaymentTotal(totals, reminder, payment)
+        }
+        return totals
+    }
+
+    private fun addCurrentCyclePaymentTotal(
+        totals: MutableMap<String, Long>,
+        reminder: ReminderEntity,
+        payment: ReminderPaymentEntity,
+    ) {
+        if (payment.cycleEventEpochMillis == reminder.eventEpochMillis) {
+            totals[reminder.reminderId] = (totals[reminder.reminderId] ?: 0L) + payment.amountPaise.coerceAtLeast(0L)
+        }
+    }
+
+    private fun selectSettledAutoReconciledPayments(
+        eligibleRemindersById: Map<String, ReminderEntity>,
+        latestInsertedByReminderId: Map<String, AutoReconciledBillPayment>,
+        cumulativePaidByReminderId: Map<String, Long>,
+    ): Map<String, AutoReconciledBillPayment> {
+        val settledByReminderId = LinkedHashMap<String, AutoReconciledBillPayment>()
+        for ((reminderId, latestPayment) in latestInsertedByReminderId) {
+            val requiredTotalPaise = eligibleRemindersById[reminderId]?.amountPaise ?: continue
+            val cumulativePaidPaise = cumulativePaidByReminderId[reminderId] ?: 0L
+            if (cumulativePaidPaise >= requiredTotalPaise) {
+                settledByReminderId[reminderId] = latestPayment
+            }
+        }
+        return settledByReminderId
     }
 
     private fun isOpenBillEligibleForPayment(
@@ -877,44 +988,6 @@ class DirectBootScheduleCoordinator(
             (reminder.status == ReminderStatus.ACTIVE.name || reminder.status == ReminderStatus.SUGGESTED.name) &&
             totalBillPaise != null &&
             totalBillPaise > 0L
-
-    private suspend fun insertAutoReconciledPayments(
-        reminderDao: ReminderScheduleDao,
-        reminder: ReminderEntity,
-        totalBillPaise: Long,
-        payments: List<AutoReconciledBillPayment>,
-        nowEpochMillis: Long,
-    ): Pair<Int, AutoReconciledBillPayment?> {
-        var inserted = 0
-        var latestPayment: AutoReconciledBillPayment? = null
-        val sortedPayments =
-            payments.sortedWith(
-                compareBy<AutoReconciledBillPayment> { it.paymentEpochMillis }.thenBy { it.matchedTransactionId },
-            )
-        for (payment in sortedPayments) {
-            val amountPaise = payment.amountPaise ?: totalBillPaise
-            if (amountPaise <= 0L) continue
-            val rowId =
-                reminderDao.insertReminderPaymentIgnoreConflict(
-                    ReminderPaymentEntity(
-                        paymentId = UUID.randomUUID().toString().lowercase(),
-                        reminderId = reminder.reminderId,
-                        amountPaise = amountPaise,
-                        paidAtEpochMillis = payment.paymentEpochMillis,
-                        sourceType = ReminderPaymentSource.AUTO_RECONCILED,
-                        note = null,
-                        linkedTransactionId = payment.matchedTransactionId.takeIf { it.isNotBlank() },
-                        cycleEventEpochMillis = reminder.eventEpochMillis,
-                        createdAtEpochMillis = nowEpochMillis,
-                    ),
-                )
-            if (rowId != -1L) {
-                inserted++
-                latestPayment = payment
-            }
-        }
-        return inserted to latestPayment
-    }
 
     private suspend fun completeAutoReconciledBillsLocked(
         reminderDao: ReminderScheduleDao,
