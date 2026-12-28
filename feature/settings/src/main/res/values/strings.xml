@@ -1407,6 +1407,10 @@
     <string name="private_vault_contact_phone_label">Phone number or sender</string>
     <string name="private_vault_contact_name_label">Display name (optional)</string>
     <string name="private_vault_contact_canonical_preview_format">Canonical number: %1$s</string>
+    <plurals name="private_vault_contact_suggestions_count">
+        <item quantity="one">%1$d matching contact</item>
+        <item quantity="other">%1$d matching contacts</item>
+    </plurals>
     <string name="private_vault_contact_pick_cta">Pick from contacts</string>
     <string name="private_vault_contact_picker_unavailable">No compatible contacts picker is available on this device.</string>
     <string name="private_vault_contact_picker_no_number">Selected contact does not have a phone number.</string>
