@@ -342,16 +342,36 @@ object PassbookExpenseCategorizer {
     private val keywordAutomaton: KeywordAutomaton =
         KeywordAutomaton.compile(
             buildList {
-                addTokenRules(EMI_PHRASE_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = false)
-                addTokenRules(EMI_WORD_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = true)
-                addTokenRules(SIP_PHRASE_TOKENS, RANK_SIP_AND_INVESTMENTS, requireWordBoundary = false)
-                addTokenRules(SIP_WORD_TOKENS, RANK_SIP_AND_INVESTMENTS, requireWordBoundary = true)
-                addTokenRules(FOOD_TOKENS, RANK_FOOD_AND_DINING, requireWordBoundary = false)
-                addTokenRules(BILLS_TOKENS, RANK_BILLS_AND_UTILITIES, requireWordBoundary = false)
-                addTokenRules(SHOPPING_TOKENS, RANK_SHOPPING, requireWordBoundary = false)
-                addTokenRules(TRAVEL_TOKENS, RANK_TRAVEL, requireWordBoundary = false)
-                addTokenRules(SUBSCRIPTION_TOKENS, RANK_SUBSCRIPTIONS, requireWordBoundary = false)
-                addTokenRules(TRANSFER_TOKENS, RANK_TRANSFERS, requireWordBoundary = false)
+                KeywordAutomaton.addTokenRules(this, EMI_PHRASE_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = false)
+                KeywordAutomaton.addTokenRules(this, EMI_WORD_TOKENS, RANK_EMI_AND_LOANS, requireWordBoundary = true)
+                KeywordAutomaton.addTokenRules(
+                    this,
+                    SIP_PHRASE_TOKENS,
+                    RANK_SIP_AND_INVESTMENTS,
+                    requireWordBoundary = false,
+                )
+                KeywordAutomaton.addTokenRules(
+                    this,
+                    SIP_WORD_TOKENS,
+                    RANK_SIP_AND_INVESTMENTS,
+                    requireWordBoundary = true,
+                )
+                KeywordAutomaton.addTokenRules(this, FOOD_TOKENS, RANK_FOOD_AND_DINING, requireWordBoundary = false)
+                KeywordAutomaton.addTokenRules(
+                    this,
+                    BILLS_TOKENS,
+                    RANK_BILLS_AND_UTILITIES,
+                    requireWordBoundary = false,
+                )
+                KeywordAutomaton.addTokenRules(this, SHOPPING_TOKENS, RANK_SHOPPING, requireWordBoundary = false)
+                KeywordAutomaton.addTokenRules(this, TRAVEL_TOKENS, RANK_TRAVEL, requireWordBoundary = false)
+                KeywordAutomaton.addTokenRules(
+                    this,
+                    SUBSCRIPTION_TOKENS,
+                    RANK_SUBSCRIPTIONS,
+                    requireWordBoundary = false,
+                )
+                KeywordAutomaton.addTokenRules(this, TRANSFER_TOKENS, RANK_TRANSFERS, requireWordBoundary = false)
             },
         )
 
@@ -379,16 +399,6 @@ object PassbookExpenseCategorizer {
             PassbookExpenseCategory.OTHER
         } else {
             RANK_CATEGORIES[matchedRank]
-        }
-    }
-
-    private fun MutableList<TokenRule>.addTokenRules(
-        tokens: List<String>,
-        rank: Int,
-        requireWordBoundary: Boolean,
-    ) {
-        for (token in tokens) {
-            add(TokenRule(token = token, rank = rank, requireWordBoundary = requireWordBoundary))
         }
     }
 
@@ -476,6 +486,17 @@ object PassbookExpenseCategorizer {
         }
 
         companion object {
+            fun addTokenRules(
+                target: MutableList<TokenRule>,
+                tokens: List<String>,
+                rank: Int,
+                requireWordBoundary: Boolean,
+            ) {
+                for (token in tokens) {
+                    target.add(TokenRule(token = token, rank = rank, requireWordBoundary = requireWordBoundary))
+                }
+            }
+
             fun compile(rules: List<TokenRule>): KeywordAutomaton {
                 val (charToSymbol, alphabetSize) = buildAlphabet(rules)
                 val nodes = buildTrie(rules, charToSymbol, alphabetSize)
@@ -623,30 +644,36 @@ object PassbookExpenseCategorizer {
         return PassbookCategoryKey.of(categorize(txn, categoryOverride = null))
     }
 
+    internal fun categorizeKey(
+        txn: FinancialTransaction,
+        categoryOverrideKey: PassbookCategoryKey? = null,
+        compiledRuleIndex: CompiledMerchantRuleIndex,
+        validCustomCategoryIds: Set<String>? = null,
+    ): PassbookCategoryKey {
+        if (categoryOverrideKey != null) {
+            return resolveValidOrFallbackKey(categoryOverrideKey, validCustomCategoryIds)
+        }
+        val matchedRuleKey = compiledRuleIndex.resolveCategoryKey(txn)
+        if (matchedRuleKey != null) {
+            return resolveValidOrFallbackKey(matchedRuleKey, validCustomCategoryIds)
+        }
+        return PassbookCategoryKey.of(categorize(txn, categoryOverride = null))
+    }
+
     internal fun findMatchingPatternRule(
         txn: FinancialTransaction,
         merchantPatternRules: List<PassbookMerchantPatternRule>,
     ): PassbookMerchantPatternRule? {
         if (merchantPatternRules.isEmpty()) return null
-        val normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized)
-        val normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName)
-        val canonicalKey = resolveMerchantRuleLookupKey(txn)
-        if (normalizedMerchant.isEmpty() && normalizedDisplay.isEmpty() && canonicalKey.isEmpty()) return null
-        var bestRule: PassbookMerchantPatternRule? = null
-        var bestPattern = ""
-        for (rule in merchantPatternRules) {
-            val normalizedPattern =
-                normalizedContainsPatternOrNull(rule) ?: continue
-            if (!matchesContainsPattern(normalizedMerchant, normalizedDisplay, canonicalKey, normalizedPattern)) {
-                continue
-            }
-            if (isHigherPriorityContainsPattern(normalizedPattern, bestPattern, hasBest = bestRule != null)) {
-                bestRule = rule
-                bestPattern = normalizedPattern
-            }
-        }
-        return bestRule
+        return CompiledMerchantRuleIndex
+            .compile(patternRules = merchantPatternRules)
+            .findMatchingPatternRule(txn)
     }
+
+    internal fun findMatchingPatternRule(
+        txn: FinancialTransaction,
+        compiledRuleIndex: CompiledMerchantRuleIndex,
+    ): PassbookMerchantPatternRule? = compiledRuleIndex.findMatchingPatternRule(txn)
 
     internal fun matchesMerchantRule(
         txn: FinancialTransaction,
@@ -664,11 +691,13 @@ object PassbookExpenseCategorizer {
                 if (normalizedPattern.isEmpty()) {
                     false
                 } else {
+                    val alnumPattern = extractMerchantRuleAlphanumericKey(normalizedPattern)
                     matchesContainsPattern(
                         normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
                         normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName),
                         canonicalKey = resolveMerchantRuleLookupKey(txn),
                         normalizedPattern = normalizedPattern,
+                        alnumPattern = alnumPattern,
                     )
                 }
             }
@@ -701,33 +730,21 @@ object PassbookExpenseCategorizer {
         if (candidatePattern.isEmpty() || transactions.isEmpty()) {
             return PassbookMerchantRuleMatchPreview()
         }
-        val effectiveExactKeys = buildEffectiveExactRuleKeys(request)
-        val competingContainsPatterns = buildCompetingContainsPatterns(request, candidatePattern)
-        var totalMatched = 0
-        val conflictingIds = LinkedHashSet<String>()
-        for (txn in transactions) {
-            if (!matchesMerchantRule(txn, candidatePattern, request.matchMode)) continue
-            if (
-                request.matchMode == PassbookMerchantRuleMatchMode.CONTAINS &&
-                isShadowedByHigherPrecedenceRule(
-                    txn = txn,
-                    candidatePattern = candidatePattern,
-                    effectiveExactKeys = effectiveExactKeys,
-                    competingContainsPatterns = competingContainsPatterns,
-                )
-            ) {
-                continue
-            }
-            totalMatched += 1
-            val existingOverride = categoryKeyOverrides[txn.id]
-            if (existingOverride != null && existingOverride != request.targetCategoryKey) {
-                conflictingIds.add(txn.id)
-            }
-        }
-        return PassbookMerchantRuleMatchPreview(
-            totalMatchedCount = totalMatched,
-            conflictingOverrideCount = conflictingIds.size,
-            conflictingTransactionIds = conflictingIds,
+        val compiledIndex =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = request.existingExactRules,
+                patternRules = request.existingPatternRules,
+            )
+        val preparedTransactions = PreparedMerchantRuleTransactions.from(transactions)
+        return PassbookMerchantRuleEngine.computeMatchPreview(
+            preparedTransactions = preparedTransactions,
+            categoryKeyOverrides = categoryKeyOverrides,
+            compiledRuleIndex = compiledIndex,
+            pattern = request.pattern,
+            matchMode = request.matchMode,
+            targetCategoryKey = request.targetCategoryKey,
+            replacingPattern = request.replacingPattern,
+            replacingMatchMode = request.replacingMatchMode,
         )
     }
 
@@ -772,7 +789,7 @@ private fun lookupExactMerchantRule(
     }
 }
 
-private fun normalizePreviewCandidatePattern(
+internal fun normalizePreviewCandidatePattern(
     rawPattern: String,
     matchMode: PassbookMerchantRuleMatchMode,
 ): String =
@@ -788,63 +805,7 @@ private fun normalizePreviewCandidatePattern(
         }
     }
 
-private fun buildEffectiveExactRuleKeys(request: PassbookMerchantRulePreviewRequest): Set<String> {
-    if (request.matchMode != PassbookMerchantRuleMatchMode.CONTAINS || request.existingExactRules.isEmpty()) {
-        return emptySet()
-    }
-    val replacingExactKey =
-        if (request.replacingMatchMode == PassbookMerchantRuleMatchMode.EXACT) {
-            request.replacingPattern?.let(::normalizeExactMerchantRuleKey)?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-    return request.existingExactRules.keys
-        .asSequence()
-        .map(::normalizeExactMerchantRuleKey)
-        .filter { it.isNotEmpty() && it != replacingExactKey }
-        .toHashSet()
-}
-
-private fun buildCompetingContainsPatterns(
-    request: PassbookMerchantRulePreviewRequest,
-    candidatePattern: String,
-): List<String> {
-    if (request.matchMode != PassbookMerchantRuleMatchMode.CONTAINS || request.existingPatternRules.isEmpty()) {
-        return emptyList()
-    }
-    val replacingContainsPattern =
-        if (request.replacingMatchMode == PassbookMerchantRuleMatchMode.CONTAINS) {
-            request.replacingPattern?.let(::normalizeMerchantRuleKey)?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-    return request.existingPatternRules
-        .asSequence()
-        .mapNotNull(::normalizedContainsPatternOrNull)
-        .filter { it != replacingContainsPattern && it != candidatePattern }
-        .toList()
-}
-
-private fun isShadowedByHigherPrecedenceRule(
-    txn: FinancialTransaction,
-    candidatePattern: String,
-    effectiveExactKeys: Set<String>,
-    competingContainsPatterns: List<String>,
-): Boolean {
-    val canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn)
-    if (canonicalKey.isNotEmpty() && canonicalKey in effectiveExactKeys) {
-        return true
-    }
-    if (competingContainsPatterns.isEmpty()) return false
-    val normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized)
-    val normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName)
-    return competingContainsPatterns.any { competingPattern ->
-        isHigherPriorityContainsPattern(competingPattern, candidatePattern, hasBest = true) &&
-            matchesContainsPattern(normalizedMerchant, normalizedDisplay, canonicalKey, competingPattern)
-    }
-}
-
-private fun isHigherPriorityContainsPattern(
+internal fun isHigherPriorityContainsPattern(
     candidate: String,
     currentBest: String,
     hasBest: Boolean,
@@ -856,20 +817,13 @@ private fun isHigherPriorityContainsPattern(
     return candidate < currentBest
 }
 
-private fun normalizedContainsPatternOrNull(rule: PassbookMerchantPatternRule): String? {
-    if (rule.matchMode != PassbookMerchantRuleMatchMode.CONTAINS) return null
-    val normalized = normalizeMerchantRuleKey(rule.pattern)
-    if (normalized.isEmpty() || extractMerchantRuleAlphanumericKey(normalized).isEmpty()) return null
-    return normalized
-}
-
-private fun matchesContainsPattern(
+internal fun matchesContainsPattern(
     normalizedMerchant: String,
     normalizedDisplay: String,
     canonicalKey: String,
     normalizedPattern: String,
+    alnumPattern: String,
 ): Boolean {
-    val alnumPattern = extractMerchantRuleAlphanumericKey(normalizedPattern)
     if (alnumPattern.isEmpty()) return false
     return (normalizedDisplay.isNotEmpty() && normalizedDisplay.contains(normalizedPattern)) ||
         (normalizedMerchant.isNotEmpty() && normalizedMerchant.contains(normalizedPattern)) ||
