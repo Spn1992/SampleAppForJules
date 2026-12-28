@@ -24,7 +24,6 @@ data class DriveRemoteArchive(
     val name: String,
     val sizeBytes: Long? = null,
     val createdTimeEpochMs: Long? = null,
-    val createdTimeIso: String? = null,
     val scopeMode: DriveSyncScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
 )
 

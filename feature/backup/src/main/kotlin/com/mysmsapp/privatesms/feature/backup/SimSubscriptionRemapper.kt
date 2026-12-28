@@ -83,7 +83,6 @@ enum class RestoreSimRemappingState {
 data class RestoreSimRemappingReport(
     val state: RestoreSimRemappingState = RestoreSimRemappingState.NOT_APPLICABLE,
     val backupSimCount: Int = 0,
-    val activeSimCount: Int = 0,
     val matchedSimCount: Int = 0,
     val remappedSimCount: Int = 0,
     val unmatchedSimCount: Int = 0,
@@ -394,7 +393,6 @@ fun evaluateSimRemapping(
         return RestoreSimRemappingReport(
             state = RestoreSimRemappingState.NOT_APPLICABLE,
             backupSimCount = 0,
-            activeSimCount = targetSnapshot.activeSims.size,
             hasPhoneStatePermission = targetSnapshot.hasPhoneStatePermission,
         )
     }
@@ -402,7 +400,6 @@ fun evaluateSimRemapping(
         return RestoreSimRemappingReport(
             state = RestoreSimRemappingState.SKIPPED_MISSING_PERMISSION,
             backupSimCount = sourceSims.size,
-            activeSimCount = 0,
             unmatchedSimCount = sourceSims.size,
             hasPhoneStatePermission = false,
             mappings = sourceSims.map { SimSubscriptionMappingEntry(sourceSim = it, targetSim = null) },
@@ -412,7 +409,6 @@ fun evaluateSimRemapping(
         return RestoreSimRemappingReport(
             state = RestoreSimRemappingState.FALLBACK_NO_ACTIVE_SIMS,
             backupSimCount = sourceSims.size,
-            activeSimCount = 0,
             unmatchedSimCount = sourceSims.size,
             hasPhoneStatePermission = true,
             mappings = sourceSims.map { SimSubscriptionMappingEntry(sourceSim = it, targetSim = null) },
@@ -432,7 +428,6 @@ fun evaluateSimRemapping(
     return RestoreSimRemappingReport(
         state = state,
         backupSimCount = sourceSims.size,
-        activeSimCount = targetSnapshot.activeSims.size,
         matchedSimCount = matched,
         remappedSimCount = remapped,
         unmatchedSimCount = unmatched,

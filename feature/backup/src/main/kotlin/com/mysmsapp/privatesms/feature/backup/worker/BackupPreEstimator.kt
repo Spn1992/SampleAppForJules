@@ -29,7 +29,6 @@ data class BackupPreEstimate(
     val estimatedAttachmentBytes: Long = 0L,
     val estimatedTotalArchiveBytes: Long = 0L,
     val availableStorageBytes: Long? = null,
-    val lowStorageThresholdBytes: Long = 0L,
     val isLowStorageWarning: Boolean = false,
     val isScopeFiltered: Boolean = false,
 )
@@ -101,7 +100,6 @@ class DeviceBackupPreEstimator(
                 estimatedAttachmentBytes = counts.attachmentBytes,
                 estimatedTotalArchiveBytes = totalBytes,
                 availableStorageBytes = availableBytes,
-                lowStorageThresholdBytes = thresholdBytes,
                 isLowStorageWarning = availableBytes != null && availableBytes < thresholdBytes,
                 isScopeFiltered = !scopeFilter.isUnfiltered,
             )
