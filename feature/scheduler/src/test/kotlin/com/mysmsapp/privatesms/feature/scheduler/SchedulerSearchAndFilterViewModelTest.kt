@@ -40,7 +40,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
@@ -61,7 +63,7 @@ import javax.inject.Provider
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "LargeClass")
 class SchedulerSearchAndFilterViewModelTest {
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var appContext: Application
@@ -518,6 +520,192 @@ class SchedulerSearchAndFilterViewModelTest {
             collector.cancel()
         }
 
+    @Test
+    fun searchQuery_debouncesRapidTypingAndKeepsSearchQueryStateImmediate() =
+        runTest(testDispatcher) {
+            val now = System.currentTimeMillis()
+            insertRow(
+                scheduleUuid = "uuid-aarav",
+                recipientAddress = "+15550001111",
+                recipientDisplayName = "Aarav Mehta",
+                bodyText = "Flight gate update",
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+            insertRow(
+                scheduleUuid = "uuid-priya",
+                recipientAddress = "+15550002222",
+                recipientDisplayName = "Priya Patel",
+                bodyText = "Dinner at 8",
+                state = ScheduledMessageState.SENT,
+                now = now + 1_000L,
+            )
+
+            val evaluatedQueries = mutableListOf<String>()
+            val viewModel =
+                buildViewModel(
+                    searchDebounceMillis = SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS,
+                    onFilterEvaluated = { query, _, _, _ ->
+                        evaluatedQueries.add(query)
+                    },
+                )
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.totalQueueCount == 2 } }
+            evaluatedQueries.clear()
+
+            val burst = listOf("a", "aa", "aar", "aara", "aarav")
+            for (prefix in burst) {
+                viewModel.onSearchQueryChange(prefix)
+                assertEquals(prefix, viewModel.searchQuery.value)
+                advanceTimeBy(25L)
+                runCurrent()
+            }
+
+            // Still inside the 150ms debounce window after the final keystroke (25ms elapsed).
+            advanceTimeBy(124L)
+            runCurrent()
+            assertEquals("", viewModel.uiState.value.searchQuery)
+            assertTrue(
+                "Rapid typing burst must not run intermediate filter passes; saw $evaluatedQueries",
+                evaluatedQueries.isEmpty(),
+            )
+
+            // Reaching 150ms after the final keystroke executes a single coalesced pass.
+            advanceTimeBy(1L)
+            runCurrent()
+            assertEquals("aarav", viewModel.uiState.value.searchQuery)
+            assertEquals(
+                listOf("uuid-aarav"),
+                viewModel.uiState.value.scheduledItems
+                    .map { it.scheduleUuid },
+            )
+            assertTrue(
+                viewModel.uiState.value.sentItems
+                    .isEmpty(),
+            )
+            assertEquals(listOf("aarav"), evaluatedQueries)
+
+            collector.cancel()
+        }
+
+    @Test
+    fun clearSearchAndReset_bypassDebounceAndApplyImmediately() =
+        runTest(testDispatcher) {
+            val now = System.currentTimeMillis()
+            insertRow(
+                scheduleUuid = "uuid-aarav",
+                recipientAddress = "+15550001111",
+                recipientDisplayName = "Aarav Mehta",
+                bodyText = "Flight gate update",
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+            insertRow(
+                scheduleUuid = "uuid-priya",
+                recipientAddress = "+15550002222",
+                recipientDisplayName = "Priya Patel",
+                bodyText = "Dinner at 8",
+                state = ScheduledMessageState.SENT,
+                now = now + 1_000L,
+            )
+
+            val viewModel =
+                buildViewModel(searchDebounceMillis = SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.totalQueueCount == 2 } }
+
+            viewModel.onSearchQueryChange("aarav")
+            advanceTimeBy(SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            runCurrent()
+            assertEquals("aarav", viewModel.uiState.value.searchQuery)
+            assertEquals(1, viewModel.uiState.value.filterCounts.all)
+
+            // Clearing search query must bypass the 150ms debounce and restore full list immediately (0ms).
+            viewModel.onClearSearchQuery()
+            runCurrent()
+            assertEquals("", viewModel.searchQuery.value)
+            assertEquals("", viewModel.uiState.value.searchQuery)
+            assertEquals(2, viewModel.uiState.value.filterCounts.all)
+
+            // Resetting search and filters must also bypass debounce immediately (0ms).
+            viewModel.onSearchQueryChange("aarav")
+            viewModel.onSelectStatusFilter(SchedulerStatusFilter.SENT)
+            advanceTimeBy(SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            runCurrent()
+            assertTrue(viewModel.uiState.value.isFilteredEmpty)
+
+            viewModel.onResetSearchAndFilters()
+            runCurrent()
+            assertEquals("", viewModel.searchQuery.value)
+            assertEquals("", viewModel.uiState.value.searchQuery)
+            assertEquals(SchedulerStatusFilter.ALL, viewModel.uiState.value.selectedStatusFilter)
+            assertEquals(2, viewModel.uiState.value.filterCounts.all)
+            assertFalse(viewModel.uiState.value.isFilteredEmpty)
+
+            collector.cancel()
+        }
+
+    @Test
+    fun statusFilterChipTap_appliesImmediatelyDuringPendingSearchDebounce() =
+        runTest(testDispatcher) {
+            val now = System.currentTimeMillis()
+            insertRow(
+                scheduleUuid = "uuid-aarav",
+                recipientAddress = "+15550001111",
+                recipientDisplayName = "Aarav Mehta",
+                bodyText = "Flight gate update",
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+            insertRow(
+                scheduleUuid = "uuid-priya",
+                recipientAddress = "+15550002222",
+                recipientDisplayName = "Priya Patel",
+                bodyText = "Dinner at 8",
+                state = ScheduledMessageState.SENT,
+                now = now + 1_000L,
+            )
+
+            val viewModel =
+                buildViewModel(searchDebounceMillis = SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.totalQueueCount == 2 } }
+
+            // Start a debounced query, then tap a chip immediately without advancing virtual time.
+            viewModel.onSearchQueryChange("priya")
+            viewModel.onSelectStatusFilter(SchedulerStatusFilter.SENT)
+            runCurrent()
+
+            assertEquals("priya", viewModel.searchQuery.value)
+            assertEquals("", viewModel.uiState.value.searchQuery)
+            assertEquals(SchedulerStatusFilter.SENT, viewModel.uiState.value.selectedStatusFilter)
+            assertEquals(
+                listOf("uuid-priya"),
+                viewModel.uiState.value.sentItems
+                    .map { it.scheduleUuid },
+            )
+            assertTrue(
+                viewModel.uiState.value.scheduledItems
+                    .isEmpty(),
+            )
+
+            // Once debounce completes, both query and status filter are applied together.
+            advanceTimeBy(SchedulerViewModel.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            runCurrent()
+            assertEquals("priya", viewModel.uiState.value.searchQuery)
+            assertEquals(SchedulerStatusFilter.SENT, viewModel.uiState.value.selectedStatusFilter)
+            assertEquals(
+                listOf("uuid-priya"),
+                viewModel.uiState.value.sentItems
+                    .map { it.scheduleUuid },
+            )
+
+            collector.cancel()
+        }
+
     private suspend fun insertRow(
         scheduleUuid: String,
         conversationId: Long = 10L,
@@ -582,6 +770,15 @@ class SchedulerSearchAndFilterViewModelTest {
     private fun buildViewModel(
         contacts: Map<String, String> = emptyMap(),
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
+        searchDebounceMillis: Long = 0L,
+        onFilterEvaluated: (
+            (
+                query: String,
+                statusFilter: SchedulerStatusFilter,
+                threadName: String,
+                durationNanos: Long,
+            ) -> Unit
+        )? = null,
     ): SchedulerViewModel =
         SchedulerViewModel(
             ledgerDao = database.scheduledMessageLedgerDao(),
@@ -613,6 +810,8 @@ class SchedulerSearchAndFilterViewModelTest {
                 },
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultTrashDao = database.vaultTrashDao(),
+            searchDebounceMillis = searchDebounceMillis,
+            onFilterEvaluated = onFilterEvaluated,
         )
 
     private fun createNoOpTransport(): SmsRadioTransport =

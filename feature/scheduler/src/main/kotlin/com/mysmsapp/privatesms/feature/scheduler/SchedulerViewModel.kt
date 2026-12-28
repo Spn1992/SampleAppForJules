@@ -39,12 +39,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -53,10 +56,11 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
 @Suppress("TooManyFunctions", "LongParameterList")
 class SchedulerViewModel(
@@ -70,6 +74,15 @@ class SchedulerViewModel(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
+    private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
+    private val onFilterEvaluated: (
+        (
+            query: String,
+            statusFilter: SchedulerStatusFilter,
+            threadName: String,
+            durationNanos: Long,
+        ) -> Unit
+    )? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -137,6 +150,7 @@ class SchedulerViewModel(
     private val simRefreshTrigger = MutableStateFlow(0)
     private val searchQueryState = MutableStateFlow("")
     private val selectedStatusFilterState = MutableStateFlow(SchedulerStatusFilter.ALL)
+    val searchQuery: StateFlow<String> = searchQueryState.asStateFlow()
 
     @Volatile
     private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
@@ -233,7 +247,9 @@ class SchedulerViewModel(
 
     private val filterCriteriaFlow: Flow<SchedulerFilterCriteria> =
         combine(
-            searchQueryState,
+            searchQueryState.debounce { query ->
+                if (query.isBlank()) 0L else searchDebounceMillis
+            },
             selectedStatusFilterState,
         ) { query, statusFilter ->
             SchedulerFilterCriteria(
@@ -247,12 +263,31 @@ class SchedulerViewModel(
             baseSnapshotFlow,
             filterCriteriaFlow,
         ) { snapshot, criteria ->
-            applySchedulerSearchAndFilter(
-                snapshot = snapshot,
-                searchQuery = criteria.query,
-                selectedStatusFilter = criteria.statusFilter,
-            )
+            val callback = onFilterEvaluated
+            if (callback != null) {
+                val startNanos = System.nanoTime()
+                val filteredState =
+                    applySchedulerSearchAndFilter(
+                        snapshot = snapshot,
+                        searchQuery = criteria.query,
+                        selectedStatusFilter = criteria.statusFilter,
+                    )
+                callback(
+                    criteria.query,
+                    criteria.statusFilter,
+                    Thread.currentThread().name,
+                    System.nanoTime() - startNanos,
+                )
+                filteredState
+            } else {
+                applySchedulerSearchAndFilter(
+                    snapshot = snapshot,
+                    searchQuery = criteria.query,
+                    selectedStatusFilter = criteria.statusFilter,
+                )
+            }
         }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.default)
 
     private val actionOverlayFlow: Flow<SchedulerActionOverlayState> =
         combine(
@@ -260,12 +295,13 @@ class SchedulerViewModel(
             errorMessageState,
             retryingScheduleUuids,
         ) { statusMsg, errorMsg, retryingUuids ->
+            contactsPermissionTracker.syncPermissionIfChanged()
             SchedulerActionOverlayState(
                 statusMessage = statusMsg,
                 errorMessage = errorMsg,
                 retryingScheduleUuids = retryingUuids,
             )
-        }
+        }.flowOn(dispatcherProvider.io)
 
     val uiState: StateFlow<SchedulerUiState> =
         combine(
@@ -274,7 +310,6 @@ class SchedulerViewModel(
             activeSimsFlow,
             actionOverlayFlow,
         ) { baseState, armedCount, availableSims, overlay ->
-            contactsPermissionTracker.syncPermissionIfChanged()
             baseState.copy(
                 armedDirectBootCount = armedCount,
                 availableSims = availableSims,
@@ -612,6 +647,9 @@ class SchedulerViewModel(
         val job =
             viewModelScope.launch {
                 try {
+                    withContext(dispatcherProvider.io) {
+                        contactsPermissionTracker.syncPermissionIfChanged()
+                    }
                     runCatching { block() }
                         .onSuccess {
                             if (!streamLoadFailed) {
@@ -636,6 +674,10 @@ class SchedulerViewModel(
         if (job.isCancelled) {
             onFinally()
         }
+    }
+
+    companion object {
+        const val DEFAULT_SEARCH_DEBOUNCE_MILLIS: Long = 150L
     }
 }
 
