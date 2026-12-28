@@ -1,0 +1,482 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Full-screen offline receipt viewer supporting decrypted image bitmaps and `PdfRenderer` PDF pages.
+ *
+ * Enforces `FLAG_SECURE` via three layers:
+ * 1. `DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)`
+ * 2. Direct `FlagSecureWindowController.acquireFlagSecureToken(dialogWindow)` on the Dialog's own window
+ * 3. `FlagSecureScreenEffect(enabled = true)` on the host Activity window
+ *
+ * Temporary decrypted PDF files written for `PdfRenderer` live strictly in app-private `cacheDir`
+ * and are unconditionally deleted on dispose.
+ */
+@Suppress("LongMethod")
+@Composable
+internal fun PassbookReceiptViewerDialog(
+    attachment: PassbookReceiptAttachment,
+    loadReceiptBytes: suspend (PassbookReceiptAttachment) -> Result<ByteArray>,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties =
+            DialogProperties(
+                usePlatformDefaultWidth = false,
+                securePolicy = SecureFlagPolicy.SecureOn,
+            ),
+    ) {
+        FlagSecureScreenEffect(enabled = true)
+        val dialogView = LocalView.current
+        DisposableEffect(dialogView) {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            val token = dialogWindow?.let(FlagSecureWindowController::acquireFlagSecureToken)
+            onDispose {
+                if (dialogWindow != null && token != null) {
+                    FlagSecureWindowController.releaseFlagSecure(dialogWindow, token)
+                }
+            }
+        }
+
+        val context = LocalContext.current
+        var isLoading by remember(attachment.attachmentId) { mutableStateOf(true) }
+        var decryptedBytes by remember(attachment.attachmentId) { mutableStateOf<ByteArray?>(null) }
+        var loadError by remember(attachment.attachmentId) { mutableStateOf(false) }
+
+        LaunchedEffect(attachment.attachmentId) {
+            isLoading = true
+            loadError = false
+            decryptedBytes = null
+            val result = loadReceiptBytes(attachment)
+            if (result.isSuccess) {
+                decryptedBytes = result.getOrNull()
+            } else {
+                loadError = true
+            }
+            isLoading = false
+        }
+
+        Surface(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag(PassbookReceiptTestTags.VIEWER_DIALOG),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookReceiptTestTags.VIEWER_CLOSE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.passbook_receipt_viewer_close_cd),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = attachment.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.passbook_receipt_viewer_meta,
+                                    formatReceiptByteSize(attachment.plaintextByteSize),
+                                ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onDelete(attachment.attachmentId)
+                            onDismiss()
+                        },
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookReceiptTestTags.VIEWER_DELETE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.passbook_receipt_delete_cd, attachment.displayName),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        isLoading ->
+                            AccessibleProgressIndicator(
+                                contentDescription = attachment.displayName,
+                                variant = AccessibleProgressIndicatorVariant.Circular,
+                            )
+                        loadError || decryptedBytes == null -> {
+                            Text(
+                                text = stringResource(R.string.passbook_receipt_viewer_error),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        }
+                        attachment.isPdf -> {
+                            OfflinePdfReceiptViewer(
+                                cacheDir = context.cacheDir,
+                                attachmentId = attachment.attachmentId,
+                                pdfBytes = decryptedBytes!!,
+                            )
+                        }
+                        else -> {
+                            OfflineImageReceiptViewer(
+                                imageBytes = decryptedBytes!!,
+                                displayName = attachment.displayName,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineImageReceiptViewer(
+    imageBytes: ByteArray,
+    displayName: String,
+) {
+    var bitmap by remember(imageBytes) { mutableStateOf<Bitmap?>(null) }
+    var decodeFailed by remember(imageBytes) { mutableStateOf(false) }
+    var scale by remember(imageBytes) { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(imageBytes) {
+        val decoded =
+            withContext(Dispatchers.Default) {
+                runCatching {
+                    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                }.getOrNull()
+            }
+        bitmap = decoded
+        decodeFailed = decoded == null
+    }
+
+    DisposableEffect(bitmap) {
+        val current = bitmap
+        onDispose {
+            current?.recycle()
+        }
+    }
+
+    when {
+        decodeFailed -> {
+            Text(
+                text = stringResource(R.string.passbook_receipt_viewer_error),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(24.dp),
+            )
+        }
+        bitmap != null -> {
+            val imageBitmap = remember(bitmap) { bitmap!!.asImageBitmap() }
+            Image(
+                bitmap = imageBitmap,
+                contentDescription = displayName,
+                contentScale = ContentScale.Fit,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, _, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 4f)
+                            }
+                        }.graphicsLayer(scaleX = scale, scaleY = scale)
+                        .testTag(PassbookReceiptTestTags.VIEWER_IMAGE),
+            )
+        }
+        else ->
+            AccessibleProgressIndicator(
+                contentDescription = displayName,
+                variant = AccessibleProgressIndicatorVariant.Circular,
+            )
+    }
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun OfflinePdfReceiptViewer(
+    cacheDir: File,
+    attachmentId: String,
+    pdfBytes: ByteArray,
+) {
+    var pageIndex by remember(attachmentId) { mutableIntStateOf(0) }
+    var pageCount by remember(attachmentId) { mutableIntStateOf(0) }
+    var renderedBitmap by remember(attachmentId) { mutableStateOf<Bitmap?>(null) }
+    var renderError by remember(attachmentId) { mutableStateOf(false) }
+
+    val sessionHolder = remember(attachmentId) { PdfRendererSessionHolder() }
+
+    DisposableEffect(attachmentId) {
+        onDispose {
+            sessionHolder.closeAndDeleteTempFile()
+        }
+    }
+
+    LaunchedEffect(attachmentId, pageIndex) {
+        val outcome =
+            withContext(Dispatchers.IO) {
+                sessionHolder.renderPage(
+                    cacheDir = cacheDir,
+                    pdfBytes = pdfBytes,
+                    requestedPage = pageIndex,
+                )
+            }
+        if (outcome == null) {
+            renderError = true
+            renderedBitmap = null
+        } else {
+            renderError = false
+            pageCount = outcome.pageCount
+            renderedBitmap?.recycle()
+            renderedBitmap = outcome.bitmap
+        }
+    }
+
+    DisposableEffect(renderedBitmap) {
+        val current = renderedBitmap
+        onDispose {
+            current?.recycle()
+        }
+    }
+
+    if (renderError) {
+        Text(
+            text = stringResource(R.string.passbook_receipt_viewer_pdf_error),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(24.dp),
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val bmp = renderedBitmap
+            if (bmp != null) {
+                val imgBmp = remember(bmp) { bmp.asImageBitmap() }
+                Image(
+                    bitmap = imgBmp,
+                    contentDescription =
+                        stringResource(
+                            R.string.passbook_receipt_viewer_pdf_page_cd,
+                            pageIndex + 1,
+                            pageCount.coerceAtLeast(1),
+                        ),
+                    contentScale = ContentScale.Fit,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(PassbookReceiptTestTags.VIEWER_PDF_PAGE),
+                )
+            } else {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.passbook_receipt_section_title),
+                    variant = AccessibleProgressIndicatorVariant.Circular,
+                )
+            }
+        }
+
+        if (pageCount > 1) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { if (pageIndex > 0) pageIndex-- },
+                    enabled = pageIndex > 0,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookReceiptTestTags.VIEWER_PDF_PREV),
+                ) {
+                    Text(stringResource(R.string.passbook_receipt_viewer_prev_page))
+                }
+
+                Text(
+                    text =
+                        stringResource(
+                            R.string.passbook_receipt_viewer_page_indicator,
+                            pageIndex + 1,
+                            pageCount,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+
+                OutlinedButton(
+                    onClick = { if (pageIndex < pageCount - 1) pageIndex++ },
+                    enabled = pageIndex < pageCount - 1,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookReceiptTestTags.VIEWER_PDF_NEXT),
+                ) {
+                    Text(stringResource(R.string.passbook_receipt_viewer_next_page))
+                }
+            }
+        }
+    }
+}
+
+private data class PdfRenderedPage(
+    val bitmap: Bitmap,
+    val pageCount: Int,
+)
+
+private class PdfRendererSessionHolder {
+    private val lock = Any()
+    private var tempFile: File? = null
+    private var pfd: ParcelFileDescriptor? = null
+    private var renderer: PdfRenderer? = null
+
+    fun renderPage(
+        cacheDir: File,
+        pdfBytes: ByteArray,
+        requestedPage: Int,
+    ): PdfRenderedPage? =
+        synchronized(lock) {
+            runCatching {
+                val activeRenderer =
+                    renderer ?: run {
+                        val dir = File(cacheDir, "receipt_pdf_viewer").apply { mkdirs() }
+                        val file = File.createTempFile("viewer_", ".pdf", dir)
+                        file.writeBytes(pdfBytes)
+                        tempFile = file
+                        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                        pfd = descriptor
+                        PdfRenderer(descriptor).also { renderer = it }
+                    }
+                val totalPages = activeRenderer.pageCount
+                if (totalPages <= 0) return@runCatching null
+                val safePage = requestedPage.coerceIn(0, totalPages - 1)
+                activeRenderer.openPage(safePage).use { page ->
+                    val targetWidth = (page.width * 2).coerceIn(1, 2048)
+                    val targetHeight = (page.height * 2).coerceIn(1, 2896)
+                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    PdfRenderedPage(bitmap = bmp, pageCount = totalPages)
+                }
+            }.getOrNull()
+        }
+
+    fun closeAndDeleteTempFile() {
+        synchronized(lock) {
+            runCatching { renderer?.close() }
+            renderer = null
+            runCatching { pfd?.close() }
+            pfd = null
+            runCatching { tempFile?.delete() }
+            tempFile = null
+        }
+    }
+}

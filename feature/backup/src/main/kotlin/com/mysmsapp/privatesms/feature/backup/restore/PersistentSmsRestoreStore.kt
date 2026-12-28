@@ -8,6 +8,7 @@ import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
+import android.util.Base64
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -37,6 +38,7 @@ import com.mysmsapp.privatesms.core.database.PassbookManualRecurringOccurrenceEn
 import com.mysmsapp.privatesms.core.database.PassbookManualRecurringTemplateEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookNetWorthSnapshotEntity
+import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
@@ -97,6 +99,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
@@ -131,6 +134,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceB
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookReceiptAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
@@ -186,6 +190,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
     private val passbookDaoProvider: () -> PassbookDao
+    private val receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto
 
     @Inject
     @Suppress("LongParameterList")
@@ -225,6 +230,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         passbookDaoProvider: () -> PassbookDao = {
             databaseProvider.get().passbookDao()
         },
+        receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto = {
+            PassbookReceiptVaultCrypto(context)
+        },
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -236,6 +244,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.clockMillis = clockMillis
         this.externalPreferencesContributors = externalPreferencesContributors
         this.passbookDaoProvider = passbookDaoProvider
+        this.receiptVaultCryptoProvider = receiptVaultCryptoProvider
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -3681,6 +3690,103 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restored
         }
+    }
+
+    override suspend fun restorePassbookReceiptAttachmentsBatch(
+        attachments: List<PassbookReceiptAttachmentBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (attachments.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().passbookReceiptAttachmentDao()
+            val vaultCrypto = receiptVaultCryptoProvider()
+            var restored = 0
+            for (record in attachments) {
+                if (restoreSinglePassbookReceiptAttachment(record, dao, vaultCrypto, resolveSmsProviderId)) {
+                    restored++
+                }
+            }
+            restored
+        }
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun restoreSinglePassbookReceiptAttachment(
+        record: PassbookReceiptAttachmentBackupRecord,
+        dao: com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentDao,
+        vaultCrypto: PassbookReceiptVaultCrypto,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Boolean {
+        val attachmentId = record.attachmentId.trim()
+        val rawTransactionId = record.transactionId.trim()
+        val mimeType = record.mimeType.trim().lowercase(Locale.ROOT)
+        val displayName =
+            record.displayName
+                .trim()
+                .ifEmpty { "receipt" }
+                .take(120)
+        if (attachmentId.isEmpty() ||
+            rawTransactionId.isEmpty() ||
+            !PassbookReceiptVaultCrypto.isSupportedMimeType(mimeType)
+        ) {
+            return false
+        }
+        val existing = dao.getById(attachmentId)
+        if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
+            return false
+        }
+        val decodedBytes = decodeAndVerifyReceiptBackupBytes(record) ?: return false
+        val relinkedTransactionId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = rawTransactionId,
+                fingerprint = record.sourceSmsFingerprint,
+                protocol = record.sourceSmsProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: rawTransactionId
+        val encrypted =
+            runCatching {
+                vaultCrypto.encryptAndStore(
+                    attachmentId = attachmentId,
+                    mimeType = mimeType,
+                    plaintextBytes = decodedBytes,
+                )
+            }.getOrNull() ?: return false
+        val entity =
+            PassbookReceiptAttachmentEntity(
+                attachmentId = attachmentId,
+                transactionId = relinkedTransactionId,
+                displayName = displayName,
+                mimeType = mimeType,
+                relativeFilePath = encrypted.relativeFilePath,
+                plaintextByteSize = encrypted.plaintextByteSize,
+                encryptedByteSize = encrypted.encryptedByteSize,
+                sha256Hex = encrypted.sha256Hex,
+                imageWidth = record.imageWidth,
+                imageHeight = record.imageHeight,
+                pageCount = record.pageCount,
+                createdAtEpochMillis = record.createdAtEpochMillis,
+                updatedAtEpochMillis = record.updatedAtEpochMillis,
+            )
+        val persisted = runCatching { dao.upsert(entity) }.isSuccess
+        if (!persisted) {
+            vaultCrypto.deleteReceiptFile(encrypted.relativeFilePath)
+        }
+        return persisted
+    }
+
+    private fun decodeAndVerifyReceiptBackupBytes(record: PassbookReceiptAttachmentBackupRecord): ByteArray? {
+        val decodedBytes =
+            runCatching { Base64.decode(record.payloadBase64, Base64.DEFAULT) }.getOrNull() ?: return null
+        if (decodedBytes.isEmpty() || decodedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES) {
+            return null
+        }
+        val computedSha256 = PassbookReceiptVaultCrypto.computeSha256Hex(decodedBytes)
+        if (record.sha256Hex.isNotBlank() &&
+            !computedSha256.equals(record.sha256Hex.trim(), ignoreCase = true)
+        ) {
+            return null
+        }
+        return decodedBytes
     }
 
     override suspend fun restorePassbookSmartRemindersBatch(

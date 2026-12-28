@@ -3524,6 +3524,47 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v63 -> v64: Non-destructive idempotent additive migration creating the
+     * `passbook_receipt_attachments` table and its `(transaction_id, created_at_epoch_millis)`
+     * and `(sha256_hex)` indices to index AES-256-GCM encrypted Passbook receipt photos and PDFs
+     * stored in app-private `filesDir/passbook_receipts/`, preserving all existing Passbook tables.
+     */
+    val MIGRATION_63_64: Migration =
+        object : Migration(63, 64) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_receipt_attachments` (
+                        `attachment_id` TEXT NOT NULL,
+                        `transaction_id` TEXT NOT NULL,
+                        `display_name` TEXT NOT NULL,
+                        `mime_type` TEXT NOT NULL,
+                        `relative_file_path` TEXT NOT NULL,
+                        `plaintext_byte_size` INTEGER NOT NULL,
+                        `encrypted_byte_size` INTEGER NOT NULL,
+                        `sha256_hex` TEXT NOT NULL,
+                        `image_width` INTEGER,
+                        `image_height` INTEGER,
+                        `page_count` INTEGER,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`attachment_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_passbook_receipt_attachments_transaction_id_created_at_epoch_millis` " +
+                        "ON `passbook_receipt_attachments` (`transaction_id`, `created_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_receipt_attachments_sha256_hex` " +
+                        "ON `passbook_receipt_attachments` (`sha256_hex`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3588,6 +3629,7 @@ object DatabaseMigrations {
             MIGRATION_60_61,
             MIGRATION_61_62,
             MIGRATION_62_63,
+            MIGRATION_63_64,
         )
 }
 
@@ -3636,6 +3678,7 @@ object DatabaseMigrations {
         PassbookNetWorthSnapshotEntity::class,
         ImportedStatementBatchEntity::class,
         ImportedFinancialTransactionEntity::class,
+        PassbookReceiptAttachmentEntity::class,
         KeywordSortingRuleEntity::class,
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
@@ -3643,7 +3686,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 63,
+    version = 64,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3726,6 +3769,10 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     internal abstract fun roomPassbookCsvImportDao(): RoomPassbookCsvImportDao
 
     open fun passbookCsvImportDao(): PassbookCsvImportDao = roomPassbookCsvImportDao()
+
+    internal abstract fun roomPassbookReceiptAttachmentDao(): RoomPassbookReceiptAttachmentDao
+
+    open fun passbookReceiptAttachmentDao(): PassbookReceiptAttachmentDao = roomPassbookReceiptAttachmentDao()
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 
@@ -4001,6 +4048,10 @@ object DatabaseModule {
 
     @Provides
     fun providePassbookCsvImportDao(database: PrivateSmsDatabase): PassbookCsvImportDao = database.passbookCsvImportDao()
+
+    @Provides
+    fun providePassbookReceiptAttachmentDao(database: PrivateSmsDatabase): PassbookReceiptAttachmentDao =
+        database.passbookReceiptAttachmentDao()
 
     @Provides
     fun provideKeywordSortingRuleDao(database: PrivateSmsDatabase): KeywordSortingRuleDao = database.keywordSortingRuleDao()

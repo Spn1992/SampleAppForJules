@@ -323,6 +323,12 @@ internal object RestoreStatusFormatter {
                 "CSV transaction",
                 "CSV transactions",
             ),
+            RestoredPluralSpec(
+                counts.passbookReceiptAttachmentsRestored,
+                R.plurals.backup_restore_org_receipt_attachments,
+                "receipt",
+                "receipts",
+            ),
         )
 }
 
