@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -288,10 +289,15 @@ private const val VAULTED_THREAD_DELETE_CHUNK_SIZE = 500
 /**
  * Reconciles `vaulted_thread_rule` rows against remaining `VAULT_OWNED` messages after leaving
  * Vault & Recycle Bin so any thread that was unvaulted (even if Android assigned a new thread ID
- * on restore) has its stale vaulted-thread rule removed in batched queries.
+ * on restore) has its stale vaulted-thread rule removed in batched queries. When
+ * [preRegisteredContactsStore] is supplied, matching normalized addresses for deleted orphaned
+ * rules are also removed while intentional zero-message pre-registered contacts are preserved.
  */
 @Suppress("CyclomaticComplexMethod")
-internal suspend fun cleanupOrphanedVaultedThreadRules(vaultTrashDao: VaultTrashDao): Int {
+internal suspend fun cleanupOrphanedVaultedThreadRules(
+    vaultTrashDao: VaultTrashDao,
+    preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
+): Int {
     val vaultedRules = vaultTrashDao.getAllVaultedThreads()
     if (vaultedRules.isEmpty()) return 0
     val activeVaultThreadIds = vaultTrashDao.getDistinctVaultOwnedThreadIds().toHashSet()
@@ -309,26 +315,15 @@ internal suspend fun cleanupOrphanedVaultedThreadRules(vaultTrashDao: VaultTrash
             if (ruleKey.isNotEmpty()) SenderAddressNormalizer.DEFAULT.normalize(ruleKey) else ""
         val stillHasVaultedAddress =
             if (normalizedRuleKey.isNotEmpty()) {
-                val addresses =
-                    activeVaultAddresses
-                        ?: vaultTrashDao
-                            .getDistinctVaultedAddresses()
-                            .mapNotNull { address ->
-                                address.trim().takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
-                            }.toHashSet()
-                            .also { activeVaultAddresses = it }
+                val addresses = activeVaultAddresses ?: loadNormalizedVaultedAddresses(vaultTrashDao).also { activeVaultAddresses = it }
                 normalizedRuleKey in addresses
             } else {
                 false
             }
         if (!stillHasVaultedAddress) {
             orphanedThreadIds += rule.threadId
-            if (ruleKey.isNotEmpty()) {
-                orphanedTrimmedKeysLower += ruleKey.lowercase()
-            }
-            if (normalizedRuleKey.isNotEmpty()) {
-                orphanedNormalizedKeys += normalizedRuleKey
-            }
+            if (ruleKey.isNotEmpty()) orphanedTrimmedKeysLower += ruleKey.lowercase()
+            if (normalizedRuleKey.isNotEmpty()) orphanedNormalizedKeys += normalizedRuleKey
         }
     }
 
@@ -350,7 +345,28 @@ internal suspend fun cleanupOrphanedVaultedThreadRules(vaultTrashDao: VaultTrash
     for (chunk in idsToDelete.chunked(VAULTED_THREAD_DELETE_CHUNK_SIZE)) {
         vaultTrashDao.deleteVaultedThreadsByIds(chunk)
     }
+    removeOrphanedPreRegisteredContacts(
+        preRegisteredContactsStore = preRegisteredContactsStore,
+        orphanedNormalizedKeys = orphanedNormalizedKeys,
+    )
     return idsToDelete.size
+}
+
+private suspend fun loadNormalizedVaultedAddresses(vaultTrashDao: VaultTrashDao): Set<String> =
+    vaultTrashDao
+        .getDistinctVaultedAddresses()
+        .mapNotNull { address ->
+            address.trim().takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
+        }.toHashSet()
+
+private suspend fun removeOrphanedPreRegisteredContacts(
+    preRegisteredContactsStore: VaultPreRegisteredContactsStore?,
+    orphanedNormalizedKeys: Set<String>,
+) {
+    if (preRegisteredContactsStore == null || orphanedNormalizedKeys.isEmpty()) return
+    for (normalizedAddress in orphanedNormalizedKeys) {
+        preRegisteredContactsStore.removeContact(normalizedAddress)
+    }
 }
 
 private fun matchesOrphanedSenderKey(
