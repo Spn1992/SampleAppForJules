@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -658,7 +657,6 @@ private fun SelfParticipantCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun FriendParticipantCard(

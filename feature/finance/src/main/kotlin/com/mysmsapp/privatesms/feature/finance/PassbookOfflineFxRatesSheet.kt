@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,7 +72,7 @@ internal object PassbookOfflineFxTestTags {
     fun detectedCurrencyChip(currencyCode: String): String = "offline_fx_detected_chip_$currencyCode"
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookOfflineFxRatesSheet(
     offlineFxRates: Map<String, OfflineFxRate>,
@@ -202,7 +201,6 @@ internal fun PassbookOfflineFxRatesSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflineFxDetectedCurrenciesSection(
     currencies: List<String>,
@@ -427,7 +425,6 @@ private fun OfflineFxSavedRatesSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OfflineFxSavedRateRow(
     rate: OfflineFxRate,
