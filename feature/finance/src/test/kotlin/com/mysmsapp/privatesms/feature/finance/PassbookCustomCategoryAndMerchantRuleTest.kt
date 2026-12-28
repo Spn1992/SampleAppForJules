@@ -76,6 +76,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -86,6 +87,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -650,7 +652,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
                 budgetStore = InMemoryPassbookBudgetStore(),
                 localMetadataStore = InMemoryPassbookLocalMetadataStore(),
                 defaultDispatcher = Dispatchers.Unconfined,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = smsRecords,

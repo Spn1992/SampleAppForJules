@@ -68,6 +68,7 @@ class PassbookTagFilterAndAnalyticsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -78,6 +79,7 @@ class PassbookTagFilterAndAnalyticsTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -122,7 +124,7 @@ class PassbookTagFilterAndAnalyticsTest {
                 localMetadataStore = localStore,
                 ioDispatcher = Dispatchers.Unconfined,
                 defaultDispatcher = Dispatchers.Unconfined,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,

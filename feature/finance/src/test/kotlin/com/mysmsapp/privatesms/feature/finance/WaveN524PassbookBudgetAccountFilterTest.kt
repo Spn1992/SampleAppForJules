@@ -67,6 +67,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -77,6 +78,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -87,7 +89,7 @@ class WaveN524PassbookBudgetAccountFilterTest {
                 ioDispatcher = Dispatchers.Unconfined,
             )
         PassbookBudgetStoreRegistry.register(context, budgetStore)
-        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore)
+        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,

@@ -31,6 +31,8 @@ import java.time.ZoneOffset
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class WaveN712PassbookNetWorthModelsAndStoreTest {
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
+
     @Test
     fun `computeNetWorthSummary merges liquid balances, card dues, and visible manual accounts`() {
         val liquidSummary = sampleLiquidPositionSummary()
@@ -441,8 +443,7 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
     fun `PassbookViewModel does not delete current month snapshot before Room store finishes hydrating`() =
         runTest {
             val dec2026Millis = utcEpochMillis(2026, 12, 18)
-            val context = ApplicationProvider.getApplicationContext<Context>()
-            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val db = PrivateSmsDatabase.buildInMemoryForTest(ApplicationProvider.getApplicationContext())
             try {
                 val baseDao = db.passbookNetWorthDao()
                 val manualAccountsFlow = MutableSharedFlow<List<PassbookManualAccountEntity>>(replay = 1)
@@ -483,7 +484,7 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
                         initialReferenceTimeMillis = dec2026Millis,
                         financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
                         netWorthStore = roomStore,
-                    )
+                    ).also(viewModelTeardown::track)
                 ShadowLooper.idleMainLooper()
                 assertFalse(roomStore.isHydrated.value)
 
@@ -503,6 +504,7 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
                 assertEquals(listOf("2026-12"), roomStore.snapshots.value.map { it.monthKey })
                 assertEquals(listOf("2026-12"), baseDao.getAllSnapshotsSnapshot().map { it.monthKey })
             } finally {
+                viewModelTeardown.cancelAndJoinAll()
                 db.close()
             }
         }

@@ -38,6 +38,7 @@ class PassbookHighlightSourceSmsLockTest {
     private lateinit var repository: OfflinePassbookRepository
     private val bgExecutor = Executors.newSingleThreadExecutor { Thread(it, "passbook-lock-test-bg") }
     private val bgDispatcher = bgExecutor.asCoroutineDispatcher()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -49,6 +50,7 @@ class PassbookHighlightSourceSmsLockTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         Dispatchers.resetMain()
         database.close()
         bgDispatcher.close()
@@ -72,7 +74,7 @@ class PassbookHighlightSourceSmsLockTest {
                     financeAuthSessionManager = authSession,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
 
             assertTrue(viewModel.uiState.value.isFinanceLocked)
             viewModel.highlightSourceSms("sms-fin-1")
@@ -110,7 +112,7 @@ class PassbookHighlightSourceSmsLockTest {
                     financeAuthSessionManager = authSession,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
 
             val readyState =
                 withTimeout(5_000L) {
@@ -168,7 +170,7 @@ class PassbookHighlightSourceSmsLockTest {
                     financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
 
             withTimeout(5_000L) { viewModel.uiState.first { it.summary.allTransactions.isNotEmpty() } }
             getAllMessagesSnapshotCalls = 0

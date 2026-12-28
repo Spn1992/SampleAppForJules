@@ -84,6 +84,7 @@ class WaveN215AnnualCadenceAndPickerTest {
     @Test
     fun annualSubscriptionAcrossMonthQuarterYearScopes_autoDetectsAnnualAndAvoids12xInflation() {
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val dao = db.passbookDao()
             val repo = OfflinePassbookRepository(dao)
@@ -101,7 +102,7 @@ class WaveN215AnnualCadenceAndPickerTest {
                     ),
             )
 
-            val vm = createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db)
+            val vm = createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db).also(viewModelTeardown::track)
             ShadowLooper.idleMainLooper()
 
             // Month scope: 6-month ledger window contains only nov2025, yet 25-month cadence lookback detects ANNUAL
@@ -137,6 +138,7 @@ class WaveN215AnnualCadenceAndPickerTest {
             assertEquals(100_000L, yearRecurring.totalMonthlyPaise)
             assertEquals(1_200_000L, yearRecurring.totalAnnualizedPaise)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -145,6 +147,7 @@ class WaveN215AnnualCadenceAndPickerTest {
     fun cadenceProjection_filtersNonInrTransfersMandatesAndRespectsSelectedAccountFilter() =
         runBlocking {
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val viewModelTeardown = PassbookViewModelTeardownTracker()
             try {
                 val dao = db.passbookDao()
                 val repo = OfflinePassbookRepository(dao)
@@ -175,7 +178,8 @@ class WaveN215AnnualCadenceAndPickerTest {
                 assertEquals(3, projected.size)
                 assertEquals(setOf("bank_hdfc_1234", "card_icici_5678"), projected.map { it.accountId }.toSet())
 
-                val vm = createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db)
+                val vm =
+                    createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db).also(viewModelTeardown::track)
                 ShadowLooper.idleMainLooper()
                 vm.toggleAccountFilter("bank_hdfc_1234")
                 ShadowLooper.idleMainLooper()
@@ -187,6 +191,7 @@ class WaveN215AnnualCadenceAndPickerTest {
                 assertEquals(100_000L, recurring.totalMonthlyPaise)
                 assertEquals(1_200_000L, recurring.totalAnnualizedPaise)
             } finally {
+                viewModelTeardown.cancelAndJoinAll()
                 db.close()
             }
         }
@@ -228,6 +233,7 @@ class WaveN215AnnualCadenceAndPickerTest {
     @Test
     fun setCadenceOverride_persistsAcrossViewModelRecreationAndResetRestoresInferredCadence() {
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val dao = db.passbookDao()
             val repo = OfflinePassbookRepository(dao)
@@ -241,7 +247,9 @@ class WaveN215AnnualCadenceAndPickerTest {
 
             val store1 =
                 RoomPassbookRecurringCommitmentStore(dao = db.passbookRecurringCommitmentDao(), ioDispatcher = Dispatchers.Unconfined)
-            val vm1 = createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db, store = store1)
+            val vm1 =
+                createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db, store = store1)
+                    .also(viewModelTeardown::track)
             ShadowLooper.idleMainLooper()
 
             val before = vm1.uiState.value.recurringBillsSummary
@@ -267,7 +275,9 @@ class WaveN215AnnualCadenceAndPickerTest {
             // Recreate store + ViewModel reading from the same Room DB
             val store2 =
                 RoomPassbookRecurringCommitmentStore(dao = db.passbookRecurringCommitmentDao(), ioDispatcher = Dispatchers.Unconfined)
-            val vm2 = createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db, store = store2)
+            val vm2 =
+                createViewModel(referenceTimeMillis = istEpoch(2025, 11, 20), repo = repo, db = db, store = store2)
+                    .also(viewModelTeardown::track)
             ShadowLooper.idleMainLooper()
 
             val persistedItem =
@@ -288,6 +298,7 @@ class WaveN215AnnualCadenceAndPickerTest {
             assertEquals(PassbookRecurringCadence.MONTHLY, restoredItem.cadence)
             assertEquals(1_200_000L, vm2.uiState.value.recurringBillsSummary.totalMonthlyPaise)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }

@@ -43,6 +43,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
             Thread(runnable, "cc-config-test-bg")
         }
     private val bgDispatcher = bgExecutor.asCoroutineDispatcher()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -54,6 +55,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         Dispatchers.resetMain()
         database.close()
         mainDispatcher.close()
@@ -92,7 +94,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
 
             withTimeout(5_000L) {
                 viewModel.uiState.first { state ->
@@ -155,7 +157,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
             viewModel.ingestMessages(
                 messages = corpus,
                 referenceTimeMillis = refTime,
@@ -236,7 +238,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
 
             viewModel.ingestMessages(
                 messages = cardMessages,
@@ -334,7 +336,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
 
             withTimeout(5_000L) {
                 viewModel.uiState.first { state ->
@@ -423,7 +425,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
 
             // Default calendar month (Apr 2026): only April 5 (3,000 INR) counts
             val initialCard =
@@ -499,7 +501,7 @@ class CreditCardConfigPersistenceAndPrivacyTest {
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
             rolledOverViewModel.setReferenceTime(april16)
             val rolledOverCard =
                 withTimeout(5_000L) {

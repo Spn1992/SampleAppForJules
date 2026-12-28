@@ -43,6 +43,7 @@ class WaveN208SelfTransferUnlinkViewModelTest {
     private val mainDispatcher = mainExecutor.asCoroutineDispatcher()
     private val bgExecutor = Executors.newSingleThreadExecutor { Thread(it, "n208-bg") }
     private val bgDispatcher = bgExecutor.asCoroutineDispatcher()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -54,6 +55,7 @@ class WaveN208SelfTransferUnlinkViewModelTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         Dispatchers.resetMain()
         database.close()
         mainDispatcher.close()
@@ -100,7 +102,7 @@ class WaveN208SelfTransferUnlinkViewModelTest {
                     repository = repository,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
             val initialState =
                 withTimeout(5_000L) {
                     viewModel.uiState.first { it.summary.allTransactions.size == 1 }
@@ -176,7 +178,7 @@ class WaveN208SelfTransferUnlinkViewModelTest {
                     repository = repository,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
             viewModel.setReferenceTime(nov30Time, monthLabelOverride = "Nov 2026")
             val novState =
                 withTimeout(5_000L) {
@@ -260,7 +262,7 @@ class WaveN208SelfTransferUnlinkViewModelTest {
                         repository = repository,
                         defaultDispatcher = bgDispatcher,
                         ioDispatcher = bgDispatcher,
-                    )
+                    ).also(viewModelTeardown::track)
                 val initialState =
                     withTimeout(5_000L) {
                         viewModel.uiState.first { it.summary.allTransactions.size == 1 }

@@ -165,10 +165,11 @@ class PassbookRefundIncomeExclusionViewModelTest {
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val viewModelTeardown = PassbookViewModelTeardownTracker()
             try {
                 val repository = OfflinePassbookRepository(database.passbookDao())
                 val refundSmsId = seedRoomReimbursementAndSalary(repository)
-                val viewModel = newRoomViewModel(repository)
+                val viewModel = newRoomViewModel(repository).also(viewModelTeardown::track)
                 viewModel.setReferenceTime(refTime, monthLabelOverride = "Nov 2026")
                 val state =
                     withTimeout(5_000L) {
@@ -182,6 +183,7 @@ class PassbookRefundIncomeExclusionViewModelTest {
                 assertEquals(3_000_000L, state.activePeriodTotalIncomePaise)
                 assertEquals(1, state.derivedCache.periodTotals(state).settledIncomeCount)
             } finally {
+                viewModelTeardown.cancelAndJoinAll()
                 database.close()
             }
         }

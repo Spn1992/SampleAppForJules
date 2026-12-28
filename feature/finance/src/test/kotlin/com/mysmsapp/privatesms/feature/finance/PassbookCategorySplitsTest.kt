@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
-import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -33,7 +32,6 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +74,7 @@ class PassbookCategorySplitsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
-    private val createdViewModels = mutableListOf<PassbookViewModel>()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -87,8 +85,7 @@ class PassbookCategorySplitsTest {
 
     @After
     fun tearDown() {
-        createdViewModels.forEach { it.viewModelScope.cancel() }
-        createdViewModels.clear()
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -671,7 +668,7 @@ class PassbookCategorySplitsTest {
                 customCategoryStore = InMemoryPassbookCustomCategoryStore(),
                 budgetStore = InMemoryPassbookBudgetStore(),
                 localMetadataStore = InMemoryPassbookLocalMetadataStore(),
-            ).also { createdViewModels.add(it) }
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = smsRecords,

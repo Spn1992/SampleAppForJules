@@ -64,6 +64,7 @@ class PassbookActivitySortUiTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -74,6 +75,7 @@ class PassbookActivitySortUiTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -256,7 +258,7 @@ class PassbookActivitySortUiTest {
                 repository = repository,
                 engine = engine,
                 financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(messages = messages, referenceTimeMillis = nov18 + 86_400_000L)
         }

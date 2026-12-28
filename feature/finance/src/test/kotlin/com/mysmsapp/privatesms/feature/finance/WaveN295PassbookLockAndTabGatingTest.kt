@@ -51,6 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class WaveN295PassbookLockAndTabGatingTest {
     private val mainDispatcher = StandardTestDispatcher()
     private lateinit var database: PrivateSmsDatabase
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -61,6 +62,7 @@ class WaveN295PassbookLockAndTabGatingTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll { mainDispatcher.scheduler.runCurrent() }
         Dispatchers.resetMain()
         database.close()
     }
@@ -179,7 +181,7 @@ class WaveN295PassbookLockAndTabGatingTest {
                     categoryOverrideStore = categoryOverrideStore,
                     localMetadataStore = localMetadataStore,
                     recurringCommitmentStore = recurringStore,
-                )
+                ).also(viewModelTeardown::track)
             advanceUntilIdle()
 
             val cache = vm.uiState.value.derivedCache
@@ -240,7 +242,7 @@ class WaveN295PassbookLockAndTabGatingTest {
                     initialReferenceTimeMillis = utcEpoch(2026, 3, 20),
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
             vm.ingestMessages(sampleMessages(), referenceTimeMillis = utcEpoch(2026, 3, 20))
             advanceUntilIdle()
 
@@ -296,7 +298,7 @@ class WaveN295PassbookLockAndTabGatingTest {
                     initialReferenceTimeMillis = utcEpoch(2026, 3, 20),
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                )
+                ).also(viewModelTeardown::track)
             vm.ingestMessages(sampleMessages(), referenceTimeMillis = utcEpoch(2026, 3, 20))
             advanceUntilIdle()
 

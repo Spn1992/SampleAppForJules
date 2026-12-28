@@ -75,6 +75,7 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -85,6 +86,7 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -429,7 +431,7 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
                 budgetStore = InMemoryPassbookBudgetStore(),
                 localMetadataStore = InMemoryPassbookLocalMetadataStore(),
                 defaultDispatcher = Dispatchers.Unconfined,
-            )
+            ).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = messages,

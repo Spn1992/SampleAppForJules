@@ -70,6 +70,7 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
     private val engine = PassbookLedgerEngine()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -80,6 +81,7 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -128,7 +130,7 @@ class WaveN272PassbookPeriodHeaderAndBudgetSummaryTest {
                 ioDispatcher = Dispatchers.Unconfined,
             )
         PassbookBudgetStoreRegistry.register(context, budgetStore)
-        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore)
+        val vm = PassbookViewModel(repository = repository, engine = engine, budgetStore = budgetStore).also(viewModelTeardown::track)
         runBlocking {
             vm.ingestMessages(
                 messages = multiMonthCorpus(),

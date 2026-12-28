@@ -103,6 +103,7 @@ class PassbookPastMonthReferenceTimeTest {
     fun `browsing past month preserves referenceTimeMillis and Activity Calendar today highlight`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val dispatcher = UnconfinedTestDispatcher()
             val repo = OfflinePassbookRepository(db.passbookDao())
@@ -115,7 +116,7 @@ class PassbookPastMonthReferenceTimeTest {
                     defaultDispatcher = dispatcher,
                     ioDispatcher = dispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
             runBlocking {
                 vm.ingestMessages(buildMultiMonthCorpus(), referenceTimeMillis = dec20Millis)
             }
@@ -153,6 +154,7 @@ class PassbookPastMonthReferenceTimeTest {
                     .map { it.date },
             )
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }
@@ -425,6 +427,7 @@ class PassbookPastMonthReferenceTimeTest {
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val viewModelTeardown = PassbookViewModelTeardownTracker()
         try {
             val dispatcher = UnconfinedTestDispatcher()
             val repo = OfflinePassbookRepository(db.passbookDao())
@@ -437,13 +440,14 @@ class PassbookPastMonthReferenceTimeTest {
                     defaultDispatcher = dispatcher,
                     ioDispatcher = dispatcher,
                     ledgerDebounceMillis = 0L,
-                )
+                ).also(viewModelTeardown::track)
             runBlocking {
                 vm.ingestMessages(corpus, referenceTimeMillis = dec20Millis)
             }
             ShadowLooper.idleMainLooper()
             block(vm)
         } finally {
+            viewModelTeardown.cancelAndJoinAll()
             db.close()
         }
     }

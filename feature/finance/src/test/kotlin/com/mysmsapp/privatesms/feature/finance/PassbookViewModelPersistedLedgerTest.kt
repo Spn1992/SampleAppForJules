@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -17,9 +16,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
@@ -42,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class PassbookViewModelPersistedLedgerTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
-    private val createdViewModels = mutableListOf<PassbookViewModel>()
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
     private val mainExecutor =
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "passbook-test-main")
@@ -64,13 +61,7 @@ class PassbookViewModelPersistedLedgerTest {
 
     @After
     fun tearDown() {
-        runBlocking {
-            createdViewModels.forEach { vm ->
-                vm.viewModelScope.cancel()
-                vm.viewModelScope.coroutineContext[Job]?.join()
-            }
-        }
-        createdViewModels.clear()
+        viewModelTeardown.cancelAndJoinAll()
         Dispatchers.resetMain()
         database.close()
         mainDispatcher.close()
@@ -109,7 +100,7 @@ class PassbookViewModelPersistedLedgerTest {
                     repository = repository,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                ).also { createdViewModels += it }
+                ).also(viewModelTeardown::track)
             viewModel.setReferenceTime(refTime, monthLabelOverride = "Nov 2026")
 
             val loadedState =
@@ -209,7 +200,7 @@ class PassbookViewModelPersistedLedgerTest {
                     repository = repository,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                ).also { createdViewModels += it }
+                ).also(viewModelTeardown::track)
 
             val decState =
                 withTimeout(5_000L) {
@@ -270,7 +261,7 @@ class PassbookViewModelPersistedLedgerTest {
                     repository = repository,
                     defaultDispatcher = bgDispatcher,
                     ioDispatcher = bgDispatcher,
-                ).also { createdViewModels += it }
+                ).also(viewModelTeardown::track)
             val initialState =
                 withTimeout(5_000L) {
                     viewModel.uiState.first { it.summary.allTransactions.size == 2 }

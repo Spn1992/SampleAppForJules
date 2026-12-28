@@ -41,6 +41,7 @@ class WaveN774BatchAnnotationsStoreAndCsvTest {
     private lateinit var context: Context
     private lateinit var database: PrivateSmsDatabase
     private val clock = AtomicLong(1_700_000_000_000L)
+    private val viewModelTeardown = PassbookViewModelTeardownTracker()
 
     @Before
     fun setUp() {
@@ -50,6 +51,7 @@ class WaveN774BatchAnnotationsStoreAndCsvTest {
 
     @After
     fun tearDown() {
+        viewModelTeardown.cancelAndJoinAll()
         database.close()
     }
 
@@ -228,7 +230,7 @@ class WaveN774BatchAnnotationsStoreAndCsvTest {
                 advanceUntilIdle()
                 roomStore.awaitPendingWrites()
 
-                val vm = createCsvBatchViewModel(roomStore, testDispatcher)
+                val vm = createCsvBatchViewModel(roomStore, testDispatcher).also(viewModelTeardown::track)
                 advanceUntilIdle()
 
                 val csvPayload = buildAnnotatedCsvPayload(rowCount = 200)
@@ -267,6 +269,7 @@ class WaveN774BatchAnnotationsStoreAndCsvTest {
                     collector.cancel()
                 }
             } finally {
+                viewModelTeardown.cancelAndJoinAll { testScheduler.runCurrent() }
                 Dispatchers.resetMain()
             }
         }
