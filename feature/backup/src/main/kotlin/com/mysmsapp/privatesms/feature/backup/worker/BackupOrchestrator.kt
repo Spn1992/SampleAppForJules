@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -67,6 +68,7 @@ enum class BackupRunOutcome {
     SUCCESS,
     PARTIAL,
     FAILED,
+    SKIPPED_UNCHANGED,
 }
 
 @Serializable
@@ -101,6 +103,15 @@ interface BackupConfigRepository {
     fun getBackupRunHistory(): List<BackupRunHistoryEntry> = emptyList()
 
     fun appendBackupRunHistoryEntry(entry: BackupRunHistoryEntry) {}
+
+    fun getLastBackupWatermark(): String? = null
+
+    fun updateLastBackupWatermark(watermark: String?) {}
+
+    suspend fun computePreExportChangeWatermark(
+        nowEpochMs: Long,
+        contentSelection: BackupContentSelection,
+    ): String? = null
 
     fun getPassphraseChars(): CharArray
 
@@ -164,6 +175,7 @@ data class BackupExecutionReport(
     val messageCount: Int = 0,
     val senderRuleCount: Int = 0,
     val financeRecordCount: Int = 0,
+    val skippedUnchanged: Boolean = false,
 )
 
 @Suppress("LargeClass")
@@ -242,14 +254,38 @@ class BackupOrchestrator
                 try {
                     val driveStatus = configRepository.getDriveSyncStatus()
                     driveSyncEnabled = driveStatus.enabled && driveSyncClient.isSupportedInFlavor
+                    val retentionPolicy = schedule.toRetentionPolicy()
+                    var preExportWatermark: String? = null
+                    if (trigger == BackupRunTrigger.SCHEDULED && schedule.skipScheduledIfUnchanged) {
+                        val skipCheck =
+                            ScheduledBackupSkipWatermarkHelper.trySkipScheduledBackupIfUnchanged(
+                                configRepository = configRepository,
+                                safStorage = safStorage,
+                                logger = logger,
+                                safConfig = safConfig,
+                                contentSelection = contentSelection,
+                                driveSyncEnabled = driveSyncEnabled,
+                                nowEpochMs = nowEpochMs,
+                            )
+                        preExportWatermark = skipCheck.computedWatermark
+                        if (skipCheck.skippedReport != null) {
+                            return@withContext skipCheck.skippedReport
+                        }
+                    }
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
+                    val retainedOlderLimit =
+                        if (retentionPolicy.mode == BackupRetentionMode.DAYS) {
+                            Int.MAX_VALUE
+                        } else {
+                            (schedule.keepLastN - 1).coerceAtLeast(0)
+                        }
                     val preScannedArchiveBlobs =
                         safStorage.scanRetainedArchiveBlobs(
                             treeUri = safConfig.treeUri,
                             passphrase = passphrase,
                             recoveryKey = recoveryKey,
                             blobIndex = blobIndex,
-                            retainedOlderArchiveLimit = (schedule.keepLastN - 1).coerceAtLeast(0),
+                            retainedOlderArchiveLimit = retainedOlderLimit,
                         )
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
                     val safResult =
@@ -267,6 +303,7 @@ class BackupOrchestrator
                                 newArchiveReferencedBlobShasProvider = {
                                     buildReferencedBlobStorageIds(referencedBlobTable)
                                 },
+                                retentionPolicy = retentionPolicy,
                             ) { plaintextOut ->
                                 val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                                 val allowedSettings = filterSettingsForBackup(dataSource, contentSelection)
@@ -1116,6 +1153,17 @@ class BackupOrchestrator
                             lastArchiveFileName = safResult.writtenEntry.name,
                         ),
                     )
+                    val watermarkToPersist =
+                        preExportWatermark
+                            ?: ScheduledBackupSkipWatermarkHelper.computeWatermarkFailOpen(
+                                configRepository,
+                                logger,
+                                nowEpochMs,
+                                contentSelection,
+                            )
+                    if (!watermarkToPersist.isNullOrBlank()) {
+                        configRepository.updateLastBackupWatermark(watermarkToPersist)
+                    }
 
                     if (!driveSyncEnabled) {
                         val report =
@@ -1409,6 +1457,97 @@ class BackupOrchestrator
             const val FAILURE_CATEGORY_UNEXPECTED = "Backup failed"
         }
     }
+
+private object ScheduledBackupSkipWatermarkHelper {
+    data class SkipCheckResult(
+        val computedWatermark: String?,
+        val skippedReport: BackupExecutionReport?,
+    )
+
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun computeWatermarkFailOpen(
+        configRepository: BackupConfigRepository,
+        logger: PrivacySafeLogger,
+        nowEpochMs: Long,
+        contentSelection: BackupContentSelection,
+    ): String? =
+        try {
+            configRepository
+                .computePreExportChangeWatermark(nowEpochMs, contentSelection)
+                ?.takeIf { it.isNotBlank() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            logger.warn("backup_watermark_query_failed_fail_open")
+            null
+        }
+
+    @Suppress("TooGenericExceptionCaught", "LongParameterList")
+    suspend fun trySkipScheduledBackupIfUnchanged(
+        configRepository: BackupConfigRepository,
+        safStorage: SafBackupStorage,
+        logger: PrivacySafeLogger,
+        safConfig: SafFolderConfig,
+        contentSelection: BackupContentSelection,
+        driveSyncEnabled: Boolean,
+        nowEpochMs: Long,
+    ): SkipCheckResult {
+        val computedWatermark =
+            computeWatermarkFailOpen(configRepository, logger, nowEpochMs, contentSelection)
+                ?: return SkipCheckResult(computedWatermark = null, skippedReport = null)
+        val savedWatermark =
+            configRepository.getLastBackupWatermark()?.takeIf { it.isNotBlank() }
+                ?: return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
+        if (safConfig.lastVerifiedEpochMs == null || computedWatermark != savedWatermark) {
+            return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
+        }
+        val existingArchives =
+            try {
+                safStorage.listBackups(safConfig.treeUri)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                logger.warn("backup_skip_check_list_archives_failed_fail_open")
+                return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
+            }
+        val latestArchive =
+            existingArchives.firstOrNull()
+                ?: return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
+        val destination =
+            if (driveSyncEnabled) {
+                BackupRunDestination.SAF_AND_DRIVE
+            } else {
+                BackupRunDestination.SAF
+            }
+        configRepository.appendBackupRunHistoryEntry(
+            BackupRunHistoryEntry(
+                timestampEpochMs = nowEpochMs,
+                trigger = BackupRunTrigger.SCHEDULED,
+                destination = destination,
+                archiveFileName = latestArchive.name,
+                archiveSizeBytes = latestArchive.sizeBytes,
+                messageCount = 0,
+                outcome = BackupRunOutcome.SKIPPED_UNCHANGED,
+                failureCategory = null,
+            ),
+        )
+        logger.info("scheduled_backup_skipped_unchanged")
+        val skippedReport =
+            BackupExecutionReport(
+                safResult =
+                    SafWriteAndVerifyResult(
+                        writtenEntry = latestArchive,
+                        verifiedPayloadSha256 = "",
+                        rotatedOutCount = 0,
+                        retainedArchiveCount = existingArchives.size,
+                        prunedBlobCount = 0,
+                    ),
+                driveMirrored = false,
+                skippedUnchanged = true,
+            )
+        return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = skippedReport)
+    }
+}
 
 internal fun classifyBackupFailureCategory(error: Throwable): String =
     when (error) {

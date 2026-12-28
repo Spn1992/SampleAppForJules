@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.buildReferencedBlobStorageIds
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveUploadRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.collectVerifiedRemoteArchiveBlobShas
@@ -115,12 +116,15 @@ internal suspend fun mirrorBackupToDrive(
     return when (
         val upload =
             driveSyncClient.uploadEncryptedArchiveStream(
-                accessToken = token,
-                scopeMode = activeDriveStatus.scopeMode,
-                fileName = safResult.writtenEntry.name,
-                archiveSizeBytes = safResult.writtenEntry.sizeBytes,
-                openArchiveStream = { safStorage.openBackupStream(safConfig.treeUri, safResult.writtenEntry.uriString) },
-                keepLastN = schedule.keepLastN,
+                DriveArchiveUploadRequest(
+                    accessToken = token,
+                    scopeMode = activeDriveStatus.scopeMode,
+                    fileName = safResult.writtenEntry.name,
+                    archiveSizeBytes = safResult.writtenEntry.sizeBytes,
+                    openArchiveStream = { safStorage.openBackupStream(safConfig.treeUri, safResult.writtenEntry.uriString) },
+                    retentionPolicy = schedule.toRetentionPolicy(),
+                    nowEpochMs = nowEpochMs,
+                ),
             )
     ) {
         is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Success -> {

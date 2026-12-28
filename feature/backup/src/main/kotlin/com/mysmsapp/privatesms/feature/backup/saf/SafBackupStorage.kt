@@ -7,6 +7,8 @@ import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
+import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.PsmsbakArchiveCodec
@@ -722,6 +724,11 @@ class SafBackupStorage(
         blobIndex: SafBlobIndex? = null,
         preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
         newArchiveReferencedBlobShasProvider: (() -> Set<String>)? = null,
+        retentionPolicy: BackupRetentionPolicy =
+            BackupRetentionPolicy(
+                mode = BackupRetentionMode.COUNT,
+                keepLastN = keepLastN,
+            ),
         writePlaintextNdjson: suspend (OutputStream) -> Unit,
     ): SafWriteAndVerifyResult {
         require(keepLastN >= 1) { "keepLastN must be at least 1" }
@@ -757,7 +764,7 @@ class SafBackupStorage(
                 ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
                 ?: throw IOException(SafStorageErrorMessages.unableToVerifyBackupFile(resources))
 
-        val rotatedCount = rotateStaleArchives(treeUri, keepLastN)
+        val rotatedCount = rotateStaleArchives(treeUri, retentionPolicy, nowEpochMs)
         val retainedArchives = gateway.listArchives(treeUri)
         val (prunedBlobCount, confirmedReferencedShas) =
             markAndSweepSidecarBlobs(
@@ -832,14 +839,30 @@ class SafBackupStorage(
             },
         )
 
-    private fun rotateStaleArchives(
+    internal fun rotateStaleArchives(
         treeUri: String,
-        keepLastN: Int,
+        retentionPolicy: BackupRetentionPolicy,
+        nowEpochMs: Long,
     ): Int {
         val allArchives = gateway.listArchives(treeUri)
-        if (allArchives.size <= keepLastN) return 0
+        if (allArchives.size <= BackupRetentionPolicy.MIN_RETAINED_ARCHIVES) return 0
+        val staleArchives =
+            when (retentionPolicy.mode) {
+                BackupRetentionMode.COUNT -> {
+                    val keepCount = retentionPolicy.keepLastN.coerceAtLeast(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES)
+                    if (allArchives.size <= keepCount) emptyList() else allArchives.drop(keepCount)
+                }
+                BackupRetentionMode.DAYS -> {
+                    val maxAgeDays = retentionPolicy.maxAgeDays.coerceAtLeast(1)
+                    val cutoffEpochMs = nowEpochMs - (maxAgeDays.toLong() * BackupRetentionPolicy.MILLIS_PER_DAY)
+                    val newestFirst = allArchives.sortedByDescending { it.lastModifiedEpochMs }
+                    newestFirst.drop(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES).filter { entry ->
+                        entry.lastModifiedEpochMs > 0L && entry.lastModifiedEpochMs < cutoffEpochMs
+                    }
+                }
+            }
         var rotatedCount = 0
-        for (stale in allArchives.drop(keepLastN)) {
+        for (stale in staleArchives) {
             if (gateway.deleteArchive(treeUri, stale.uriString)) {
                 rotatedCount++
             }

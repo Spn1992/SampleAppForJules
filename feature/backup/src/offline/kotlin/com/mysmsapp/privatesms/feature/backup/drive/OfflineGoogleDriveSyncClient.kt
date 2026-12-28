@@ -22,6 +22,12 @@ class OfflineGoogleDriveSyncClient : DriveSyncClient {
             diagnosticCode = "offline_flavor_disabled",
         )
 
+    override suspend fun uploadEncryptedArchiveStream(request: DriveArchiveUploadRequest): DriveUploadOutcome =
+        DriveUploadOutcome.Failure(
+            errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+            diagnosticCode = "offline_flavor_disabled",
+        )
+
     override suspend fun uploadEncryptedBlobStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,

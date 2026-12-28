@@ -21,7 +21,7 @@ internal fun evaluateStaleBackupAlert(
 ): StaleBackupAlert? =
     evaluateLostPermissionAlert(safFolder, resources)
         ?: evaluateFailedScheduledRunAlert(safFolder, recentRuns, resources)
-        ?: evaluateOverdueScheduleAlert(safFolder, scheduleConfig, nowEpochMs, resources)
+        ?: evaluateOverdueScheduleAlert(safFolder, scheduleConfig, nowEpochMs, resources, recentRuns)
 
 private fun evaluateLostPermissionAlert(
     safFolder: SafFolderConfig?,
@@ -127,11 +127,12 @@ private fun resolveFailedScheduledRunAction(
         else -> StaleBackupAlertAction.BACKUP_NOW
     }
 
-private fun evaluateOverdueScheduleAlert(
+internal fun evaluateOverdueScheduleAlert(
     safFolder: SafFolderConfig?,
     scheduleConfig: BackupScheduleConfig,
     nowEpochMs: Long,
-    resources: Resources?,
+    resources: Resources? = null,
+    recentRuns: List<BackupRunHistoryEntry> = emptyList(),
 ): StaleBackupAlert? {
     val expectedIntervalMs =
         when (scheduleConfig.frequency) {
@@ -157,7 +158,21 @@ private fun evaluateOverdueScheduleAlert(
     }
 
     val lastVerified = safFolder.lastVerifiedEpochMs
-    if (lastVerified != null && (nowEpochMs - lastVerified) <= expectedIntervalMs) return null
+    if (lastVerified != null) {
+        val latestSkippedEpochMs =
+            recentRuns
+                .filter {
+                    it.trigger == BackupRunTrigger.SCHEDULED &&
+                        it.outcome == BackupRunOutcome.SKIPPED_UNCHANGED
+                }.maxOfOrNull { it.timestampEpochMs }
+        val effectiveUpToDateEpochMs =
+            if (latestSkippedEpochMs != null && latestSkippedEpochMs >= lastVerified) {
+                latestSkippedEpochMs
+            } else {
+                lastVerified
+            }
+        if ((nowEpochMs - effectiveUpToDateEpochMs) <= expectedIntervalMs) return null
+    }
 
     val message =
         if (lastVerified == null) {
