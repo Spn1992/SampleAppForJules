@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.telephony.mms.staging
 import android.content.ContentUris
 import android.provider.Telephony
 import android.telephony.SmsManager
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
@@ -49,11 +50,15 @@ enum class MmsStaleStorageErrorPolicy {
  *
  * Preserves a single authoritative per-entry order:
  * 1. Delete the staged PDU slot.
- * 2. Immediately remove journal entries that do not require `Telephony.Mms` reconciliation
+ * 2. Immediately remove journal entries that do not require reconciliation
  *    (`mmsId <= 0L` or [MmsTransferKind.OUTBOUND_ACK]).
- * 3. Gate provider mutations on [TelephonyAccessGuard.canAcceptInboundCustody] and retain
+ * 3. For [MmsTransferKind.VAULT_OUTBOUND_SEND], reconcile the SQLCipher `archived_mms_pdu` row
+ *    from `MESSAGE_BOX_OUTBOX` to `MESSAGE_BOX_FAILED` without gating on `ROLE_SMS` custody or
+ *    invoking public [MmsTransferLifecycleHooks], retaining the journal entry if vault storage is
+ *    unavailable or fails.
+ * 4. Gate provider mutations on [TelephonyAccessGuard.canAcceptInboundCustody] and retain
  *    provider-backed journal entries while default-SMS custody is absent.
- * 4. Reconcile abandoned outbound/inbound rows in `Telephony.Mms`, map the unspecified carrier
+ * 5. Reconcile abandoned outbound/inbound rows in `Telephony.Mms`, map the unspecified carrier
  *    error, invoke suspend [MmsTransferLifecycleHooks], and remove the journal entry unless
  *    reconciliation failed.
  */
@@ -63,6 +68,7 @@ class MmsStaleTransferReconciler internal constructor(
     private val accessGuard: TelephonyAccessGuard,
     private val persistenceAdapter: MmsProviderPersistenceAdapter,
     private val lifecycleHooks: MmsTransferLifecycleHooks,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
 ) {
     constructor(
         transferJournal: MmsTransferJournal,
@@ -70,12 +76,14 @@ class MmsStaleTransferReconciler internal constructor(
         accessGuard: TelephonyAccessGuard,
         persistenceAdapter: MmsProviderPersistenceAdapter,
         lifecycleHooks: MmsTransferLifecycleHooks,
+        vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
     ) : this(
         transferJournal = transferJournal,
         deleteStagedSlot = { slotId -> stagingStore.deleteSlot(slotId) },
         accessGuard = accessGuard,
         persistenceAdapter = persistenceAdapter,
         lifecycleHooks = lifecycleHooks,
+        vaultTrashDaoProvider = vaultTrashDaoProvider,
     )
 
     private enum class StaleReconciliationResult {
@@ -106,11 +114,11 @@ class MmsStaleTransferReconciler internal constructor(
             val outcome = reconcileStaleEntry(entry, canTouchProvider, nowEpochMs, storageErrorPolicy)
             if (outcome == StaleReconciliationResult.RECONCILED) {
                 when (entry.kind) {
-                    MmsTransferKind.OUTBOUND_SEND -> reconciledOutbound++
-                    MmsTransferKind.INBOUND_DOWNLOAD -> reconciledInbound++
-                    MmsTransferKind.OUTBOUND_ACK,
+                    MmsTransferKind.OUTBOUND_SEND,
                     MmsTransferKind.VAULT_OUTBOUND_SEND,
-                    -> Unit
+                    -> reconciledOutbound++
+                    MmsTransferKind.INBOUND_DOWNLOAD -> reconciledInbound++
+                    MmsTransferKind.OUTBOUND_ACK -> Unit
                 }
             }
         }
@@ -129,14 +137,19 @@ class MmsStaleTransferReconciler internal constructor(
     ): StaleReconciliationResult {
         executeStorageAction(storageErrorPolicy) { deleteStagedSlot(entry.slotId) }
 
-        val requiresProviderReconciliation =
-            entry.mmsId > 0L &&
-                entry.kind != MmsTransferKind.OUTBOUND_ACK &&
-                entry.kind != MmsTransferKind.VAULT_OUTBOUND_SEND
-        if (!requiresProviderReconciliation) {
+        if (entry.mmsId <= 0L || entry.kind == MmsTransferKind.OUTBOUND_ACK) {
             executeStorageAction(storageErrorPolicy) { transferJournal.remove(entry.transferId) }
             return StaleReconciliationResult.ALREADY_RESOLVED
         }
+
+        if (entry.kind == MmsTransferKind.VAULT_OUTBOUND_SEND) {
+            val outcome = reconcileVaultOutboundTransfer(entry = entry, nowEpochMs = nowEpochMs)
+            if (outcome != StaleReconciliationResult.FAILED) {
+                executeStorageAction(storageErrorPolicy) { transferJournal.remove(entry.transferId) }
+            }
+            return outcome
+        }
+
         if (!canTouchProvider) {
             return StaleReconciliationResult.SKIPPED_NO_CUSTODY
         }
@@ -163,6 +176,32 @@ class MmsStaleTransferReconciler internal constructor(
             executeStorageAction(storageErrorPolicy) { transferJournal.remove(entry.transferId) }
         }
         return outcome
+    }
+
+    private suspend fun reconcileVaultOutboundTransfer(
+        entry: MmsTransferMetadata,
+        nowEpochMs: Long,
+    ): StaleReconciliationResult {
+        val dao =
+            runCatching { vaultTrashDaoProvider?.invoke() }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrElse { return StaleReconciliationResult.FAILED }
+                ?: return StaleReconciliationResult.FAILED
+        val reconcileResult =
+            runCatching {
+                dao.reconcileAbandonedVaultOutboundMms(
+                    messageMetaId = entry.mmsId,
+                    updatedAtMillis = nowEpochMs,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        if (reconcileResult.isFailure) {
+            return StaleReconciliationResult.FAILED
+        }
+        return if (reconcileResult.getOrDefault(false)) {
+            StaleReconciliationResult.RECONCILED
+        } else {
+            StaleReconciliationResult.ALREADY_RESOLVED
+        }
     }
 
     private suspend fun reconcileProviderTransfer(
