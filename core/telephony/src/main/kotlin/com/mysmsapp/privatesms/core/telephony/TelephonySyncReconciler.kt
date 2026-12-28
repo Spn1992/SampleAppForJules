@@ -6,6 +6,7 @@ import androidx.core.net.toUri
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -53,6 +54,7 @@ class TelephonySyncReconciler(
     private val runInTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
     private val collectionWatermarkStore: TelephonySyncWatermarkStore = InMemoryTelephonySyncWatermarkStore(),
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
+    private val preRegisteredVaultContactsStore: VaultPreRegisteredContactsStore? = null,
 ) {
     private class RefCountedMutex {
         val mutex = Mutex()
@@ -467,7 +469,7 @@ class TelephonySyncReconciler(
 
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = normalizeVaultedAddresses(vaultedThreads)
+        val vaultedAddresses = loadAllVaultedAddresses(vaultedThreads)
         val now = clockMillis()
 
         val outcome =
@@ -724,7 +726,7 @@ class TelephonySyncReconciler(
 
         val vaultedThreads = dao.getAllVaultedThreads()
         val vaultedThreadsById = vaultedThreads.associateBy { it.threadId }
-        val vaultedAddresses = normalizeVaultedAddresses(vaultedThreads)
+        val vaultedAddresses = loadAllVaultedAddresses(vaultedThreads)
         val now = clockMillis()
         val slotBySubId = simMetadataHelper.activeSimSlotMap()
 
@@ -1882,6 +1884,25 @@ class TelephonySyncReconciler(
                 }
             }.joinToString(", ")
             .ifBlank { resolveSmsDisplayTitle(primarySender, hasContactsPermission, effectiveCache) }
+    }
+
+    private suspend fun loadAllVaultedAddresses(
+        vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>,
+    ): Set<String> {
+        val fromThreads = normalizeVaultedAddresses(vaultedThreads)
+        val preRegistered =
+            runCatching { preRegisteredVaultContactsStore?.getNormalizedAddresses().orEmpty() }
+                .getOrDefault(emptySet())
+        if (preRegistered.isEmpty()) return fromThreads
+        return buildSet(fromThreads.size + preRegistered.size) {
+            addAll(fromThreads)
+            for (raw in preRegistered) {
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(raw)
+                if (normalized.isNotEmpty()) {
+                    add(normalized)
+                }
+            }
+        }
     }
 
     private fun normalizeVaultedAddresses(vaultedThreads: List<com.mysmsapp.privatesms.core.database.VaultedThreadEntity>): Set<String> =

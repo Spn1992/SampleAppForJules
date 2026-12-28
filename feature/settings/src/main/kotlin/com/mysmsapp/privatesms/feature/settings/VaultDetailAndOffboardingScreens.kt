@@ -28,8 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -71,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleSearchEmptyStateCard
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -97,6 +101,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
@@ -416,6 +421,10 @@ fun PrivateVaultManagementScreen(
     attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
     onBeginExternalPickerHandoff: () -> Unit = {},
     onEndExternalPickerHandoff: () -> Unit = {},
+    preRegisteredContacts: List<VaultPreRegisteredContact> = emptyList(),
+    onRegisterPrivateContact: (suspend (String, String?) -> VaultPreRegisteredContactSaveResult)? = null,
+    onRemovePrivateContact: ((String) -> Unit)? = null,
+    contactsResolver: ContactsResolver? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -425,6 +434,8 @@ fun PrivateVaultManagementScreen(
     val replySendFailedMsg = stringResource(R.string.private_vault_reply_send_failed)
     val replyUnavailableMsg = stringResource(R.string.private_vault_reply_unavailable)
     val pickerUnavailableMsg = stringResource(R.string.private_vault_composer_picker_unavailable)
+    val contactSavedStatusMsg = stringResource(R.string.private_vault_contact_saved_status)
+    val contactSaveFailedMsg = stringResource(R.string.private_vault_contact_save_failed)
 
     var internalSearchQuery by remember { mutableStateOf("") }
     val effectiveSearchQuery = searchQuery ?: internalSearchQuery
@@ -439,6 +450,9 @@ fun PrivateVaultManagementScreen(
     val selectionState = rememberSelectionStateHolder(selectedIdsState)
     // In-memory only (never rememberSaveable) so drafts and open thread never persist across lock/process death.
     var activeThreadKey by remember { mutableStateOf<String?>(null) }
+    var activeDraftContact by remember { mutableStateOf<VaultPreRegisteredContact?>(null) }
+    var showNewChatSheet by remember { mutableStateOf(false) }
+    var isSavingPrivateContact by remember { mutableStateOf(false) }
     var composerDraft by remember { mutableStateOf("") }
     var pendingAttachments by remember { mutableStateOf<List<DraftMmsAttachment>>(emptyList()) }
     var attachmentErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -560,6 +574,9 @@ fun PrivateVaultManagementScreen(
             isSelectionMode = false
             selectedIdsState.value = emptySet()
             activeThreadKey = null
+            activeDraftContact = null
+            showNewChatSheet = false
+            isSavingPrivateContact = false
             composerDraft = ""
             isSendingReply = false
             readerTargetItem = null
@@ -611,13 +628,38 @@ fun PrivateVaultManagementScreen(
     }
 
     val visibleVaultMessages = if (isRealUnlocked) vaultMessages else emptyList()
+    val visiblePreRegisteredContacts = if (isRealUnlocked) preRegisteredContacts else emptyList()
     val allGroupedThreads =
         remember(visibleVaultMessages) {
             groupVaultMessagesByThread(visibleVaultMessages)
         }
+    val existingThreadAddresses =
+        remember(allGroupedThreads) {
+            allGroupedThreads.mapTo(HashSet()) { it.normalizedAddress }.apply { remove("") }
+        }
+    val zeroMessagePreRegisteredContacts =
+        remember(visiblePreRegisteredContacts, existingThreadAddresses) {
+            visiblePreRegisteredContacts.filter { it.normalizedAddress !in existingThreadAddresses }
+        }
+    val filteredPreRegisteredContacts =
+        remember(zeroMessagePreRegisteredContacts, effectiveSearchQuery) {
+            val query = effectiveSearchQuery.trim()
+            if (query.isEmpty()) {
+                zeroMessagePreRegisteredContacts
+            } else {
+                zeroMessagePreRegisteredContacts.filter { contact ->
+                    contact.displayTitle.contains(query, ignoreCase = true) ||
+                        contact.normalizedAddress.contains(query, ignoreCase = true) ||
+                        contact.displayAddress.contains(query, ignoreCase = true)
+                }
+            }
+        }
     val activeThread =
         if (isRealUnlocked && activeThreadKey != null) {
             allGroupedThreads.firstOrNull { it.threadKey == activeThreadKey }
+                ?: activeDraftContact
+                    ?.takeIf { "addr:${it.normalizedAddress}" == activeThreadKey }
+                    ?.let { buildPreRegisteredVaultThreadSummary(it) }
         } else {
             null
         }
@@ -625,6 +667,7 @@ fun PrivateVaultManagementScreen(
     LaunchedEffect(activeThreadKey, activeThread) {
         if (activeThreadKey != null && activeThread == null) {
             activeThreadKey = null
+            activeDraftContact = null
             composerDraft = ""
         }
     }
@@ -668,6 +711,13 @@ fun PrivateVaultManagementScreen(
             !isLoading &&
             visibleVaultMessages.isNotEmpty() &&
             !isSelectionMode
+    val canShowNewChatAction =
+        isRealUnlocked &&
+            activeThread == null &&
+            !showPinSheet &&
+            !showDecoyPinSheet &&
+            !isLoading &&
+            !isSelectionMode
 
     SearchFilterBackHandler(
         hasActiveQuery = isRealUnlocked && activeThread == null && effectiveSearchQuery.isNotBlank(),
@@ -686,6 +736,7 @@ fun PrivateVaultManagementScreen(
     BackHandler(enabled = activeThread != null) {
         onUserInteraction()
         activeThreadKey = null
+        activeDraftContact = null
         composerDraft = ""
         pendingAttachments = emptyList()
         attachmentErrorMessage = null
@@ -1156,6 +1207,7 @@ fun PrivateVaultManagementScreen(
                 },
                 onNavigateBack = {
                     activeThreadKey = null
+                    activeDraftContact = null
                     composerDraft = ""
                     pendingAttachments = emptyList()
                     attachmentErrorMessage = null
@@ -1185,6 +1237,32 @@ fun PrivateVaultManagementScreen(
             snackbarHost = {
                 if (snackbarHostState != null) {
                     SnackbarHost(hostState = snackbarHostState)
+                }
+            },
+            floatingActionButton = {
+                if (canShowNewChatAction) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            onUserInteraction()
+                            showNewChatSheet = true
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = null,
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = stringResource(R.string.private_vault_new_chat_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("private_vault_new_chat_fab"),
+                    )
                 }
             },
             topBar = {
@@ -1317,7 +1395,10 @@ fun PrivateVaultManagementScreen(
                             }
                         }
                     }
-                    if (visibleVaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
+                    if (visibleVaultMessages.isNotEmpty() ||
+                        zeroMessagePreRegisteredContacts.isNotEmpty() ||
+                        effectiveSearchQuery.isNotEmpty()
+                    ) {
                         item(
                             key = "private_vault_search_bar",
                             contentType = VaultAndBinListContentType.SEARCH_BAR,
@@ -1377,7 +1458,7 @@ fun PrivateVaultManagementScreen(
                             )
                         }
                     }
-                    if (visibleVaultMessages.isEmpty()) {
+                    if (visibleVaultMessages.isEmpty() && zeroMessagePreRegisteredContacts.isEmpty()) {
                         item(
                             key = "vault_empty_state",
                             contentType = VaultAndBinListContentType.EMPTY_STATE,
@@ -1388,7 +1469,7 @@ fun PrivateVaultManagementScreen(
                                 modifier = Modifier.testTag("private_vault_empty_state"),
                             )
                         }
-                    } else if (filteredMessages.isEmpty()) {
+                    } else if (filteredMessages.isEmpty() && filteredPreRegisteredContacts.isEmpty()) {
                         item(
                             key = "private_vault_no_results",
                             contentType = VaultAndBinListContentType.NO_RESULTS_STATE,
@@ -1398,6 +1479,50 @@ fun PrivateVaultManagementScreen(
                                     onUserInteraction()
                                     updateSearchQuery("")
                                 },
+                            )
+                        }
+                    }
+                    if (isRealUnlocked && !isSelectionMode && filteredPreRegisteredContacts.isNotEmpty()) {
+                        item(
+                            key = "private_vault_contacts_header",
+                            contentType = VaultAndBinListContentType.SECTION_HEADER,
+                        ) {
+                            SectionHeader(
+                                title = stringResource(R.string.private_vault_contacts_section_title),
+                                modifier = Modifier.testTag("private_vault_contacts_section_header"),
+                            )
+                        }
+                        items(
+                            items = filteredPreRegisteredContacts,
+                            key = { "pre_contact:${it.normalizedAddress}" },
+                            contentType = { VaultAndBinListContentType.PRIVATE_CONTACT_ROW },
+                        ) { contact ->
+                            PrivateVaultPreRegisteredContactRow(
+                                contact = contact,
+                                onOpenChat = {
+                                    onUserInteraction()
+                                    val existing =
+                                        allGroupedThreads.firstOrNull {
+                                            it.normalizedAddress == contact.normalizedAddress
+                                        }
+                                    composerDraft = ""
+                                    pendingAttachments = emptyList()
+                                    attachmentErrorMessage = null
+                                    if (existing != null) {
+                                        activeDraftContact = null
+                                        activeThreadKey = existing.threadKey
+                                    } else {
+                                        activeDraftContact = contact
+                                        activeThreadKey = "addr:${contact.normalizedAddress}"
+                                    }
+                                },
+                                onRemoveRule =
+                                    onRemovePrivateContact?.let { remove ->
+                                        {
+                                            onUserInteraction()
+                                            remove(contact.normalizedAddress)
+                                        }
+                                    },
                             )
                         }
                     }
@@ -1456,10 +1581,45 @@ fun PrivateVaultManagementScreen(
                                 onUserInteraction = onUserInteraction,
                             )
                         }
+                        if (canShowNewChatAction) {
+                            item(key = "vault_fab_bottom_spacer") {
+                                Spacer(modifier = Modifier.height(72.dp))
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (isRealUnlocked && showNewChatSheet) {
+        PrivateVaultNewChatSheetHost(
+            contactsResolver = contactsResolver,
+            isBusy = isSavingPrivateContact,
+            contactSavedStatusMsg = contactSavedStatusMsg,
+            contactSaveFailedMsg = contactSaveFailedMsg,
+            onRegisterPrivateContact = onRegisterPrivateContact,
+            onSetBusy = { isSavingPrivateContact = it },
+            onDismiss = { showNewChatSheet = false },
+            onOpenComposerForContact = { saved ->
+                val existing =
+                    allGroupedThreads.firstOrNull { it.normalizedAddress == saved.normalizedAddress }
+                composerDraft = ""
+                pendingAttachments = emptyList()
+                attachmentErrorMessage = null
+                if (existing != null) {
+                    activeDraftContact = null
+                    activeThreadKey = existing.threadKey
+                } else {
+                    activeDraftContact = saved
+                    activeThreadKey = "addr:${saved.normalizedAddress}"
+                }
+            },
+            onBeginExternalPickerHandoff = onBeginExternalPickerHandoff,
+            onEndExternalPickerHandoff = onEndExternalPickerHandoff,
+            onShowTransientMessage = onShowTransientMessage,
+            onUserInteraction = onUserInteraction,
+        )
     }
 
     val openReaderItem = readerTargetItem
@@ -2277,7 +2437,7 @@ private fun PrivateVaultThreadRowSelectionSlot(
 ) {
     val context = LocalContext.current
     val extended = LocalPrivateSmsExtendedColors.current
-    val latestItem = thread.latestMessage
+    val latestItem = thread.latestMessage ?: return
     val threadMessageIds = thread.messageIds
     val isSelected =
         threadMessageIds.isNotEmpty() && threadMessageIds.all { id -> selectionState.isSelected(id) }
@@ -2574,6 +2734,7 @@ internal enum class VaultAndBinListContentType {
     SECTION_HEADER,
     EMPTY_STATE,
     NO_RESULTS_STATE,
+    PRIVATE_CONTACT_ROW,
     VAULT_MESSAGE_ROW,
     RECYCLE_BIN_MESSAGE_ROW,
 }

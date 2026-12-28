@@ -264,6 +264,16 @@ fun PrivateVaultConversationScreen(
                             .fillMaxSize()
                             .testTag("private_vault_conversation_loading"),
                 )
+            } else if (messages.isEmpty()) {
+                AccessibleStatePlaceholder(
+                    kind = AccessibleStatePlaceholderKind.Empty,
+                    title = stringResource(R.string.private_vault_conversation_empty_title),
+                    message = stringResource(R.string.private_vault_conversation_empty_body),
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("private_vault_conversation_empty_state"),
+                )
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(

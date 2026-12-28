@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -273,6 +274,7 @@ abstract class TelephonyModule {
             activeSimProvider: ActiveSimProvider,
             contactsResolver: ContactsResolver,
             deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
+            preRegisteredVaultContactsStore: VaultPreRegisteredContactsStore,
         ): TelephonySyncReconciler =
             TelephonySyncReconciler(
                 dao = dao,
@@ -288,6 +290,7 @@ abstract class TelephonyModule {
                 runInTransaction = { block -> database.withTransaction { block() } },
                 collectionWatermarkStore = SharedPreferencesReconcilerWatermarkStore(context),
                 deletionCleanupCoordinator = deletionCleanupCoordinator,
+                preRegisteredVaultContactsStore = preRegisteredVaultContactsStore,
             )
 
         @Provides

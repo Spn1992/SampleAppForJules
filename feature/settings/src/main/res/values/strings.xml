@@ -264,7 +264,7 @@
     <string name="settings_spam_and_blocked_subtitle">Review quarantined spam messages and manage blocked senders offline.</string>
 
     <string name="vault_detail_empty_title">No private messages in Vault</string>
-    <string name="vault_detail_empty_body">Conversations you move to Private Vault are stored encrypted on this device and hidden from the main inbox.</string>
+    <string name="vault_detail_empty_body">Start a private chat or add a private contact directly from here, or move existing conversations from the main inbox. Messages stay encrypted on this device and hidden from the main inbox.</string>
     <string name="bin_detail_empty_title">Recycle Bin is empty</string>
     <string name="bin_detail_empty_body">Deleted messages stay in the Recycle Bin for %1$d days so you can restore them before permanent removal.</string>
 
@@ -1401,4 +1401,27 @@
     <string name="private_vault_composer_picker_unavailable">No compatible file picker is available on this device.</string>
     <string name="private_vault_reply_send_failed">Could not send reply. Tap Retry in this conversation to try again.</string>
     <string name="private_vault_reply_unavailable">Sending replies is unavailable right now.</string>
+    <string name="private_vault_new_chat_cta">New private chat</string>
+    <string name="private_vault_new_chat_sheet_title">Start private chat or add contact</string>
+    <string name="private_vault_new_chat_sheet_subtitle">Pre-register a phone number so incoming messages lock straight to Private Vault, or start an encrypted chat now.</string>
+    <string name="private_vault_contact_phone_label">Phone number or sender</string>
+    <string name="private_vault_contact_name_label">Display name (optional)</string>
+    <string name="private_vault_contact_canonical_preview_format">Canonical number: %1$s</string>
+    <string name="private_vault_contact_pick_cta">Pick from contacts</string>
+    <string name="private_vault_contact_picker_unavailable">No compatible contacts picker is available on this device.</string>
+    <string name="private_vault_contact_picker_no_number">Selected contact does not have a phone number.</string>
+    <string name="private_vault_contact_error_empty">Enter a phone number or pick a contact.</string>
+    <string name="private_vault_contact_error_group">Group MMS creation is not supported inside Private Vault.</string>
+    <string name="private_vault_contact_error_invalid">Enter a valid phone number or sender address.</string>
+    <string name="private_vault_start_chat_cta">Start private chat</string>
+    <string name="private_vault_save_contact_only_cta">Add private contact</string>
+    <string name="private_vault_contacts_section_title">Private contacts</string>
+    <string name="private_vault_contact_ready_subtitle">No messages yet · Incoming texts lock straight to Private Vault</string>
+    <string name="private_vault_contact_open_chat_cd">Open private chat with %1$s</string>
+    <string name="private_vault_contact_remove_rule_cd">Remove private contact rule for %1$s</string>
+    <string name="private_vault_contact_saved_status">Private contact rule saved. Incoming messages will auto-lock to Private Vault.</string>
+    <string name="private_vault_contact_removed_status">Private contact rule removed. Existing vaulted messages were kept.</string>
+    <string name="private_vault_contact_save_failed">Couldn\'t save private contact right now. Please try again.</string>
+    <string name="private_vault_conversation_empty_title">Start your encrypted chat</string>
+    <string name="private_vault_conversation_empty_body">Messages sent here lock directly into Private Vault and stay hidden from the main inbox and search.</string>
 </resources>
