@@ -347,7 +347,7 @@ class ConversationThreadSearchAndIsolationTest {
                 vm1.uiState.value.messages
                     .first { it.sms.messageId == "sms:202" }
 
-            // Pin first message, then replace with second message in the same thread
+            // Pin first message, then pin a second message in the same thread (multi-pin newest-first)
             vm1.togglePinMessage(msg201)
             assertEquals(
                 "sms:201",
@@ -360,9 +360,14 @@ class ConversationThreadSearchAndIsolationTest {
                 vm1.uiState.value.pinnedMessage
                     ?.messageId,
             )
+            assertEquals(
+                listOf("sms:202", "sms:201"),
+                vm1.uiState.value.pinnedMessages
+                    .map { it.messageId },
+            )
             assertEquals("sms:202", db.pinnedMessageDao().getPinnedMessage(10L)?.messageId)
 
-            // Recreate ViewModel and confirm pin persists from Room
+            // Recreate ViewModel and confirm both pins persist from Room
             val vm2 = createPinnedTestViewModel(pagedRepo)
             vm2.bindConversation(senderAddress = "+919820144120", threadId = 10L)
             assertEquals(
@@ -370,9 +375,29 @@ class ConversationThreadSearchAndIsolationTest {
                 vm2.uiState.value.pinnedMessage
                     ?.messageId,
             )
+            assertEquals(
+                listOf("sms:202", "sms:201"),
+                vm2.uiState.value.pinnedMessages
+                    .map { it.messageId },
+            )
 
-            // Deleting the pinned message gracefully clears the pin from state and Room
+            // Deleting the newest pinned message clears its pin while retaining the remaining pin
             vm2.toggleMessageSelection("sms:202")
+            vm2.deleteSelectedMessages()
+            assertEquals(
+                "sms:201",
+                vm2.uiState.value.pinnedMessage
+                    ?.messageId,
+            )
+            assertEquals(
+                listOf("sms:201"),
+                vm2.uiState.value.pinnedMessages
+                    .map { it.messageId },
+            )
+            assertEquals("sms:201", db.pinnedMessageDao().getPinnedMessage(10L)?.messageId)
+
+            // Deleting the remaining pinned message gracefully clears all pins from state and Room
+            vm2.toggleMessageSelection("sms:201")
             vm2.deleteSelectedMessages()
             assertNull(vm2.uiState.value.pinnedMessage)
             assertNull(db.pinnedMessageDao().getPinnedMessage(10L))
