@@ -5,19 +5,30 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -40,6 +51,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -331,6 +343,153 @@ class PrivateVaultConversationThreadsUiTest {
         composeRule.onNodeWithTag("private_vault_empty_state").assertIsDisplayed()
     }
 
+    private val sampleAliceThread
+        get() =
+            PrivateVaultThreadSummary(
+                threadKey = "thread:10",
+                threadId = 10L,
+                address = inboundAlice.address,
+                normalizedAddress = inboundAlice.address,
+                displayTitle = inboundAlice.displayTitle,
+                latestMessage = outboundAlice,
+                messages = listOf(inboundAlice, outboundAlice),
+            )
+
+    @Test
+    fun simSelectorChips_exposeSelectableGroupAndRadioButtonRole() {
+        val sims =
+            listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Alpha", displayName = "SIM 1", isDefaultSms = true),
+                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, carrierName = "Beta", displayName = "SIM 2", isDefaultSms = false),
+            )
+        var selectedSubId by mutableStateOf(1)
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(
+                    messages = listOf(PrivateVaultConversationItem(meta = inboundAlice, bodyText = "Hello")),
+                    activeSims = sims,
+                    selectedSubId = selectedSubId,
+                    onSelectSim = { selectedSubId = it },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("vault_composer_sim_selector")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+        composeRule
+            .onNodeWithTag("vault_sim_chip_1")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("vault_sim_chip_2")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_sim_chip_2").assertIsSelected()
+        composeRule.onNodeWithTag("vault_sim_chip_1").assertIsNotSelected()
+    }
+
+    @Test
+    fun emptyMessageFallbackText_rendersAtFullOpacity() {
+        var expectedOutboundColor = Color.Unspecified
+        var expectedFailedColor = Color.Unspecified
+        val emptyOutbound =
+            PrivateVaultConversationItem(
+                meta = outboundAlice.copy(messageMetaId = 301L),
+                bodyText = "",
+                isOutbound = true,
+                sendStatus = VaultMessageSendStatus.SENT,
+            )
+        val emptyFailed =
+            PrivateVaultConversationItem(
+                meta = outboundAlice.copy(messageMetaId = 302L),
+                bodyText = "",
+                isOutbound = true,
+                sendStatus = VaultMessageSendStatus.FAILED,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                expectedOutboundColor = MaterialTheme.colorScheme.onPrimaryContainer
+                expectedFailedColor = MaterialTheme.colorScheme.onErrorContainer
+                RenderConversation(messages = listOf(emptyOutbound, emptyFailed))
+            }
+        }
+
+        val fallbackText = RuntimeEnvironment.getApplication().getString(R.string.private_vault_reader_no_text)
+        val fallbackNodes = composeRule.onAllNodesWithText(fallbackText, useUnmergedTree = true)
+        val outboundColor = fallbackNodes[0].textColor()
+        val failedColor = fallbackNodes[1].textColor()
+        assertEquals(1f, outboundColor.alpha, 0.001f)
+        assertEquals(expectedOutboundColor, outboundColor)
+        assertEquals(1f, failedColor.alpha, 0.001f)
+        assertEquals(expectedFailedColor, failedColor)
+    }
+
+    @Test
+    fun perMessageActions_includeSenderAndTimestampContextAndPreserveLabelInName() {
+        val context = RuntimeEnvironment.getApplication()
+        val inboundUnnamed =
+            inboundAlice.copy(
+                messageMetaId = 401L,
+                displayTitle = "",
+                address = "+15559990000",
+                timestampMillis = 1_750_000_010_000L,
+            )
+        val messages =
+            listOf(
+                PrivateVaultConversationItem(meta = inboundAlice, bodyText = "Are we still meeting?"),
+                PrivateVaultConversationItem(meta = inboundUnnamed, bodyText = "No display title"),
+                PrivateVaultConversationItem(
+                    meta = outboundAlice,
+                    bodyText = "Failed reply",
+                    isOutbound = true,
+                    sendStatus = VaultMessageSendStatus.FAILED,
+                ),
+            )
+        var retryingIds by mutableStateOf(emptySet<Long>())
+
+        composeRule.setContent {
+            MySmsTheme {
+                RenderConversation(messages = messages, retryingMessageIds = retryingIds)
+            }
+        }
+
+        val inboundTime = formatVaultReaderTimestamp(context, inboundAlice.timestampMillis)
+        val unnamedTime = formatVaultReaderTimestamp(context, inboundUnnamed.timestampMillis)
+        val outboundTime = formatVaultReaderTimestamp(context, outboundAlice.timestampMillis)
+
+        assertEquals(
+            context.getString(R.string.private_vault_msg_details_cd_format, "Alice Vance", inboundTime),
+            composeRule.onNodeWithTag("vault_msg_details_btn_101").contentDescriptionText(),
+        )
+        assertEquals(
+            context.getString(R.string.private_vault_msg_details_cd_format, "+15559990000", unnamedTime),
+            composeRule.onNodeWithTag("vault_msg_details_btn_401").contentDescriptionText(),
+        )
+        assertEquals(
+            context.getString(R.string.private_vault_msg_details_cd_format, "You", outboundTime),
+            composeRule.onNodeWithTag("vault_msg_details_btn_102").contentDescriptionText(),
+        )
+
+        val retryCd = composeRule.onNodeWithTag("vault_retry_btn_102").contentDescriptionText()
+        assertTrue("Expected Retry Label in Name prefix, got: $retryCd", retryCd.startsWith("Retry"))
+        assertTrue("Expected sender 'You' in retry description, got: $retryCd", retryCd.contains("You"))
+        assertTrue("Expected timestamp '$outboundTime' in retry description, got: $retryCd", retryCd.contains(outboundTime))
+
+        retryingIds = setOf(102L)
+        composeRule.waitForIdle()
+
+        val retryingCd = composeRule.onNodeWithTag("vault_retry_btn_102").contentDescriptionText()
+        assertTrue("Expected Retrying… Label in Name prefix, got: $retryingCd", retryingCd.startsWith("Retrying…"))
+        assertTrue("Expected sender 'You' in retrying description, got: $retryingCd", retryingCd.contains("You"))
+        assertTrue("Expected timestamp '$outboundTime' in retrying description, got: $retryingCd", retryingCd.contains(outboundTime))
+    }
+
     @Test
     fun privateVaultThreadRow_wrapsLongTitleWithoutEllipsisOrOverlapAt320dpAnd200PercentScale() {
         val longTitle = "Dr. Elizabeth Montgomery-Worthington III"
@@ -384,4 +543,46 @@ class PrivateVaultConversationThreadsUiTest {
             titleBounds.right <= containerBounds.right + 1f && countBounds.right <= containerBounds.right + 1f,
         )
     }
+
+    @Composable
+    private fun RenderConversation(
+        messages: List<PrivateVaultConversationItem>,
+        activeSims: List<ActiveSimSlot> = emptyList(),
+        selectedSubId: Int = -1,
+        onSelectSim: (Int) -> Unit = {},
+        retryingMessageIds: Set<Long> = emptySet(),
+    ) {
+        PrivateVaultConversationScreen(
+            thread = sampleAliceThread,
+            messages = messages,
+            isLoading = false,
+            draftText = "",
+            onDraftChange = {},
+            isDefaultSmsApp = true,
+            activeSims = activeSims,
+            selectedSubId = selectedSubId,
+            onSelectSim = onSelectSim,
+            isSending = false,
+            retryingMessageIds = retryingMessageIds,
+            onSendReply = {},
+            onRetryFailedMessage = {},
+            onOpenMessageDetails = {},
+            onNavigateBack = {},
+        )
+    }
+
+    private fun SemanticsNodeInteraction.textColor(): Color {
+        val results = mutableListOf<TextLayoutResult>()
+        val action = fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult]
+        val succeeded = action.action?.invoke(results) == true
+        assertTrue("Expected GetTextLayoutResult to succeed", succeeded && results.isNotEmpty())
+        return results
+            .first()
+            .layoutInput.style.color
+    }
+
+    private fun SemanticsNodeInteraction.contentDescriptionText(): String =
+        fetchSemanticsNode()
+            .config[SemanticsProperties.ContentDescription]
+            .joinToString(separator = " ")
 }

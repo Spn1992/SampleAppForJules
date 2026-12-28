@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -58,10 +59,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -270,6 +271,22 @@ private fun PrivateVaultConversationBubble(
         remember(context, item.timestampMillis) {
             formatVaultReaderTimestamp(context = context, timestampMillis = item.timestampMillis)
         }
+    val senderLabel =
+        if (isOutbound) {
+            stringResource(R.string.private_vault_msg_sender_you)
+        } else {
+            item.meta.displayTitle.ifBlank { item.meta.address }
+        }
+    val detailsContentDescription =
+        if (senderLabel.isNotBlank()) {
+            stringResource(
+                R.string.private_vault_msg_details_cd_format,
+                senderLabel,
+                formattedTime,
+            )
+        } else {
+            stringResource(R.string.private_vault_msg_details_cd)
+        }
     val previewablePhotos =
         remember(item.attachments) {
             item.attachments.filter { it.isPreviewableImage }
@@ -330,7 +347,7 @@ private fun PrivateVaultConversationBubble(
                             Text(
                                 text = stringResource(R.string.private_vault_reader_no_text),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = bubbleContentColor.copy(alpha = 0.75f),
+                                color = bubbleContentColor,
                             )
                         }
                     }
@@ -343,7 +360,7 @@ private fun PrivateVaultConversationBubble(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = stringResource(R.string.private_vault_msg_details_cd),
+                            contentDescription = detailsContentDescription,
                             tint = bubbleContentColor.copy(alpha = 0.8f),
                             modifier = Modifier.size(18.dp),
                         )
@@ -504,12 +521,27 @@ private fun PrivateVaultConversationBubble(
                                     .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}"),
                         )
                     }
+                    val retryContentDescription =
+                        if (isRetrying) {
+                            stringResource(
+                                R.string.private_vault_msg_retrying_cd_format,
+                                senderLabel,
+                                formattedTime,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.private_vault_msg_retry_cd_format,
+                                senderLabel,
+                                formattedTime,
+                            )
+                        }
                     TextButton(
                         onClick = onRetryFailedMessage,
                         enabled = isDefaultSmsApp && !isRetrying,
                         modifier =
                             Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = retryContentDescription }
                                 .testTag("vault_retry_btn_${item.meta.messageMetaId}"),
                     ) {
                         Icon(
@@ -584,17 +616,14 @@ private fun PrivateVaultReplyComposerBar(
             }
 
             if (activeSims.isNotEmpty()) {
-                PrivateSmsChipFlowRow(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_composer_sim_selector"),
-                    selectableGroup = true,
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    groupModifier = Modifier.testTag("vault_composer_sim_selector"),
                     horizontalSpacing = 8.dp,
                     verticalSpacing = 8.dp,
                 ) {
                     activeSims.forEach { sim ->
-                        PrivateSmsFilterChip(
+                        RadioChip(
                             selected = sim.subscriptionId == effectiveSelectedSubId,
                             onClick = { onSelectSim(sim.subscriptionId) },
                             enabled = isDefaultSmsApp && !isSending,
