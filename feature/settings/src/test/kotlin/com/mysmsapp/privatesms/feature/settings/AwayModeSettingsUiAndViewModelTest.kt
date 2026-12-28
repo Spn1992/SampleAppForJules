@@ -605,14 +605,32 @@ class AwayModeSettingsUiAndViewModelTest {
                 )
             advanceUntilIdle()
 
-            // Single-number contact emits picked exclusion event
+            // Single-number contact adds exclusion directly without populating picked exclusion event
             viewModel.onPickedAwayModeExclusionContactUri(singleUri)
             advanceUntilIdle()
-            val singleEvent = viewModel.uiState.value.awayModePickedExclusionEvent
-            assertNotNull(singleEvent)
-            assertEquals("+919876500001", singleEvent!!.phoneNumber)
-            viewModel.onAwayModePickedExclusionEventConsumed(singleEvent.id)
             assertNull(viewModel.uiState.value.awayModePickedExclusionEvent)
+            assertEquals(
+                listOf("+919876500001"),
+                viewModel.uiState.value.awayModeSettings.doNotReplyExclusions,
+            )
+            assertEquals(
+                listOf("+919876500001"),
+                awayStore.loadSettings().doNotReplyExclusions,
+            )
+
+            // Picking the same single-number contact again shows duplicate notice without duplicating entry
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            viewModel.onPickedAwayModeExclusionContactUri(singleUri)
+            advanceUntilIdle()
+            assertEquals(
+                listOf("+919876500001"),
+                viewModel.uiState.value.awayModeSettings.doNotReplyExclusions,
+            )
+            assertEquals(
+                context.getString(R.string.settings_status_auto_reply_exclusion_duplicate),
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
 
             // Null cancellation leaves state untouched
             viewModel.onPickedAwayModeExclusionContactUri(null)
@@ -623,25 +641,25 @@ class AwayModeSettingsUiAndViewModelTest {
                     .isEmpty(),
             )
 
-            // Multi-number contact populates dialog choices and selection emits picked exclusion event
+            // Multi-number contact populates dialog choices and selection adds exclusion directly
             viewModel.onPickedAwayModeExclusionContactUri(multiUri)
             advanceUntilIdle()
             assertEquals(2, viewModel.uiState.value.awayModeMultiNumberChoices.size)
             viewModel.onSelectAwayModeMultiNumberContact(viewModel.uiState.value.awayModeMultiNumberChoices[1])
+            advanceUntilIdle()
             assertTrue(
                 viewModel.uiState.value.awayModeMultiNumberChoices
                     .isEmpty(),
             )
+            assertNull(viewModel.uiState.value.awayModePickedExclusionEvent)
             assertEquals(
-                "+919876500003",
-                viewModel.uiState.value.awayModePickedExclusionEvent
-                    ?.phoneNumber,
+                listOf("+919876500001", "+919876500003"),
+                viewModel.uiState.value.awayModeSettings.doNotReplyExclusions,
             )
 
             // Empty-number contact surfaces polite error snackbar
             viewModel.onPickedAwayModeExclusionContactUri(emptyUri)
             advanceUntilIdle()
-            val context = ApplicationProvider.getApplicationContext<Context>()
             assertEquals(
                 context.getString(R.string.settings_auto_reply_contact_no_phone_number),
                 viewModel.uiState.value.snackbarEvent
@@ -657,6 +675,8 @@ class AwayModeSettingsUiAndViewModelTest {
             )
 
             // Missing READ_CONTACTS falls back to permission request and auto-resolves on grant
+            viewModel.onRemoveAwayModeDoNotReplyExclusion("+919876500001")
+            advanceUntilIdle()
             resolver.granted = false
             viewModel.onPickedAwayModeExclusionContactUri(singleUri)
             advanceUntilIdle()
@@ -664,22 +684,21 @@ class AwayModeSettingsUiAndViewModelTest {
             resolver.granted = true
             viewModel.onContactsPermissionResult(granted = true)
             advanceUntilIdle()
-            assertEquals(
-                "+919876500001",
-                viewModel.uiState.value.awayModePickedExclusionEvent
-                    ?.phoneNumber,
+            assertTrue(
+                viewModel.uiState.value.awayModeSettings.doNotReplyExclusions
+                    .contains("+919876500001"),
             )
+            assertNull(viewModel.uiState.value.awayModePickedExclusionEvent)
         }
 
     @Test
-    fun `away mode exclusion contact picker button has 48dp target, populates draft, and shows multi-number dialog`() {
+    fun `away mode exclusion contact picker button has 48dp target, adds directly from multi-number dialog without dirty draft`() {
         var awayState by mutableStateOf(
             AwayModeSettings(
                 isEnabled = true,
                 carrierCostAcknowledged = true,
             ),
         )
-        var pickedEvent by mutableStateOf<AwayModePickedExclusionEvent?>(null)
         var multiChoices by mutableStateOf<List<ContactSummary>>(emptyList())
         var pickClicks = 0
 
@@ -693,7 +712,6 @@ class AwayModeSettingsUiAndViewModelTest {
                             isNotificationsGranted = true,
                             awayModeSettings = awayState,
                             awayModeMultiNumberChoices = multiChoices,
-                            awayModePickedExclusionEvent = pickedEvent,
                         ),
                     onBackClick = {},
                     onRestoreDefaultSmsClick = {},
@@ -707,12 +725,12 @@ class AwayModeSettingsUiAndViewModelTest {
                     onPickAwayModeExclusionContactClick = { pickClicks += 1 },
                     onSelectAwayModeMultiNumberContact = { contact ->
                         multiChoices = emptyList()
-                        pickedEvent = AwayModePickedExclusionEvent(id = 1L, phoneNumber = contact.phoneNumber)
+                        awayState =
+                            awayState.copy(
+                                doNotReplyExclusions = (awayState.doNotReplyExclusions + contact.phoneNumber).distinct(),
+                            )
                     },
                     onDismissAwayModeMultiNumberContactDialog = { multiChoices = emptyList() },
-                    onAwayModePickedExclusionEventConsumed = { id ->
-                        if (pickedEvent?.id == id) pickedEvent = null
-                    },
                 )
             }
         }
@@ -745,13 +763,11 @@ class AwayModeSettingsUiAndViewModelTest {
             .performClick()
         composeRule.waitForIdle()
 
-        // Exclusion draft is populated for review and Add commits it
-        composeRule
-            .scrollToSettingsTag(AwayModeTestTags.EXCLUSION_INPUT)
-            .assertTextContains("+919800099992")
-        composeRule.scrollToSettingsTag(AwayModeTestTags.EXCLUSION_ADD_BUTTON).performClick()
-        composeRule.waitForIdle()
+        // Exclusion is added directly without populating exclusionDraft or prompting discard on Back
         assertEquals(listOf("+919800099992"), awayState.doNotReplyExclusions)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(AwayModeTestTags.BACK_DISCARD_DIALOG).assertDoesNotExist()
     }
 
     @Test
