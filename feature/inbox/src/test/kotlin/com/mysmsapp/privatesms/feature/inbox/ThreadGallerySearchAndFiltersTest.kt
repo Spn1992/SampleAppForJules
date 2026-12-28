@@ -415,102 +415,328 @@ class ThreadGallerySearchAndFiltersTest {
         composeRule.onNodeWithText("Meet at gate 4", useUnmergedTree = true).assertDoesNotExist()
     }
 
-    private fun sampleGalleryContent(): ThreadGalleryContent =
-        ThreadGalleryContent(
-            media = sampleMediaItems(),
-            files = sampleFileItems(),
-            links = sampleLinkItems(),
-            starred = sampleStarredItems(),
-        )
+    @Test
+    fun searchOnLinksAndStarred_skipsHiddenMediaAndFileFilteringAndPreservesLiveCounts() {
+        val media = CountingList(sampleMediaItems())
+        val files = CountingList(sampleFileItems())
+        setGalleryContent(content = sampleGalleryContent(media = media, files = files), initialTab = ThreadGalleryTab.LINKS)
+        media.resetReads()
+        files.resetReads()
 
-    private fun sampleMediaItems(): List<ThreadGalleryMediaItem> {
-        val photo1 = ThreadMmsPart(1L, Uri.parse("content://mms/part/1"), "image/jpeg", "beach.jpg")
-        val video1 = ThreadMmsPart(2L, Uri.parse("content://mms/part/2"), "video/mp4", "clip.mp4")
-        val photo2 = ThreadMmsPart(3L, Uri.parse("content://mms/part/3"), "image/jpeg", "receipt_scan.jpg")
-        return listOf(
-            ThreadGalleryMediaItem(
-                messageId = "m3",
-                part = photo2,
-                timestampEpochMs = 3_000L,
-                isVideo = false,
-                sizeBytes = 500_000L,
-                caption = "Grocery receipt",
-            ),
-            ThreadGalleryMediaItem(
-                messageId = "m2",
-                part = video1,
-                timestampEpochMs = 2_000L,
-                isVideo = true,
-                sizeBytes = 2_000_000L,
-                caption = "Concert clip",
-            ),
-            ThreadGalleryMediaItem(
-                messageId = "m1",
-                part = photo1,
-                timestampEpochMs = 1_000L,
-                isVideo = false,
-                sizeBytes = 250_000L,
-                caption = "Evening sunset",
-            ),
-        )
+        composeRule.onNodeWithTag("thread_gallery_search_toggle").performClick()
+        composeRule.waitForIdle()
+        listOf("d", "o", "c", "s").forEach { ch ->
+            composeRule.onNodeWithTag("thread_gallery_search_field").performTextInput(ch)
+            composeRule.waitForIdle()
+        }
+
+        assertEquals(0, media.elementReads)
+        assertEquals(0, files.elementReads)
+        composeRule.onNodeWithText("docs.example.com/guide", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("verify-now.example/login", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("thread_gallery_filter_count").assertTextContains("Showing 1 of 2 items")
+
+        composeRule.onNodeWithTag("thread_gallery_search_clear").performClick()
+        composeRule.onNodeWithTag("thread_gallery_tab_starred").performClick()
+        composeRule.waitForIdle()
+        media.resetReads()
+        files.resetReads()
+
+        composeRule.onNodeWithTag("thread_gallery_search_field").performTextInput("flight")
+        composeRule.waitForIdle()
+
+        assertEquals(0, media.elementReads)
+        assertEquals(0, files.elementReads)
+        composeRule.onNodeWithText("Flight confirmation ABC123", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("thread_gallery_filter_count").assertTextContains("Showing 1 of 2 items")
     }
 
-    private fun sampleFileItems(): List<ThreadGalleryFileItem> {
-        val pdfFile = ThreadMmsPart(10L, Uri.parse("content://mms/part/10"), "application/pdf", "receipt_2026.pdf")
-        val docFile =
-            ThreadMmsPart(
-                11L,
-                Uri.parse("content://mms/part/11"),
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                "budget_plan.docx",
+    @Test
+    fun searchOnMedia_skipsHiddenFilesAndDefersPhotoViewerListUntilClick() {
+        val media = CountingList(sampleMediaItems())
+        val files = CountingList(sampleFileItems())
+        var openedPhotoParts: List<ThreadMmsPart> = emptyList()
+        var openedPhotoIndex = -1
+
+        setGalleryContent(
+            content = sampleGalleryContent(media = media, files = files),
+            initialTab = ThreadGalleryTab.MEDIA,
+            onOpenPhoto = { parts, idx ->
+                openedPhotoParts = parts
+                openedPhotoIndex = idx
+            },
+        )
+        files.resetReads()
+
+        composeRule.onNodeWithTag("thread_gallery_search_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("thread_gallery_search_field").performTextInput("receipt")
+        composeRule.waitForIdle()
+
+        assertEquals(0, files.elementReads)
+        composeRule.onNodeWithTag("thread_gallery_filter_count").assertTextContains("Showing 1 of 3 items")
+
+        composeRule.onNodeWithTag("thread_gallery_media_item_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(3L), openedPhotoParts.map { it.partId })
+        assertEquals(0, openedPhotoIndex)
+    }
+
+    @Test
+    fun crossTabSelection_preservesMatchingSelectionsAndPrunesFilteredOutItems() {
+        var exportedParts: List<ThreadMmsPart> = emptyList()
+
+        setGalleryContent(
+            content = sampleGalleryContent(),
+            initialTab = ThreadGalleryTab.MEDIA,
+            onBatchExportParts = { parts ->
+                exportedParts = parts
+                MmsMediaBatchSaveResult(savedCount = parts.size, failedCount = 0)
+            },
+        )
+
+        // Select receipt_scan.jpg (3L) on Media, switch to Files, select receipt_2026.pdf (10L) and voice_memo.mp3 (12L).
+        composeRule.onNodeWithTag("thread_gallery_enter_selection").performClick()
+        composeRule.onNodeWithTag("thread_gallery_media_item_0").performClick()
+        composeRule.onNodeWithTag("thread_gallery_tab_files").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("thread_gallery_file_item_0").performClick()
+        composeRule.onNodeWithTag("thread_gallery_file_item_2").performClick()
+        composeRule.waitForIdle()
+
+        // Filter Files to Documents while in selection mode: retains Media 3L + Document 10L, prunes Audio 12L.
+        composeRule.onNodeWithTag("thread_gallery_filter_files_documents").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("thread_gallery_bulk_export").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(setOf(3L, 10L), exportedParts.map { it.partId }.toSet())
+    }
+
+    @Test
+    fun largeDatasetUnderLargestFirst_typingOnLinksAvoidsHiddenAttachmentSorts() {
+        val largeMedia = CountingList(largeMediaItems(count = 2_000))
+        val largeFiles = CountingList(largeFileItems(count = 2_000))
+        val content =
+            ThreadGalleryContent(
+                media = largeMedia,
+                files = largeFiles,
+                links = sampleLinkItems(),
+                starred = sampleStarredItems(),
+                storageSummary = ThreadGalleryStorageHelpers.computeStorageSummary(largeMedia, largeFiles),
             )
-        val audioFile = ThreadMmsPart(12L, Uri.parse("content://mms/part/12"), "audio/mpeg", "voice_memo.mp3")
-        val vcardFile = ThreadMmsPart(13L, Uri.parse("content://mms/part/13"), "text/x-vcard", "priya.vcf")
-        return listOf(
-            ThreadGalleryFileItem("f1", pdfFile, 4_000L, "receipt_2026.pdf", "PDF", sizeBytes = 120_000L),
-            ThreadGalleryFileItem("f2", docFile, 3_000L, "budget_plan.docx", "File", sizeBytes = 80_000L),
-            ThreadGalleryFileItem("f3", audioFile, 2_000L, "voice_memo.mp3", "Audio", sizeBytes = 300_000L),
-            ThreadGalleryFileItem("f4", vcardFile, 1_000L, "priya.vcf", "Contact card", sizeBytes = 4_000L),
+
+        setGalleryContent(content = content, initialTab = ThreadGalleryTab.MEDIA)
+
+        // Switch sort to LARGEST_FIRST on Media, then navigate to Links and type search keystrokes.
+        composeRule.onNodeWithTag("thread_gallery_sort_toggle").performClick()
+        composeRule.onNodeWithTag("thread_gallery_tab_links").performClick()
+        composeRule.waitForIdle()
+        largeMedia.resetReads()
+        largeFiles.resetReads()
+
+        composeRule.onNodeWithTag("thread_gallery_search_toggle").performClick()
+        composeRule.waitForIdle()
+        val scopedStartNs = System.nanoTime()
+        listOf("d", "o", "c", "s").forEach { ch ->
+            composeRule.onNodeWithTag("thread_gallery_search_field").performTextInput(ch)
+            composeRule.waitForIdle()
+        }
+        val scopedElapsedNs = System.nanoTime() - scopedStartNs
+
+        assertEquals(0, largeMedia.elementReads)
+        assertEquals(0, largeFiles.elementReads)
+        assertTrue(scopedElapsedNs >= 0L)
+        composeRule.onNodeWithText("docs.example.com/guide", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("thread_gallery_filter_count").assertTextContains("Showing 1 of 2 items")
+
+        // Verify the avoided baseline work would have scanned and sorted all 2,000 media + 2,000 files.
+        ThreadGalleryStorageHelpers.sortMediaItems(
+            ThreadGalleryFilterHelpers.filterMediaItems(largeMedia, "docs", ThreadGalleryMediaFilter.ALL),
+            ThreadGallerySortOrder.LARGEST_FIRST,
+        )
+        ThreadGalleryStorageHelpers.sortFileItems(
+            ThreadGalleryFilterHelpers.filterFileItems(largeFiles, "docs", ThreadGalleryFileFilter.ALL),
+            ThreadGallerySortOrder.LARGEST_FIRST,
+        )
+        assertTrue(largeMedia.elementReads >= 2_000)
+        assertTrue(largeFiles.elementReads >= 2_000)
+    }
+
+    private fun setGalleryContent(
+        content: ThreadGalleryContent,
+        initialTab: ThreadGalleryTab,
+        onOpenPhoto: (List<ThreadMmsPart>, Int) -> Unit = { _, _ -> },
+        onBatchExportParts: (suspend (List<ThreadMmsPart>) -> MmsMediaBatchSaveResult)? = null,
+    ) {
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationThreadGalleryDialog(
+                    threadTitle = "Priya",
+                    content = content,
+                    isLoading = false,
+                    initialTab = initialTab,
+                    onDismiss = {},
+                    onOpenPhoto = onOpenPhoto,
+                    onOpenMediaFile = {},
+                    onOpenLink = {},
+                    onShowInChat = {},
+                    onBatchExportParts = onBatchExportParts,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+}
+
+private fun sampleGalleryContent(
+    media: List<ThreadGalleryMediaItem> = sampleMediaItems(),
+    files: List<ThreadGalleryFileItem> = sampleFileItems(),
+): ThreadGalleryContent =
+    ThreadGalleryContent(
+        media = media,
+        files = files,
+        links = sampleLinkItems(),
+        starred = sampleStarredItems(),
+    )
+
+private fun largeMediaItems(count: Int): List<ThreadGalleryMediaItem> =
+    List(count) { idx ->
+        val partId = 10_000L + idx
+        val isVideo = idx % 5 == 0
+        val ext = if (isVideo) "mp4" else "jpg"
+        val mime = if (isVideo) "video/mp4" else "image/jpeg"
+        ThreadGalleryMediaItem(
+            messageId = "lm$idx",
+            part = ThreadMmsPart(partId, Uri.parse("content://mms/part/$partId"), mime, "media_$idx.$ext"),
+            timestampEpochMs = 1_000_000L - idx,
+            isVideo = isVideo,
+            sizeBytes = ((idx * 7919) % 5_000_000 + 1_024).toLong(),
+            caption = "Caption $idx",
         )
     }
 
-    private fun sampleLinkItems(): List<ThreadGalleryLinkItem> =
-        listOf(
-            ThreadGalleryLinkItem(
-                messageId = "l1",
-                rawUrl = "https://docs.example.com/guide",
-                normalizedUrl = "https://docs.example.com/guide",
-                displayUrl = "docs.example.com/guide",
-                timestampEpochMs = 2_000L,
-                isOtpMessage = false,
-                requiresConfirmation = false,
-            ),
-            ThreadGalleryLinkItem(
-                messageId = "l2",
-                rawUrl = "http://verify-now.example/login?ref=1",
-                normalizedUrl = "http://verify-now.example/login?ref=1",
-                displayUrl = "verify-now.example/login",
-                timestampEpochMs = 1_000L,
-                isOtpMessage = true,
-                requiresConfirmation = true,
-            ),
+private fun largeFileItems(count: Int): List<ThreadGalleryFileItem> =
+    List(count) { idx ->
+        val partId = 20_000L + idx
+        val name = "doc_$idx.pdf"
+        ThreadGalleryFileItem(
+            messageId = "lf$idx",
+            part = ThreadMmsPart(partId, Uri.parse("content://mms/part/$partId"), "application/pdf", name),
+            timestampEpochMs = 1_000_000L - idx,
+            displayName = name,
+            typeLabel = "PDF",
+            sizeBytes = ((idx * 6271) % 3_000_000 + 512).toLong(),
         )
+    }
 
-    private fun sampleStarredItems(): List<ThreadGalleryStarredItem> =
-        listOf(
-            ThreadGalleryStarredItem(
-                messageId = "s1",
-                body = "Flight confirmation ABC123",
-                senderLabel = "You",
-                timestampEpochMs = 2_000L,
-                isOutbound = true,
-            ),
-            ThreadGalleryStarredItem(
-                messageId = "s2",
-                body = "Meet at gate 4",
-                senderLabel = "Priya",
-                timestampEpochMs = 1_000L,
-                isOutbound = false,
-            ),
-        )
+private class CountingList<T>(
+    private val delegate: List<T>,
+) : AbstractList<T>() {
+    var elementReads: Int = 0
+        private set
+
+    override val size: Int
+        get() = delegate.size
+
+    override fun get(index: Int): T {
+        elementReads += 1
+        return delegate[index]
+    }
+
+    fun resetReads() {
+        elementReads = 0
+    }
 }
+
+private fun sampleMediaItems(): List<ThreadGalleryMediaItem> {
+    val photo1 = ThreadMmsPart(1L, Uri.parse("content://mms/part/1"), "image/jpeg", "beach.jpg")
+    val video1 = ThreadMmsPart(2L, Uri.parse("content://mms/part/2"), "video/mp4", "clip.mp4")
+    val photo2 = ThreadMmsPart(3L, Uri.parse("content://mms/part/3"), "image/jpeg", "receipt_scan.jpg")
+    return listOf(
+        ThreadGalleryMediaItem(
+            messageId = "m3",
+            part = photo2,
+            timestampEpochMs = 3_000L,
+            isVideo = false,
+            sizeBytes = 500_000L,
+            caption = "Grocery receipt",
+        ),
+        ThreadGalleryMediaItem(
+            messageId = "m2",
+            part = video1,
+            timestampEpochMs = 2_000L,
+            isVideo = true,
+            sizeBytes = 2_000_000L,
+            caption = "Concert clip",
+        ),
+        ThreadGalleryMediaItem(
+            messageId = "m1",
+            part = photo1,
+            timestampEpochMs = 1_000L,
+            isVideo = false,
+            sizeBytes = 250_000L,
+            caption = "Evening sunset",
+        ),
+    )
+}
+
+private fun sampleFileItems(): List<ThreadGalleryFileItem> {
+    val pdfFile = ThreadMmsPart(10L, Uri.parse("content://mms/part/10"), "application/pdf", "receipt_2026.pdf")
+    val docFile =
+        ThreadMmsPart(
+            11L,
+            Uri.parse("content://mms/part/11"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "budget_plan.docx",
+        )
+    val audioFile = ThreadMmsPart(12L, Uri.parse("content://mms/part/12"), "audio/mpeg", "voice_memo.mp3")
+    val vcardFile = ThreadMmsPart(13L, Uri.parse("content://mms/part/13"), "text/x-vcard", "priya.vcf")
+    return listOf(
+        ThreadGalleryFileItem("f1", pdfFile, 4_000L, "receipt_2026.pdf", "PDF", sizeBytes = 120_000L),
+        ThreadGalleryFileItem("f2", docFile, 3_000L, "budget_plan.docx", "File", sizeBytes = 80_000L),
+        ThreadGalleryFileItem("f3", audioFile, 2_000L, "voice_memo.mp3", "Audio", sizeBytes = 300_000L),
+        ThreadGalleryFileItem("f4", vcardFile, 1_000L, "priya.vcf", "Contact card", sizeBytes = 4_000L),
+    )
+}
+
+private fun sampleLinkItems(): List<ThreadGalleryLinkItem> =
+    listOf(
+        ThreadGalleryLinkItem(
+            messageId = "l1",
+            rawUrl = "https://docs.example.com/guide",
+            normalizedUrl = "https://docs.example.com/guide",
+            displayUrl = "docs.example.com/guide",
+            timestampEpochMs = 2_000L,
+            isOtpMessage = false,
+            requiresConfirmation = false,
+        ),
+        ThreadGalleryLinkItem(
+            messageId = "l2",
+            rawUrl = "http://verify-now.example/login?ref=1",
+            normalizedUrl = "http://verify-now.example/login?ref=1",
+            displayUrl = "verify-now.example/login",
+            timestampEpochMs = 1_000L,
+            isOtpMessage = true,
+            requiresConfirmation = true,
+        ),
+    )
+
+private fun sampleStarredItems(): List<ThreadGalleryStarredItem> =
+    listOf(
+        ThreadGalleryStarredItem(
+            messageId = "s1",
+            body = "Flight confirmation ABC123",
+            senderLabel = "You",
+            timestampEpochMs = 2_000L,
+            isOutbound = true,
+        ),
+        ThreadGalleryStarredItem(
+            messageId = "s2",
+            body = "Meet at gate 4",
+            senderLabel = "Priya",
+            timestampEpochMs = 1_000L,
+            isOutbound = false,
+        ),
+    )
