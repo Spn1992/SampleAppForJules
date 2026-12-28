@@ -24,6 +24,11 @@ import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SystemBlockedNumbersProvider
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistReadResult
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistUnavailableReason
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistWriteResult
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -432,6 +437,91 @@ class LiveConversationDraftAndStarTest {
             assertTrue("sms:302" in nonSpamIds)
             assertFalse("sms:301" in nonSpamIds)
         }
+
+    @Test
+    fun `reportNotSpam unblocks rescued numeric sender in Android system blocklist only when sync enabled and uncovered`() =
+        runBlocking {
+            val now = 1_765_500_000_000L
+            val numericSender = "+919820144120"
+            val alphaSender = "VM-PROMO-P"
+            val unblockedInSystem = mutableListOf<String>()
+            val syncCoordinator = createRecordingSystemBlocklistCoordinator(unblockedInSystem)
+            val repo =
+                MultiThreadTelephonyRepository(
+                    mapOf(
+                        77L to
+                            listOf(
+                                ThreadSmsRecord(201L, 77L, numericSender, "Spam body", now, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                            ),
+                        78L to
+                            listOf(
+                                ThreadSmsRecord(202L, 78L, alphaSender, "Promo body", now, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                            ),
+                    ),
+                )
+
+            // Sync disabled -> no Android unblock call
+            val vm = createRescueViewModel(repo = repo, syncCoordinator = syncCoordinator)
+            vm.bindConversation(senderAddress = numericSender, threadId = 77L)
+            vm.reportNotSpam()
+            assertTrue(unblockedInSystem.isEmpty())
+
+            // Sync enabled -> numeric sender unblocked in Android, alphanumeric sender skipped
+            syncCoordinator.setSyncEnabled(true)
+            db.blockRuleDao().upsertRule(
+                BlockRuleEntity("blk-sender", BlockRuleType.SENDER.name, numericSender, numericSender, now, now),
+            )
+            vm.bindConversation(senderAddress = numericSender, threadId = 77L)
+            vm.reportNotSpam()
+            assertEquals(listOf(numericSender), unblockedInSystem)
+            assertTrue(db.blockRuleDao().getAllRules().isEmpty())
+
+            vm.bindConversation(senderAddress = alphaSender, threadId = 78L)
+            vm.reportNotSpam()
+            assertEquals(listOf(numericSender), unblockedInSystem)
+        }
+
+    private fun createRecordingSystemBlocklistCoordinator(unblockedSink: MutableList<String>): SystemBlocklistSyncCoordinator {
+        val fakeProvider =
+            object : SystemBlockedNumbersProvider {
+                override fun isAvailable(): Boolean = true
+
+                override fun unavailableReason(): SystemBlocklistUnavailableReason? = null
+
+                override suspend fun queryBlockedNumbers(): SystemBlocklistReadResult = SystemBlocklistReadResult.Success(emptyList())
+
+                override suspend fun blockNumber(number: String): SystemBlocklistWriteResult = SystemBlocklistWriteResult.Applied
+
+                override suspend fun unblockNumber(number: String): SystemBlocklistWriteResult {
+                    unblockedSink.add(number)
+                    return SystemBlocklistWriteResult.Applied
+                }
+            }
+        return SystemBlocklistSyncCoordinator(
+            systemBlockedNumbersProvider = fakeProvider,
+            appMetadataDao = db.appMetadataDao(),
+            blockRuleDao = db.blockRuleDao(),
+        )
+    }
+
+    private fun createRescueViewModel(
+        repo: TelephonyThreadRepository,
+        syncCoordinator: SystemBlocklistSyncCoordinator,
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = repo,
+            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+            smsRoleController = fakeRoleController(held = true),
+            appMetadataDao = db.appMetadataDao(),
+            starredMessageDao = db.starredMessageDao(),
+            blockRuleDao = db.blockRuleDao(),
+            trustedSenderDao = db.trustedSenderDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+            draftSaveDebounceMs = 0L,
+            systemBlocklistSyncCoordinator = syncCoordinator,
+        )
 
     @Test
     fun `bindConversation displays zero messages when TelephonyProvider is empty even if Passbook has rows`() =
