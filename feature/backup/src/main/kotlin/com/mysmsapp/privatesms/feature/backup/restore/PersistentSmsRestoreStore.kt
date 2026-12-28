@@ -3400,8 +3400,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookManualAccountsBatch(accounts: List<PassbookManualAccountBackupRecord>): Int {
         if (accounts.isEmpty()) return 0
         return withRestoreIoContext {
+            val accountIds = accounts.mapNotNull { it.accountId.trim().takeIf(String::isNotEmpty) }
+            if (accountIds.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookNetWorthDao()
-            val existingById = dao.getAllManualAccountsSnapshot().associateByTo(mutableMapOf()) { it.accountId }
+            val existingById =
+                dao
+                    .getManualAccountsByIds(accountIds)
+                    .associateByTo(mutableMapOf()) { it.accountId }
             val pendingById = LinkedHashMap<String, PassbookManualAccountEntity>()
             var restored = 0
             for (record in accounts) {
@@ -3420,9 +3425,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookNetWorthSnapshotsBatch(snapshots: List<PassbookNetWorthSnapshotBackupRecord>): Int {
         if (snapshots.isEmpty()) return 0
         return withRestoreIoContext {
+            val candidates = snapshots.mapNotNull(::sanitizeNetWorthSnapshotBackupRecord)
+            if (candidates.isEmpty()) return@withRestoreIoContext 0
             val database = databaseProvider.get()
             val dao = database.passbookNetWorthDao()
-            val plan = planNetWorthSnapshotMerge(dao.getAllSnapshotsSnapshot(), snapshots)
+            val existingRows =
+                dao.getSnapshotsByIdsOrMonthKeys(
+                    snapshotIds = candidates.map { it.snapshotId },
+                    monthKeys = candidates.map { it.monthKey },
+                )
+            val plan = planNetWorthSnapshotMerge(existingRows, candidates)
             if (plan.winners.isNotEmpty() || plan.staleIdsToDelete.isNotEmpty()) {
                 database.withTransaction {
                     for (chunk in plan.staleIdsToDelete.chunked(DB_BATCH_CHUNK_SIZE)) {
@@ -3444,15 +3456,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private fun planNetWorthSnapshotMerge(
         existingRows: List<PassbookNetWorthSnapshotEntity>,
-        incoming: List<PassbookNetWorthSnapshotBackupRecord>,
+        candidates: List<PassbookNetWorthSnapshotEntity>,
     ): NetWorthSnapshotMergePlan {
         val persistedIds = existingRows.mapTo(HashSet(existingRows.size)) { it.snapshotId }
         val existingById = existingRows.associateByTo(mutableMapOf()) { it.snapshotId }
         val existingByMonth = existingRows.associateByTo(mutableMapOf()) { it.monthKey }
         val pendingByMonth = LinkedHashMap<String, PassbookNetWorthSnapshotEntity>()
         val staleIdsToDelete = LinkedHashSet<String>()
-        for (record in incoming) {
-            val candidate = sanitizeNetWorthSnapshotBackupRecord(record) ?: continue
+        for (candidate in candidates) {
             val existingForMonth = existingByMonth[candidate.monthKey]
             val existingForId = existingById[candidate.snapshotId]
             if (isStaleNetWorthSnapshot(candidate, existingForMonth, existingForId)) continue
@@ -3489,8 +3500,13 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookCsvImportBatchesBatch(batches: List<PassbookCsvImportBatchBackupRecord>): Int {
         if (batches.isEmpty()) return 0
         return withRestoreIoContext {
+            val batchIds = batches.mapNotNull { it.batchId.trim().takeIf(String::isNotEmpty) }
+            if (batchIds.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookCsvImportDao()
-            val existingById = dao.getAllBatchesSnapshot().associateByTo(mutableMapOf()) { it.batchId }
+            val existingById =
+                dao
+                    .getBatchesByIds(batchIds)
+                    .associateByTo(mutableMapOf()) { it.batchId }
             val pendingById = LinkedHashMap<String, ImportedStatementBatchEntity>()
             var restored = 0
             for (record in batches) {
@@ -3509,13 +3525,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     override suspend fun restorePassbookCsvImportedTransactionsBatch(transactions: List<PassbookCsvImportedTransactionBackupRecord>): Int {
         if (transactions.isEmpty()) return 0
         return withRestoreIoContext {
+            val validTransactions =
+                transactions.filter { record ->
+                    record.id.trim().isNotEmpty() && record.batchId.trim().isNotEmpty()
+                }
+            if (validTransactions.isEmpty()) return@withRestoreIoContext 0
             val dao = databaseProvider.get().passbookCsvImportDao()
-            val existingBatchIds = dao.getAllBatchesSnapshot().mapTo(HashSet()) { it.batchId }
+            val existingBatchIds =
+                dao.getExistingBatchIds(validTransactions.map { it.batchId.trim() }).toHashSet()
             if (existingBatchIds.isEmpty()) return@withRestoreIoContext 0
-            val existingById = dao.getAllTransactionsSnapshot().associateByTo(mutableMapOf()) { it.id }
+            val matchedTransactions = validTransactions.filter { it.batchId.trim() in existingBatchIds }
+            if (matchedTransactions.isEmpty()) return@withRestoreIoContext 0
+            val existingById =
+                dao
+                    .getTransactionsByIds(matchedTransactions.map { it.id.trim() })
+                    .associateByTo(mutableMapOf()) { it.id }
             val pendingById = LinkedHashMap<String, ImportedFinancialTransactionEntity>()
             var restored = 0
-            for (record in transactions) {
+            for (record in matchedTransactions) {
                 val entity =
                     sanitizeCsvImportedTransactionBackupRecord(
                         record = record,

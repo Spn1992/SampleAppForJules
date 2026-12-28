@@ -4,8 +4,11 @@ import android.content.Context
 import android.os.Build
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,6 +55,12 @@ class ChunkScopedRestoreDaoLookupTest {
                 "SELECT * FROM passbook_iou_entries WHERE iou_id IN ('iou-1', 'iou-2')",
                 "SELECT iou_id FROM passbook_iou_entries WHERE iou_id IN ('iou-1', 'iou-2')",
                 "SELECT * FROM passbook_iou_settlement_links WHERE settlement_id IN ('s-1', 's-2')",
+                "SELECT * FROM passbook_manual_accounts WHERE account_id IN ('acct-1', 'acct-2')",
+                "SELECT * FROM passbook_net_worth_snapshots WHERE snapshot_id IN ('snap-1', 'snap-2')",
+                "SELECT * FROM passbook_net_worth_snapshots WHERE month_key IN ('2026-01', '2026-02')",
+                "SELECT * FROM imported_statement_batches WHERE batch_id IN ('batch-1', 'batch-2')",
+                "SELECT batch_id FROM imported_statement_batches WHERE batch_id IN ('batch-1', 'batch-2')",
+                "SELECT * FROM imported_financial_transactions WHERE id IN ('csv_import:b1:1', 'csv_import:b1:2')",
             )
         for (sql in queries) {
             val plan = explainQueryPlan(sqliteDb, sql)
@@ -259,6 +268,110 @@ class ChunkScopedRestoreDaoLookupTest {
             assertEquals(total, iouDao.getEntriesByIds((1..total).map { "iou-$it" }).size)
             assertEquals(total, iouDao.getExistingEntryIds((1..total).map { "iou-$it" } + "iou-missing").size)
             assertEquals(total, iouDao.getSettlementLinksByIds((1..total).map { "settle-$it" }).size)
+        }
+
+    @Test
+    fun `net worth lookups chunk safely past 600 keys and deduplicate dual-key snapshot matches`() =
+        runTest {
+            val total = 620
+            val netWorthDao = db.passbookNetWorthDao()
+            netWorthDao.upsertManualAccounts(
+                (1..total).map { idx ->
+                    PassbookManualAccountEntity(
+                        accountId = "acct-$idx",
+                        name = "Account $idx",
+                        side = "ASSET",
+                        category = "FIXED_DEPOSIT",
+                        currentBalancePaise = 100_000L + idx,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis + idx,
+                    )
+                },
+            )
+            assertEquals(total, netWorthDao.getManualAccountsByIds((1..total).map { "acct-$it" } + "acct-missing").size)
+            assertTrue(netWorthDao.getManualAccountsByIds(emptyList()).isEmpty())
+
+            netWorthDao.upsertSnapshots(
+                (1..total).map { idx ->
+                    val year = 1970 + ((idx - 1) / 12)
+                    val month = ((idx - 1) % 12) + 1
+                    PassbookNetWorthSnapshotEntity(
+                        snapshotId = "snap-$idx",
+                        monthKey = "%04d-%02d".format(year, month),
+                        liquidAssetsPaise = 50_000L,
+                        manualAssetsPaise = 100_000L,
+                        cardDuesPaise = 10_000L,
+                        manualLiabilitiesPaise = 20_000L,
+                        netWorthPaise = 120_000L + idx,
+                        capturedAtEpochMillis = nowMillis + idx,
+                    )
+                },
+            )
+            val overlappingSnapshots =
+                netWorthDao.getSnapshotsByIdsOrMonthKeys(
+                    snapshotIds = (1..300).map { "snap-$it" } + "snap-missing",
+                    monthKeys =
+                        (200..total).map { idx ->
+                            val year = 1970 + ((idx - 1) / 12)
+                            val month = ((idx - 1) % 12) + 1
+                            "%04d-%02d".format(year, month)
+                        } + "1969-12",
+                )
+            assertEquals(total, overlappingSnapshots.size)
+            assertTrue(netWorthDao.getSnapshotsByIdsOrMonthKeys(emptyList(), emptyList()).isEmpty())
+        }
+
+    @Test
+    fun `csv import batch and transaction lookups chunk safely past 600 keys`() =
+        runTest {
+            val total = 620
+            val csvDao = db.passbookCsvImportDao()
+            csvDao.upsertBatches(
+                (1..total).map { idx ->
+                    ImportedStatementBatchEntity(
+                        batchId = "batch-$idx",
+                        fileName = "statement_$idx.csv",
+                        sourcePreset = "HDFC_BANK",
+                        totalRows = 1,
+                        importedCount = 1,
+                        duplicateSkippedCount = 0,
+                        errorCount = 0,
+                        importedAtEpochMillis = nowMillis + idx,
+                    )
+                },
+            )
+            csvDao.upsertTransactions(
+                (1..total).map { idx ->
+                    ImportedFinancialTransactionEntity(
+                        id = "csv_import:batch-$idx:1",
+                        batchId = "batch-$idx",
+                        rowNumber = 1,
+                        accountId = "csv_hdfc_1234",
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "1234",
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        merchantRaw = "SWIGGY $idx",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        amountPaise = 50_000L + idx,
+                        occurredAtEpochMillis = nowMillis + idx,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis + idx,
+                    )
+                },
+            )
+            assertEquals(total, csvDao.getBatchesByIds((1..total).map { "batch-$it" } + "batch-missing").size)
+            assertTrue(csvDao.getBatchesByIds(emptyList()).isEmpty())
+            assertEquals(total, csvDao.getExistingBatchIds((1..total).map { "batch-$it" } + "batch-missing").size)
+            assertTrue(csvDao.getExistingBatchIds(emptyList()).isEmpty())
+            assertEquals(
+                total,
+                csvDao.getTransactionsByIds((1..total).map { "csv_import:batch-$it:1" } + "csv_import:missing:1").size,
+            )
+            assertTrue(csvDao.getTransactionsByIds(emptyList()).isEmpty())
         }
 
     private fun explainQueryPlan(

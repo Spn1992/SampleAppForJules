@@ -3599,9 +3599,13 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     open fun passbookIouDao(): PassbookIouDao = roomPassbookIouDao()
 
-    abstract fun passbookNetWorthDao(): PassbookNetWorthDao
+    internal abstract fun roomPassbookNetWorthDao(): RoomPassbookNetWorthDao
 
-    abstract fun passbookCsvImportDao(): PassbookCsvImportDao
+    open fun passbookNetWorthDao(): PassbookNetWorthDao = roomPassbookNetWorthDao()
+
+    internal abstract fun roomPassbookCsvImportDao(): RoomPassbookCsvImportDao
+
+    open fun passbookCsvImportDao(): PassbookCsvImportDao = roomPassbookCsvImportDao()
 
     abstract fun keywordSortingRuleDao(): KeywordSortingRuleDao
 

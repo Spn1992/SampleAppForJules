@@ -3,14 +3,20 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.ImportedFinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.ImportedStatementBatchEntity
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
+import com.mysmsapp.privatesms.core.database.PassbookCsvImportDao
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookIouDao
 import com.mysmsapp.privatesms.core.database.PassbookIouEntryEntity
 import com.mysmsapp.privatesms.core.database.PassbookIouSettlementLinkEntity
+import com.mysmsapp.privatesms.core.database.PassbookManualAccountEntity
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PassbookNetWorthDao
+import com.mysmsapp.privatesms.core.database.PassbookNetWorthSnapshotEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
@@ -58,6 +64,8 @@ class ChunkScopedRestoreBatchSpiesTest {
     private lateinit var recurringSpy: SpyPassbookRecurringCommitmentDao
     private lateinit var goalSpy: SpyPassbookSavingsGoalDao
     private lateinit var iouSpy: SpyPassbookIouDao
+    private lateinit var netWorthSpy: SpyPassbookNetWorthDao
+    private lateinit var csvImportSpy: SpyPassbookCsvImportDao
 
     private val nowMillis = 1_765_000_000_000L
 
@@ -79,6 +87,8 @@ class ChunkScopedRestoreBatchSpiesTest {
         recurringSpy = SpyPassbookRecurringCommitmentDao(realDb.passbookRecurringCommitmentDao())
         goalSpy = SpyPassbookSavingsGoalDao(realDb.passbookSavingsGoalDao())
         iouSpy = SpyPassbookIouDao(realDb.passbookIouDao())
+        netWorthSpy = SpyPassbookNetWorthDao(realDb.passbookNetWorthDao())
+        csvImportSpy = SpyPassbookCsvImportDao(realDb.passbookCsvImportDao())
 
         spiedDb = spyk(realDb)
         every { spiedDb.passbookDao() } returns passbookSpy
@@ -89,6 +99,8 @@ class ChunkScopedRestoreBatchSpiesTest {
         every { spiedDb.passbookRecurringCommitmentDao() } returns recurringSpy
         every { spiedDb.passbookSavingsGoalDao() } returns goalSpy
         every { spiedDb.passbookIouDao() } returns iouSpy
+        every { spiedDb.passbookNetWorthDao() } returns netWorthSpy
+        every { spiedDb.passbookCsvImportDao() } returns csvImportSpy
 
         store =
             PersistentSmsRestoreStore(
@@ -305,6 +317,109 @@ class ChunkScopedRestoreBatchSpiesTest {
         }
 
     @Test
+    fun `net worth manual accounts and snapshots trigger zero full-table reads across 600 records`() =
+        runTest {
+            val total = 600
+            val chunkSize = 200
+            val expectedChunks = total / chunkSize
+
+            (1..total)
+                .map { idx ->
+                    PassbookManualAccountBackupRecord(
+                        accountId = "acct-$idx",
+                        name = "Account $idx",
+                        side = "ASSET",
+                        category = "FIXED_DEPOSIT",
+                        currentBalancePaise = 100_000L + idx,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis + idx,
+                    )
+                }.chunked(chunkSize)
+                .forEach { chunk -> assertEquals(chunkSize, store.restorePassbookManualAccountsBatch(chunk)) }
+            assertEquals(0, netWorthSpy.getAllManualAccountsSnapshotCalls.get())
+            assertEquals(expectedChunks, netWorthSpy.getManualAccountsByIdsCalls.get())
+
+            (1..total)
+                .map { idx ->
+                    val year = 1970 + ((idx - 1) / 12)
+                    val month = ((idx - 1) % 12) + 1
+                    PassbookNetWorthSnapshotBackupRecord(
+                        snapshotId = "snap-$idx",
+                        monthKey = "%04d-%02d".format(year, month),
+                        liquidAssetsPaise = 50_000L,
+                        manualAssetsPaise = 100_000L,
+                        cardDuesPaise = 10_000L,
+                        manualLiabilitiesPaise = 20_000L,
+                        netWorthPaise = 120_000L + idx,
+                        capturedAtEpochMillis = nowMillis + idx,
+                    )
+                }.chunked(chunkSize)
+                .forEach { chunk -> assertEquals(chunkSize, store.restorePassbookNetWorthSnapshotsBatch(chunk)) }
+            assertEquals(0, netWorthSpy.getAllSnapshotsSnapshotCalls.get())
+            assertEquals(expectedChunks, netWorthSpy.getSnapshotsByIdsOrMonthKeysCalls.get())
+            assertEquals(total, realDb.passbookNetWorthDao().getAllManualAccountsSnapshot().size)
+            assertEquals(total, realDb.passbookNetWorthDao().getAllSnapshotsSnapshot().size)
+        }
+
+    @Test
+    fun `csv import batches and 4000 transactions scale linearly with zero full-table reads`() =
+        runTest {
+            val batchTotal = 600
+            val txTotal = 4_000
+            val chunkSize = 200
+            val expectedBatchChunks = batchTotal / chunkSize
+            val expectedTxChunks = txTotal / chunkSize
+
+            (1..batchTotal)
+                .map { idx ->
+                    PassbookCsvImportBatchBackupRecord(
+                        batchId = "batch-$idx",
+                        fileName = "statement_$idx.csv",
+                        sourcePreset = "HDFC_BANK",
+                        totalRows = 10,
+                        importedCount = 10,
+                        duplicateSkippedCount = 0,
+                        errorCount = 0,
+                        importedAtEpochMillis = nowMillis + idx,
+                    )
+                }.chunked(chunkSize)
+                .forEach { chunk -> assertEquals(chunkSize, store.restorePassbookCsvImportBatchesBatch(chunk)) }
+            assertEquals(0, csvImportSpy.getAllBatchesSnapshotCalls.get())
+            assertEquals(expectedBatchChunks, csvImportSpy.getBatchesByIdsCalls.get())
+
+            (1..txTotal)
+                .map { idx ->
+                    val batchIndex = ((idx - 1) % batchTotal) + 1
+                    PassbookCsvImportedTransactionBackupRecord(
+                        id = "csv_import:batch-$batchIndex:$idx",
+                        batchId = "batch-$batchIndex",
+                        rowNumber = idx,
+                        accountId = "csv_hdfc_1234",
+                        institution = "HDFC Bank",
+                        accountKind = "BANK_ACCOUNT",
+                        last4 = "1234",
+                        state = "POSTED_EXPENSE",
+                        merchantRaw = "SWIGGY $idx",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        amountPaise = 25_000L + idx,
+                        occurredAtEpochMillis = nowMillis + idx,
+                        paymentRail = "UPI",
+                        direction = "DEBIT",
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis + idx,
+                    )
+                }.chunked(chunkSize)
+                .forEach { chunk -> assertEquals(chunkSize, store.restorePassbookCsvImportedTransactionsBatch(chunk)) }
+            assertEquals(0, csvImportSpy.getAllBatchesSnapshotCalls.get())
+            assertEquals(0, csvImportSpy.getAllTransactionsSnapshotCalls.get())
+            assertEquals(expectedTxChunks, csvImportSpy.getExistingBatchIdsCalls.get())
+            assertEquals(expectedTxChunks, csvImportSpy.getTransactionsByIdsCalls.get())
+            assertEquals(batchTotal, realDb.passbookCsvImportDao().getAllBatchesSnapshot().size)
+            assertEquals(txTotal, realDb.passbookCsvImportDao().getAllTransactionsSnapshot().size)
+        }
+
+    @Test
     fun `missing parents skip child lookups and invalid-only chunks return early with zero DAO calls`() =
         runTest {
             val missingGoalContribs =
@@ -368,6 +483,98 @@ class ChunkScopedRestoreBatchSpiesTest {
                 ),
             )
             assertEquals(0, budgetSpy.getByScopeKeysAndYearMonthsCalls.get())
+        }
+
+    @Test
+    fun `missing csv parent batches skip transaction lookups with zero full-table reads`() =
+        runTest {
+            val missingBatchTxs =
+                listOf(
+                    PassbookCsvImportedTransactionBackupRecord(
+                        id = "csv_import:missing:1",
+                        batchId = "missing-batch",
+                        rowNumber = 1,
+                        accountId = "csv_hdfc_1234",
+                        institution = "HDFC Bank",
+                        accountKind = "BANK_ACCOUNT",
+                        last4 = "1234",
+                        state = "POSTED_EXPENSE",
+                        merchantRaw = "SWIGGY",
+                        merchantNormalized = "swiggy",
+                        merchantDisplayName = "Swiggy",
+                        amountPaise = 10_000L,
+                        occurredAtEpochMillis = nowMillis,
+                        paymentRail = "UPI",
+                        direction = "DEBIT",
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                )
+            assertEquals(0, store.restorePassbookCsvImportedTransactionsBatch(missingBatchTxs))
+            assertEquals(1, csvImportSpy.getExistingBatchIdsCalls.get())
+            assertEquals(0, csvImportSpy.getTransactionsByIdsCalls.get())
+            assertEquals(0, csvImportSpy.getAllBatchesSnapshotCalls.get())
+            assertEquals(0, csvImportSpy.getAllTransactionsSnapshotCalls.get())
+        }
+
+    @Test
+    fun `invalid-only net worth and csv batch chunks return early with zero DAO calls`() =
+        runTest {
+            assertEquals(
+                0,
+                store.restorePassbookManualAccountsBatch(
+                    listOf(
+                        PassbookManualAccountBackupRecord(
+                            accountId = "   ",
+                            name = "Blank Id",
+                            side = "ASSET",
+                            category = "FIXED_DEPOSIT",
+                            currentBalancePaise = 1_000L,
+                            createdAtEpochMillis = nowMillis,
+                            updatedAtEpochMillis = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(0, netWorthSpy.getManualAccountsByIdsCalls.get())
+
+            assertEquals(
+                0,
+                store.restorePassbookNetWorthSnapshotsBatch(
+                    listOf(
+                        PassbookNetWorthSnapshotBackupRecord(
+                            snapshotId = "snap-bad-month",
+                            monthKey = "not-a-month",
+                            liquidAssetsPaise = 0L,
+                            manualAssetsPaise = 0L,
+                            cardDuesPaise = 0L,
+                            manualLiabilitiesPaise = 0L,
+                            netWorthPaise = 0L,
+                            capturedAtEpochMillis = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(0, netWorthSpy.getSnapshotsByIdsOrMonthKeysCalls.get())
+
+            assertEquals(
+                0,
+                store.restorePassbookCsvImportBatchesBatch(
+                    listOf(
+                        PassbookCsvImportBatchBackupRecord(
+                            batchId = "  ",
+                            fileName = "stmt.csv",
+                            sourcePreset = "GENERIC",
+                            totalRows = 1,
+                            importedCount = 1,
+                            duplicateSkippedCount = 0,
+                            errorCount = 0,
+                            importedAtEpochMillis = nowMillis,
+                        ),
+                    ),
+                ),
+            )
+            assertEquals(0, csvImportSpy.getBatchesByIdsCalls.get())
         }
 
     private class SpyPassbookDao(
@@ -557,6 +764,73 @@ class ChunkScopedRestoreBatchSpiesTest {
         override suspend fun getSettlementLinksByIds(settlementIds: List<String>): List<PassbookIouSettlementLinkEntity> {
             getSettlementLinksByIdsCalls.incrementAndGet()
             return delegate.getSettlementLinksByIds(settlementIds)
+        }
+    }
+
+    private class SpyPassbookNetWorthDao(
+        private val delegate: PassbookNetWorthDao,
+    ) : PassbookNetWorthDao by delegate {
+        val getAllManualAccountsSnapshotCalls = AtomicInteger()
+        val getAllSnapshotsSnapshotCalls = AtomicInteger()
+        val getManualAccountsByIdsCalls = AtomicInteger()
+        val getSnapshotsByIdsOrMonthKeysCalls = AtomicInteger()
+
+        override suspend fun getAllManualAccountsSnapshot(): List<PassbookManualAccountEntity> {
+            getAllManualAccountsSnapshotCalls.incrementAndGet()
+            return delegate.getAllManualAccountsSnapshot()
+        }
+
+        override suspend fun getAllSnapshotsSnapshot(): List<PassbookNetWorthSnapshotEntity> {
+            getAllSnapshotsSnapshotCalls.incrementAndGet()
+            return delegate.getAllSnapshotsSnapshot()
+        }
+
+        override suspend fun getManualAccountsByIds(accountIds: List<String>): List<PassbookManualAccountEntity> {
+            getManualAccountsByIdsCalls.incrementAndGet()
+            return delegate.getManualAccountsByIds(accountIds)
+        }
+
+        override suspend fun getSnapshotsByIdsOrMonthKeys(
+            snapshotIds: List<String>,
+            monthKeys: List<String>,
+        ): List<PassbookNetWorthSnapshotEntity> {
+            getSnapshotsByIdsOrMonthKeysCalls.incrementAndGet()
+            return delegate.getSnapshotsByIdsOrMonthKeys(snapshotIds, monthKeys)
+        }
+    }
+
+    private class SpyPassbookCsvImportDao(
+        private val delegate: PassbookCsvImportDao,
+    ) : PassbookCsvImportDao by delegate {
+        val getAllBatchesSnapshotCalls = AtomicInteger()
+        val getAllTransactionsSnapshotCalls = AtomicInteger()
+        val getBatchesByIdsCalls = AtomicInteger()
+        val getExistingBatchIdsCalls = AtomicInteger()
+        val getTransactionsByIdsCalls = AtomicInteger()
+
+        override suspend fun getAllBatchesSnapshot(): List<ImportedStatementBatchEntity> {
+            getAllBatchesSnapshotCalls.incrementAndGet()
+            return delegate.getAllBatchesSnapshot()
+        }
+
+        override suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity> {
+            getAllTransactionsSnapshotCalls.incrementAndGet()
+            return delegate.getAllTransactionsSnapshot()
+        }
+
+        override suspend fun getBatchesByIds(batchIds: List<String>): List<ImportedStatementBatchEntity> {
+            getBatchesByIdsCalls.incrementAndGet()
+            return delegate.getBatchesByIds(batchIds)
+        }
+
+        override suspend fun getExistingBatchIds(batchIds: List<String>): List<String> {
+            getExistingBatchIdsCalls.incrementAndGet()
+            return delegate.getExistingBatchIds(batchIds)
+        }
+
+        override suspend fun getTransactionsByIds(transactionIds: List<String>): List<ImportedFinancialTransactionEntity> {
+            getTransactionsByIdsCalls.incrementAndGet()
+            return delegate.getTransactionsByIds(transactionIds)
         }
     }
 }
