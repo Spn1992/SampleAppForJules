@@ -63,7 +63,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -116,6 +115,7 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -2135,9 +2135,10 @@ private fun ReminderCardHeader(
                 )
                 if (totalPaise != null && totalPaise > 0L) {
                     val fraction = (item.paidAmountPaise.toFloat() / totalPaise.toFloat()).coerceIn(0f, 1f)
-                    LinearProgressIndicator(
-                        progress = { fraction },
+                    AccessibleProgressIndicator(
+                        contentDescription = progressText,
                         modifier = Modifier.fillMaxWidth(),
+                        progress = { fraction },
                     )
                 }
             }

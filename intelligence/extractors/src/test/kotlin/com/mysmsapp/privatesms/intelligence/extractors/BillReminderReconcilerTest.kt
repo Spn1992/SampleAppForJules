@@ -1115,6 +1115,81 @@ class RuPayUpiBillReminderReconcilerTest {
 
         assertTrue(matches.isEmpty())
     }
+
+    @Test
+    fun `prefers unique exact remaining-balance match over partial-payment candidates from same provider`() {
+        val exactBill =
+            OpenBillReminderCandidate(
+                reminderId = "bescom-exact-1001",
+                status = ReminderStatus.ACTIVE,
+                title = "BESCOM Electricity Bill 1",
+                providerName = "BESCOM",
+                amountPaise = 100_100L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val largerBill =
+            exactBill.copy(
+                reminderId = "bescom-larger-1002",
+                title = "BESCOM Electricity Bill 2",
+                amountPaise = 100_200L,
+            )
+        val payment =
+            settledPayment(
+                id = "txn-bescom-1001",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = "BESCOM",
+                merchantNormalized = "bescom",
+                merchantDisplayName = "BESCOM",
+                amountPaise = 100_100L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(largerBill, exactBill), listOf(payment))
+
+        assertEquals(1, matches.size)
+        val match = matches.single()
+        assertEquals("bescom-exact-1001", match.reminderId)
+        assertEquals("txn-bescom-1001", match.matchedTransactionId)
+        assertEquals(100_100L, match.matchedAmountPaise)
+        assertFalse(match.isPartialPayment)
+    }
+
+    @Test
+    fun `skips ambiguous partial payment when multiple open bills exceed payment amount without an exact match`() {
+        val billOne =
+            OpenBillReminderCandidate(
+                reminderId = "bescom-partial-tie-1",
+                status = ReminderStatus.ACTIVE,
+                title = "BESCOM Electricity Bill 1",
+                providerName = "BESCOM",
+                amountPaise = 150_000L,
+                eventEpochMillis = dueDateTs,
+                billSmsTimestampEpochMillis = billSmsTs,
+            )
+        val billTwo =
+            billOne.copy(
+                reminderId = "bescom-partial-tie-2",
+                title = "BESCOM Electricity Bill 2",
+                amountPaise = 200_000L,
+            )
+        val partialPayment =
+            settledPayment(
+                id = "txn-bescom-partial-tie",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = TransactionDirection.DEBIT,
+                merchantRaw = "BESCOM",
+                merchantNormalized = "bescom",
+                merchantDisplayName = "BESCOM",
+                amountPaise = 100_000L,
+                occurredAtEpochMillis = billSmsTs + dayMs,
+            )
+
+        val matches = reconciler.reconcile(listOf(billOne, billTwo), listOf(partialPayment))
+
+        assertTrue(matches.isEmpty())
+    }
 }
 
 @Suppress("LongParameterList")
