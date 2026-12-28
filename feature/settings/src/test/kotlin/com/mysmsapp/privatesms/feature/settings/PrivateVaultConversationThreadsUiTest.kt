@@ -40,6 +40,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -862,6 +866,76 @@ class PrivateVaultConversationThreadsUiTest {
         composeRule.onNodeWithTag("vault_composer_send_btn").assertIsEnabled().performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("+15551112222"), capturedReplyAddresses)
+    }
+
+    @Test
+    fun threadSmsEnvelopesFlow_stopsCollectingBelowStartedAndResumesOnStarted() {
+        val envelopesFlow = MutableSharedFlow<List<ArchivedSmsEnvelopeEntity>>(replay = 0, extraBufferCapacity = 1)
+        val lifecycleOwner = TestLifecycleOwner()
+        val inboundEnvelope = sampleSmsEnvelope(101L, "Initial inbound 101", Telephony.Sms.MESSAGE_TYPE_INBOX)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                MySmsTheme {
+                    PrivateVaultManagementScreen(
+                        isUnlocked = true,
+                        vaultMessages = listOf(inboundAlice, outboundAlice),
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                        onObserveThreadSmsEnvelopes = { envelopesFlow },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("vault_item_102").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, envelopesFlow.subscriptionCount.value)
+
+        envelopesFlow.tryEmit(listOf(inboundEnvelope, sampleSmsEnvelope(102L, "Initial outbound 102", Telephony.Sms.MESSAGE_TYPE_SENT)))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Initial outbound 102").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            lifecycleOwner.moveTo(Lifecycle.Event.ON_PAUSE)
+            lifecycleOwner.moveTo(Lifecycle.Event.ON_STOP)
+        }
+        composeRule.waitForIdle()
+        assertEquals(Lifecycle.State.CREATED, lifecycleOwner.lifecycle.currentState)
+        assertEquals(0, envelopesFlow.subscriptionCount.value)
+
+        envelopesFlow.tryEmit(listOf(inboundEnvelope, sampleSmsEnvelope(102L, "Stopped emission 102", Telephony.Sms.MESSAGE_TYPE_SENT)))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Stopped emission 102").assertDoesNotExist()
+        composeRule.onNodeWithText("Initial outbound 102").assertIsDisplayed()
+
+        composeRule.runOnIdle { lifecycleOwner.moveTo(Lifecycle.Event.ON_START) }
+        composeRule.waitForIdle()
+        assertEquals(Lifecycle.State.STARTED, lifecycleOwner.lifecycle.currentState)
+        assertEquals(1, envelopesFlow.subscriptionCount.value)
+
+        envelopesFlow.tryEmit(listOf(inboundEnvelope, sampleSmsEnvelope(102L, "Resumed outbound 102", Telephony.Sms.MESSAGE_TYPE_SENT)))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Resumed outbound 102").assertIsDisplayed()
+    }
+
+    private class TestLifecycleOwner : LifecycleOwner {
+        private val registry = LifecycleRegistry(this)
+
+        init {
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+
+        override val lifecycle: Lifecycle
+            get() = registry
+
+        fun moveTo(event: Lifecycle.Event) {
+            registry.handleLifecycleEvent(event)
+        }
     }
 
     private fun sampleConversationMessages(count: Int): List<PrivateVaultConversationItem> =
