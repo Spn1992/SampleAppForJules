@@ -8,7 +8,9 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PassbookActivitySortUnitTest {
@@ -137,6 +139,184 @@ class PassbookActivitySortUnitTest {
         day1OldestSorted.activityCalendarMonth
         assertEquals(initialCalendarComputes, cache.calendarBaseIndexComputeCount.get())
     }
+
+    @Test
+    fun derivedCache_cachesSortedSettledAndMandateCapsAcrossRepeatedReadsForAllNonDefaultOrders() {
+        val nonDefaultOrders =
+            listOf(
+                PassbookActivitySortOrder.OLDEST_FIRST,
+                PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW,
+                PassbookActivitySortOrder.AMOUNT_LOW_TO_HIGH,
+                PassbookActivitySortOrder.MERCHANT_A_TO_Z,
+            )
+
+        for (sortOrder in nonDefaultOrders) {
+            val cache = PassbookDerivedCache()
+            val state = sampleUiState(cache).copy(activitySortOrder = sortOrder)
+
+            val firstSettled = state.filteredSettledActivity
+            val secondSettled = state.filteredSettledActivity
+            assertSame(firstSettled, secondSettled)
+            assertEquals(1, cache.sortedActivityComputeCount.get())
+
+            val firstMandates = state.filteredMandateCaps
+            val secondMandates = state.filteredMandateCaps
+            assertSame(firstMandates, secondMandates)
+            assertEquals(2, cache.sortedActivityComputeCount.get())
+
+            // visibleActivityTransactions reuses both cached sorted lists without extra sorts
+            val visibleFirst = state.visibleActivityTransactions
+            val visibleSecond = state.visibleActivityTransactions
+            assertEquals(firstSettled + firstMandates, visibleFirst)
+            assertEquals(visibleFirst, visibleSecond)
+            assertEquals(2, cache.sortedActivityComputeCount.get())
+        }
+    }
+
+    @Test
+    fun derivedCache_filteredSettledActivityCountDoesNotTriggerSorting() {
+        val cache = PassbookDerivedCache()
+        val amountSorted =
+            sampleUiState(cache).copy(activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW)
+
+        assertEquals(3, amountSorted.filteredSettledActivityCount)
+        assertEquals(0, cache.sortedActivityComputeCount.get())
+
+        val day1Date = PassbookActivityCalendarCalculator.localDateOf(DAY_1)
+        val day1AmountSorted = amountSorted.copy(selectedCalendarDate = day1Date)
+        assertEquals(2, day1AmountSorted.filteredSettledActivityCount)
+        assertEquals(0, cache.sortedActivityComputeCount.get())
+    }
+
+    @Test
+    fun derivedCache_changingSortOrderDoesNotRecomputeFilterDateOrCalendarCaches() {
+        val cache = PassbookDerivedCache()
+        val day1Date = PassbookActivityCalendarCalculator.localDateOf(DAY_1)
+        val initial = sampleUiState(cache).copy(selectedCalendarDate = day1Date)
+
+        // Prime filter, date-filtered, and calendar base index caches
+        initial.activityCalendarMonth
+        initial.filteredSettledActivity
+        val filteredComputes = cache.filteredResultComputeCount.get()
+        val dateFilteredComputes = cache.dateFilteredResultComputeCount.get()
+        val calendarComputes = cache.calendarBaseIndexComputeCount.get()
+        assertEquals(0, cache.sortedActivityComputeCount.get())
+
+        val byAmount = initial.copy(activitySortOrder = PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW)
+        val firstAmountList = byAmount.filteredSettledActivity
+        assertSame(firstAmountList, byAmount.filteredSettledActivity)
+        assertEquals(1, cache.sortedActivityComputeCount.get())
+
+        val byMerchant = initial.copy(activitySortOrder = PassbookActivitySortOrder.MERCHANT_A_TO_Z)
+        val firstMerchantList = byMerchant.filteredSettledActivity
+        assertSame(firstMerchantList, byMerchant.filteredSettledActivity)
+        assertEquals(2, cache.sortedActivityComputeCount.get())
+
+        byMerchant.activityCalendarMonth
+        assertEquals(filteredComputes, cache.filteredResultComputeCount.get())
+        assertEquals(dateFilteredComputes, cache.dateFilteredResultComputeCount.get())
+        assertEquals(calendarComputes, cache.calendarBaseIndexComputeCount.get())
+    }
+
+    @Test
+    fun derivedCache_invalidatesSortedCacheWhenFilterOrCalendarDateChanges() {
+        val cache = PassbookDerivedCache()
+        val base = sampleUiState(cache).copy(activitySortOrder = PassbookActivitySortOrder.MERCHANT_A_TO_Z)
+        val allSorted = base.filteredSettledActivity
+        assertEquals(listOf("day1-large", "day2-mid", "day1-small"), allSorted.map { it.id })
+        assertEquals(1, cache.sortedActivityComputeCount.get())
+
+        val day1Date = PassbookActivityCalendarCalculator.localDateOf(DAY_1)
+        val dateFiltered = base.copy(selectedCalendarDate = day1Date)
+        val day1Sorted = dateFiltered.filteredSettledActivity
+        assertNotSame(allSorted, day1Sorted)
+        assertEquals(listOf("day1-large", "day1-small"), day1Sorted.map { it.id })
+        assertEquals(2, cache.sortedActivityComputeCount.get())
+        assertSame(day1Sorted, dateFiltered.filteredSettledActivity)
+        assertEquals(2, cache.sortedActivityComputeCount.get())
+
+        val queryFiltered = base.copy(searchQuery = "a")
+        val querySorted = queryFiltered.filteredSettledActivity
+        assertNotSame(allSorted, querySorted)
+        assertEquals(listOf("day1-large", "day2-mid", "day1-small"), querySorted.map { it.id })
+        assertEquals(3, cache.sortedActivityComputeCount.get())
+    }
+
+    @Test
+    fun derivedCache_repeatedNonDefaultReadsOn1000TransactionsSortOnceAndOutperformUncachedSorting() {
+        val transactions = sampleBulkTransactions(count = 1_000)
+        val cache = PassbookDerivedCache()
+        val state =
+            PassbookUiState(
+                messages = emptyList(),
+                summary = sampleBulkSummary(transactions),
+                referenceTimeMillis = DAY_2,
+                activitySortOrder = PassbookActivitySortOrder.MERCHANT_A_TO_Z,
+                derivedCache = cache,
+            )
+
+        // Warm up JIT
+        sortPassbookTransactions(transactions, PassbookActivitySortOrder.MERCHANT_A_TO_Z)
+        sortPassbookTransactions(transactions, PassbookActivitySortOrder.AMOUNT_HIGH_TO_LOW)
+
+        val iterations = 50
+        val uncachedStartNanos = System.nanoTime()
+        var lastUncached: List<FinancialTransaction> = emptyList()
+        repeat(iterations) {
+            lastUncached = sortPassbookTransactions(transactions, PassbookActivitySortOrder.MERCHANT_A_TO_Z)
+        }
+        val uncachedElapsedNanos = System.nanoTime() - uncachedStartNanos
+
+        val cachedStartNanos = System.nanoTime()
+        val firstCached = state.filteredSettledActivity
+        repeat(iterations - 1) {
+            assertSame(firstCached, state.filteredSettledActivity)
+        }
+        val cachedElapsedNanos = System.nanoTime() - cachedStartNanos
+
+        assertEquals(lastUncached.map { it.id }, firstCached.map { it.id })
+        assertEquals(1, cache.sortedActivityComputeCount.get())
+        assertTrue(
+            "Expected cached repeated reads (${cachedElapsedNanos}ns) to be faster than uncached sorts (${uncachedElapsedNanos}ns)",
+            cachedElapsedNanos < uncachedElapsedNanos,
+        )
+    }
+
+    private fun sampleBulkTransactions(count: Int): List<FinancialTransaction> {
+        val currencies = listOf("INR", "INR", "INR", "inr", "USD", "usd", "EUR", "GBP")
+        val merchants = listOf("Swiggy", "  Alpha Cafe ", "Zomato", "", "   ", "Amazon India", "Uber", "Netflix")
+        return List(count) { index ->
+            val rawMerchant = merchants[index % merchants.size]
+            val merchant = if (rawMerchant.isBlank()) rawMerchant else "$rawMerchant ${index % 97}"
+            sampleTxn(
+                id = "txn-${index.toString().padStart(4, '0')}",
+                occurredAtEpochMillis = DAY_2 - (index % 30) * 60_000L,
+                merchant = merchant,
+                amountPaise = ((index * 7919) % 500_000 + 100).toLong(),
+                currencyCode = currencies[index % currencies.size],
+            )
+        }
+    }
+
+    private fun sampleBulkSummary(transactions: List<FinancialTransaction>): MonthlyPassbookSummary =
+        MonthlyPassbookSummary(
+            monthLabel = "Nov 2026",
+            netSpendPaise = transactions.sumOf { it.amountPaise },
+            settledExpenseCount = transactions.size,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = emptyList(),
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = transactions,
+            allTransactions = transactions,
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
 
     private fun sampleUiState(cache: PassbookDerivedCache): PassbookUiState {
         val day1Small = sampleTxn(id = "day1-small", occurredAtEpochMillis = DAY_1, merchant = "Zebra", amountPaise = 10_000L)
