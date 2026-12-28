@@ -71,7 +71,7 @@ interface BoundedMessageQueryDao {
     @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
-        likePattern: String,
+        likePattern: String?,
         threadId: Long,
         isOutbound: Boolean? = null,
         senderNormalizedAddress: String? = null,
@@ -85,7 +85,7 @@ interface BoundedMessageQueryDao {
     @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFilteredSubstringForAddressPage(
-        likePattern: String,
+        likePattern: String?,
         normalizedAddress: String,
         isOutbound: Boolean? = null,
         senderNormalizedAddress: String? = null,
@@ -1367,7 +1367,10 @@ interface BoundedMessageQueryDao {
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.thread_id = :threadId
           AND m.storage_state = 'PROVIDER_BACKED'
-          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (
+              :likePattern IS NULL
+              OR COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          )
           AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
           AND (
               :senderNormalizedAddress IS NULL
@@ -1393,7 +1396,10 @@ interface BoundedMessageQueryDao {
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND m.normalized_address = :normalizedAddress
           AND :normalizedAddress != ''
-          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          AND (
+              :likePattern IS NULL
+              OR COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
+          )
           AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
           AND (
               :senderNormalizedAddress IS NULL

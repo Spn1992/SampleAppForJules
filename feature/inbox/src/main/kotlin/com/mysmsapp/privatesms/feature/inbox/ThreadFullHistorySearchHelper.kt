@@ -59,7 +59,14 @@ internal data class ThreadFullHistorySearchRequest(
     val minTimestampMillis: Long? = null,
     val maxTimestampMillis: Long? = null,
     val isVaultOwnedThread: Boolean = false,
-)
+) {
+    val hasActiveFilters: Boolean
+        get() =
+            isOutboundFilter != null ||
+                !senderNormalizedAddressFilter.isNullOrEmpty() ||
+                minTimestampMillis != null ||
+                maxTimestampMillis != null
+}
 
 internal data class ThreadFullHistorySearchResult(
     val matchIds: List<String>,
@@ -99,7 +106,7 @@ internal object ThreadFullHistorySearchHelper {
         telephonyThreadRepository: TelephonyThreadRepository,
     ): ThreadFullHistorySearchResult {
         val trimmed = request.query.trim()
-        if (trimmed.isEmpty()) {
+        if (trimmed.isEmpty() && !request.hasActiveFilters) {
             return ThreadFullHistorySearchResult(matchIds = emptyList())
         }
 
@@ -191,9 +198,12 @@ internal object ThreadFullHistorySearchHelper {
             .asSequence()
             .filter { message ->
                 val isOutbound = message.sms.messageId in request.outboundMessageIds
-                message.sms.body
-                    .lowercase(Locale.ROOT)
-                    .contains(lowerQuery) &&
+                (
+                    lowerQuery.isEmpty() ||
+                        message.sms.body
+                            .lowercase(Locale.ROOT)
+                            .contains(lowerQuery)
+                ) &&
                     matchesThreadSearchFilterBounds(
                         isOutbound = isOutbound,
                         senderAddress = message.sms.sender,
@@ -216,16 +226,31 @@ internal object ThreadFullHistorySearchHelper {
         trimmedQuery: String,
         boundedMessageQueryDao: BoundedMessageQueryDao?,
     ): IndexedSubstringScanResult {
-        val dao = boundedMessageQueryDao ?: return IndexedSubstringScanResult(hits = emptyList(), isTruncated = false)
-        val likePattern =
-            buildSubstringLikePattern(trimmedQuery)
-                ?: return IndexedSubstringScanResult(hits = emptyList(), isTruncated = false)
-        val rawAddress = request.fallbackAddress.trim()
+        val dao = boundedMessageQueryDao ?: return EMPTY_INDEXED_SCAN_RESULT
+        val likePattern = buildSubstringLikePattern(trimmedQuery)
+        if (!canRunIndexedScan(likePattern, request)) {
+            return EMPTY_INDEXED_SCAN_RESULT
+        }
         val threadScope =
             ThreadSubstringScope(
                 threadId = request.threadId,
-                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(rawAddress),
+                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(request.fallbackAddress.trim()),
             )
+        return scanIndexedSubstringPages(dao, likePattern, threadScope, request, trimmedQuery)
+    }
+
+    private fun canRunIndexedScan(
+        likePattern: String?,
+        request: ThreadFullHistorySearchRequest,
+    ): Boolean = likePattern != null || request.hasActiveFilters
+
+    private suspend fun scanIndexedSubstringPages(
+        dao: BoundedMessageQueryDao,
+        likePattern: String?,
+        threadScope: ThreadSubstringScope,
+        request: ThreadFullHistorySearchRequest,
+        trimmedQuery: String,
+    ): IndexedSubstringScanResult {
         val pageLimit = request.indexedPageLimit.coerceAtLeast(1)
         val hits = ArrayList<ThreadSearchHit>()
         var cursorTimestamp = request.indexedStartCursor?.timestampMillis
@@ -254,13 +279,7 @@ internal object ThreadFullHistorySearchHelper {
 
             val hasMore = page.size > pageLimit
             val pageRows = if (hasMore) page.take(pageLimit) else page
-            appendMatchingSubstringHits(
-                pageRows = pageRows,
-                request = request,
-                trimmedQuery = trimmedQuery,
-                destination = hits,
-            )
-
+            appendMatchingSubstringHits(pageRows, request, trimmedQuery, hits)
             if (!hasMore) break
             val nextCursor = pageRows.last().meta.toIndexedSearchCursor()
             if (pagesRemaining == 0) {
@@ -277,6 +296,8 @@ internal object ThreadFullHistorySearchHelper {
             failed = queryFailed,
         )
     }
+
+    private val EMPTY_INDEXED_SCAN_RESULT = IndexedSubstringScanResult(hits = emptyList(), isTruncated = false)
 
     private suspend fun scanOlderTelephonyPages(
         request: ThreadFullHistorySearchRequest,
@@ -399,7 +420,7 @@ internal fun mergeLoadedThreadMatchIds(
     filterBounds: ThreadSearchFilterBounds = ThreadSearchFilterBounds(),
 ): List<String> {
     val trimmed = query.trim()
-    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.isEmpty() && !filterBounds.hasActiveFilters) return emptyList()
     val inMemoryMatches =
         computeThreadSearchMatchIds(
             messages = evaluatedMessages,
@@ -522,7 +543,7 @@ internal suspend fun shouldFallbackToTelephony(
 @Suppress("LongParameterList")
 private suspend fun fetchThreadSubstringPageSafely(
     dao: BoundedMessageQueryDao,
-    likePattern: String,
+    likePattern: String?,
     threadScope: ThreadSubstringScope,
     request: ThreadFullHistorySearchRequest,
     cursorTimestamp: Long?,

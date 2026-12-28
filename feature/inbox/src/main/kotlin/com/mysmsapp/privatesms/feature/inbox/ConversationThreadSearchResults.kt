@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
@@ -79,7 +80,14 @@ internal data class ThreadSearchFilterBounds(
     val senderNormalizedAddress: String? = null,
     val minTimestampMillis: Long? = null,
     val maxTimestampMillis: Long? = null,
-)
+) {
+    val hasActiveFilters: Boolean
+        get() =
+            isOutbound != null ||
+                !senderNormalizedAddress.isNullOrEmpty() ||
+                minTimestampMillis != null ||
+                maxTimestampMillis != null
+}
 
 @Immutable
 data class ThreadSearchFilterState(
@@ -233,6 +241,7 @@ internal fun ConversationThreadSearchResultsList(
     isSearchingFullHistory: Boolean,
     onSelectResult: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onClearFilters: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val extendedColors = LocalPrivateSmsExtendedColors.current
@@ -248,10 +257,11 @@ internal fun ConversationThreadSearchResultsList(
                 .testTag("conversation_thread_search_results_list_container"),
     ) {
         if (orderedResults.isEmpty()) {
+            val isFilteredEmptyState = !isSearchingFullHistory && hasActiveFilters
             val emptyMessage =
                 when {
-                    query.isBlank() -> stringResource(R.string.inbox_thread_search_results_empty_query)
                     isSearchingFullHistory -> stringResource(R.string.inbox_thread_search_scanning_history)
+                    query.isBlank() && !hasActiveFilters -> stringResource(R.string.inbox_thread_search_results_empty_query)
                     hasActiveFilters -> stringResource(R.string.inbox_thread_search_results_empty_filtered)
                     else -> stringResource(R.string.inbox_thread_search_results_empty_matches)
                 }
@@ -263,11 +273,30 @@ internal fun ConversationThreadSearchResultsList(
                         .testTag("conversation_thread_search_results_empty"),
                 contentAlignment = Alignment.Center,
             ) {
-                AccessibleInlineStatusText(
-                    text = emptyMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AccessibleInlineStatusText(
+                        text = emptyMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                    if (isFilteredEmptyState && onClearFilters != null) {
+                        TextButton(
+                            onClick = onClearFilters,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_thread_search_clear_filters"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.inbox_thread_search_clear_filters),
+                                color = colors.primary,
+                            )
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(

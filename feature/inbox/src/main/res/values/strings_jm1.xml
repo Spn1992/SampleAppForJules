@@ -168,6 +168,7 @@
     <string name="inbox_thread_search_results_empty_query">Type a keyword to search this conversation</string>
     <string name="inbox_thread_search_results_empty_matches">No matching messages found</string>
     <string name="inbox_thread_search_results_empty_filtered">No matching messages for the selected filters</string>
+    <string name="inbox_thread_search_clear_filters">Clear filters</string>
     <string name="inbox_thread_search_result_jump_action">Jump to message</string>
     <string name="inbox_thread_search_custom_range_title">Filter search by date range</string>
     <string name="inbox_thread_search_custom_range_open_bound">Any</string>

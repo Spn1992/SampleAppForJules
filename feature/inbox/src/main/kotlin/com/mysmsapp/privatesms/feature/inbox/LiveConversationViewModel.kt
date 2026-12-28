@@ -2502,8 +2502,10 @@ class LiveConversationViewModel(
                 previousActiveMatchId = previousActiveMatchId,
                 nextMatches = nextSearchMatches,
             )
+        val isSearchActive =
+            current.threadSearchQuery.isNotBlank() || current.threadSearchFilter.hasActiveFilters
         val nextHighlightedId =
-            if (current.threadSearchQuery.isNotBlank()) {
+            if (isSearchActive) {
                 nextSearchMatches.getOrNull(nextActiveSearchIndex)
             } else {
                 current.highlightedMessageId
@@ -4549,6 +4551,12 @@ class LiveConversationViewModel(
         restartThreadSearch(query = query, filter = _uiState.value.threadSearchFilter)
     }
 
+    fun clearThreadSearchFilters() {
+        val current = _uiState.value
+        if (!current.threadSearchFilter.hasActiveFilters) return
+        restartThreadSearch(query = current.threadSearchQuery, filter = ThreadSearchFilterState())
+    }
+
     internal fun setVaultOwnedThreadForTest(isVaultOwned: Boolean) {
         _uiState.update { it.copy(isVaultOwnedThread = isVaultOwned) }
     }
@@ -4564,9 +4572,10 @@ class LiveConversationViewModel(
         threadSearchMatchTimestampsById.clear()
         val trimmed = query.trim()
         val filterBounds = filter.toQueryBounds()
+        val isSearchActive = trimmed.isNotEmpty() || filter.hasActiveFilters
         val isVaultOwned = _uiState.value.isVaultOwnedThread
         val shouldSearchHistory =
-            !isVaultOwned && trimmed.isNotEmpty() && (boundedMessageQueryDao != null || hasMoreOlderMessages)
+            !isVaultOwned && isSearchActive && (boundedMessageQueryDao != null || hasMoreOlderMessages)
 
         _uiState.update { current ->
             val hits =
@@ -4578,7 +4587,7 @@ class LiveConversationViewModel(
                 )
             val matches = hits.map { it.messageId }
             val activeIndex = if (matches.isNotEmpty()) matches.lastIndex else -1
-            val highlighted = if (trimmed.isNotEmpty()) matches.getOrNull(activeIndex) else deepLinkHighlightedMessageId
+            val highlighted = if (isSearchActive) matches.getOrNull(activeIndex) else deepLinkHighlightedMessageId
             current.copy(
                 isThreadSearchOpen = true,
                 threadSearchQuery = query,
@@ -4717,7 +4726,8 @@ class LiveConversationViewModel(
         val indexedCursor = nextIndexedThreadSearchScanCursor
         val hasContinuationCursor = telephonyCursor != null || indexedCursor != null
         val canSearchFullHistory = currentState.isThreadSearchOpen && !currentState.isVaultOwnedThread
-        if (!canSearchFullHistory || trimmed.isEmpty() || !hasContinuationCursor) {
+        val isSearchActive = trimmed.isNotEmpty() || filter.hasActiveFilters
+        if (!canSearchFullHistory || !isSearchActive || !hasContinuationCursor) {
             return
         }
 

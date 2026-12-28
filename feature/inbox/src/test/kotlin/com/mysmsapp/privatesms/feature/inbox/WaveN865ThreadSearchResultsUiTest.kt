@@ -384,6 +384,80 @@ class WaveN865ThreadSearchResultsUiTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
+    @Suppress("LongMethod")
+    @Test
+    fun `blank query with active filters shows counter respects scanning precedence and renders 48dp Clear filters CTA`() {
+        var filterState by mutableStateOf(ThreadSearchFilterState(senderFilter = ThreadSearchSenderFilter.FromMe))
+        var isSearchingFullHistory by mutableStateOf(true)
+        var clearFiltersClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    ConversationThreadSearchTopBar(
+                        query = "",
+                        matchCount = 2,
+                        activeMatchIndex = 0,
+                        hasMoreOlderMessages = false,
+                        isLoadingOlderMessages = false,
+                        onQueryChange = {},
+                        onCloseClick = {},
+                        onPreviousMatchClick = {},
+                        onNextMatchClick = {},
+                        onLoadOlderClick = {},
+                        filterState = filterState,
+                    )
+                    ConversationThreadSearchResultsList(
+                        query = "",
+                        results = emptyList(),
+                        senderDisplayNamesByAddress = emptyMap(),
+                        fallbackContactName = "Alice Smith",
+                        hasActiveFilters = filterState.hasActiveFilters,
+                        isSearchingFullHistory = isSearchingFullHistory,
+                        onSelectResult = {},
+                        onClearFilters = {
+                            clearFiltersClicks++
+                            filterState = ThreadSearchFilterState()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Counter is visible on blank query when filters are active
+        composeRule
+            .onNodeWithTag("conversation_thread_search_counter")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("1 / 2").assertIsDisplayed()
+
+        // Scanning status takes precedence over keyword prompt and filtered empty state even when query is blank
+        composeRule
+            .onNodeWithText("Searching conversation history…")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        // Filtered empty state appears on blank query once scanning finishes, with 48dp Clear filters CTA
+        isSearchingFullHistory = false
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("No matching messages for the selected filters")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("conversation_thread_search_clear_filters")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        composeRule.waitForIdle()
+        assertEquals(1, clearFiltersClicks)
+        assertFalse(filterState.hasActiveFilters)
+        composeRule
+            .onNodeWithText("Type a keyword to search this conversation")
+            .assertIsDisplayed()
+    }
+
     @Test
     fun `result row exposes button role onClickLabel and reflows sender and timestamp at 320dp and 2x font`() {
         val longSender = "Dr. Alexandra Montgomery-Wellington"
