@@ -31,6 +31,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.VaultContactValidationError
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactSaveResult
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -54,6 +57,7 @@ import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
@@ -119,6 +123,8 @@ fun VaultAndRecycleBinStatefulRoute(
     attachmentUriLoader: MmsAttachmentUriLoader? = null,
     carrierConfigResolver: MmsCarrierConfigResolver? = null,
     attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
+    preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
+    contactsResolver: ContactsResolver? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -129,6 +135,8 @@ fun VaultAndRecycleBinStatefulRoute(
     val discreetDisabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_disabled)
     val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
     val recycleBinRetentionSaveErrorMsg = stringResource(R.string.recycle_bin_retention_save_error)
+    val privateContactRemovedStatusMsg = stringResource(R.string.private_vault_contact_removed_status)
+    val privateContactSaveFailedMsg = stringResource(R.string.private_vault_contact_save_failed)
     val feedback =
         remember(scope, accessibilityManager) {
             VaultRouteFeedbackCoordinator(
@@ -200,6 +208,13 @@ fun VaultAndRecycleBinStatefulRoute(
         )
     val effectiveRetentionStore = retentionControls.store
     val recycleBinRetentionWindow = retentionControls.selectedWindow
+    val directChatControls =
+        rememberVaultDirectChatControls(
+            preRegisteredContactsStore = preRegisteredContactsStore,
+            contactsResolver = contactsResolver,
+            destination = destination,
+            vaultSessionMode = vaultSessionMode,
+        )
 
     val biometricAvailability by rememberBiometricAvailability(
         biometricAuthenticator = biometricAuthenticator,
@@ -402,6 +417,9 @@ fun VaultAndRecycleBinStatefulRoute(
         attachmentPreparer = attachmentPreparer,
         onBeginExternalPickerHandoff = pickerHandoffGuard::beginPickerHandoff,
         onEndExternalPickerHandoff = pickerHandoffGuard::endPickerHandoff,
+        directChatControls = directChatControls,
+        privateContactRemovedStatusMsg = privateContactRemovedStatusMsg,
+        privateContactSaveFailedMsg = privateContactSaveFailedMsg,
         modifier = modifier,
     )
 
@@ -731,6 +749,9 @@ private fun VaultDestinationContent(
     attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
     onBeginExternalPickerHandoff: () -> Unit = {},
     onEndExternalPickerHandoff: () -> Unit = {},
+    directChatControls: VaultDirectChatControls = VaultDirectChatControls(),
+    privateContactRemovedStatusMsg: String = "",
+    privateContactSaveFailedMsg: String = "",
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -1151,6 +1172,13 @@ private fun VaultDestinationContent(
                             } else {
                                 runVaultGuarded {
                                     withContext(Dispatchers.IO) {
+                                        if (thread.threadId <= 0L) {
+                                            directChatControls.store?.registerContact(
+                                                rawAddress = replyAddress,
+                                                displayName = thread.displayTitle.takeIf { it != replyAddress },
+                                                nowMillis = clockMillis(),
+                                            )
+                                        }
                                         handler.sendVaultSmsSuspend(
                                             threadId = thread.threadId,
                                             recipient = replyAddress,
@@ -1185,6 +1213,13 @@ private fun VaultDestinationContent(
                             } else {
                                 runVaultGuarded {
                                     withContext(Dispatchers.IO) {
+                                        if (thread.threadId <= 0L) {
+                                            directChatControls.store?.registerContact(
+                                                rawAddress = replyAddress,
+                                                displayName = thread.displayTitle.takeIf { it != replyAddress },
+                                                nowMillis = clockMillis(),
+                                            )
+                                        }
                                         handler.sendVaultMmsSuspend(
                                             threadId = thread.threadId,
                                             recipient = replyAddress,
@@ -1233,6 +1268,56 @@ private fun VaultDestinationContent(
                 retryingMessageIds = retryingMessageIds,
                 onShowTransientMessage = { message -> feedback.showTransientFeedback(message) },
                 snackbarHostState = feedback.snackbarHostState,
+                preRegisteredContacts = directChatControls.preRegisteredContacts,
+                onRegisterPrivateContact =
+                    directChatControls.store?.let { store ->
+                        { rawAddress, displayName ->
+                            authSessionManager.onVaultUserInteraction()
+                            if (!authSessionManager.isUnlocked.value) {
+                                VaultPreRegisteredContactSaveResult(
+                                    contact = null,
+                                    error = VaultContactValidationError.INVALID_ADDRESS,
+                                )
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    store.registerContact(
+                                        rawAddress = rawAddress,
+                                        displayName = displayName,
+                                        nowMillis = clockMillis(),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                onRemovePrivateContact =
+                    directChatControls.store?.let { store ->
+                        { normalizedAddress ->
+                            authSessionManager.onVaultUserInteraction()
+                            if (authSessionManager.isUnlocked.value) {
+                                launchGuardedVaultMutation(
+                                    scope = scope,
+                                    feedback = feedback,
+                                    errorMessage = privateContactSaveFailedMsg,
+                                    retryLabel = strings.retryActionLabel,
+                                    precondition = { authSessionManager.isUnlocked.value },
+                                    mutation = {
+                                        withContext(Dispatchers.IO) {
+                                            store.removeContact(
+                                                addressOrNormalized = normalizedAddress,
+                                                nowMillis = clockMillis(),
+                                            )
+                                        }
+                                    },
+                                    onSuccess = { removed ->
+                                        if (removed) {
+                                            feedback.showTransientFeedback(privateContactRemovedStatusMsg)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    },
+                contactsResolver = directChatControls.contactsResolver,
                 modifier = modifier,
             )
         }

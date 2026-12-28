@@ -62,18 +62,18 @@ data class PrivateVaultThreadSummary(
     val address: String,
     val normalizedAddress: String,
     val displayTitle: String,
-    val latestMessage: MessageMetaRecord,
-    val messages: List<MessageMetaRecord>,
+    val latestMessage: MessageMetaRecord? = null,
+    val messages: List<MessageMetaRecord> = emptyList(),
     val replyAddress: String? = resolveSingleSmsReplyAddress(address),
 ) {
     val messageCount: Int
         get() = messages.size
 
     val latestTimestampMillis: Long
-        get() = latestMessage.timestampMillis
+        get() = latestMessage?.timestampMillis ?: 0L
 
     val latestPreview: String
-        get() = latestMessage.previewSummary
+        get() = latestMessage?.previewSummary.orEmpty()
 
     val messageIds: List<Long>
         get() = messages.map { it.messageMetaId }
@@ -135,7 +135,7 @@ fun groupVaultMessagesByThread(messages: List<MessageMetaRecord>): List<PrivateV
         .map { (key, threadMessages) -> buildPrivateVaultThreadSummary(key, threadMessages) }
         .sortedWith(
             compareByDescending<PrivateVaultThreadSummary> { it.latestTimestampMillis }
-                .thenByDescending { it.latestMessage.messageMetaId },
+                .thenByDescending { it.latestMessage?.messageMetaId ?: 0L },
         )
 }
 
