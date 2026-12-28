@@ -317,13 +317,13 @@ private suspend fun indexXmlPreviewForViewer(
             xmlSource.openInputStream()
                 ?: throw IOException(
                     resources?.getString(R.string.backup_xml_open_file_error)
-                        ?: "Could not open selected XML file",
+                        ?: "Could not open selected backup file",
                 )
         stream.use { input ->
-            indexer.indexSyncTechXmlStream(
+            indexer.indexPlaintextBackupStream(
                 context = environment.context,
                 cacheRoot = environment.cacheRoot,
-                xmlInputStream = input,
+                inputStream = input,
             )
         }
     }

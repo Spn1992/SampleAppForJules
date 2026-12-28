@@ -2705,10 +2705,22 @@ class BackupSettingsViewModel
             }
         }
 
+        fun onDismissRestorePreviewError() {
+            _uiState.update { state ->
+                val pending = state.pendingRestorePreview ?: return@update state
+                if (pending.viewerErrorMessage == null) {
+                    state
+                } else {
+                    state.copy(pendingRestorePreview = pending.copy(viewerErrorMessage = null))
+                }
+            }
+        }
+
         fun onViewPendingRestorePreview() {
             val pending = _uiState.value.pendingRestorePreview ?: return
+            val cleanPending = pending.copy(viewerErrorMessage = null)
             val environment = archiveViewerEnvironment ?: return reportArchiveViewerMissingEnvironment()
-            beginArchiveViewerIndexing(displayName = pending.displayName, clearPendingPreview = true)
+            beginArchiveViewerIndexing(displayName = cleanPending.displayName, clearPendingPreview = true)
             archiveViewerJob =
                 viewModelScope.launch {
                     try {
@@ -2717,7 +2729,7 @@ class BackupSettingsViewModel
                         val session =
                             indexArchiveForViewerFromPreview(
                                 environment = environment,
-                                pendingPreview = pending,
+                                pendingPreview = cleanPending,
                                 archiveStreamOpener = archiveStreamOpener,
                                 restoreStagingDirectoryProvider = restoreStagingDirectoryProvider,
                                 ioDispatcher = effectiveIoDispatcher,
@@ -2732,7 +2744,7 @@ class BackupSettingsViewModel
                             )
                         activateArchiveViewerSession(session)
                     } catch (e: CancellationException) {
-                        clearPendingRestorePreview(pending)
+                        clearPendingRestorePreview(cleanPending)
                         throw e
                     } catch (e: Exception) {
                         val fallback =
@@ -2743,10 +2755,8 @@ class BackupSettingsViewModel
                         val message = sanitizeBackupErrorMessage(e.message, fallback)
                         _uiState.update {
                             it.copy(
-                                pendingRestorePreview = pending,
+                                pendingRestorePreview = cleanPending.copy(viewerErrorMessage = message),
                                 archiveViewer = null,
-                                statusMessage = message,
-                                statusKind = BackupStatusKind.ERROR,
                             )
                         }
                     }
@@ -2842,15 +2852,21 @@ class BackupSettingsViewModel
         }
 
         private fun reportArchiveViewerMissingEnvironment() {
-            _uiState.update {
-                it.copy(
-                    statusMessage =
-                        resources.resolveString(
-                            R.string.backup_viewer_load_error,
-                            "Could not open this backup archive for viewing.",
-                        ),
-                    statusKind = BackupStatusKind.ERROR,
+            val message =
+                resources.resolveString(
+                    R.string.backup_viewer_load_error,
+                    "Could not open this backup archive for viewing.",
                 )
+            _uiState.update { state ->
+                val pending = state.pendingRestorePreview
+                if (pending != null) {
+                    state.copy(pendingRestorePreview = pending.copy(viewerErrorMessage = message))
+                } else {
+                    state.copy(
+                        statusMessage = message,
+                        statusKind = BackupStatusKind.ERROR,
+                    )
+                }
             }
         }
 
