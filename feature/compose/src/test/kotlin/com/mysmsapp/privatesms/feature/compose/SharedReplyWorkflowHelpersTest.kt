@@ -150,7 +150,7 @@ class SharedReplyWorkflowHelpersTest {
                     uri = "content://media/external/images/media/10",
                     contentType = "text/plain",
                     displayName = "note.txt",
-                    sizeBytes = 4L,
+                    sizeBytes = 0L,
                 )
             val started = CompletableDeferred<Unit>()
             val gate = CompletableDeferred<Unit>()
@@ -215,7 +215,7 @@ class SharedReplyWorkflowHelpersTest {
                     uri = "content://media/external/images/media/11",
                     contentType = "text/plain",
                     displayName = "first.txt",
-                    sizeBytes = 4L,
+                    sizeBytes = 0L,
                 )
             val secondAttachment =
                 DraftMmsAttachment(
