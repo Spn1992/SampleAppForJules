@@ -135,18 +135,29 @@ private fun CashflowForecastControls(
         }
     }
 
+    val incomeDisplay =
+        if (includeRecurringIncome && forecast.hasInferredIncomeBaseline) {
+            passbookMaskedAmountDisplay(forecast.inferredMonthlyIncomePaise, hideBalances)
+        } else {
+            null
+        }
     val baselineNote =
         when {
             !includeRecurringIncome -> stringResource(R.string.passbook_cashflow_forecast_bills_only_note)
-            forecast.hasInferredIncomeBaseline -> {
-                val incomeDisplay = passbookMaskedAmountDisplay(forecast.inferredMonthlyIncomePaise, hideBalances)
+            incomeDisplay != null ->
                 stringResource(R.string.passbook_cashflow_forecast_income_baseline_note, incomeDisplay.visualText)
-            }
             else -> stringResource(R.string.passbook_cashflow_forecast_income_unavailable_note)
+        }
+    val baselineNoteSpoken =
+        if (hideBalances && incomeDisplay != null) {
+            stringResource(R.string.passbook_cashflow_forecast_income_baseline_note, incomeDisplay.spokenText)
+        } else {
+            null
         }
     PrivateSmsToggleRow(
         title = stringResource(R.string.passbook_cashflow_forecast_include_income),
         subtitle = baselineNote,
+        subtitleContentDescription = baselineNoteSpoken,
         checked = includeRecurringIncome,
         onCheckedChange = { onToggleIncludeRecurringIncome() },
         modifier = Modifier.testTag(PassbookAnalyticsTestTags.CASHFLOW_FORECAST_INCLUDE_INCOME_TOGGLE),
