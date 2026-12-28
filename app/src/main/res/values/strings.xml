@@ -77,8 +77,16 @@
         <item quantity="other">Block %1$d senders?</item>
     </plurals>
     <plurals name="inbox_block_senders_confirm_body">
-        <item quantity="one">Future messages from this sender will move to Blocked &amp; Spam quarantine. No SMS messages will be deleted.</item>
-        <item quantity="other">Future messages from these %1$d unique senders will move to Blocked &amp; Spam quarantine. No SMS messages will be deleted.</item>
+        <item quantity="one">Existing and future messages from this sender will move to Blocked &amp; Spam quarantine and be hidden from your inbox. No SMS messages will be deleted.</item>
+        <item quantity="other">Existing and future messages from these %1$d unique senders will move to Blocked &amp; Spam quarantine and be hidden from your inbox. No SMS messages will be deleted.</item>
+    </plurals>
+    <plurals name="inbox_block_senders_confirm_trusted_warning">
+        <item quantity="one">1 selected sender is in Trusted Senders and will be removed from Trusted Senders.</item>
+        <item quantity="other">%1$d selected senders are in Trusted Senders and will be removed from Trusted Senders.</item>
+    </plurals>
+    <plurals name="inbox_block_senders_confirm_skipped_groups">
+        <item quantity="one">1 group chat cannot be blocked and will be skipped.</item>
+        <item quantity="other">%1$d group chats cannot be blocked and will be skipped.</item>
     </plurals>
 
     <!-- Inbox sorting status -->
@@ -240,22 +248,34 @@
         <item quantity="other">Moved %1$d conversations to %2$s and saved rule.</item>
     </plurals>
     <plurals name="inbox_feedback_blocked_senders">
-        <item quantity="one">Blocked 1 sender. Moved to quarantine; no messages deleted.</item>
-        <item quantity="other">Blocked %1$d senders. Moved to quarantine; no messages deleted.</item>
+        <item quantity="one">Blocked 1 sender. Hidden from inbox and moved to quarantine; no messages deleted.</item>
+        <item quantity="other">Blocked %1$d senders. Hidden from inbox and moved to quarantine; no messages deleted.</item>
     </plurals>
     <plurals name="inbox_feedback_blocked_senders_with_already">
-        <item quantity="one">Blocked 1 sender (%2$d already blocked).</item>
-        <item quantity="other">Blocked %1$d senders (%2$d already blocked).</item>
+        <item quantity="one">Blocked 1 sender (%2$d already blocked). Hidden from inbox and moved to quarantine; no messages deleted.</item>
+        <item quantity="other">Blocked %1$d senders (%2$d already blocked). Hidden from inbox and moved to quarantine; no messages deleted.</item>
     </plurals>
     <plurals name="inbox_feedback_senders_already_blocked">
         <item quantity="one">1 selected sender is already blocked.</item>
         <item quantity="other">All %1$d selected senders are already blocked.</item>
+    </plurals>
+    <plurals name="inbox_feedback_blocked_senders_untrusted_suffix">
+        <item quantity="one">Removed 1 sender from Trusted Senders.</item>
+        <item quantity="other">Removed %1$d senders from Trusted Senders.</item>
+    </plurals>
+    <plurals name="inbox_feedback_blocked_senders_skipped_groups_suffix">
+        <item quantity="one">Skipped 1 group chat.</item>
+        <item quantity="other">Skipped %1$d group chats.</item>
     </plurals>
     <string name="inbox_feedback_block_senders_none_blockable">No blockable single-sender addresses selected.</string>
     <string name="inbox_feedback_block_senders_failed">Could not block selected senders. Try again.</string>
     <plurals name="inbox_feedback_unblocked_senders">
         <item quantity="one">Unblocked 1 sender.</item>
         <item quantity="other">Unblocked %1$d senders.</item>
+    </plurals>
+    <plurals name="inbox_feedback_restored_trusted_senders">
+        <item quantity="one">Restored 1 sender to Trusted Senders.</item>
+        <item quantity="other">Restored %1$d senders to Trusted Senders.</item>
     </plurals>
     <string name="inbox_feedback_undo_block_senders_failed">Could not undo sender block. Try again.</string>
 

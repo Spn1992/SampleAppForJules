@@ -128,20 +128,31 @@ data class BatchBlockSendersResult(
     val skippedInvalidCount: Int,
     val createdRuleIds: List<String> = emptyList(),
     val reEnabledRuleIds: List<String> = emptyList(),
+    val removedTrustedSenders: List<String> = emptyList(),
 ) {
     val newlyActiveCount: Int
         get() = blockedCount + reEnabledCount
 
+    val removedTrustedCount: Int
+        get() = removedTrustedSenders.size
+
     val canUndo: Boolean
-        get() = createdRuleIds.isNotEmpty() || reEnabledRuleIds.isNotEmpty()
+        get() =
+            createdRuleIds.isNotEmpty() ||
+                reEnabledRuleIds.isNotEmpty() ||
+                removedTrustedSenders.isNotEmpty()
 }
 
 data class RollbackBlockedSendersResult(
     val deletedRuleCount: Int,
     val disabledRuleCount: Int,
+    val restoredTrustedSenderCount: Int = 0,
 ) {
     val revertedCount: Int
         get() = deletedRuleCount + disabledRuleCount
+
+    val hasAnyReverted: Boolean
+        get() = revertedCount > 0 || restoredTrustedSenderCount > 0
 }
 
 sealed interface Report1909DispatchResult {
@@ -1133,9 +1144,11 @@ class BlockingRepository internal constructor(
                     nowEpochMillis = nowEpochMillis,
                 )
             }
-        if (outcome.result.newlyActiveCount > 0) {
+        if (outcome.result.newlyActiveCount > 0 || outcome.result.removedTrustedSenders.isNotEmpty()) {
             latestPreviewSnapshot = null
-            mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
+            if (outcome.numericSenderPatternsToMirror.isNotEmpty()) {
+                mirrorSystemChangesIfEnabled(numbersToBlock = outcome.numericSenderPatternsToMirror)
+            }
         }
         return outcome.result
     }
@@ -1187,6 +1200,11 @@ class BlockingRepository internal constructor(
             }
         }
         persistSenderRuleEntities(entitiesToUpsert)
+        val removedTrustedSenders =
+            removeMatchingTrustedSendersInTransaction(
+                senderAddresses = uniqueSenders.values,
+                nowEpochMillis = nowEpochMillis,
+            )
         return UpsertEnabledSenderRulesOutcome(
             result =
                 BatchBlockSendersResult(
@@ -1196,9 +1214,50 @@ class BlockingRepository internal constructor(
                     skippedInvalidCount = skippedInvalidCount,
                     createdRuleIds = createdRuleIds,
                     reEnabledRuleIds = reEnabledRuleIds,
+                    removedTrustedSenders = removedTrustedSenders,
                 ),
             numericSenderPatternsToMirror = numericSenderPatternsToMirror,
         )
+    }
+
+    private suspend fun removeMatchingTrustedSendersInTransaction(
+        senderAddresses: Collection<String>,
+        nowEpochMillis: Long,
+    ): List<String> {
+        val currentTrustedSenders = trustedSenderStore.getTrustedSenders()
+        if (currentTrustedSenders.isEmpty()) return emptyList()
+        val candidateKeys = buildTrustedMatchKeys(senderAddresses)
+        if (candidateKeys.isEmpty()) return emptyList()
+        val removed = mutableListOf<String>()
+        for (trustedEntry in currentTrustedSenders) {
+            val trustedKey = TrustedSenderMatcher.normalizeComparisonKey(trustedEntry)
+            if (trustedKey.isEmpty() || trustedKey !in candidateKeys) continue
+            when (val result = trustedSenderStore.removeTrustedSender(trustedEntry, nowEpochMillis)) {
+                TrustedSenderMutationResult.Success -> removed.add(trustedEntry)
+                is TrustedSenderMutationResult.StorageError ->
+                    throw result.cause ?: IllegalStateException("Failed to remove trusted sender during bulk block")
+                TrustedSenderMutationResult.NotFound,
+                TrustedSenderMutationResult.Duplicate,
+                TrustedSenderMutationResult.Invalid,
+                -> Unit
+            }
+        }
+        return removed
+    }
+
+    private fun buildTrustedMatchKeys(senderAddresses: Collection<String>): Set<String> {
+        val keys = HashSet<String>(senderAddresses.size)
+        for (address in senderAddresses) {
+            val key = TrustedSenderMatcher.normalizeComparisonKey(address)
+            if (key.isNotEmpty()) {
+                keys.add(key)
+            }
+            val headerSuffix = TrustedSenderMatcher.extractHeaderSuffix(address)
+            if (headerSuffix != null) {
+                keys.add(headerSuffix)
+            }
+        }
+        return keys
     }
 
     private fun buildEnabledSenderRuleEntity(
@@ -1227,17 +1286,32 @@ class BlockingRepository internal constructor(
     suspend fun rollbackBlockedSenders(
         createdRuleIds: List<String>,
         reEnabledRuleIds: List<String>,
+        removedTrustedSenders: List<String> = emptyList(),
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): RollbackBlockedSendersResult {
         val uniqueCreatedIds = createdRuleIds.distinct()
         val uniqueReEnabledIds = reEnabledRuleIds.distinct().filterNot { it in uniqueCreatedIds }
-        if (uniqueCreatedIds.isEmpty() && uniqueReEnabledIds.isEmpty()) {
-            return RollbackBlockedSendersResult(deletedRuleCount = 0, disabledRuleCount = 0)
+        val uniqueRemovedTrustedSenders =
+            removedTrustedSenders
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        if (uniqueCreatedIds.isEmpty() && uniqueReEnabledIds.isEmpty() && uniqueRemovedTrustedSenders.isEmpty()) {
+            return RollbackBlockedSendersResult(
+                deletedRuleCount = 0,
+                disabledRuleCount = 0,
+                restoredTrustedSenderCount = 0,
+            )
         }
+        val ruleIdsToCheck = uniqueCreatedIds + uniqueReEnabledIds
         val rulesToUnblock =
-            blockRuleDao
-                .getRulesByIds(uniqueCreatedIds + uniqueReEnabledIds)
-                .filter { it.isEnabled && it.isNumericSenderRule() }
+            if (ruleIdsToCheck.isNotEmpty()) {
+                blockRuleDao
+                    .getRulesByIds(ruleIdsToCheck)
+                    .filter { it.isEnabled && it.isNumericSenderRule() }
+            } else {
+                emptyList()
+            }
         val db = database
         val result =
             if (db != null) {
@@ -1245,6 +1319,7 @@ class BlockingRepository internal constructor(
                     rollbackSenderRulesInternal(
                         createdRuleIds = uniqueCreatedIds,
                         reEnabledRuleIds = uniqueReEnabledIds,
+                        removedTrustedSenders = uniqueRemovedTrustedSenders,
                         nowEpochMillis = nowEpochMillis,
                     )
                 }
@@ -1252,14 +1327,17 @@ class BlockingRepository internal constructor(
                 rollbackSenderRulesInternal(
                     createdRuleIds = uniqueCreatedIds,
                     reEnabledRuleIds = uniqueReEnabledIds,
+                    removedTrustedSenders = uniqueRemovedTrustedSenders,
                     nowEpochMillis = nowEpochMillis,
                 )
             }
-        if (result.revertedCount > 0) {
+        if (result.hasAnyReverted) {
             latestPreviewSnapshot = null
-            mirrorSystemChangesIfEnabled(
-                numbersToUnblock = rulesToUnblock.map { it.pattern },
-            )
+            if (rulesToUnblock.isNotEmpty()) {
+                mirrorSystemChangesIfEnabled(
+                    numbersToUnblock = rulesToUnblock.map { it.pattern },
+                )
+            }
         }
         return result
     }
@@ -1267,6 +1345,7 @@ class BlockingRepository internal constructor(
     private suspend fun rollbackSenderRulesInternal(
         createdRuleIds: List<String>,
         reEnabledRuleIds: List<String>,
+        removedTrustedSenders: List<String>,
         nowEpochMillis: Long,
     ): RollbackBlockedSendersResult {
         val deletedCount =
@@ -1285,10 +1364,31 @@ class BlockingRepository internal constructor(
             } else {
                 0
             }
+        val restoredTrustedCount = restoreTrustedSendersInTransaction(removedTrustedSenders, nowEpochMillis)
         return RollbackBlockedSendersResult(
             deletedRuleCount = deletedCount,
             disabledRuleCount = disabledCount,
+            restoredTrustedSenderCount = restoredTrustedCount,
         )
+    }
+
+    private suspend fun restoreTrustedSendersInTransaction(
+        removedTrustedSenders: List<String>,
+        nowEpochMillis: Long,
+    ): Int {
+        var restoredCount = 0
+        for (trustedSender in removedTrustedSenders) {
+            when (val result = trustedSenderStore.addTrustedSender(trustedSender, nowEpochMillis)) {
+                TrustedSenderMutationResult.Success -> restoredCount += 1
+                is TrustedSenderMutationResult.StorageError ->
+                    throw result.cause ?: IllegalStateException("Failed to restore trusted sender during rollback")
+                TrustedSenderMutationResult.Duplicate,
+                TrustedSenderMutationResult.Invalid,
+                TrustedSenderMutationResult.NotFound,
+                -> Unit
+            }
+        }
+        return restoredCount
     }
 
     suspend fun setRuleEnabled(

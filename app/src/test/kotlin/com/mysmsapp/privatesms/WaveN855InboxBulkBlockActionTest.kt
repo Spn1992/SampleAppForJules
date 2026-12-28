@@ -5,6 +5,9 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,8 +28,12 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -35,7 +42,9 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.UnavailableSystemBlockedNumbersProvider
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.feature.blocking.BatchBlockSendersResult
+import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
+import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
 import dagger.Lazy
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -154,7 +163,7 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithText("Block 2 senders?").assertIsDisplayed()
         composeRule
             .onNodeWithText(
-                "Future messages from these 2 unique senders will move to Blocked & Spam quarantine. No SMS messages will be deleted.",
+                "Existing and future messages from these 2 unique senders will move to Blocked & Spam quarantine and be hidden from your inbox. No SMS messages will be deleted.",
             ).assertIsDisplayed()
 
         composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CANCEL_BUTTON).assertHeightIsAtLeast(48.dp).performClick()
@@ -230,7 +239,7 @@ class WaveN855InboxBulkBlockActionTest {
         composeRule.onNodeWithText("Block 1 sender?").assertIsDisplayed()
         composeRule
             .onNodeWithText(
-                "Future messages from this sender will move to Blocked & Spam quarantine. No SMS messages will be deleted.",
+                "Existing and future messages from this sender will move to Blocked & Spam quarantine and be hidden from your inbox. No SMS messages will be deleted. 2 group chats cannot be blocked and will be skipped.",
             ).assertIsDisplayed()
     }
 
@@ -340,7 +349,10 @@ class WaveN855InboxBulkBlockActionTest {
                 assertEquals(0, blockResult.alreadyBlockedCount)
 
                 val banner = InboxBulkBlockHelper.formatBlockResultBanner(context.resources, blockResult)
-                assertEquals("Blocked 2 senders. Moved to quarantine; no messages deleted.", banner.message)
+                assertEquals(
+                    "Blocked 2 senders. Hidden from inbox and moved to quarantine; no messages deleted.",
+                    banner.message,
+                )
                 assertFalse(banner.isError)
                 assertTrue(banner.offerUndo)
 
@@ -349,8 +361,9 @@ class WaveN855InboxBulkBlockActionTest {
                         .rollbackSenders(
                             createdRuleIds = blockResult.createdRuleIds,
                             reEnabledRuleIds = blockResult.reEnabledRuleIds,
-                            rollbackAction = { created, reEnabled ->
-                                repo.rollbackBlockedSenders(created, reEnabled)
+                            removedTrustedSenders = blockResult.removedTrustedSenders,
+                            rollbackAction = { created, reEnabled, removedTrusted ->
+                                repo.rollbackBlockedSenders(created, reEnabled, removedTrusted)
                             },
                             ioDispatcher = Dispatchers.Unconfined,
                         ).getOrThrow()
@@ -383,10 +396,18 @@ class WaveN855InboxBulkBlockActionTest {
                 assertFalse(alreadyBanner.offerUndo)
 
                 val mixed = repo.blockQuarantinedSenders(listOf("+919820144110", "AD-DEALS-P"))
-                val mixedBanner = InboxBulkBlockHelper.formatBlockResultBanner(context.resources, mixed)
+                val mixedBanner =
+                    InboxBulkBlockHelper.formatBlockResultBanner(
+                        resources = context.resources,
+                        result = mixed,
+                        skippedNonBlockableCount = 2,
+                    )
                 assertEquals(1, mixed.newlyActiveCount)
                 assertEquals(1, mixed.alreadyBlockedCount)
-                assertEquals("Blocked 1 sender (1 already blocked).", mixedBanner.message)
+                assertEquals(
+                    "Blocked 1 sender (1 already blocked). Hidden from inbox and moved to quarantine; no messages deleted. Skipped 2 group chats.",
+                    mixedBanner.message,
+                )
                 assertFalse(mixedBanner.isError)
                 assertTrue(mixedBanner.offerUndo)
 
@@ -402,4 +423,177 @@ class WaveN855InboxBulkBlockActionTest {
                 db.close()
             }
         }
+
+    @Test
+    fun selectionMode_trustedSenderAndGroupSelection_warnsInDialogAndReportsUntrustedAndSkippedInBanner() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val threads =
+            listOf(
+                thread(1L, "AD-HDFCBK", "HDFC Bank"),
+                thread(2L, "+919820100001, +919820100002", "Family Group"),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(threads.size),
+                    threads = threads,
+                    trustedSenders = listOf("HDFCBK"),
+                    onOpenSettingsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).performTouchInput { longClick() }
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_SELECT_ALL_BUTTON).performClick()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_BLOCK_BUTTON).performClick()
+
+        composeRule.onNodeWithTag(InboxTestTags.BLOCK_SENDERS_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Existing and future messages from this sender will move to Blocked & Spam quarantine and be hidden from your inbox. No SMS messages will be deleted. 1 selected sender is in Trusted Senders and will be removed from Trusted Senders. 1 group chat cannot be blocked and will be skipped.",
+            ).assertIsDisplayed()
+
+        val banner =
+            InboxBulkBlockHelper.formatBlockResultBanner(
+                resources = context.resources,
+                result =
+                    BatchBlockSendersResult(
+                        blockedCount = 1,
+                        reEnabledCount = 0,
+                        alreadyBlockedCount = 0,
+                        skippedInvalidCount = 0,
+                        createdRuleIds = listOf("rule-1"),
+                        removedTrustedSenders = listOf("HDFCBK"),
+                    ),
+                skippedNonBlockableCount = 1,
+            )
+        assertEquals(
+            "Blocked 1 sender. Hidden from inbox and moved to quarantine; no messages deleted. Removed 1 sender from Trusted Senders. Skipped 1 group chat.",
+            banner.message,
+        )
+        assertTrue(banner.offerUndo)
+    }
+
+    private fun senderRuleItem(
+        ruleId: String,
+        pattern: String,
+    ): BlockRuleItem =
+        BlockRuleItem(
+            ruleId = ruleId,
+            type = BlockRuleType.SENDER,
+            pattern = pattern,
+            createdAtEpochMillis = 1_000L,
+            kind = BlockingRuleKind.SENDER,
+            isEnabled = true,
+        )
+
+    private fun searchMessageRecord(
+        id: Long,
+        address: String,
+        title: String,
+        summary: String,
+    ): MessageMetaRecord =
+        MessageMetaRecord(
+            messageMetaId = id,
+            threadId = id,
+            address = address,
+            protocol = MessageProtocol.SMS,
+            providerMessageId = 100L + id,
+            storageState = MessageStorageState.PROVIDER_BACKED,
+            originBeforeTrash = null,
+            timestampMillis = id * 1_000L,
+            isRead = false,
+            displayTitle = title,
+            previewSummary = summary,
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+        )
+
+    @Test
+    fun inboxBlockedSenderFilter_hidesBlockedSingleSendersUpdatesUnreadAndArchivedAndRestoresOnUndo() {
+        val threads =
+            listOf(
+                thread(1L, "+91 98201 44110", "Spammer One").copy(unreadCount = 2),
+                thread(2L, "AD-BANK-P", "Trusted Bank").copy(unreadCount = 1),
+                thread(3L, "+919820100001, +919820100002", "Family Group").copy(unreadCount = 1),
+                thread(4L, "AD-ARCHIVED", "Archived Spam").copy(isArchived = true, unreadCount = 1),
+            )
+        var activeFilter by mutableStateOf(InboxBlockedSenderFilter.EMPTY)
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(threads.size),
+                    threads = threads,
+                    blockedSenderFilter = activeFilter,
+                    onOpenSettingsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).assertIsDisplayed()
+
+        composeRule.runOnUiThread {
+            activeFilter =
+                InboxBlockedSenderFilter.compile(
+                    rules =
+                        listOf(
+                            senderRuleItem("r1", "+919820144110"),
+                            senderRuleItem("r2", "AD-BANK-P"),
+                            senderRuleItem("r3", "AD-ARCHIVED"),
+                        ),
+                    trustedSenders = listOf("AD-BANK-P"),
+                )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:2")).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:3")).assertIsDisplayed()
+        composeRule.onNodeWithText("Unread (2)").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ARCHIVED)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:4")).assertDoesNotExist()
+
+        composeRule.runOnUiThread {
+            activeFilter = InboxBlockedSenderFilter.EMPTY
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:4")).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES)).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:1")).assertIsDisplayed()
+        composeRule.onNodeWithText("Unread (4)").assertIsDisplayed()
+    }
+
+    @Test
+    fun inboxBlockedSenderFilter_filtersSearchMessagesAndRespectsTrustedSenders() {
+        val activeFilter =
+            InboxBlockedSenderFilter.compile(
+                rules =
+                    listOf(
+                        senderRuleItem("r1", "+919820144110"),
+                        senderRuleItem("r2", "AD-BANK-P"),
+                    ),
+                trustedSenders = listOf("AD-BANK-P"),
+            )
+        val searchMessages =
+            listOf(
+                searchMessageRecord(1L, "+91 98201 44110", "Spammer One", "Promo"),
+                searchMessageRecord(2L, "AD-BANK-P", "Trusted Bank", "Statement"),
+            )
+        assertEquals(listOf(2L), activeFilter.filterVisibleSearchMessages(searchMessages).map { it.messageMetaId })
+        assertEquals(
+            listOf(1L, 2L),
+            InboxBlockedSenderFilter.EMPTY.filterVisibleSearchMessages(searchMessages).map { it.messageMetaId },
+        )
+    }
 }
