@@ -582,12 +582,15 @@ class SqlCipherTelephonySmsBatchIngestor(
         val coordinator = scheduleCoordinator ?: return
         if (settledTransactions.isEmpty()) return
         runCatching {
-            val openBillEntities = coordinator.getOpenBillRemindersForReconciliation()
-            if (openBillEntities.isEmpty()) return@runCatching
+            val openBillBundles = coordinator.getOpenBillRemindersWithPaymentsForReconciliation()
+            if (openBillBundles.isEmpty()) return@runCatching
             val billSmsIds =
-                openBillEntities
-                    .mapNotNull { entity -> entity.sourceMessageId?.takeIf { it > 0L }?.let { "sms:$it" } }
-                    .distinct()
+                openBillBundles
+                    .mapNotNull { bundle ->
+                        bundle.reminder.sourceMessageId
+                            ?.takeIf { it > 0L }
+                            ?.let { "sms:$it" }
+                    }.distinct()
             val billSmsTimestampsById =
                 if (billSmsIds.isEmpty()) {
                     emptyMap()
@@ -596,22 +599,26 @@ class SqlCipherTelephonySmsBatchIngestor(
                         .getSmsByIds(billSmsIds)
                         .associate { record -> record.smsId to record.timestampEpochMillis }
                 }
-            val candidates = buildOpenBillReminderCandidates(openBillEntities, billSmsTimestampsById)
+            val candidates = buildOpenBillReminderCandidates(openBillBundles, billSmsTimestampsById)
             val matches =
                 billReminderReconciler.reconcile(
                     openReminders = candidates,
                     transactions = settledTransactions,
                 )
             if (matches.isNotEmpty()) {
-                coordinator.completeAutoReconciledBills(
-                    matchedPaymentsByReminderId =
-                        matches.associate { match ->
-                            match.reminderId to
-                                AutoReconciledBillPayment(
-                                    matchedTransactionId = match.matchedTransactionId,
-                                    paymentEpochMillis = match.matchedPaymentEpochMillis,
-                                )
+                val paymentsByReminderId =
+                    matches.groupBy(
+                        keySelector = { it.reminderId },
+                        valueTransform = { match ->
+                            AutoReconciledBillPayment(
+                                matchedTransactionId = match.matchedTransactionId,
+                                paymentEpochMillis = match.matchedPaymentEpochMillis,
+                                amountPaise = match.matchedAmountPaise.takeIf { it > 0L },
+                            )
                         },
+                    )
+                coordinator.recordAutoReconciledBillPayments(
+                    paymentsByReminderId = paymentsByReminderId,
                     nowEpochMillis = nowMs,
                 )
             }
@@ -621,10 +628,11 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     private fun buildOpenBillReminderCandidates(
-        openBillEntities: List<com.mysmsapp.privatesms.core.database.ReminderEntity>,
+        openBillBundles: List<com.mysmsapp.privatesms.core.database.ReminderWithSchedules>,
         billSmsTimestampsById: Map<String, Long>,
     ): List<OpenBillReminderCandidate> =
-        openBillEntities.map { entity ->
+        openBillBundles.map { bundle ->
+            val entity = bundle.reminder
             val status =
                 runCatching { ReminderStatus.valueOf(entity.status) }
                     .getOrDefault(ReminderStatus.ACTIVE)
@@ -633,6 +641,10 @@ class SqlCipherTelephonySmsBatchIngestor(
                     ?.takeIf { it > 0L }
                     ?.let { msgId -> billSmsTimestampsById["sms:$msgId"] }
                     ?: entity.createdAtEpochMillis
+            val reconciledTxnIds =
+                bundle.payments
+                    .mapNotNull { it.linkedTransactionId?.takeIf(String::isNotBlank) }
+                    .toSet()
             OpenBillReminderCandidate(
                 reminderId = entity.reminderId,
                 reminderType = ReminderType.BILL,
@@ -646,6 +658,8 @@ class SqlCipherTelephonySmsBatchIngestor(
                 userModifiedAtEpochMillis = entity.userModifiedAtEpochMillis,
                 lastReconciledPaymentEpochMillis = entity.lastReconciledPaymentEpochMillis,
                 lastReconciledTransactionId = entity.lastReconciledTransactionId,
+                paidAmountPaise = bundle.paidAmountPaise,
+                reconciledTransactionIds = reconciledTxnIds,
             )
         }
 

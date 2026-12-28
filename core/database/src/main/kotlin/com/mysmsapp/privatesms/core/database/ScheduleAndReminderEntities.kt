@@ -6,6 +6,8 @@ import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Relation
@@ -111,6 +113,52 @@ data class ReminderScheduleEntity(
     val updatedAtEpochMillis: Long,
 )
 
+object ReminderPaymentSource {
+    const val MANUAL: String = "MANUAL"
+    const val AUTO_RECONCILED: String = "AUTO_RECONCILED"
+}
+
+@Entity(
+    tableName = "reminder_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = ReminderEntity::class,
+            parentColumns = ["reminder_id"],
+            childColumns = ["reminder_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["reminder_id", "paid_at_epoch_millis"], name = "idx_rem_pay_reminder_time"),
+        Index(
+            value = ["reminder_id", "linked_transaction_id"],
+            unique = true,
+            name = "idx_rem_pay_reminder_txn",
+        ),
+    ],
+)
+data class ReminderPaymentEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "payment_id")
+    val paymentId: String,
+    @ColumnInfo(name = "reminder_id")
+    val reminderId: String,
+    @ColumnInfo(name = "amount_paise")
+    val amountPaise: Long,
+    @ColumnInfo(name = "paid_at_epoch_millis")
+    val paidAtEpochMillis: Long,
+    @ColumnInfo(name = "source_type")
+    val sourceType: String,
+    @ColumnInfo(name = "note")
+    val note: String? = null,
+    @ColumnInfo(name = "linked_transaction_id")
+    val linkedTransactionId: String? = null,
+    @ColumnInfo(name = "cycle_event_epoch_millis")
+    val cycleEventEpochMillis: Long,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+)
+
 data class ReminderWithSchedules(
     @Embedded
     val reminder: ReminderEntity,
@@ -119,7 +167,28 @@ data class ReminderWithSchedules(
         entityColumn = "reminder_id",
     )
     val schedules: List<ReminderScheduleEntity>,
-)
+    @Relation(
+        parentColumn = "reminder_id",
+        entityColumn = "reminder_id",
+    )
+    val payments: List<ReminderPaymentEntity> = emptyList(),
+) {
+    val currentCyclePayments: List<ReminderPaymentEntity>
+        get() =
+            payments
+                .filter { it.cycleEventEpochMillis == reminder.eventEpochMillis }
+                .sortedWith(
+                    compareByDescending<ReminderPaymentEntity> { it.paidAtEpochMillis }
+                        .thenByDescending { it.createdAtEpochMillis }
+                        .thenBy { it.paymentId },
+                )
+
+    val paidAmountPaise: Long
+        get() = currentCyclePayments.sumOf { it.amountPaise.coerceAtLeast(0L) }
+
+    val remainingAmountPaise: Long?
+        get() = reminder.amountPaise?.let { total -> (total - paidAmountPaise).coerceAtLeast(0L) }
+}
 
 data class PendingActiveReminderSchedule(
     @Embedded
@@ -696,6 +765,72 @@ interface ReminderScheduleDao {
         """,
     )
     suspend fun getOpenBillReminders(): List<ReminderEntity>
+
+    @Transaction
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'ACTIVE'
+          AND r.reminder_type = 'BILL'
+          AND r.amount_paise IS NOT NULL
+          AND r.amount_paise > 0
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        UNION ALL
+        SELECT r.* FROM reminders r
+        WHERE r.status = 'SUGGESTED'
+          AND r.reminder_type = 'BILL'
+          AND r.amount_paise IS NOT NULL
+          AND r.amount_paise > 0
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        ORDER BY event_epoch_millis ASC
+        """,
+    )
+    suspend fun getOpenBillRemindersWithSchedules(): List<ReminderWithSchedules>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReminderPaymentIgnoreConflict(payment: ReminderPaymentEntity): Long
+
+    @Query(
+        """
+        SELECT * FROM reminder_payments
+        WHERE reminder_id = :reminderId
+        ORDER BY paid_at_epoch_millis DESC, created_at_epoch_millis DESC, payment_id ASC
+        """,
+    )
+    suspend fun getPaymentsForReminder(reminderId: String): List<ReminderPaymentEntity>
+
+    @Query("SELECT * FROM reminder_payments WHERE payment_id = :paymentId LIMIT 1")
+    suspend fun getPaymentById(paymentId: String): ReminderPaymentEntity?
+
+    @Query("DELETE FROM reminder_payments WHERE payment_id = :paymentId")
+    suspend fun deletePaymentById(paymentId: String): Int
+
+    @Query(
+        """
+        UPDATE reminder_payments
+        SET cycle_event_epoch_millis = :newCycleEventEpochMillis
+        WHERE reminder_id = :reminderId
+          AND cycle_event_epoch_millis = :oldCycleEventEpochMillis
+        """,
+    )
+    suspend fun updatePaymentCycleEventEpochMillis(
+        reminderId: String,
+        oldCycleEventEpochMillis: Long,
+        newCycleEventEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET updated_at_epoch_millis = :updatedAtEpochMillis,
+            user_modified_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun markReminderUserModified(
+        reminderId: String,
+        updatedAtEpochMillis: Long,
+    )
 
     @Query(
         """

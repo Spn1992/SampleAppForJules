@@ -193,10 +193,14 @@ data class SmartReminderItem(
     val umnOrMandateRef: String?,
     val accountLast4: String,
     val state: ReminderLifecycleState,
+    val paidAmountPaise: Long = 0L,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(accountLast4)
     }
+
+    val remainingAmountPaise: Long
+        get() = (amountPaise - paidAmountPaise.coerceAtLeast(0L)).coerceAtLeast(0L)
 }
 
 data class SpendBreakdownBucket(

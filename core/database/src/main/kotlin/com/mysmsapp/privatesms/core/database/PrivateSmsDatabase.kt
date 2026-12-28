@@ -3634,6 +3634,43 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v64 -> v65: Non-destructive idempotent additive migration creating the `reminder_payments`
+     * child ledger table with `ON DELETE CASCADE` to `reminders` and indices on
+     * `(reminder_id, paid_at_epoch_millis)` and unique `(reminder_id, linked_transaction_id)`
+     * to track manual and auto-reconciled partial bill payments per billing cycle.
+     */
+    val MIGRATION_64_65: Migration =
+        object : Migration(64, 65) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `reminder_payments` (
+                        `payment_id` TEXT NOT NULL,
+                        `reminder_id` TEXT NOT NULL,
+                        `amount_paise` INTEGER NOT NULL,
+                        `paid_at_epoch_millis` INTEGER NOT NULL,
+                        `source_type` TEXT NOT NULL,
+                        `note` TEXT,
+                        `linked_transaction_id` TEXT,
+                        `cycle_event_epoch_millis` INTEGER NOT NULL,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`payment_id`),
+                        FOREIGN KEY(`reminder_id`) REFERENCES `reminders`(`reminder_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_pay_reminder_time` " +
+                        "ON `reminder_payments` (`reminder_id`, `paid_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `idx_rem_pay_reminder_txn` " +
+                        "ON `reminder_payments` (`reminder_id`, `linked_transaction_id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3699,6 +3736,7 @@ object DatabaseMigrations {
             MIGRATION_61_62,
             MIGRATION_62_63,
             MIGRATION_63_64,
+            MIGRATION_64_65,
         )
 }
 
@@ -3723,6 +3761,7 @@ object DatabaseMigrations {
         MessageSearchFtsEntity::class,
         ReminderEntity::class,
         ReminderScheduleEntity::class,
+        ReminderPaymentEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
         ScheduledMessageAttachmentEntity::class,
@@ -3755,7 +3794,7 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
     ],
-    version = 64,
+    version = 65,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

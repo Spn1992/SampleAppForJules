@@ -363,6 +363,8 @@ object PassbookActivityCalendarCalculator {
             .filter { it.dueEpochMillis > 0L }
             .filter { selectedAccount == null || it.accountId == selectedAccount.accountId }
             .forEach { cardDue ->
+                val remainingDue = cardDue.remainingDuePaise
+                if (remainingDue != null && remainingDue <= 0L) return@forEach
                 val dueDate = localDateOf(cardDue.dueEpochMillis, zoneId)
                 grouped.getOrPut(dueDate) { mutableListOf() }.add(
                     PassbookCalendarBillItem(
@@ -370,7 +372,7 @@ object PassbookActivityCalendarCalculator {
                         source = PassbookCalendarBillSource.CARD_BILL_DUE,
                         dueDate = dueDate,
                         title = cardDue.providerName,
-                        amountPaise = cardDue.totalDuePaise,
+                        amountPaise = remainingDue,
                         currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
                         accountLast4 = cardDue.maskedLast4,
                         reminderId = cardDue.reminderId,

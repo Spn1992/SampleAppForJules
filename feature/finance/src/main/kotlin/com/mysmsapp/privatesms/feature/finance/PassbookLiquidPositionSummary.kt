@@ -148,7 +148,7 @@ internal fun computeLiquidBalanceSummary(
         visibleAccounts
             .asSequence()
             .filter { it.accountKind.isCreditCard }
-            .mapNotNull { cardBillDueByAccountId[it.accountId]?.totalDuePaise }
+            .mapNotNull { cardBillDueByAccountId[it.accountId]?.remainingDuePaise?.takeIf { due -> due > 0L } }
             .toList()
     val totalCardDues = cardDues.sum()
     val netPositionOrNull = totalLiquidBalance?.let { it - totalCardDues }

@@ -28,7 +28,12 @@ data class OpenBillReminderCandidate(
     val isVaultOrTrashOwned: Boolean = false,
     val lastReconciledPaymentEpochMillis: Long? = null,
     val lastReconciledTransactionId: String? = null,
-)
+    val paidAmountPaise: Long = 0L,
+    val reconciledTransactionIds: Set<String> = emptySet(),
+) {
+    val remainingAmountPaise: Long?
+        get() = amountPaise?.let { total -> (total - paidAmountPaise.coerceAtLeast(0L)).coerceAtLeast(0L) }
+}
 
 enum class BillReconciliationMatchReason {
     CARD_LAST4_AND_AMOUNT,
@@ -40,6 +45,8 @@ data class BillReminderReconciliationMatch(
     val matchedTransactionId: String,
     val matchedPaymentEpochMillis: Long,
     val matchReason: BillReconciliationMatchReason,
+    val matchedAmountPaise: Long = 0L,
+    val isPartialPayment: Boolean = false,
 )
 
 /**
@@ -50,10 +57,11 @@ data class BillReminderReconciliationMatch(
  *
  * Guardrails:
  * - Excludes `VAULT_OWNED` and `TRASH_OWNED` candidates.
- * - Requires exact `amountPaise` equality (skips missing amounts and partial payments).
+ * - Matches settled payments with `0 < amountPaise <= remainingAmountPaise` (skipping missing amounts).
+ * - Prevents duplicate credits for already reconciled transaction IDs and prior-cycle watermarks.
  * - Requires payment timestamp >= bill SMS timestamp and within the bill due window.
  * - Requires either validated masked card `last4` match ([AccountMaskValidator]) or normalized provider identity match.
- * - Skips auto-completion whenever a single payment matches more than one open bill (ambiguous tie).
+ * - Skips auto-reconciliation whenever a single payment matches more than one open bill (ambiguous tie).
  * - Honors manual user overrides by refusing to match any reminder whose `userModifiedAtEpochMillis`
  *   is newer than the matched payment timestamp.
  */
@@ -67,86 +75,100 @@ class BillReminderReconciler(
     ): List<BillReminderReconciliationMatch> {
         if (openReminders.isEmpty() || transactions.isEmpty()) return emptyList()
 
-        val billsByAmount = indexEligibleBillsByAmount(openReminders)
-        if (billsByAmount.isEmpty()) return emptyList()
+        val preparedBills = prepareEligibleBills(openReminders)
+        if (preparedBills.isEmpty()) return emptyList()
 
+        val maxRemainingPaise = preparedBills.maxOf { it.remainingPaise }
         val settledPayments =
             transactions
                 .filter { transaction ->
-                    isEligibleSettledPayment(transaction) && transaction.amountPaise in billsByAmount
+                    isEligibleSettledPayment(transaction) && transaction.amountPaise <= maxRemainingPaise
                 }.sortedWith(compareBy<FinancialTransaction> { it.occurredAtEpochMillis }.thenBy { it.id })
         if (settledPayments.isEmpty()) return emptyList()
 
         val matches = mutableListOf<BillReminderReconciliationMatch>()
-        val matchedReminderIds = HashSet<String>()
 
         for (payment in settledPayments) {
-            val bucket = billsByAmount[payment.amountPaise] ?: continue
-            val (matchedBill, reason) = findUniqueMatch(bucket, payment, matchedReminderIds) ?: continue
-            if (isBlockedByUserOverride(matchedBill, payment.occurredAtEpochMillis)) {
+            val (matchedPrepared, reason) = findUniqueMatch(preparedBills, payment) ?: continue
+            if (isBlockedByUserOverride(matchedPrepared.bill, payment.occurredAtEpochMillis)) {
                 continue
             }
-            matchedReminderIds.add(matchedBill.reminderId)
+            val isPartial = payment.amountPaise < matchedPrepared.remainingPaise
+            matchedPrepared.remainingPaise = (matchedPrepared.remainingPaise - payment.amountPaise).coerceAtLeast(0L)
+            matchedPrepared.seenTransactionIds.add(payment.id)
             matches +=
                 BillReminderReconciliationMatch(
-                    reminderId = matchedBill.reminderId,
+                    reminderId = matchedPrepared.bill.reminderId,
                     matchedTransactionId = payment.id,
                     matchedPaymentEpochMillis = payment.occurredAtEpochMillis,
                     matchReason = reason,
+                    matchedAmountPaise = payment.amountPaise,
+                    isPartialPayment = isPartial,
                 )
         }
         return matches
     }
 
-    private fun indexEligibleBillsByAmount(openReminders: List<OpenBillReminderCandidate>): HashMap<Long, List<PreparedBill>> {
-        val buckets = HashMap<Long, MutableList<PreparedBill>>()
+    private fun prepareEligibleBills(openReminders: List<OpenBillReminderCandidate>): List<PreparedBill> {
+        val prepared = mutableListOf<PreparedBill>()
         for (bill in openReminders) {
             if (!isEligibleOpenBill(bill)) continue
-            val amountPaise = bill.amountPaise ?: continue
-            val prepared =
+            val remainingPaise = bill.remainingAmountPaise ?: continue
+            if (remainingPaise <= 0L) continue
+            val seenIds = LinkedHashSet<String>(bill.reconciledTransactionIds.size + 1)
+            seenIds.addAll(bill.reconciledTransactionIds)
+            bill.lastReconciledTransactionId?.takeIf { it.isNotBlank() }?.let(seenIds::add)
+            prepared +=
                 PreparedBill(
                     bill = bill,
                     cardLast4 = extractValidatedCardLast4(bill.referenceCode),
                     normalizedProvider = normalizeProviderIdentity(bill.providerName),
+                    remainingPaise = remainingPaise,
+                    seenTransactionIds = seenIds,
                 )
-            buckets.getOrPut(amountPaise) { mutableListOf() }.add(prepared)
         }
-        return HashMap<Long, List<PreparedBill>>(buckets)
+        return prepared
     }
 
     private fun findUniqueMatch(
-        bucket: List<PreparedBill>,
+        preparedBills: List<PreparedBill>,
         payment: FinancialTransaction,
-        matchedReminderIds: Set<String>,
-    ): Pair<OpenBillReminderCandidate, BillReconciliationMatchReason>? {
+    ): Pair<PreparedBill, BillReconciliationMatchReason>? {
         val paymentKeys = PreparedPaymentKeys(payment)
-        var matchedBill: OpenBillReminderCandidate? = null
+        var matchedPrepared: PreparedBill? = null
         var matchedReason: BillReconciliationMatchReason? = null
 
-        for (preparedBill in bucket) {
-            val bill = preparedBill.bill
-            if (bill.reminderId in matchedReminderIds) continue
-            if (isRejectedByReconciledWatermark(bill, payment)) continue
+        for (preparedBill in preparedBills) {
+            if (!isCandidateEligibleForPayment(preparedBill, payment)) continue
             val reason = evaluateMatchReason(preparedBill, payment.occurredAtEpochMillis, paymentKeys) ?: continue
-            if (matchedBill != null) {
+            if (matchedPrepared != null) {
                 // Skip ambiguous multi-bill ties with early exit.
                 return null
             }
-            matchedBill = bill
+            matchedPrepared = preparedBill
             matchedReason = reason
         }
 
-        val uniqueBill = matchedBill ?: return null
+        val uniquePrepared = matchedPrepared ?: return null
         val uniqueReason = matchedReason ?: return null
-        return uniqueBill to uniqueReason
+        return uniquePrepared to uniqueReason
     }
+
+    private fun isCandidateEligibleForPayment(
+        preparedBill: PreparedBill,
+        payment: FinancialTransaction,
+    ): Boolean =
+        preparedBill.remainingPaise > 0L &&
+            payment.amountPaise <= preparedBill.remainingPaise &&
+            payment.id !in preparedBill.seenTransactionIds &&
+            !isRejectedByReconciledWatermark(preparedBill.bill, payment)
 
     private fun isEligibleOpenBill(bill: OpenBillReminderCandidate): Boolean {
         if (bill.isVaultOrTrashOwned) return false
         if (bill.reminderType != ReminderType.BILL) return false
         if (bill.status != ReminderStatus.ACTIVE && bill.status != ReminderStatus.SUGGESTED) return false
         val amount = bill.amountPaise ?: return false
-        return amount > 0L
+        return amount > 0L && (bill.remainingAmountPaise ?: 0L) > 0L
     }
 
     private fun isEligibleSettledPayment(transaction: FinancialTransaction): Boolean {
@@ -217,6 +239,8 @@ class BillReminderReconciler(
         val bill: OpenBillReminderCandidate,
         val cardLast4: String?,
         val normalizedProvider: String?,
+        var remainingPaise: Long,
+        val seenTransactionIds: MutableSet<String>,
     )
 
     private class PreparedPaymentKeys(

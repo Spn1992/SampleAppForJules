@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
@@ -515,9 +516,9 @@ class RemindersViewModel(
         for (reminder in filteredActiveReminders) {
             if (reminder.reminderType == ReminderType.BILL) {
                 unpaidBillsCount++
-                val amount = reminder.amountPaise
-                if (amount != null && amount > 0L) {
-                    unpaidBillsTotalPaise += amount
+                val remaining = reminder.remainingAmountPaise ?: reminder.amountPaise
+                if (remaining != null && remaining > 0L) {
+                    unpaidBillsTotalPaise += remaining
                 }
                 if (reminder.isOverdue) {
                     overdueBillsCount++
@@ -619,6 +620,49 @@ class RemindersViewModel(
             val metadata = resolveReminderMetadata(reminderId, title, reminderType)
             coordinator.markReminderCompleted(reminderId)
             metadata
+        }
+    }
+
+    fun onLogPartialPayment(
+        reminderId: String,
+        amountPaise: Long,
+        note: String? = null,
+    ) {
+        if (amountPaise <= 0L) return
+        runMutation(
+            failureMessageRes = R.string.reminders_error_save,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_save),
+                )
+            },
+        ) {
+            val now = currentTimeMillisProvider()
+            coordinator.logManualBillPayment(
+                reminderId = reminderId,
+                amountPaise = amountPaise,
+                paidAtEpochMillis = now,
+                note = note,
+                nowEpochMillis = now,
+            )
+        }
+    }
+
+    fun onDeleteBillPayment(paymentId: String) {
+        if (paymentId.isBlank()) return
+        runMutation(
+            failureMessageRes = R.string.reminders_error_delete,
+            onFailure = {
+                uiEventsChannel.trySend(
+                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_delete),
+                )
+            },
+        ) {
+            val now = currentTimeMillisProvider()
+            coordinator.deleteBillPayment(
+                paymentId = paymentId,
+                nowEpochMillis = now,
+            )
         }
     }
 
@@ -1275,7 +1319,7 @@ private fun resolvePrimarySchedule(bundle: ReminderWithSchedules): ReminderSched
         .ifEmpty { bundle.schedules }
         .minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 private fun mapReminderCard(
     bundle: ReminderWithSchedules,
     canScheduleExactAlarms: Boolean,
@@ -1322,6 +1366,20 @@ private fun mapReminderCard(
         hydratedFromDirectBoot = hydrated,
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
+        paidAmountPaise = bundle.paidAmountPaise,
+        remainingAmountPaise = bundle.remainingAmountPaise,
+        payments =
+            bundle.currentCyclePayments.map { payment ->
+                ReminderPaymentUiModel(
+                    paymentId = payment.paymentId,
+                    amountPaise = payment.amountPaise,
+                    paidAtEpochMillis = payment.paidAtEpochMillis,
+                    formattedPaidAt = TelephonyTimeFormatters.formatDateTime(payment.paidAtEpochMillis),
+                    isAutoReconciled = payment.sourceType == ReminderPaymentSource.AUTO_RECONCILED,
+                    note = payment.note,
+                    linkedTransactionId = payment.linkedTransactionId,
+                )
+            },
         eventEpochMillis = reminder.eventEpochMillis,
         triggerEpochMillis = triggerTime,
         referenceCode = reminder.referenceCode,
@@ -1356,6 +1414,7 @@ private fun resolveReminderModeRes(
         else -> R.string.reminders_mode_exact
     }
 
+@Suppress("LongMethod")
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = ReminderCategoryAssistSupport.resolveEffectiveReminderType(reminder)
@@ -1392,6 +1451,20 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         deliveryStatusDisplay = if (type == ReminderType.DELIVERY) DeliveryStatusDisplay.Delivered else null,
         providerName = reminder.providerName,
         amountPaise = reminder.amountPaise,
+        paidAmountPaise = bundle.paidAmountPaise,
+        remainingAmountPaise = bundle.remainingAmountPaise,
+        payments =
+            bundle.currentCyclePayments.map { payment ->
+                ReminderPaymentUiModel(
+                    paymentId = payment.paymentId,
+                    amountPaise = payment.amountPaise,
+                    paidAtEpochMillis = payment.paidAtEpochMillis,
+                    formattedPaidAt = TelephonyTimeFormatters.formatDateTime(payment.paidAtEpochMillis),
+                    isAutoReconciled = payment.sourceType == ReminderPaymentSource.AUTO_RECONCILED,
+                    note = payment.note,
+                    linkedTransactionId = payment.linkedTransactionId,
+                )
+            },
         eventEpochMillis = reminder.eventEpochMillis,
         triggerEpochMillis = reminder.eventEpochMillis,
         referenceCode = reminder.referenceCode,
