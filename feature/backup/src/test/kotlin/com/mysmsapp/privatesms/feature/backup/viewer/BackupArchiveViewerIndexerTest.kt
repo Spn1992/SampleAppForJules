@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -294,4 +296,178 @@ class BackupArchiveViewerIndexerTest {
                 assertEquals(2, hits.totalCount)
             }
         }
+
+    @Test
+    fun indexPlaintextBackupStream_indexesPlaintextV1JsonAndSkipsMalformedEntries() =
+        runTest {
+            val cacheRoot = tempFolder.newFolder("json_v1_viewer_cache")
+            val json =
+                """
+                {
+                  "format": "mysmsapp_plaintext_v1",
+                  "exportedAt": "2026-01-15T10:00:00Z",
+                  "messages": [
+                    {
+                      "sender": "+15551112222",
+                      "timestampEpochMs": 1700000001000,
+                      "direction": "RECEIVED",
+                      "body": "Hello from plaintext v1 JSON"
+                    },
+                    {
+                      "address": "+15551112222",
+                      "timestampIso": "2026-01-15T10:05:00Z",
+                      "direction": "SENT",
+                      "body": "Reply with ISO timestamp"
+                    },
+                    "not-an-object",
+                    {
+                      "sender": "",
+                      "timestampEpochMs": 1700000003000,
+                      "body": "Missing sender should be skipped"
+                    },
+                    {
+                      "sender": "+15559990000",
+                      "timestampEpochMs": 0,
+                      "body": "Invalid timestamp should be skipped"
+                    }
+                  ]
+                }
+                """.trimIndent()
+
+            val indexer = BackupArchiveViewerIndexer(factoryProvider = testFactoryProvider)
+            val result =
+                indexer.indexPlaintextBackupStream(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    inputStream = ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)),
+                )
+
+            val dbFile = result.store.dbFile
+            result.use { indexed ->
+                assertEquals(2, indexed.preview.smsCount)
+                assertEquals(0, indexed.preview.mmsCount)
+
+                val convs = indexed.store.getConversationsPage(includeProtected = false)
+                assertEquals(1, convs.totalCount)
+                assertEquals(2, convs.items[0].messageCount)
+
+                val msgs = indexed.store.getMessagesPage("+15551112222", includeProtected = false)
+                assertEquals(2, msgs.totalCount)
+                assertEquals("Hello from plaintext v1 JSON", msgs.items[0].body)
+                assertTrue(msgs.items[0].isIncoming)
+                assertEquals("Reply with ISO timestamp", msgs.items[1].body)
+                assertFalse(msgs.items[1].isIncoming)
+            }
+            assertFalse("Ephemeral DB must be deleted on close", dbFile.exists())
+        }
+
+    @Test
+    fun indexPlaintextBackupStream_indexesFossifySmsMmsAttachmentsAndSkipsMalformedEntries() =
+        runTest {
+            val cacheRoot = tempFolder.newFolder("fossify_viewer_cache")
+            val indexer = BackupArchiveViewerIndexer(factoryProvider = testFactoryProvider)
+            val result =
+                indexer.indexPlaintextBackupStream(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    inputStream = ByteArrayInputStream(sampleFossifyJson().toByteArray(Charsets.UTF_8)),
+                )
+
+            result.use { indexed ->
+                assertEquals(1, indexed.preview.smsCount)
+                assertEquals(1, indexed.preview.mmsCount)
+                assertEquals(1, indexed.preview.attachmentCount)
+
+                val convs = indexed.store.getConversationsPage(includeProtected = false)
+                assertEquals(1, convs.totalCount)
+                assertEquals(2, convs.items[0].messageCount)
+
+                val msgs = indexed.store.getMessagesPage("+15553334444", includeProtected = false)
+                assertEquals(2, msgs.totalCount)
+                assertEquals("Fossify SMS hello", msgs.items[0].body)
+                assertEquals(2, msgs.items[0].simSlot)
+                assertEquals(ArchiveMessageProtocol.MMS, msgs.items[1].protocol)
+                assertEquals("Trip photos", msgs.items[1].subject)
+                assertEquals("Here is the sunset", msgs.items[1].body)
+                assertEquals(1, msgs.items[1].attachments.size)
+                assertEquals("image/jpeg", msgs.items[1].attachments[0].contentType)
+                assertEquals("sunset.jpg", msgs.items[1].attachments[0].fileName)
+            }
+        }
+
+    private fun sampleFossifyJson(): String =
+        """
+        [
+          {
+            "address": "+15553334444",
+            "body": "Fossify SMS hello",
+            "date": 1700000010000,
+            "type": 1,
+            "subscription_id": 2
+          },
+          {
+            "backup_type": "mms",
+            "date": 1700000020,
+            "msg_box": 2,
+            "sub": "Trip photos",
+            "addresses": [
+              { "address": "+15553334444", "type": 151 }
+            ],
+            "parts": [
+              { "ct": "application/smil", "text": "<smil/>" },
+              { "ct": "text/plain", "text": "Here is the sunset" },
+              { "ct": "image/jpeg", "name": "sunset.jpg", "data": "aGVsbG8=" }
+            ]
+          },
+          12345,
+          {
+            "address": "",
+            "body": "Malformed SMS without address",
+            "date": 1700000030000
+          }
+        ]
+        """.trimIndent()
+
+    @Test
+    fun indexPlaintextBackupStream_rejectsMalformedAndUnsupportedStreams() =
+        runTest {
+            val cacheRoot = tempFolder.newFolder("malformed_viewer_cache")
+            val indexer = BackupArchiveViewerIndexer(factoryProvider = testFactoryProvider)
+
+            assertThrowsIoException {
+                indexer.indexPlaintextBackupStream(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    inputStream = ByteArrayInputStream("not xml or json".toByteArray(Charsets.UTF_8)),
+                )
+            }
+            assertThrowsIoException {
+                indexer.indexPlaintextBackupStream(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    inputStream = ByteArrayInputStream("""{"format":"unknown_v9","messages":[]}""".toByteArray(Charsets.UTF_8)),
+                )
+            }
+            assertThrowsIoException {
+                indexer.indexPlaintextBackupStream(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    inputStream = ByteArrayInputStream("""[{"address":"+15551112222","body":"truncated""".toByteArray(Charsets.UTF_8)),
+                )
+            }
+            val viewerDir = File(cacheRoot, "archive_viewer")
+            assertTrue(
+                "Ephemeral DB files must be cleaned up on indexing failure",
+                !viewerDir.exists() || viewerDir.listFiles().orEmpty().isEmpty(),
+            )
+        }
+
+    private suspend fun assertThrowsIoException(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("Expected IOException to be thrown")
+        } catch (_: IOException) {
+            // Expected
+        }
+    }
 }

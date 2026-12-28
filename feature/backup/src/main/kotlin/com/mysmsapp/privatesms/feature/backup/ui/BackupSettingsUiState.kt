@@ -93,6 +93,7 @@ data class PendingRestorePreview(
     val credential: BackupUnlockCredential? = null,
     val restoreSession: PendingStreamingRestoreSession? = null,
     val blobTreeUri: String? = null,
+    val viewerErrorMessage: String? = null,
 )
 
 sealed interface BackupRetryOperation {

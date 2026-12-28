@@ -30,6 +30,8 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestorePreview
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG
+import com.mysmsapp.privatesms.feature.backup.ui.RESTORE_PREVIEW_VIEWER_ERROR_DISMISS_BTN_TAG
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreArchiveSource
 import com.mysmsapp.privatesms.feature.backup.ui.RestorePreviewBottomSheet
 import com.mysmsapp.privatesms.feature.backup.ui.RestoreSummaryCard
@@ -497,11 +499,56 @@ class BackupRestorePreviewAndSummaryControlsTest {
             .assertTextEquals("1 sorting rule, 3 smart reminders")
     }
 
+    @Test
+    fun restorePreviewSheet_displaysInlineViewerErrorBannerAndDismissesOnClick() {
+        var dismissedError = false
+        val pending =
+            buildPendingPreview(
+                displayName = "corrupt-backup.json",
+                preview = RestoreArchivePreview(smsCount = 5),
+                viewerErrorMessage = "Backup archive could not be opened for viewing.",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                RestorePreviewBottomSheet(
+                    pending = pending,
+                    isRestoring = false,
+                    onSelectionChange = {},
+                    onConflictPolicyChange = {},
+                    onConfirmRestore = {},
+                    onDismiss = {},
+                    onViewBackup = {},
+                    onDismissViewerError = { dismissedError = true },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Backup archive could not be opened for viewing.", substring = true)
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(RESTORE_PREVIEW_VIEWER_ERROR_DISMISS_BTN_TAG)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(dismissedError)
+        composeRule.onNodeWithTag(RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG).assertDoesNotExist()
+    }
+
     private fun buildPendingPreview(
         displayName: String,
         preview: RestoreArchivePreview,
         selection: RestoreContentSelection = preview.defaultSelection(),
         overwriteExistingConflicts: Boolean = false,
+        viewerErrorMessage: String? = null,
     ): PendingRestorePreview =
         PendingRestorePreview(
             archiveSource = RestoreArchiveSource.DocumentUri("content://test/$displayName"),
@@ -511,5 +558,6 @@ class BackupRestorePreviewAndSummaryControlsTest {
             selection = selection,
             overwriteExistingConflicts = overwriteExistingConflicts,
             credential = BackupUnlockCredential.Passphrase("passphrase".toCharArray()),
+            viewerErrorMessage = viewerErrorMessage,
         )
 }

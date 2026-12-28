@@ -4,8 +4,11 @@ package com.mysmsapp.privatesms.feature.backup.viewer
 
 import android.content.Context
 import android.provider.Telephony
+import android.util.JsonReader
+import android.util.JsonToken
 import android.util.Xml
 import com.mysmsapp.privatesms.core.model.BackupPayload
+import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
@@ -23,6 +26,11 @@ import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreDatasetBucket
 import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.export.JsonBackupFieldReader
+import com.mysmsapp.privatesms.feature.backup.export.PLAINTEXT_JSON_FORMAT_V1
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextBackupStreamFormat
+import com.mysmsapp.privatesms.feature.backup.export.detectPlaintextBackupStreamFormat
+import com.mysmsapp.privatesms.feature.backup.export.isFossifyMmsRecord
 import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
@@ -34,7 +42,9 @@ import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
@@ -148,6 +158,38 @@ class BackupArchiveViewerIndexer(
                 store = store,
                 preview = existingPreview ?: computedPreview,
                 verifiedPayloadSha256 = verifiedPayloadSha256,
+            ).also { completed = true }
+        } finally {
+            if (!completed) {
+                store.close()
+            }
+        }
+    }
+
+    suspend fun indexPlaintextBackupStream(
+        context: Context,
+        cacheRoot: File,
+        inputStream: InputStream,
+    ): IndexedArchiveViewerResult {
+        val (format, stream) = detectPlaintextBackupStreamFormat(inputStream)
+        return when (format) {
+            PlaintextBackupStreamFormat.XML -> indexSyncTechXmlStream(context, cacheRoot, stream)
+            PlaintextBackupStreamFormat.JSON -> indexJsonStream(context, cacheRoot, stream)
+        }
+    }
+
+    suspend fun indexJsonStream(
+        context: Context,
+        cacheRoot: File,
+        jsonInputStream: InputStream,
+    ): IndexedArchiveViewerResult {
+        val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
+        var completed = false
+        try {
+            val preview = JsonArchiveViewerIndexer.populateStoreFromJson(store, jsonInputStream)
+            return IndexedArchiveViewerResult(
+                store = store,
+                preview = preview,
             ).also { completed = true }
         } finally {
             if (!completed) {
@@ -894,4 +936,438 @@ class BackupArchiveViewerIndexer(
                     StreamingUnlockCredential.PrintableRecoveryKey(credential.formattedKey)
             }
     }
+}
+
+private object JsonArchiveViewerIndexer {
+    private const val INDEX_BATCH_SIZE = 500
+    private const val MAX_MMS_SECONDS_TIMESTAMP = 99_999_999_999L
+    private const val MILLIS_PER_SECOND = 1_000L
+
+    private class JsonIndexingState {
+        var smsCount: Int = 0
+        var mmsCount: Int = 0
+        var attachmentCount: Int = 0
+        val accumulator = RestoreConversationSummaryAccumulator()
+        val batch = ArrayList<ArchiveMessageInsertRow>(INDEX_BATCH_SIZE)
+
+        fun appendRow(
+            row: ArchiveMessageInsertRow,
+            store: EphemeralArchiveViewerStore,
+        ) {
+            batch += row
+            if (batch.size >= INDEX_BATCH_SIZE) {
+                store.insertMessageBatch(batch)
+                batch.clear()
+            }
+        }
+    }
+
+    private class FossifyRecordState {
+        var explicitKind: String? = null
+        var hasMmsFields: Boolean = false
+        var address: String? = null
+        var contactName: String? = null
+        var body: String? = null
+        var rawDate: Long? = null
+        var smsType: Int? = null
+        var simSlot: Int? = null
+        var messageBox: Int? = null
+        var subject: String? = null
+        val addresses = mutableListOf<MmsAddressRecord>()
+        val textParts = mutableListOf<String>()
+        val attachments = mutableListOf<ArchiveAttachmentMetadata>()
+        var hasAnyPart: Boolean = false
+    }
+
+    suspend fun populateStoreFromJson(
+        store: EphemeralArchiveViewerStore,
+        inputStream: InputStream,
+    ): RestoreArchivePreview {
+        val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
+        val state = JsonIndexingState()
+        when (reader.peek()) {
+            JsonToken.BEGIN_ARRAY -> indexFossifyArray(reader, state, store)
+            JsonToken.BEGIN_OBJECT -> indexPlaintextObject(reader, state, store)
+            else -> throw IOException("Unsupported JSON backup root element. Expected array or object.")
+        }
+        if (state.batch.isNotEmpty()) {
+            store.insertMessageBatch(state.batch)
+            state.batch.clear()
+        }
+        return RestoreArchivePreview(
+            smsCount = state.smsCount,
+            mmsCount = state.mmsCount,
+            attachmentCount = state.attachmentCount,
+            conversations = state.accumulator.buildSummaries(),
+            earliestTimestampEpochMs = state.accumulator.earliestTimestampEpochMs,
+            latestTimestampEpochMs = state.accumulator.latestTimestampEpochMs,
+        )
+    }
+
+    private suspend fun indexFossifyArray(
+        reader: JsonReader,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        reader.beginArray()
+        while (reader.hasNext()) {
+            currentCoroutineContext().ensureActive()
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            val record = readFossifyRecord(reader)
+            if (isFossifyMmsRecord(record.explicitKind, record.hasMmsFields)) {
+                recordFossifyMms(record, state, store)
+            } else {
+                recordFossifySms(record, state, store)
+            }
+        }
+        reader.endArray()
+    }
+
+    private fun readFossifyRecord(reader: JsonReader): FossifyRecordState {
+        val record = FossifyRecordState()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            readFossifyField(reader.nextName(), reader, record)
+        }
+        reader.endObject()
+        return record
+    }
+
+    private fun readFossifyField(
+        name: String,
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ) {
+        if (readFossifyCommonField(name, reader, record)) return
+        readFossifyMmsField(name, reader, record)
+    }
+
+    private fun readFossifyCommonField(
+        name: String,
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ): Boolean {
+        when (name) {
+            "backup_type", "backupType" -> record.explicitKind = JsonBackupFieldReader.readNullableString(reader)
+            "type" -> readFossifyTypeField(reader, record)
+            "address" -> record.address = JsonBackupFieldReader.readNullableString(reader)
+            "contact_name", "contactName" -> record.contactName = readOptionalNonBlank(reader)
+            "body" -> record.body = JsonBackupFieldReader.readNullableString(reader)
+            "date" -> record.rawDate = JsonBackupFieldReader.readNullableLong(reader)
+            "subscription_id", "sub_id", "subscriptionId", "sim_slot" -> {
+                record.simSlot = JsonBackupFieldReader.readNullableInt(reader)?.takeIf { it > 0 }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun readFossifyMmsField(
+        name: String,
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ) {
+        when (name) {
+            "msg_box", "messageBox" -> {
+                record.hasMmsFields = true
+                record.messageBox = JsonBackupFieldReader.readNullableInt(reader)
+            }
+            "sub", "subject" -> record.subject = readOptionalNonBlank(reader)
+            "addresses" -> {
+                record.hasMmsFields = true
+                JsonBackupFieldReader.readFossifyAddressList(reader, record.addresses)
+            }
+            "parts" -> {
+                record.hasMmsFields = true
+                readFossifyParts(reader, record)
+            }
+            else -> reader.skipValue()
+        }
+    }
+
+    private fun readFossifyTypeField(
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ) {
+        val raw = JsonBackupFieldReader.readNullableString(reader)?.trim() ?: return
+        val asInt = raw.toIntOrNull()
+        if (asInt != null) {
+            record.smsType = asInt
+        } else {
+            record.explicitKind = raw
+        }
+    }
+
+    private fun readFossifyParts(
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ) {
+        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+            reader.skipValue()
+            return
+        }
+        reader.beginArray()
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            readSingleFossifyPart(reader, record)
+        }
+        reader.endArray()
+    }
+
+    private fun readSingleFossifyPart(
+        reader: JsonReader,
+        record: FossifyRecordState,
+    ) {
+        var contentType = ""
+        var fileName: String? = null
+        var text: String? = null
+        var hasBinaryData = false
+        var byteSize = 0L
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "ct", "contentType", "content_type" -> {
+                    contentType = JsonBackupFieldReader.readNullableString(reader)?.trim().orEmpty()
+                }
+                "name", "cl", "contentLocation", "content_location", "fn" -> {
+                    val candidate = readOptionalNonBlank(reader)
+                    if (fileName == null && candidate != null) {
+                        fileName = candidate
+                    }
+                }
+                "text" -> text = JsonBackupFieldReader.readNullableString(reader)?.takeIf { it != "null" }
+                "size", "byteSize", "byte_size" -> {
+                    byteSize = JsonBackupFieldReader.readNullableLong(reader)?.takeIf { it >= 0L } ?: byteSize
+                }
+                "data" -> {
+                    // Never decode or allocate large base64 payloads into RAM when indexing for viewing.
+                    if (reader.peek() == JsonToken.STRING) {
+                        hasBinaryData = true
+                    }
+                    reader.skipValue()
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        appendFossifyPart(record, contentType, fileName, text, hasBinaryData, byteSize)
+    }
+
+    @Suppress("LongParameterList")
+    private fun appendFossifyPart(
+        record: FossifyRecordState,
+        contentType: String,
+        fileName: String?,
+        text: String?,
+        hasBinaryData: Boolean,
+        byteSize: Long,
+    ) {
+        if (contentType.isEmpty() || contentType.equals("application/smil", ignoreCase = true)) return
+        record.hasAnyPart = true
+        val isPlainText = contentType.startsWith("text/plain", ignoreCase = true)
+        if (hasBinaryData && !(isPlainText && !text.isNullOrBlank())) {
+            record.attachments +=
+                ArchiveAttachmentMetadata(
+                    contentType = contentType,
+                    fileName = fileName.orEmpty(),
+                    byteSize = byteSize,
+                )
+        } else if (isPlainText && !text.isNullOrBlank()) {
+            record.textParts += text
+        }
+    }
+
+    private fun recordFossifySms(
+        record: FossifyRecordState,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        val address = record.address?.trim().orEmpty()
+        val timestampMs = record.rawDate ?: return
+        if (address.isEmpty() || timestampMs <= 0L) return
+        val smsType = record.smsType?.takeIf { it > 0 } ?: Telephony.Sms.MESSAGE_TYPE_INBOX
+        val convKey = RestoreConversationKeyNormalizer.smsKey(address)
+        val displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(address, record.contactName)
+        val body = record.body.orEmpty()
+
+        state.smsCount++
+        state.accumulator.recordMessage(
+            conversationKey = convKey,
+            displayLabel = displayLabel,
+            timestampEpochMs = timestampMs,
+            rawSnippet = body,
+        )
+        state.appendRow(
+            ArchiveMessageInsertRow(
+                conversationKey = convKey,
+                senderLabel = displayLabel,
+                senderAddress = address,
+                timestampEpochMs = timestampMs,
+                isIncoming = smsType == Telephony.Sms.MESSAGE_TYPE_INBOX,
+                protocol = ArchiveMessageProtocol.SMS,
+                body = body,
+                simSlot = record.simSlot,
+                simLabel = record.simSlot?.let { "SIM $it" },
+                storageScope = ArchiveMessageScope.INBOX,
+            ),
+            store,
+        )
+    }
+
+    private fun recordFossifyMms(
+        record: FossifyRecordState,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        val timestampMs = record.rawDate?.let(::normalizeMmsTimestamp) ?: return
+        val messageBox = record.messageBox?.takeIf { it > 0 } ?: Telephony.Mms.MESSAGE_BOX_INBOX
+        val addressPairs = resolveMmsAddressPairs(record, messageBox)
+        if (timestampMs <= 0L || (addressPairs.isEmpty() && !record.hasAnyPart)) return
+
+        val convKey = RestoreConversationKeyNormalizer.mmsKey(messageBox, addressPairs)
+        val displayLabel = RestoreConversationKeyNormalizer.mmsDisplayLabel(messageBox, addressPairs, record.contactName)
+        val fullBody = record.textParts.joinToString("\n").ifBlank { record.subject.orEmpty() }
+
+        state.mmsCount++
+        state.attachmentCount += record.attachments.size
+        state.accumulator.recordMessage(
+            conversationKey = convKey,
+            displayLabel = displayLabel,
+            timestampEpochMs = timestampMs,
+            rawSnippet = fullBody,
+        )
+        state.appendRow(
+            ArchiveMessageInsertRow(
+                conversationKey = convKey,
+                senderLabel = displayLabel,
+                senderAddress = addressPairs.firstOrNull()?.second ?: convKey,
+                timestampEpochMs = timestampMs,
+                isIncoming = messageBox == Telephony.Mms.MESSAGE_BOX_INBOX,
+                protocol = ArchiveMessageProtocol.MMS,
+                body = fullBody,
+                subject = record.subject,
+                simSlot = record.simSlot,
+                simLabel = record.simSlot?.let { "SIM $it" },
+                storageScope = ArchiveMessageScope.INBOX,
+                attachments = record.attachments,
+            ),
+            store,
+        )
+    }
+
+    private fun resolveMmsAddressPairs(
+        record: FossifyRecordState,
+        messageBox: Int,
+    ): List<Pair<Int, String>> {
+        if (record.addresses.isNotEmpty()) {
+            return record.addresses.map { it.type to it.address }
+        }
+        val rawFallback = record.address?.trim().orEmpty()
+        if (rawFallback.isEmpty()) return emptyList()
+        val defaultType =
+            if (messageBox == Telephony.Mms.MESSAGE_BOX_INBOX) MmsAddressRole.TYPE_FROM else MmsAddressRole.TYPE_TO
+        return rawFallback
+            .split('~')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("insert-address-token", ignoreCase = true) }
+            .map { defaultType to it }
+    }
+
+    private suspend fun indexPlaintextObject(
+        reader: JsonReader,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        var sawMessages = false
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "format" -> {
+                    val format = JsonBackupFieldReader.readNullableString(reader)
+                    if (format != null && format != PLAINTEXT_JSON_FORMAT_V1) {
+                        throw IOException("Unsupported JSON backup format: $format")
+                    }
+                }
+                "messages" -> {
+                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+                        throw IOException("JSON backup 'messages' field must be an array.")
+                    }
+                    sawMessages = true
+                    indexPlaintextMessagesArray(reader, state, store)
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        if (!sawMessages) {
+            throw IOException("JSON backup is missing 'messages' array.")
+        }
+    }
+
+    private suspend fun indexPlaintextMessagesArray(
+        reader: JsonReader,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        reader.beginArray()
+        while (reader.hasNext()) {
+            currentCoroutineContext().ensureActive()
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue()
+                continue
+            }
+            val record = JsonBackupFieldReader.readPlaintextSmsRecord(reader) ?: continue
+            recordPlaintextSms(record, state, store)
+        }
+        reader.endArray()
+    }
+
+    private fun recordPlaintextSms(
+        record: SmsMessageRecord,
+        state: JsonIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        val convKey = RestoreConversationKeyNormalizer.smsKey(record.address)
+        val displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address)
+        val simSlot = record.simSlot.takeIf { it > 0 }
+        val isIncoming =
+            record.smsType?.let { it == Telephony.Sms.MESSAGE_TYPE_INBOX } ?: record.isIncoming
+
+        state.smsCount++
+        state.accumulator.recordMessage(
+            conversationKey = convKey,
+            displayLabel = displayLabel,
+            timestampEpochMs = record.timestampEpochMs,
+            rawSnippet = record.body,
+        )
+        state.appendRow(
+            ArchiveMessageInsertRow(
+                conversationKey = convKey,
+                senderLabel = displayLabel,
+                senderAddress = record.address,
+                timestampEpochMs = record.timestampEpochMs,
+                isIncoming = isIncoming,
+                protocol = ArchiveMessageProtocol.SMS,
+                body = record.body,
+                simSlot = simSlot,
+                simLabel = simSlot?.let { "SIM $it" },
+                storageScope = ArchiveMessageScope.INBOX,
+            ),
+            store,
+        )
+    }
+
+    private fun readOptionalNonBlank(reader: JsonReader): String? =
+        JsonBackupFieldReader.readNullableString(reader)?.takeIf { it.isNotBlank() && it != "null" }
+
+    private fun normalizeMmsTimestamp(rawDate: Long): Long =
+        if (rawDate in 1L..MAX_MMS_SECONDS_TIMESTAMP) rawDate * MILLIS_PER_SECOND else rawDate
 }

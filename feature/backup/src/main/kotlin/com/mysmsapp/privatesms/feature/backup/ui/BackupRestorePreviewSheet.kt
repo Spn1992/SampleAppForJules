@@ -4,10 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +62,8 @@ internal const val RESTORE_PREVIEW_UNLOCK_VAULT_BTN_TAG = "restore_preview_unloc
 internal const val RESTORE_PREVIEW_AUTH_ERROR_BANNER_TAG = "restore_preview_auth_error_banner"
 internal const val RESTORE_PREVIEW_AUTH_ERROR_DISMISS_BTN_TAG = "restore_preview_auth_error_dismiss_btn"
 internal const val RESTORE_PREVIEW_SETUP_VAULT_PIN_BTN_TAG = "restore_preview_setup_vault_pin_btn"
+internal const val RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG = "restore_preview_viewer_error_banner"
+internal const val RESTORE_PREVIEW_VIEWER_ERROR_DISMISS_BTN_TAG = "restore_preview_viewer_error_dismiss_btn"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList")
@@ -78,11 +83,13 @@ internal fun RestorePreviewBottomSheet(
     vaultAuthError: String? = null,
     onSetupVaultPinForRecovery: (() -> Unit)? = null,
     onDismissVaultAuthError: (() -> Unit)? = null,
+    onDismissViewerError: (() -> Unit)? = null,
 ) {
     val preview = pending.preview.withProtectedVaultGating(includeProtected = isVaultUnlocked)
     val selection = pending.selection
     var showConversationPicker by remember { mutableStateOf(false) }
     var showDateRangeDialog by remember { mutableStateOf(false) }
+    var viewerErrorDismissed by remember(pending.viewerErrorMessage) { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = { if (!isRestoring) onDismiss() },
@@ -149,6 +156,16 @@ internal fun RestorePreviewBottomSheet(
                 )
             }
 
+            if (!pending.viewerErrorMessage.isNullOrBlank() && !viewerErrorDismissed) {
+                RestorePreviewViewerErrorBanner(
+                    errorMessage = pending.viewerErrorMessage,
+                    onDismiss = {
+                        viewerErrorDismissed = true
+                        onDismissViewerError?.invoke()
+                    },
+                )
+            }
+
             if (!selection.hasAnySelection) {
                 Text(
                     text = stringResource(R.string.backup_restore_preview_no_selection_hint),
@@ -195,6 +212,42 @@ internal fun RestorePreviewBottomSheet(
         onDismissDateRangeDialog = { showDateRangeDialog = false },
         onSelectionChange = onSelectionChange,
         isVaultUnlocked = isVaultUnlocked,
+    )
+}
+
+@Composable
+private fun RestorePreviewViewerErrorBanner(
+    errorMessage: String,
+    onDismiss: () -> Unit,
+) {
+    AccessibleStatusBanner(
+        message = errorMessage,
+        severity = AccessibleStatusBannerSeverity.Error,
+        leadingIcon = Icons.Filled.Warning,
+        modifier =
+            Modifier
+                .padding(top = 4.dp)
+                .testTag(RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG),
+        actionsContent = {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(RESTORE_PREVIEW_VIEWER_ERROR_DISMISS_BTN_TAG),
+                ) {
+                    Text(
+                        text = stringResource(R.string.backup_status_dismiss),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        },
     )
 }
 
