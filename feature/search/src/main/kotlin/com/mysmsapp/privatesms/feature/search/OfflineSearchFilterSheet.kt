@@ -42,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -67,6 +68,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal data class OfflineSearchFilterCallbacks(
     val onToggleCategoryFilter: ((SmsCategory) -> Unit)? = null,
     val onSetDirectionFilter: ((SearchDirectionFilter) -> Unit)? = null,
+    val onSetArchiveFilter: ((SearchArchiveFilter) -> Unit)? = null,
     val onSetCustomFolderFilter: ((String?) -> Unit)? = null,
     val onSetMediaFilter: ((SearchMediaFilter) -> Unit)? = null,
     val onCycleMediaFilter: (() -> Unit)? = null,
@@ -88,6 +90,7 @@ internal data class OfflineSearchFilterCallbacks(
         get() =
             onToggleCategoryFilter != null ||
                 onSetDirectionFilter != null ||
+                onSetArchiveFilter != null ||
                 onSetCustomFolderFilter != null ||
                 onSetMediaFilter != null ||
                 onCycleMediaFilter != null ||
@@ -147,6 +150,11 @@ internal fun OfflineSearchFiltersBottomSheet(
                 availableCustomFolderOptions = availableCustomFolderOptions,
                 onToggleCategoryFilter = callbacks.onToggleCategoryFilter,
                 onSetCustomFolderFilter = callbacks.onSetCustomFolderFilter,
+            )
+
+            ArchiveFilterSection(
+                selectedArchiveFilter = filters.archiveFilter,
+                onSetArchiveFilter = callbacks.onSetArchiveFilter,
             )
 
             DirectionFilterSection(
@@ -356,6 +364,47 @@ private fun DestinationFilterSection(
                         Modifier.testTag(
                             "search_filter_custom_folder_${folder.displayName.lowercase(Locale.ROOT)}",
                         ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveFilterSection(
+    selectedArchiveFilter: SearchArchiveFilter,
+    onSetArchiveFilter: ((SearchArchiveFilter) -> Unit)?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterSectionTitle(stringResource(R.string.offline_search_filters_section_archive))
+        FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_archive_group"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (option in SearchArchiveFilter.entries) {
+                val isSelected = selectedArchiveFilter == option
+                val stateDesc =
+                    stringResource(
+                        if (isSelected) {
+                            R.string.offline_search_filter_archive_selected_state
+                        } else {
+                            R.string.offline_search_filter_archive_unselected_state
+                        },
+                    )
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onSetArchiveFilter?.invoke(option) },
+                    enabled = onSetArchiveFilter != null,
+                    role = Role.RadioButton,
+                    label = { Text(stringResource(option.labelRes)) },
+                    modifier =
+                        Modifier
+                            .semantics { stateDescription = stateDesc }
+                            .testTag(option.testTag),
                 )
             }
         }
@@ -874,6 +923,14 @@ internal fun resolveAppliedCustomDateRange(
             ?.minus(1L)
     return startMillis to endMillis
 }
+
+private val SearchArchiveFilter.testTag: String
+    get() =
+        when (this) {
+            SearchArchiveFilter.ALL -> "search_filter_archive_all"
+            SearchArchiveFilter.ACTIVE_ONLY -> "search_filter_archive_active"
+            SearchArchiveFilter.ARCHIVED_ONLY -> "search_filter_archive_archived"
+        }
 
 private val SearchDirectionFilter.testTag: String
     get() =

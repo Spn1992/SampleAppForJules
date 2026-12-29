@@ -606,6 +606,7 @@ class LiveConversationViewModel(
             onDismissQuickReplyError = { onDismissQuickReplyError() },
             onSelectConversationSignatureOverride = { override -> setConversationSignatureOverride(override) },
             onMarkThreadAsUnread = { markBoundThreadAsUnread() },
+            onToggleThreadArchive = { toggleBoundThreadArchive() },
             onViewFailedMessage = { jumpToNextFailedMessage() },
             onRetryAllFailedMessages = { retryAllFailedMessages() },
             onConfirmSendPromoStop = { confirmSendPromoStop() },
@@ -1102,6 +1103,103 @@ class LiveConversationViewModel(
         )
     }
 
+    suspend fun toggleBoundThreadArchive(nowMillis: Long = System.currentTimeMillis()): ToggleThreadArchiveResult {
+        if (_uiState.value.isVaultOwnedThread) return ToggleThreadArchiveResult.Failed
+        val dao = threadTriageStateDao ?: return reportToggleArchiveFailed()
+        val targetSender = boundSenderAddress.orEmpty()
+        val targetThreadId = boundThreadId
+        val candidateKeys = resolveCandidateThreadKeys(threadId = targetThreadId, address = targetSender)
+        if (candidateKeys.isEmpty()) return reportToggleArchiveFailed()
+        val currentlyArchived = cachedThreadArchived || _uiState.value.isChatArchived
+        return if (currentlyArchived) {
+            unarchiveBoundThread(dao, candidateKeys, targetThreadId, targetSender, nowMillis)
+        } else {
+            archiveBoundThread(dao, candidateKeys.first(), targetThreadId, targetSender, nowMillis)
+        }
+    }
+
+    private suspend fun unarchiveBoundThread(
+        dao: ThreadTriageStateDao,
+        candidateKeys: List<String>,
+        targetThreadId: Long,
+        targetSender: String,
+        nowMillis: Long,
+    ): ToggleThreadArchiveResult {
+        val cleared =
+            runCatching {
+                withContext(ioDispatcher) {
+                    dao.clearArchivedForThreadKeys(
+                        threadKeys = candidateKeys,
+                        updatedAtMillis = nowMillis,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        if (cleared.isFailure) return reportToggleArchiveFailed()
+        cachedThreadArchived = false
+        _uiState.update {
+            it.copy(
+                isChatArchived = false,
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_conversation_unarchived,
+                        "Conversation unarchived.",
+                    ),
+            )
+        }
+        backgroundInboxSorter?.refreshInboxIfAuthorized()
+        return ToggleThreadArchiveResult.Unarchived(
+            threadId = targetThreadId,
+            senderAddress = targetSender,
+        )
+    }
+
+    private suspend fun archiveBoundThread(
+        dao: ThreadTriageStateDao,
+        primaryKey: String,
+        targetThreadId: Long,
+        targetSender: String,
+        nowMillis: Long,
+    ): ToggleThreadArchiveResult {
+        flushPendingDelayedSendOnExit()
+        val persisted =
+            runCatching {
+                withContext(ioDispatcher) {
+                    val existing = dao.getByThreadKey(primaryKey)
+                    dao.upsert(
+                        (existing ?: ThreadTriageStateEntity(threadKey = primaryKey)).copy(
+                            isArchived = true,
+                            updatedAtMillis = nowMillis,
+                        ),
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        if (persisted.isFailure) return reportToggleArchiveFailed()
+        cachedThreadArchived = true
+        _uiState.update { it.copy(isChatArchived = true) }
+        backgroundInboxSorter?.refreshInboxIfAuthorized()
+        return ToggleThreadArchiveResult.Archived(
+            threadId = targetThreadId,
+            senderAddress = targetSender,
+        )
+    }
+
+    private fun reportToggleArchiveFailed(): ToggleThreadArchiveResult.Failed {
+        _uiState.update {
+            it.copy(
+                actionFeedbackMessage =
+                    resolveText(
+                        R.string.inbox_feedback_archive_failed,
+                        "Couldn't update archive state. Try again.",
+                    ),
+            )
+        }
+        return ToggleThreadArchiveResult.Failed
+    }
+
     private fun resolveMarkUnreadOutcome(
         updatedCount: Int?,
         targetThreadId: Long,
@@ -1286,6 +1384,7 @@ class LiveConversationViewModel(
             isSpamThread = false,
             pendingScheduledMessages = emptyList(),
             isChatMuted = false,
+            isChatArchived = false,
             chatNotificationMode = ChatNotificationMode.DEFAULT,
             chatVibrationPattern = ConversationVibrationPattern.DEFAULT,
             firstUnreadMessageId = null,
@@ -2844,6 +2943,8 @@ class LiveConversationViewModel(
                 ) > 0
             }
         if (unarchivedAny) {
+            cachedThreadArchived = false
+            _uiState.update { it.copy(isChatArchived = false) }
             backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
@@ -2878,6 +2979,7 @@ class LiveConversationViewModel(
             }
         if (unarchivedAny) {
             cachedThreadArchived = false
+            _uiState.update { it.copy(isChatArchived = false) }
             backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
     }
@@ -9790,6 +9892,7 @@ class LiveConversationViewModel(
             current.copy(
                 snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis,
                 isChatMuted = restored.isMuted,
+                isChatArchived = restored.isArchived,
                 chatNotificationMode = restored.notificationMode,
                 chatVibrationPattern = restored.vibrationPattern,
                 chatThemeColor = restored.themeColor,

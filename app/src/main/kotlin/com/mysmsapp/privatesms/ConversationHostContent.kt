@@ -69,6 +69,7 @@ internal data class ConversationHostCallbacks(
     val onMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> ActivityLaunchResult,
     val onThreadMarkedUnread: ((threadId: Long, senderAddress: String) -> Unit)? = null,
+    val onThreadArchived: ((threadId: Long, senderAddress: String) -> Unit)? = null,
 )
 
 internal fun copyConversationOtpWithFeedback(
@@ -651,12 +652,20 @@ internal fun ConversationHostContent(
             onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
             onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
             onThreadMarkedUnread = { result ->
-                val handler = callbacks.onThreadMarkedUnread
-                if (handler != null) {
-                    handler(result.threadId, result.senderAddress)
-                } else {
-                    callbacks.onClose()
-                }
+                dispatchConversationExit(
+                    handler = callbacks.onThreadMarkedUnread,
+                    threadId = result.threadId,
+                    senderAddress = result.senderAddress,
+                    onClose = callbacks.onClose,
+                )
+            },
+            onThreadArchived = { result ->
+                dispatchConversationExit(
+                    handler = callbacks.onThreadArchived,
+                    threadId = result.threadId,
+                    senderAddress = result.senderAddress,
+                    onClose = callbacks.onClose,
+                )
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -680,4 +689,17 @@ internal fun resolveConversationReport1909SubscriptionId(
     return selectedMessageSubId
         ?: selectedSubscriptionId.takeIf { it >= 0 }
         ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+}
+
+private fun dispatchConversationExit(
+    handler: ((Long, String) -> Unit)?,
+    threadId: Long,
+    senderAddress: String,
+    onClose: () -> Unit,
+) {
+    if (handler != null) {
+        handler(threadId, senderAddress)
+    } else {
+        onClose()
+    }
 }

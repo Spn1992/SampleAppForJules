@@ -1711,6 +1711,55 @@ class MainActivity : FragmentActivity() {
                                         },
                                     )
 
+                                    ConsumeConversationArchivedExitEffect(
+                                        backStackEntry = inboxBackStackEntry,
+                                        onArchived = { archivedThreadId, archivedSenderAddress ->
+                                            showInboxStatus(
+                                                message =
+                                                    resources.getQuantityString(
+                                                        R.plurals.inbox_feedback_archived_conversations,
+                                                        1,
+                                                        1,
+                                                    ),
+                                                undoAction = {
+                                                    resumeScope.launchGuarded(Dispatchers.IO) {
+                                                        val candidateKeys =
+                                                            SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                                                                threadId = archivedThreadId,
+                                                                senderAddress = archivedSenderAddress,
+                                                                includeSenderKeysWithThreadId = true,
+                                                                includeLowercaseRawSender = true,
+                                                            )
+                                                        if (candidateKeys.isEmpty()) return@launchGuarded
+                                                        val undoResult =
+                                                            runSuspendCatching {
+                                                                privateSmsDatabase
+                                                                    .get()
+                                                                    .threadTriageStateDao()
+                                                                    .clearArchivedForThreadKeys(
+                                                                        threadKeys = candidateKeys,
+                                                                        updatedAtMillis = System.currentTimeMillis(),
+                                                                    )
+                                                            }
+                                                        if (undoResult.isFailure) {
+                                                            withContext(Dispatchers.Main) {
+                                                                showInboxStatus(
+                                                                    message =
+                                                                        getString(
+                                                                            R.string.inbox_feedback_update_conversations_failed,
+                                                                        ),
+                                                                    isError = true,
+                                                                )
+                                                            }
+                                                        } else {
+                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                        }
+                                                    }
+                                                },
+                                            )
+                                        },
+                                    )
+
                                     fun showRetryableMmsFailure(
                                         thread: InboxThreadSummary,
                                         message: String = getString(R.string.inbox_feedback_mms_retry_failed),
@@ -3083,6 +3132,14 @@ class MainActivity : FragmentActivity() {
                                                         navController = navController,
                                                         threadId = markedThreadId,
                                                         senderAddress = markedSenderAddress,
+                                                    )
+                                                    navController.popBackStack()
+                                                },
+                                                onThreadArchived = { archivedThreadId, archivedSenderAddress ->
+                                                    deliverConversationArchivedExit(
+                                                        navController = navController,
+                                                        threadId = archivedThreadId,
+                                                        senderAddress = archivedSenderAddress,
                                                     )
                                                     navController.popBackStack()
                                                 },
@@ -7345,6 +7402,55 @@ internal fun ConsumeConversationMarkedUnreadExitEffect(
         backStackEntry.savedStateHandle.remove<String>(CONVERSATION_MARKED_UNREAD_SENDER_KEY)
         if (threadId > 0L || senderAddress.isNotBlank()) {
             onMarkedUnread(threadId, senderAddress)
+        }
+    }
+}
+
+internal const val CONVERSATION_ARCHIVED_NONCE_KEY = "conversation_archived_nonce"
+internal const val CONVERSATION_ARCHIVED_THREAD_ID_KEY = "conversation_archived_thread_id"
+internal const val CONVERSATION_ARCHIVED_SENDER_KEY = "conversation_archived_sender"
+private val nextConversationArchivedNonce = AtomicLong(1L)
+
+internal fun deliverConversationArchivedExit(
+    navController: NavController,
+    threadId: Long,
+    senderAddress: String,
+) {
+    val normalizedSender = senderAddress.trim()
+    if (threadId <= 0L && normalizedSender.isEmpty()) return
+    val targetEntry =
+        navController.previousBackStackEntry
+            ?.takeIf { it.destination.hasRoute<AppRoutes.Inbox>() }
+            ?: runCatching { navController.getBackStackEntry<AppRoutes.Inbox>() }.getOrNull()
+            ?: return
+    targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_THREAD_ID_KEY] = threadId
+    targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_SENDER_KEY] = normalizedSender
+    targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_NONCE_KEY] =
+        nextConversationArchivedNonce.getAndIncrement()
+}
+
+@Composable
+internal fun ConsumeConversationArchivedExitEffect(
+    backStackEntry: NavBackStackEntry,
+    onArchived: (threadId: Long, senderAddress: String) -> Unit,
+) {
+    val pendingNonce by
+        backStackEntry.savedStateHandle
+            .getStateFlow<Long?>(CONVERSATION_ARCHIVED_NONCE_KEY, null)
+            .collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingNonce) {
+        if (pendingNonce == null) return@LaunchedEffect
+        val threadId = backStackEntry.savedStateHandle.get<Long>(CONVERSATION_ARCHIVED_THREAD_ID_KEY) ?: -1L
+        val senderAddress =
+            backStackEntry.savedStateHandle
+                .get<String>(CONVERSATION_ARCHIVED_SENDER_KEY)
+                .orEmpty()
+        backStackEntry.savedStateHandle.remove<Long>(CONVERSATION_ARCHIVED_NONCE_KEY)
+        backStackEntry.savedStateHandle.remove<Long>(CONVERSATION_ARCHIVED_THREAD_ID_KEY)
+        backStackEntry.savedStateHandle.remove<String>(CONVERSATION_ARCHIVED_SENDER_KEY)
+        if (threadId > 0L || senderAddress.isNotBlank()) {
+            onArchived(threadId, senderAddress)
         }
     }
 }

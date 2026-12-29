@@ -58,6 +58,7 @@ sealed interface OfflineSearchUiEvent {
 data class ConversationGroupExpansionState(
     val messages: List<MessageMetaRecord> = emptyList(),
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
+    val archivedMetaIds: Set<Long> = emptySet(),
     val isLoading: Boolean = false,
     val hasMore: Boolean = false,
     val errorMessage: String? = null,
@@ -74,6 +75,7 @@ data class OfflineSearchUiState(
     val expandedThreadIds: Set<Long> = emptySet(),
     val expandedThreadStates: Map<Long, ConversationGroupExpansionState> = emptyMap(),
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
+    val archivedMetaIds: Set<Long> = emptySet(),
     val filters: SearchFilterCriteria = SearchFilterCriteria(),
     val recentQueries: List<String> = emptyList(),
     val isSearchHistoryEnabled: Boolean = true,
@@ -413,6 +415,7 @@ class OfflineSearchViewModel(
                     expandedThreadIds = emptySet(),
                     expandedThreadStates = emptyMap(),
                     categoriesByMetaId = emptyMap(),
+                    archivedMetaIds = emptySet(),
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -524,6 +527,14 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         _uiState.update { current ->
             current.copy(filters = current.filters.copy(directionFilter = directionFilter))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setArchiveFilter(archiveFilter: SearchArchiveFilter) {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(archiveFilter = archiveFilter))
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }
@@ -893,10 +904,17 @@ class OfflineSearchViewModel(
                 } else {
                     found.categoriesByMetaId
                 }
+            val mergedArchivedMetaIds =
+                if (append) {
+                    existing.archivedMetaIds + found.archivedMetaIds
+                } else {
+                    found.archivedMetaIds
+                }
             val updatedState =
                 ConversationGroupExpansionState(
                     messages = mergedMessages,
                     categoriesByMetaId = mergedCategories,
+                    archivedMetaIds = mergedArchivedMetaIds,
                     isLoading = false,
                     hasMore = canLoadMore,
                     errorMessage = null,
@@ -1035,6 +1053,7 @@ class OfflineSearchViewModel(
                 results = current.results + appended,
                 conversationGroups = current.conversationGroups + appendedGroups,
                 categoriesByMetaId = current.categoriesByMetaId + found.categoriesByMetaId,
+                archivedMetaIds = current.archivedMetaIds + found.archivedMetaIds,
                 isLoadingMore = false,
                 hasMore = canLoadMore,
                 errorMessage = null,
@@ -1195,6 +1214,7 @@ class OfflineSearchViewModel(
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
                 categoriesByMetaId = found.categoriesByMetaId,
+                archivedMetaIds = found.archivedMetaIds,
                 isContactsPermissionGranted = granted,
                 isContactsPermissionPermanentlyDenied = !granted && it.isContactsPermissionPermanentlyDenied,
                 isLoading = false,
@@ -1218,6 +1238,7 @@ class OfflineSearchViewModel(
                 expandedThreadIds = emptySet(),
                 expandedThreadStates = emptyMap(),
                 categoriesByMetaId = emptyMap(),
+                archivedMetaIds = emptySet(),
                 isLoading = false,
                 isLoadingMore = false,
                 hasMore = false,

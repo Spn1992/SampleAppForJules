@@ -453,6 +453,7 @@ class ConversationActionBridge(
     val onDismissQuickReplyError: (() -> Unit)? = null,
     val onSelectConversationSignatureOverride: ((ConversationSignatureOverride) -> Unit)? = null,
     val onMarkThreadAsUnread: (suspend () -> MarkThreadUnreadResult)? = null,
+    val onToggleThreadArchive: (suspend () -> ToggleThreadArchiveResult)? = null,
     val onViewFailedMessage: (() -> Unit)? = null,
     val onRetryAllFailedMessages: (() -> Unit)? = null,
     val onConfirmSendPromoStop: (() -> Unit)? = null,
@@ -473,6 +474,20 @@ sealed interface MarkThreadUnreadResult {
     data object MissingSmsRole : MarkThreadUnreadResult
 
     data object Failed : MarkThreadUnreadResult
+}
+
+sealed interface ToggleThreadArchiveResult {
+    data class Archived(
+        val threadId: Long,
+        val senderAddress: String,
+    ) : ToggleThreadArchiveResult
+
+    data class Unarchived(
+        val threadId: Long,
+        val senderAddress: String,
+    ) : ToggleThreadArchiveResult
+
+    data object Failed : ToggleThreadArchiveResult
 }
 
 data class SubjectRemovalUndoEvent(
@@ -586,6 +601,7 @@ data class ConversationMoveUiState(
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
     val isVaultOwnedThread: Boolean = false,
+    val isChatArchived: Boolean = false,
     val pinnedMessages: List<PinnedConversationMessageUiModel> = emptyList(),
     val activePinnedMessageIndex: Int = 0,
     val dateJumpStatusMessage: String? = null,
@@ -809,6 +825,7 @@ fun ConversationMoveRuleScreen(
     onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     onThreadMarkedUnread: ((MarkThreadUnreadResult.MarkedUnread) -> Unit)? = null,
+    onThreadArchived: ((ToggleThreadArchiveResult.Archived) -> Unit)? = null,
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
@@ -866,6 +883,7 @@ fun ConversationMoveRuleScreen(
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
     var isMarkingThreadUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var isTogglingThreadArchive by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var pendingUrlSafetyAssessment by remember { mutableStateOf<UrlSafetyAssessment?>(null) }
     var pendingUrlSafetyConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showLocalGroupParticipantsSheet by remember(state.threadHeader.rawSender, state.isGroupMmsThread) {
@@ -2873,6 +2891,33 @@ fun ConversationMoveRuleScreen(
                                                         }
                                                     } finally {
                                                         isMarkingThreadUnread = false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                isArchived = state.isChatArchived,
+                                onToggleArchive =
+                                    if (!state.isVaultOwnedThread && state.actionBridge?.onToggleThreadArchive != null) {
+                                        {
+                                            if (!isTogglingThreadArchive) {
+                                                isTogglingThreadArchive = true
+                                                coroutineScope.launch {
+                                                    try {
+                                                        val result = state.actionBridge.onToggleThreadArchive.invoke()
+                                                        if (result is ToggleThreadArchiveResult.Archived) {
+                                                            state.actionBridge.onFlushDelayedSendOnExit?.invoke()
+                                                            val callback = onThreadArchived
+                                                            if (callback != null) {
+                                                                callback(result)
+                                                            } else {
+                                                                onBackClick()
+                                                            }
+                                                        }
+                                                    } finally {
+                                                        isTogglingThreadArchive = false
                                                     }
                                                 }
                                             }
@@ -5488,6 +5533,8 @@ internal data class ConversationTopBarTriageActions(
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
     val onOpenSignatureOverrideSheet: (() -> Unit)? = null,
     val onMarkAsUnread: (() -> Unit)? = null,
+    val isArchived: Boolean = false,
+    val onToggleArchive: (() -> Unit)? = null,
 )
 
 @Composable
