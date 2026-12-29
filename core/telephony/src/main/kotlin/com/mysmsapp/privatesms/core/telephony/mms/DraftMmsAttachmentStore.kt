@@ -92,6 +92,18 @@ class DraftMmsAttachmentStore internal constructor(
         return stageAttachmentInput(input)
     }
 
+    suspend fun transformAndRestagePhoto(
+        sourceUri: String,
+        request: DraftMmsPhotoEditRequest,
+        attachmentUriLoader: MmsAttachmentUriLoader? = null,
+    ): DraftMmsAttachment? =
+        DraftMmsPhotoEditor.transformAndRestagePhoto(
+            sourceUri = sourceUri,
+            request = request,
+            draftMmsAttachmentStore = this,
+            attachmentUriLoader = attachmentUriLoader,
+        )
+
     fun stageAttachmentInput(input: MmsAttachmentInput): DraftMmsAttachment? {
         val byteSize = input.bytes.size.toLong()
         if (byteSize > maxSingleAttachmentBytes) return null

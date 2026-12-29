@@ -148,6 +148,43 @@ fun removeDraftAttachmentByUri(
 }
 
 /**
+ * Atomically replaces the first entry matching [oldUri] in [current] with [replacement] while
+ * preserving attachment order. Returns `changed = false` if [oldUri] is no longer present.
+ */
+fun replaceDraftAttachmentByUri(
+    current: List<DraftMmsAttachment>,
+    oldUri: String,
+    replacement: DraftMmsAttachment,
+): MmsAttachmentListTransition {
+    val targetIndex = current.indexOfFirst { it.uri == oldUri }
+    if (targetIndex < 0) {
+        return MmsAttachmentListTransition(
+            attachments = current,
+            changed = false,
+            shouldRecalculateBudget = false,
+        )
+    }
+    val updated = current.toMutableList()
+    updated[targetIndex] = replacement
+    return MmsAttachmentListTransition(
+        attachments = updated,
+        changed = true,
+        shouldRecalculateBudget = true,
+    )
+}
+
+/**
+ * Returns `true` when [oldUri] is an encrypted staged draft token URI that is no longer
+ * referenced by any entry in [remainingAttachments] and is therefore safe to delete.
+ */
+fun shouldDeleteSupersededStagedAttachment(
+    oldUri: String,
+    remainingAttachments: List<DraftMmsAttachment>,
+): Boolean =
+    MmsDraftAttachmentCodec.isStagedDraftTokenUri(oldUri) &&
+        remainingAttachments.none { it.uri == oldUri }
+
+/**
  * Stateless carrier MMS draft budget estimation shared by compose and conversation reply.
  * Uses [MmsDraftBudgetEstimator.estimateBudget] when both [carrierConfigResolver] and
  * [attachmentUriLoader] are present; otherwise resolves `maxMessageSizeBytes` using

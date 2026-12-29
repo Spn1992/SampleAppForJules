@@ -454,6 +454,7 @@ internal object ComposeReadOnlyAttachments {
                     )
                 },
             onRemoveAttachment = null,
+            onPreviewAttachment = null,
             modifier = modifier,
             stripTestTag = ComposeTestTags.ATTACHMENT_STRIP,
             itemTestTag = ComposeTestTags::scheduledAttachmentItem,

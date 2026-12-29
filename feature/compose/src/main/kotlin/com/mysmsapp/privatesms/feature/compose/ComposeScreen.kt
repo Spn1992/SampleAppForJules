@@ -120,6 +120,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalcu
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
+import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoPreviewEditDialog
+import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoTransform
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
@@ -147,6 +149,9 @@ import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoCropRect
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditRequest
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditor
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
@@ -162,6 +167,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModePrefer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeSnapshot
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.replaceDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.shouldDeleteSupersededStagedAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadGrants
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -2911,6 +2918,67 @@ class ComposeViewModel(
         scheduleDraftPersist()
     }
 
+    suspend fun editStagedPhotoAttachment(
+        oldUri: String,
+        transform: StagedPhotoTransform,
+    ): Boolean {
+        val currentSnapshot = _uiState.value
+        if (currentSnapshot.isEditingScheduledSms || currentSnapshot.isSendCountdownActive) return false
+        val store = draftMmsAttachmentStore ?: return false
+        val request =
+            DraftMmsPhotoEditRequest(
+                rotationDegrees = transform.normalizedRotationDegrees,
+                cropRect =
+                    DraftMmsPhotoCropRect(
+                        left = transform.cropRect.left,
+                        top = transform.cropRect.top,
+                        right = transform.cropRect.right,
+                        bottom = transform.cropRect.bottom,
+                    ),
+            )
+        val staged =
+            DraftMmsPhotoEditor.transformAndRestagePhoto(
+                sourceUri = oldUri,
+                request = request,
+                draftMmsAttachmentStore = store,
+                attachmentUriLoader = mmsAttachmentUriLoader,
+            ) ?: return false
+
+        var changed = false
+        var updatedAttachments: List<DraftMmsAttachment> = emptyList()
+        _uiState.update { current ->
+            if (current.isEditingScheduledSms || current.isSendCountdownActive) {
+                return@update current
+            }
+            val transition = replaceDraftAttachmentByUri(current.pendingAttachments, oldUri, staged)
+            changed = transition.changed
+            updatedAttachments = transition.attachments
+            if (!transition.changed) {
+                current
+            } else {
+                current.copy(
+                    pendingAttachments = transition.attachments,
+                    statusMessage = null,
+                    statusText = null,
+                )
+            }
+        }
+        if (!changed) {
+            withContext(ioDispatcher) {
+                store.deleteStagedAttachment(staged.uri)
+            }
+            return false
+        }
+        if (shouldDeleteSupersededStagedAttachment(oldUri, updatedAttachments)) {
+            viewModelScope.launch(ioDispatcher) {
+                store.deleteStagedAttachment(oldUri)
+            }
+        }
+        recalculateMmsBudget()
+        scheduleDraftPersist()
+        return true
+    }
+
     private fun recalculateMmsBudget() {
         recalculateDraftMmsBudget(
             scope = viewModelScope,
@@ -4526,6 +4594,7 @@ fun ComposeRoute(
             )
         },
         onRemoveAttachment = viewModel::onRemoveAttachment,
+        onEditStagedPhoto = viewModel::editStagedPhotoAttachment,
         openAttachmentInputStream = viewModel::openStagedAttachmentInputStream,
         onSelectSim = viewModel::onSelectSim,
         onSendSimSelected = viewModel::onSendSimSelected,
@@ -4750,6 +4819,7 @@ fun ComposeScreen(
     onCommitRecipientQuery: (() -> Unit)? = null,
     onRemoveRecipientChip: ((String) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
+    onEditStagedPhoto: (suspend (String, StagedPhotoTransform) -> Boolean)? = null,
     openAttachmentInputStream: ((String) -> InputStream?)? = null,
     onSelectSim: (Int) -> Unit = {},
     onSendSimSelected: (Int) -> Unit = onSelectSim,
@@ -5284,6 +5354,18 @@ fun ComposeScreen(
                     )
                 }
 
+                var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
+                val canPreviewAndEditAttachments = !uiState.isEditingScheduledSms && !uiState.isSendCountdownActive
+                LaunchedEffect(canPreviewAndEditAttachments) {
+                    if (!canPreviewAndEditAttachments) {
+                        previewPhotoIndex = null
+                    }
+                }
+                val stagedImageAttachments =
+                    remember(uiState.pendingAttachments) {
+                        uiState.pendingAttachments.filter { it.isImage && it.uri.isNotBlank() }
+                    }
+
                 if (uiState.scheduledMmsAttachments.isNotEmpty()) {
                     ComposeReadOnlyAttachments.Strip(
                         attachments = uiState.scheduledMmsAttachments,
@@ -5292,13 +5374,46 @@ fun ComposeScreen(
                     StagedAttachmentStrip(
                         attachments = uiState.pendingAttachments.map { it.toStagedAttachmentItem() },
                         onRemoveAttachment = { uri ->
-                            if (!uiState.isEditingScheduledSms && !uiState.isSendCountdownActive) {
+                            if (canPreviewAndEditAttachments) {
                                 onRemoveAttachment(uri)
                             }
                         },
                         stripTestTag = ComposeTestTags.ATTACHMENT_STRIP,
                         removeButtonTestTag = { index -> "compose_remove_attachment_$index" },
                         openInputStream = openAttachmentInputStream,
+                        onPreviewAttachment =
+                            if (canPreviewAndEditAttachments) {
+                                { tappedIndex ->
+                                    val tappedUri = uiState.pendingAttachments.getOrNull(tappedIndex)?.uri
+                                    val imageIdx =
+                                        stagedImageAttachments.indexOfFirst { it.uri == tappedUri }
+                                    if (imageIdx >= 0) {
+                                        previewPhotoIndex = imageIdx
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
+
+                val activePreviewIndex = previewPhotoIndex
+                if (activePreviewIndex != null && canPreviewAndEditAttachments && stagedImageAttachments.isNotEmpty()) {
+                    StagedPhotoPreviewEditDialog(
+                        attachments = stagedImageAttachments.map { it.toStagedAttachmentItem() },
+                        initialIndex = activePreviewIndex.coerceIn(0, stagedImageAttachments.lastIndex),
+                        onDismiss = { previewPhotoIndex = null },
+                        onRemoveAttachment = { uri ->
+                            if (canPreviewAndEditAttachments) {
+                                onRemoveAttachment(uri)
+                            }
+                        },
+                        onSaveEdit =
+                            onEditStagedPhoto?.let { editor ->
+                                { item, transform -> editor(item.uri, transform) }
+                            },
+                        openInputStream = openAttachmentInputStream,
+                        testTagPrefix = "compose_staged_photo_editor",
                     )
                 }
 

@@ -8,6 +8,7 @@ import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -95,6 +101,7 @@ fun StagedAttachmentStrip(
     itemTestTag: ((Int) -> String)? = null,
     showImageThumbnails: Boolean = true,
     openInputStream: ((String) -> InputStream?)? = null,
+    onPreviewAttachment: ((Int) -> Unit)? = null,
 ) {
     val rowModifier =
         modifier
@@ -113,11 +120,17 @@ fun StagedAttachmentStrip(
                 onRemoveAttachment?.let { callback ->
                     { callback(attachment.uri) }
                 }
+            val onPreview =
+                onPreviewAttachment?.let { callback ->
+                    { callback(index) }
+                }
             if (showImageThumbnails && attachment.kind == StagedAttachmentKind.IMAGE && attachment.uri.isNotBlank()) {
                 StagedImageAttachmentTile(
                     attachment = attachment,
                     removeButtonTag = removeButtonTestTag(index),
                     onRemove = onRemove,
+                    onPreview = onPreview,
+                    previewTileTag = "preview_attachment_$index",
                     modifier = itemTagModifier,
                     openInputStream = openInputStream,
                 )
@@ -138,28 +151,64 @@ private fun StagedImageAttachmentTile(
     attachment: StagedAttachmentItem,
     removeButtonTag: String,
     onRemove: (() -> Unit)?,
+    onPreview: (() -> Unit)? = null,
+    previewTileTag: String? = null,
     modifier: Modifier = Modifier,
     openInputStream: ((String) -> InputStream?)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    Box(modifier = Modifier.size(56.dp).then(modifier)) {
-        SampledLocalImageThumbnail(
-            uriString = attachment.uri,
-            contentDescription = attachment.displayName,
-            maxDimensionPx = 192,
-            openInputStream = openInputStream,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .clip(MaterialTheme.shapes.medium),
+    val previewCd =
+        stringResource(
+            R.string.mms_attachment_preview_edit_cd_format,
+            attachment.displayName,
         )
+    val previewActionLabel = stringResource(R.string.mms_attachment_preview_edit_action)
+    val thumbnailModifier =
+        buildStagedImageThumbnailModifier(
+            previewCd = previewCd,
+            previewActionLabel = previewActionLabel,
+            onPreview = onPreview,
+            previewTileTag = previewTileTag,
+        )
+    val containerSizeModifier =
+        if (onRemove != null) {
+            Modifier.size(width = 76.dp, height = 64.dp)
+        } else {
+            Modifier.size(56.dp)
+        }
+    Box(modifier = containerSizeModifier.then(modifier)) {
+        val tilePlacementModifier =
+            if (onRemove != null) {
+                Modifier.align(Alignment.BottomStart).size(56.dp)
+            } else {
+                Modifier.fillMaxSize()
+            }
+        if (onPreview != null) {
+            Box(modifier = tilePlacementModifier.then(thumbnailModifier)) {
+                SampledLocalImageThumbnail(
+                    uriString = attachment.uri,
+                    contentDescription = attachment.displayName,
+                    maxDimensionPx = 192,
+                    openInputStream = openInputStream,
+                    modifier = Modifier.fillMaxSize().clearAndSetSemantics {},
+                )
+            }
+        } else {
+            SampledLocalImageThumbnail(
+                uriString = attachment.uri,
+                contentDescription = attachment.displayName,
+                maxDimensionPx = 192,
+                openInputStream = openInputStream,
+                modifier = tilePlacementModifier.then(thumbnailModifier),
+            )
+        }
         if (onRemove != null) {
             IconButton(
                 onClick = onRemove,
                 modifier =
                     Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = 12.dp, y = (-12).dp)
+                        .offset(x = 6.dp, y = (-8).dp)
                         .size(48.dp)
                         .testTag(removeButtonTag),
             ) {
@@ -185,6 +234,34 @@ private fun StagedImageAttachmentTile(
             }
         }
     }
+}
+
+@Composable
+private fun buildStagedImageThumbnailModifier(
+    previewCd: String,
+    previewActionLabel: String,
+    onPreview: (() -> Unit)?,
+    previewTileTag: String?,
+): Modifier {
+    val base = Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium)
+    if (onPreview == null) return base
+    val clickable =
+        base
+            .clickable(
+                role = Role.Button,
+                onClickLabel = previewActionLabel,
+                onClick = onPreview,
+            ).semantics(mergeDescendants = true) {
+                contentDescription = previewCd
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(label = previewActionLabel) {
+                            onPreview()
+                            true
+                        },
+                    )
+            }
+    return if (previewTileTag != null) clickable.testTag(previewTileTag) else clickable
 }
 
 @Composable
