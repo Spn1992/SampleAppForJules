@@ -117,6 +117,85 @@ internal fun validateCategorySplitDraft(
     )
 }
 
+internal enum class PassbookCategorySplitReconciliationStatus {
+    UNCHANGED,
+    RESCALED,
+    CLEARED,
+}
+
+internal data class PassbookCategorySplitReconciliationResult(
+    val categorySplits: List<TransactionCategorySplit>,
+    val status: PassbookCategorySplitReconciliationStatus,
+)
+
+internal fun computeTargetEffectiveSpendPaise(
+    transactionAmountPaise: Long,
+    excludedFromSpend: Boolean,
+    personalSharePaise: Long?,
+    linkedRefundPaise: Long,
+): Long {
+    if (excludedFromSpend || transactionAmountPaise <= 0L) return 0L
+    val baseSpend =
+        personalSharePaise?.coerceIn(1L, transactionAmountPaise)
+            ?: transactionAmountPaise
+    val cappedRefund = linkedRefundPaise.coerceIn(0L, baseSpend)
+    return (baseSpend - cappedRefund).coerceAtLeast(0L)
+}
+
+internal fun reconcileCategorySplitsForEffectiveSpend(
+    existingCategorySplits: List<TransactionCategorySplit>,
+    targetEffectiveSpendPaise: Long,
+): PassbookCategorySplitReconciliationResult {
+    if (existingCategorySplits.isEmpty()) {
+        return PassbookCategorySplitReconciliationResult(
+            categorySplits = emptyList(),
+            status = PassbookCategorySplitReconciliationStatus.UNCHANGED,
+        )
+    }
+    if (existingCategorySplits.size < 2 || targetEffectiveSpendPaise < 2L) {
+        return PassbookCategorySplitReconciliationResult(
+            categorySplits = emptyList(),
+            status = PassbookCategorySplitReconciliationStatus.CLEARED,
+        )
+    }
+    val allPositive = existingCategorySplits.all { it.amountPaise > 0L }
+    val currentSum = existingCategorySplits.sumOf { it.amountPaise }
+    if (allPositive && currentSum == targetEffectiveSpendPaise) {
+        return PassbookCategorySplitReconciliationResult(
+            categorySplits = existingCategorySplits,
+            status = PassbookCategorySplitReconciliationStatus.UNCHANGED,
+        )
+    }
+    val weights = existingCategorySplits.map { it.amountPaise.coerceAtLeast(0L) }
+    val distributed =
+        PassbookBillSplitCalculator.distributeByWeights(
+            targetTotal = targetEffectiveSpendPaise,
+            weights = weights,
+        )
+    val rescaledPositiveLegs =
+        existingCategorySplits
+            .mapIndexedNotNull { index, split ->
+                val scaledAmount = distributed.getOrElse(index) { 0L }
+                if (scaledAmount > 0L) split.copy(amountPaise = scaledAmount) else null
+            }
+    if (rescaledPositiveLegs.size < 2) {
+        return PassbookCategorySplitReconciliationResult(
+            categorySplits = emptyList(),
+            status = PassbookCategorySplitReconciliationStatus.CLEARED,
+        )
+    }
+    val status =
+        if (rescaledPositiveLegs == existingCategorySplits) {
+            PassbookCategorySplitReconciliationStatus.UNCHANGED
+        } else {
+            PassbookCategorySplitReconciliationStatus.RESCALED
+        }
+    return PassbookCategorySplitReconciliationResult(
+        categorySplits = rescaledPositiveLegs,
+        status = status,
+    )
+}
+
 internal fun pickDefaultSecondSplitCategory(firstKey: PassbookCategoryKey): PassbookCategoryKey =
     if (firstKey == PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)) {
         PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)

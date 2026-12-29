@@ -1077,7 +1077,17 @@
     <string name="passbook_split_clear_confirm_message">Clearing this split removes all linked IOUs and restores the full amount to your personal spend. SMS messages and Passbook transactions are never modified.</string>
     <string name="passbook_split_clear_settled_confirm_message">One or more participants (%1$s) already have recorded repayments. Clearing this split will delete their IOUs and recorded settlement links.</string>
     <string name="passbook_split_saved_snackbar">Saved bill split across %1$d %2$s.</string>
+    <string name="passbook_split_saved_category_splits_rescaled_snackbar">Saved bill split across %1$d %2$s. Category splits adjusted to your share.</string>
+    <string name="passbook_split_saved_category_splits_cleared_snackbar">Saved bill split across %1$d %2$s. Category splits cleared.</string>
     <string name="passbook_split_cleared_snackbar">Bill split cleared.</string>
+    <string name="passbook_split_cleared_category_splits_rescaled_snackbar">Bill split cleared. Category splits adjusted to full spend.</string>
+    <string name="passbook_split_cleared_category_splits_cleared_snackbar">Bill split cleared. Category splits cleared.</string>
+    <string name="passbook_split_error_save_invalid">Could not save bill split. Unlock Passbook or review the participant details and try again.</string>
+    <string name="passbook_split_error_clear_invalid">Could not clear bill split. Unlock Passbook and try again.</string>
+    <string name="passbook_split_error_save_blocked_settlements">Cannot save yet because %1$s already have recorded repayments. Keep those participants or confirm removing them before saving.</string>
+    <string name="passbook_split_error_clear_blocked_settlements">Cannot clear yet because %1$s already have recorded repayments. Confirm clearing settled repayments and try again.</string>
+    <string name="passbook_split_unsaved_body">You have unsaved bill split changes. Save them before closing or discard your draft?</string>
+    <string name="passbook_split_unsaved_invalid_body">Your bill split draft has validation issues and cannot be saved yet:</string>
     <string name="passbook_net_worth_card_title">Net Worth &amp; Balance Sheet</string>
     <string name="passbook_net_worth_total_label">Total Net Worth</string>
     <string name="passbook_net_worth_total_assets_label">Total Assets</string>

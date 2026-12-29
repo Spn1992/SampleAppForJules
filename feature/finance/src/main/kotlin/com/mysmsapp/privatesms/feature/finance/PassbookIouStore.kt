@@ -843,10 +843,18 @@ private object PassbookIouStateTransitions {
             return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
         }
 
-        val existingForTx = entries.filter { it.sourceTransactionId == normalizedSourceTxId }
-        val existingById = existingForTx.associateBy { it.iouId }
+        if (referencesBorrowedIou(entries, parsedParticipants)) {
+            return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
+        }
+
+        val existingLentForTx =
+            entries.filter {
+                it.sourceTransactionId == normalizedSourceTxId &&
+                    it.direction == PassbookIouDirection.LENT
+            }
+        val existingById = existingLentForTx.associateBy { it.iouId }
         val splitGroupId =
-            existingForTx.firstNotNullOfOrNull { it.splitGroupId?.trim()?.takeIf(String::isNotEmpty) }
+            existingLentForTx.firstNotNullOfOrNull { it.splitGroupId?.trim()?.takeIf(String::isNotEmpty) }
                 ?: "split_${idGenerator()}"
         val normalizedCurrency = PassbookIouCalculator.normalizeCurrencyCode(currencyCode)
         val sanitizedNote = PassbookIouCalculator.sanitizeNote(note)
@@ -900,7 +908,7 @@ private object PassbookIouStateTransitions {
                 }
             }
 
-        val entriesToDelete = existingForTx.filterNot { it.iouId in retainedIds }
+        val entriesToDelete = existingLentForTx.filterNot { it.iouId in retainedIds }
         val blockedBySettlements =
             entriesToDelete.filter { candidate ->
                 candidate.iouId !in allowDeleteSettledIouIds &&
@@ -916,7 +924,11 @@ private object PassbookIouStateTransitions {
 
         val deleteIds = entriesToDelete.map { it.iouId }
         val deleteIdSet = deleteIds.toSet()
-        val untouchedEntries = entries.filterNot { it.sourceTransactionId == normalizedSourceTxId }
+        val untouchedEntries =
+            entries.filterNot {
+                it.sourceTransactionId == normalizedSourceTxId &&
+                    it.direction == PassbookIouDirection.LENT
+            }
         val nextEntries = (untouchedEntries + upsertedEntries).sortedIouEntries()
         val nextLinks =
             if (deleteIdSet.isEmpty()) {
@@ -943,12 +955,16 @@ private object PassbookIouStateTransitions {
         if (normalizedSourceTxId.isEmpty()) {
             return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Invalid)
         }
-        val existingForTx = entries.filter { it.sourceTransactionId == normalizedSourceTxId }
-        if (existingForTx.isEmpty()) {
+        val existingLentForTx =
+            entries.filter {
+                it.sourceTransactionId == normalizedSourceTxId &&
+                    it.direction == PassbookIouDirection.LENT
+            }
+        if (existingLentForTx.isEmpty()) {
             return IouBatchTransitionResult(entries, settlementLinks, PassbookSplitBatchSaveResult.Cleared)
         }
         val blockedBySettlements =
-            existingForTx.filter { candidate ->
+            existingLentForTx.filter { candidate ->
                 candidate.iouId !in allowDeleteSettledIouIds &&
                     settlementLinks.any { it.iouId == candidate.iouId }
             }
@@ -959,7 +975,7 @@ private object PassbookIouStateTransitions {
                 result = PassbookSplitBatchSaveResult.BlockedBySettlements(blockedBySettlements),
             )
         }
-        val deleteIds = existingForTx.map { it.iouId }
+        val deleteIds = existingLentForTx.map { it.iouId }
         val deleteIdSet = deleteIds.toSet()
         return IouBatchTransitionResult(
             entries = entries.filterNot { it.iouId in deleteIdSet },
@@ -967,6 +983,17 @@ private object PassbookIouStateTransitions {
             result = PassbookSplitBatchSaveResult.Cleared,
             entryIdsToDelete = deleteIds,
         )
+    }
+}
+
+private fun referencesBorrowedIou(
+    entries: List<PassbookIouEntry>,
+    parsedParticipants: List<Triple<PassbookSplitBatchParticipant, String, String>>,
+): Boolean {
+    val allEntriesById = entries.associateBy { it.iouId }
+    return parsedParticipants.any { (participant, _, _) ->
+        val targetId = participant.existingIouId?.trim()?.takeIf { it.isNotEmpty() }
+        targetId != null && allEntriesById[targetId]?.direction == PassbookIouDirection.BORROWED
     }
 }
 

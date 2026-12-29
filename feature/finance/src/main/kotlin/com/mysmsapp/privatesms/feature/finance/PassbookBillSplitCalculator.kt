@@ -133,6 +133,33 @@ object PassbookBillSplitCalculator {
         )
     }
 
+    /**
+     * Computes deterministic minor-unit allocations for [participants] under [mode] without
+     * requiring non-blank or unique counterparty names, so UI mode switches can seed inputs
+     * cleanly before participant names are filled in.
+     */
+    fun calculateAmountsIgnoringNames(
+        totalAmountPaise: Long,
+        mode: PassbookSplitMode,
+        participants: List<PassbookSplitParticipantInput>,
+    ): List<Long>? {
+        if (totalAmountPaise <= 0L || participants.none { !it.isSelf }) {
+            return null
+        }
+        val rawAmountsResult =
+            when (mode) {
+                PassbookSplitMode.EQUAL -> computeEqualAmounts(totalAmountPaise, participants.size)
+                PassbookSplitMode.EXACT -> computeExactAmounts(totalAmountPaise, participants)
+                PassbookSplitMode.PERCENTAGE -> computePercentageAmounts(totalAmountPaise, participants)
+                PassbookSplitMode.SHARES -> computeShareAmounts(totalAmountPaise, participants)
+            }
+        val amounts = (rawAmountsResult as? RawAllocationResult.Amounts)?.values ?: return null
+        if (amounts.size != participants.size) return null
+        val hasNonPositiveCounterparty =
+            participants.indices.any { index -> !participants[index].isSelf && amounts[index] <= 0L }
+        return if (hasNonPositiveCounterparty) null else amounts
+    }
+
     fun computeSelfSharePaise(
         totalAmountPaise: Long,
         counterpartyEntries: List<PassbookIouEntry>,
