@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.onboarding
 
 import android.Manifest
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -49,6 +52,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -416,6 +420,70 @@ internal fun OnboardingStepScaffold(
 }
 
 @Composable
+internal fun OnboardingStepBottomBar(
+    primaryLabel: String,
+    primaryTestTag: String,
+    onPrimaryClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    verticalPadding: Dp = 12.dp,
+    primaryContentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    secondaryContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    Surface(
+        modifier = modifier,
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = verticalPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PrivateSmsPrimaryButton(
+                onClick = onPrimaryClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(primaryTestTag),
+                contentPadding = primaryContentPadding,
+            ) {
+                Text(
+                    text = primaryLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            secondaryContent?.invoke(this)
+        }
+    }
+}
+
+@Composable
+internal fun OnboardingSecondaryTextButton(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTag),
+        shape = CircleShape,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
 private fun RoleExplanationScreen(
     uiState: OnboardingUiState,
     onRequestSmsRoleClick: () -> Unit,
@@ -430,31 +498,13 @@ private fun RoleExplanationScreen(
         onBackClick = null,
         modifier = modifier,
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    PrivateSmsPrimaryButton(
-                        onClick = onRequestSmsRoleClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_set_default_sms_cta, uiState.appName),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
+            OnboardingStepBottomBar(
+                primaryLabel = stringResource(R.string.onboarding_set_default_sms_cta, uiState.appName),
+                primaryTestTag = OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON,
+                onPrimaryClick = onRequestSmsRoleClick,
+                verticalPadding = 14.dp,
+                primaryContentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            )
         },
     ) {
         val promiseTitleRes =
@@ -525,61 +575,32 @@ private fun NotificationsStepScreen(
         onBackClick = null,
         modifier = modifier,
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PrivateSmsPrimaryButton(
-                        onClick = onPrimaryClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON),
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text =
-                                stringResource(
-                                    if (uiState.requiresRuntimeNotificationPrompt) {
-                                        R.string.onboarding_notifications_allow_cta
-                                    } else {
-                                        R.string.onboarding_notifications_continue_cta
-                                    },
-                                ),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-
-                    if (uiState.requiresRuntimeNotificationPrompt) {
-                        OnboardingSecondaryActionsRow(
-                            skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
-                            skipTestTag = OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON,
-                            onSkipClick = onSkipClick,
-                            onSkipToInboxClick = onSkipToInboxClick,
-                        )
-                    } else {
-                        TextButton(
-                            onClick = onSkipToInboxClick,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
-                            shape = CircleShape,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.onboarding_skip_to_inbox_cta),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
+            OnboardingStepBottomBar(
+                primaryLabel =
+                    stringResource(
+                        if (uiState.requiresRuntimeNotificationPrompt) {
+                            R.string.onboarding_notifications_allow_cta
+                        } else {
+                            R.string.onboarding_notifications_continue_cta
+                        },
+                    ),
+                primaryTestTag = OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON,
+                onPrimaryClick = onPrimaryClick,
+            ) {
+                if (uiState.requiresRuntimeNotificationPrompt) {
+                    OnboardingSecondaryActionsRow(
+                        skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                        skipTestTag = OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON,
+                        onSkipClick = onSkipClick,
+                        onSkipToInboxClick = onSkipToInboxClick,
+                    )
+                } else {
+                    OnboardingSecondaryTextButton(
+                        label = stringResource(R.string.onboarding_skip_to_inbox_cta),
+                        testTag = OnboardingTestTags.SKIP_TO_INBOX_BUTTON,
+                        onClick = onSkipToInboxClick,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         },
@@ -618,37 +639,17 @@ private fun ContactsStepScreen(
         onBackClick = onBackClick,
         modifier = modifier,
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PrivateSmsPrimaryButton(
-                        onClick = onPrimaryClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.CONTACTS_PRIMARY_BUTTON),
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_contacts_allow_cta),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-
-                    OnboardingSecondaryActionsRow(
-                        skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
-                        skipTestTag = OnboardingTestTags.CONTACTS_SKIP_BUTTON,
-                        onSkipClick = onSkipClick,
-                        onSkipToInboxClick = onSkipToInboxClick,
-                    )
-                }
+            OnboardingStepBottomBar(
+                primaryLabel = stringResource(R.string.onboarding_contacts_allow_cta),
+                primaryTestTag = OnboardingTestTags.CONTACTS_PRIMARY_BUTTON,
+                onPrimaryClick = onPrimaryClick,
+            ) {
+                OnboardingSecondaryActionsRow(
+                    skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                    skipTestTag = OnboardingTestTags.CONTACTS_SKIP_BUTTON,
+                    onSkipClick = onSkipClick,
+                    onSkipToInboxClick = onSkipToInboxClick,
+                )
             }
         },
     ) {
@@ -687,37 +688,17 @@ private fun BackupRestoreStepScreen(
         onBackClick = onBackClick,
         modifier = modifier,
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PrivateSmsPrimaryButton(
-                        onClick = onPrimaryClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON),
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_backup_restore_primary_cta),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-
-                    OnboardingSecondaryActionsRow(
-                        skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
-                        skipTestTag = OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON,
-                        onSkipClick = onSkipClick,
-                        onSkipToInboxClick = onSkipToInboxClick,
-                    )
-                }
+            OnboardingStepBottomBar(
+                primaryLabel = stringResource(R.string.onboarding_backup_restore_primary_cta),
+                primaryTestTag = OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON,
+                onPrimaryClick = onPrimaryClick,
+            ) {
+                OnboardingSecondaryActionsRow(
+                    skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                    skipTestTag = OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON,
+                    onSkipClick = onSkipClick,
+                    onSkipToInboxClick = onSkipToInboxClick,
+                )
             }
         },
     ) {
@@ -758,36 +739,18 @@ private fun OnboardingSecondaryActionsRow(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TextButton(
+            OnboardingSecondaryTextButton(
+                label = skipLabel,
+                testTag = skipTestTag,
                 onClick = onSkipClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(skipTestTag),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = skipLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            TextButton(
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OnboardingSecondaryTextButton(
+                label = stringResource(R.string.onboarding_skip_to_inbox_cta),
+                testTag = OnboardingTestTags.SKIP_TO_INBOX_BUTTON,
                 onClick = onSkipToInboxClick,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_skip_to_inbox_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     } else {
         Row(
@@ -795,36 +758,18 @@ private fun OnboardingSecondaryActionsRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
+            OnboardingSecondaryTextButton(
+                label = skipLabel,
+                testTag = skipTestTag,
                 onClick = onSkipClick,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(skipTestTag),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = skipLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            TextButton(
+                modifier = Modifier.weight(1f),
+            )
+            OnboardingSecondaryTextButton(
+                label = stringResource(R.string.onboarding_skip_to_inbox_cta),
+                testTag = OnboardingTestTags.SKIP_TO_INBOX_BUTTON,
                 onClick = onSkipToInboxClick,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = stringResource(R.string.onboarding_skip_to_inbox_cta),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
