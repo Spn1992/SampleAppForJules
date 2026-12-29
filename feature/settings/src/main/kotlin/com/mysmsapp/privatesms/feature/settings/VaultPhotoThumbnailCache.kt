@@ -44,6 +44,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
@@ -112,6 +113,7 @@ internal class VaultPhotoThumbnailMemoryCache(
     private val safeMaxSizeKiB = max(1, maxSizeKiB)
     private val safeMaxConcurrentDecodes = max(1, maxConcurrentDecodes)
     private val decodeSemaphore = Semaphore(permits = safeMaxConcurrentDecodes)
+    private val cacheLock = Any()
     private val sessionGeneration = AtomicLong(0L)
 
     private val cache =
@@ -170,18 +172,28 @@ internal class VaultPhotoThumbnailMemoryCache(
                         decode(metadata, key.maxDimensionPx)
                     }
                 }
-            if (!isAllowed() || sessionGeneration.get() != startGeneration) {
+            val imageBitmap = decoded?.imageBitmap
+            val committed =
+                synchronized(cacheLock) {
+                    if (!isAllowed() || sessionGeneration.get() != startGeneration) {
+                        false
+                    } else {
+                        put(key = key, imageBitmap = imageBitmap)
+                        true
+                    }
+                }
+            if (!committed) {
                 return@withPermit null
             }
-            val imageBitmap = decoded?.imageBitmap
-            put(key = key, imageBitmap = imageBitmap)
             imageBitmap
         }
     }
 
     fun evictAll() {
-        sessionGeneration.incrementAndGet()
-        cache.evictAll()
+        synchronized(cacheLock) {
+            sessionGeneration.incrementAndGet()
+            cache.evictAll()
+        }
     }
 
     fun handleTrimMemory(level: Int) {
@@ -221,6 +233,7 @@ internal class VaultPhotoThumbnailMemoryCache(
 internal object VaultPhotoThumbnailCache {
     private val store = VaultPhotoThumbnailMemoryCache()
     private val erasureListenerRegistered = AtomicBoolean(false)
+    private val lockListenerRegistered = AtomicBoolean(false)
     private val registeredTrimCallbackContexts =
         Collections.newSetFromMap(WeakHashMap<Context, Boolean>())
 
@@ -242,7 +255,7 @@ internal object VaultPhotoThumbnailCache {
         get() = store.sizeKiB
 
     fun registerMemoryTrimCallbackIfNeeded(context: Context) {
-        ensureErasureListenerRegistered()
+        ensureListenersRegistered()
         val appContext = context.applicationContext ?: return
         val shouldRegister =
             synchronized(registeredTrimCallbackContexts) {
@@ -266,7 +279,7 @@ internal object VaultPhotoThumbnailCache {
         isAllowed: () -> Boolean = { true },
         decode: suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?,
     ): ImageBitmap? {
-        ensureErasureListenerRegistered()
+        ensureListenersRegistered()
         return store.getOrLoad(
             metadata = metadata,
             maxDimensionPx = maxDimensionPx,
@@ -283,9 +296,14 @@ internal object VaultPhotoThumbnailCache {
         store.evictAll()
     }
 
-    private fun ensureErasureListenerRegistered() {
+    private fun ensureListenersRegistered() {
         if (erasureListenerRegistered.compareAndSet(false, true)) {
             DatabaseDataErasureNotifier.registerListener {
+                store.evictAll()
+            }
+        }
+        if (lockListenerRegistered.compareAndSet(false, true)) {
+            VaultAuthSessionManager.registerLockListener {
                 store.evictAll()
             }
         }
