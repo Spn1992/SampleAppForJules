@@ -76,6 +76,7 @@ object PassbookReceiptTestTags {
     const val VIEWER_DIALOG = "detail_receipt_viewer_dialog"
     const val VIEWER_CLOSE_BUTTON = "detail_receipt_viewer_close_button"
     const val VIEWER_DELETE_BUTTON = "detail_receipt_viewer_delete_button"
+    const val VIEWER_RETRY_BUTTON = "detail_receipt_viewer_retry_button"
     const val VIEWER_IMAGE = "detail_receipt_viewer_image"
     const val VIEWER_ZOOM_CONTROLS = "detail_receipt_viewer_zoom_controls"
     const val VIEWER_ZOOM_OUT = "detail_receipt_viewer_zoom_out"
@@ -107,7 +108,11 @@ val LocalPassbookReceiptPickerGraceCallbacks =
 internal class PassbookReceiptPickerLaunchers(
     val launchPhotoPicker: (String) -> Unit,
     val launchPdfPicker: (String) -> Unit,
-)
+    private val unavailableFeedbackProvider: (String) -> String? = { null },
+    val clearPickerUnavailableFeedback: () -> Unit = {},
+) {
+    fun unavailableFeedbackFor(transactionId: String): String? = unavailableFeedbackProvider(transactionId)
+}
 
 @Composable
 internal fun rememberPassbookReceiptPickerLaunchers(
@@ -117,13 +122,17 @@ internal fun rememberPassbookReceiptPickerLaunchers(
     onBeforeLaunchPicker: (() -> Unit)? = null,
     onPickerReturned: (() -> Boolean)? = null,
     onPickerBlockedWhileLocked: ((String) -> Unit)? = null,
+    onPickerUnavailable: ((transactionId: String, message: String) -> Unit)? = null,
 ): PassbookReceiptPickerLaunchers {
     var pendingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var unavailableTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
     val currentIsFinanceLocked by rememberUpdatedState(isFinanceLocked)
     val currentOnAttachReceipt by rememberUpdatedState(onAttachReceipt)
     val currentOnBeforeLaunch by rememberUpdatedState(onBeforeLaunchPicker)
     val currentOnPickerReturned by rememberUpdatedState(onPickerReturned)
     val currentOnPickerBlockedWhileLocked by rememberUpdatedState(onPickerBlockedWhileLocked)
+    val currentOnPickerUnavailable by rememberUpdatedState(onPickerUnavailable)
 
     fun handlePickerResult(
         uri: Uri?,
@@ -169,35 +178,52 @@ internal fun rememberPassbookReceiptPickerLaunchers(
             )
         }
 
-    return remember(pickPhotoLauncher, openPdfLauncher) {
+    return remember(context, pickPhotoLauncher, openPdfLauncher) {
         PassbookReceiptPickerLaunchers(
             launchPhotoPicker = { transactionId ->
                 if (!currentIsFinanceLocked) {
+                    unavailableTransactionId = null
+                    unavailableMessage = null
                     pendingTransactionId = transactionId
                     currentOnBeforeLaunch?.invoke()
                     try {
                         pickPhotoLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                         )
-                    } catch (e: ActivityNotFoundException) {
+                    } catch (_: ActivityNotFoundException) {
                         pendingTransactionId = null
                         currentOnPickerReturned?.invoke()
-                        throw e
+                        val message = context.getString(R.string.passbook_receipt_error_photo_picker_unavailable)
+                        unavailableTransactionId = transactionId
+                        unavailableMessage = message
+                        currentOnPickerUnavailable?.invoke(transactionId, message)
                     }
                 }
             },
             launchPdfPicker = { transactionId ->
                 if (!currentIsFinanceLocked) {
+                    unavailableTransactionId = null
+                    unavailableMessage = null
                     pendingTransactionId = transactionId
                     currentOnBeforeLaunch?.invoke()
                     try {
                         openPdfLauncher.launch(arrayOf(PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF))
-                    } catch (e: ActivityNotFoundException) {
+                    } catch (_: ActivityNotFoundException) {
                         pendingTransactionId = null
                         currentOnPickerReturned?.invoke()
-                        throw e
+                        val message = context.getString(R.string.passbook_receipt_error_pdf_picker_unavailable)
+                        unavailableTransactionId = transactionId
+                        unavailableMessage = message
+                        currentOnPickerUnavailable?.invoke(transactionId, message)
                     }
                 }
+            },
+            unavailableFeedbackProvider = { transactionId ->
+                if (unavailableTransactionId == transactionId) unavailableMessage else null
+            },
+            clearPickerUnavailableFeedback = {
+                unavailableTransactionId = null
+                unavailableMessage = null
             },
         )
     }

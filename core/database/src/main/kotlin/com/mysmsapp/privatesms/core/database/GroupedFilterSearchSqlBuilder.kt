@@ -26,6 +26,8 @@ data class GroupedFilterQuerySpec(
     val customFolderName: String? = null,
     val starredOnly: Boolean = false,
     val excludedVaultAddresses: List<String> = emptyList(),
+    val archiveFilterMode: Int = BoundedMessageQueryDao.ARCHIVE_FILTER_NONE,
+    val archivedThreadIds: List<Long> = emptyList(),
 ) {
     val requiresBodyJoin: Boolean
         get() = amountOnly || linksOnly
@@ -77,10 +79,14 @@ object GroupedFilterSearchSqlBuilder {
         if (cursor.pageCursorTimestampMillis != null) {
             appendNotExistsAheadSubquery(sql, args, spec, cursor)
         }
+        val useThreadIndexSeek =
+            spec.archiveFilterMode == BoundedMessageQueryDao.ARCHIVE_FILTER_ARCHIVED_ONLY_THREAD_IDS &&
+                spec.archivedThreadIds.isNotEmpty()
+        val orderTsColumn = if (useThreadIndexSeek) "+m.timestamp_millis" else "m.timestamp_millis"
         if (cursor.isAsc) {
-            sql.append("ORDER BY m.timestamp_millis ASC, m.message_meta_id ASC LIMIT ?")
+            sql.append("ORDER BY ").append(orderTsColumn).append(" ASC, m.message_meta_id ASC LIMIT ?")
         } else {
-            sql.append("ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC LIMIT ?")
+            sql.append("ORDER BY ").append(orderTsColumn).append(" DESC, m.message_meta_id DESC LIMIT ?")
         }
         args += cursor.limit.coerceAtLeast(1)
         return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
@@ -105,18 +111,30 @@ object GroupedFilterSearchSqlBuilder {
             args += threadId
         }
         sql.append(") ")
-        appendActiveFilters(sql, args, alias = "m", ftsAlias = "fts", spec = spec)
+        appendActiveFilters(
+            sql,
+            args,
+            alias = "m",
+            ftsAlias = "fts",
+            spec = spec,
+            includeArchiveFilter = false,
+        )
         sql.append("GROUP BY m.thread_id")
         return SimpleSQLiteQuery(sql.toString(), args.toTypedArray())
     }
 
+    @Suppress("LongParameterList")
     private fun appendActiveFilters(
         sql: StringBuilder,
         args: MutableList<Any>,
         alias: String,
         ftsAlias: String,
         spec: GroupedFilterQuerySpec,
+        includeArchiveFilter: Boolean = true,
     ) {
+        if (includeArchiveFilter) {
+            appendArchiveFilterClause(sql, args, alias, spec)
+        }
         if (spec.isOutbound != null) {
             sql.append("AND $alias.is_outbound = ? ")
             args += if (spec.isOutbound) 1 else 0
@@ -326,7 +344,52 @@ object GroupedFilterSearchSqlBuilder {
         args += pageTs
         args += pageTs
         args += cursor.pageCursorThreadId
-        appendActiveFilters(sql, args, alias = "ahead", ftsAlias = "ahead_fts", spec = spec)
+        appendActiveFilters(
+            sql,
+            args,
+            alias = "ahead",
+            ftsAlias = "ahead_fts",
+            spec = spec,
+            includeArchiveFilter = false,
+        )
         sql.append(") ")
+    }
+}
+
+private fun appendArchiveFilterClause(
+    sql: StringBuilder,
+    args: MutableList<Any>,
+    alias: String,
+    spec: GroupedFilterQuerySpec,
+) {
+    when (spec.archiveFilterMode) {
+        BoundedMessageQueryDao.ARCHIVE_FILTER_ACTIVE_ONLY -> {
+            sql.append(
+                "AND NOT EXISTS (" +
+                    "SELECT 1 FROM thread_triage_state AS ts " +
+                    "WHERE ts.is_archived = 1 AND ts.thread_key = 'thread:' || $alias.thread_id" +
+                    ") ",
+            )
+        }
+        BoundedMessageQueryDao.ARCHIVE_FILTER_ARCHIVED_ONLY_THREAD_IDS -> {
+            val ids = spec.archivedThreadIds
+            if (ids.isNotEmpty()) {
+                sql.append("AND $alias.thread_id IN (")
+                ids.forEachIndexed { index, threadId ->
+                    if (index > 0) sql.append(", ")
+                    sql.append("?")
+                    args += threadId
+                }
+                sql.append(") ")
+            }
+        }
+        BoundedMessageQueryDao.ARCHIVE_FILTER_ARCHIVED_ONLY_EXISTS -> {
+            sql.append(
+                "AND EXISTS (" +
+                    "SELECT 1 FROM thread_triage_state AS ts " +
+                    "WHERE ts.is_archived = 1 AND ts.thread_key = 'thread:' || $alias.thread_id" +
+                    ") ",
+            )
+        }
     }
 }

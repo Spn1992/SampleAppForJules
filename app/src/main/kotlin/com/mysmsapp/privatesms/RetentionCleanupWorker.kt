@@ -178,9 +178,20 @@ class RetentionCleanupCoordinator(
         }
 
         val now = EpochMillis(clockMillis())
+        val shortestWindowMillis =
+            resolveShortestActiveWindowMillis(preferences, activeThreadTimers)
+                ?: return RetentionCleanupReport(skippedAllDisabled = true)
+        val maxCutoff =
+            RetentionPolicy.computeCutoff(now, shortestWindowMillis)
+                ?: return RetentionCleanupReport(skippedAllDisabled = true)
+        val maxCutoffMillis = maxCutoff.value
+        if (maxCutoffMillis <= 0L) {
+            return RetentionCleanupReport()
+        }
         val rules = loadRuleSnapshot()
 
-        var afterMetaId = 0L
+        var cursorTimestampMillis = 0L
+        var cursorMessageMetaId = 0L
         var scannedCount = 0
         var skippedStarredCount = 0
         var skippedPinnedCount = 0
@@ -189,20 +200,33 @@ class RetentionCleanupCoordinator(
 
         while (true) {
             val page =
-                boundedMessageQueryDao.getProviderBackedPageById(
-                    afterMessageMetaId = afterMetaId,
+                boundedMessageQueryDao.getProviderBackedPageUpToTimestamp(
+                    maxTimestampMillis = maxCutoffMillis,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
                     limit = PAGE_SIZE,
                 )
             if (page.isEmpty()) break
 
-            val canonicalIdByMetaId = LinkedHashMap<Long, String>(page.size)
+            val unprotectedRows = ArrayList<Pair<MessageMetaEntity, String?>>(page.size)
             for (entity in page) {
+                if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
+                scannedCount++
+                if (entity.timestampMillis <= 0L) continue
+
                 val canonicalId = entity.toDomainModel().canonicalMessageId()
-                if (canonicalId != null) {
-                    canonicalIdByMetaId[entity.messageMetaId] = canonicalId
+                if (canonicalId != null && canonicalId in rules.starredIds) {
+                    skippedStarredCount++
+                    continue
                 }
+                if (canonicalId != null && canonicalId in rules.pinnedIds) {
+                    skippedPinnedCount++
+                    continue
+                }
+                unprotectedRows += entity to canonicalId
             }
-            val distinctCanonicalIds = canonicalIdByMetaId.values.distinct()
+
+            val distinctCanonicalIds = unprotectedRows.mapNotNull { it.second }.distinct()
             val auditsByCanonicalId =
                 if (distinctCanonicalIds.isEmpty()) {
                     emptyMap()
@@ -221,21 +245,7 @@ class RetentionCleanupCoordinator(
                 }
             val pendingRescueCandidates = ArrayList<PendingKeywordRescueCandidate>()
 
-            for (entity in page) {
-                if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
-                scannedCount++
-                if (entity.timestampMillis <= 0L) continue
-
-                val canonicalId = canonicalIdByMetaId[entity.messageMetaId]
-                if (canonicalId != null && canonicalId in rules.starredIds) {
-                    skippedStarredCount++
-                    continue
-                }
-                if (canonicalId != null && canonicalId in rules.pinnedIds) {
-                    skippedPinnedCount++
-                    continue
-                }
-
+            for ((entity, canonicalId) in unprotectedRows) {
                 val audit = canonicalId?.let { auditsByCanonicalId[it] }
                 val singleOverride = canonicalId?.let { overridesByCanonicalId[it] }
                 val isTrustedSender =
@@ -320,7 +330,12 @@ class RetentionCleanupCoordinator(
                     )
             }
 
-            afterMetaId = page.last().messageMetaId
+            val last = page.last()
+            if (last.timestampMillis == cursorTimestampMillis && last.messageMetaId == cursorMessageMetaId) {
+                break
+            }
+            cursorTimestampMillis = last.timestampMillis
+            cursorMessageMetaId = last.messageMetaId
             if (page.size < PAGE_SIZE) break
         }
 
@@ -811,4 +826,25 @@ object RetentionCleanupModule {
         RetentionCleanupTrigger {
             RetentionCleanupWorker.enqueueOneTimeCleanup(context)
         }
+}
+
+private fun resolveShortestActiveWindowMillis(
+    preferences: RetentionPreferences,
+    activeThreadTimers: Map<String, Long>,
+): Long? {
+    var minWindow = Long.MAX_VALUE
+
+    fun consider(millis: Long) {
+        if (millis > 0L && millis < minWindow) {
+            minWindow = millis
+        }
+    }
+    consider(preferences.otp.retentionMillis)
+    consider(preferences.promotions.retentionMillis)
+    consider(preferences.blocked.retentionMillis)
+    consider(preferences.spam.retentionMillis)
+    for (windowMillis in activeThreadTimers.values) {
+        consider(windowMillis)
+    }
+    return minWindow.takeIf { it != Long.MAX_VALUE }
 }

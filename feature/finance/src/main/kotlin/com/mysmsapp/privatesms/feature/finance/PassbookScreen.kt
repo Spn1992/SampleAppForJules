@@ -5928,12 +5928,17 @@ private fun TransactionDetailOverlay(
                     PassbookReceiptAttachmentsStrip(
                         attachments = receiptAttachments,
                         isAttaching = receiptCallbacks?.isAttaching == true,
-                        feedbackMessage = receiptCallbacks?.feedbackMessageFor(transaction.id),
+                        feedbackMessage =
+                            receiptPickerLaunchers.unavailableFeedbackFor(transaction.id)
+                                ?: receiptCallbacks?.feedbackMessageFor(transaction.id),
                         onAddPhotoClick = { receiptPickerLaunchers.launchPhotoPicker(transaction.id) },
                         onAddPdfClick = { receiptPickerLaunchers.launchPdfPicker(transaction.id) },
                         onPreviewAttachment = { attachment -> previewingReceipt = attachment },
                         onDeleteAttachment = { attachmentId -> receiptCallbacks?.onDeleteReceipt?.invoke(attachmentId) },
-                        onDismissFeedback = { receiptCallbacks?.onDismissFeedback?.invoke() },
+                        onDismissFeedback = {
+                            receiptPickerLaunchers.clearPickerUnavailableFeedback()
+                            receiptCallbacks?.onDismissFeedback?.invoke()
+                        },
                     )
                 }
 
