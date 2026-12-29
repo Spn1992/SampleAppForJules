@@ -144,10 +144,15 @@
     <string name="mms_attachment_preview_edit_action">Preview or edit photo</string>
 
     <!-- StagedPhotoPreviewEditDialog -->
+    <string name="staged_photo_editor_rotate_label">Rotate 90°</string>
     <string name="staged_photo_editor_rotate_cd">Rotate photo 90 degrees clockwise</string>
+    <string name="staged_photo_editor_crop_label">Crop</string>
     <string name="staged_photo_editor_crop_cd">Toggle crop overlay</string>
+    <string name="staged_photo_editor_crop_done_label">Done cropping</string>
     <string name="staged_photo_editor_crop_done_cd">Finish adjusting crop</string>
+    <string name="staged_photo_editor_reset_label">Reset</string>
     <string name="staged_photo_editor_reset_cd">Reset rotation and crop</string>
+    <string name="staged_photo_editor_remove_label">Remove</string>
     <string name="staged_photo_editor_remove_cd">Remove staged photo</string>
     <string name="staged_photo_editor_save_label">Save</string>
     <string name="staged_photo_editor_save_cd">Save edited photo</string>
