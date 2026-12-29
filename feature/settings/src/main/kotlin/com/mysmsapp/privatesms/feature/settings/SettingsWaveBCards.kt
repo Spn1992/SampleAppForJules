@@ -49,6 +49,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -785,6 +786,7 @@ internal fun SettingsSmartSortingCard(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .disclosureState(isManagerExpanded)
                             .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON),
                     shape = CircleShape,
                 ) {
