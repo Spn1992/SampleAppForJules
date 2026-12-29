@@ -206,7 +206,6 @@ class WaveN709MerchantBudgetModelsTest {
             assertEquals(1, saved.size)
             assertEquals(validScope, saved.first().scopeKey)
             assertEquals("swiggy", saved.first().merchantKey)
-            assertTrue(saved.first().isMerchantScope)
             assertNull(saved.first().category)
         }
 

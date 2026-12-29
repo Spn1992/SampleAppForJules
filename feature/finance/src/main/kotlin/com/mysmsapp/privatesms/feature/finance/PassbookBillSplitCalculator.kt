@@ -47,9 +47,6 @@ sealed interface PassbookSplitCalculationResult {
     ) : PassbookSplitCalculationResult {
         val counterpartyAllocations: List<PassbookSplitAllocation>
             get() = allocations.filterNot { it.isSelf }
-
-        val counterpartyTotalPaise: Long
-            get() = counterpartyAllocations.sumOf { it.amountPaise }
     }
 
     data class Invalid(

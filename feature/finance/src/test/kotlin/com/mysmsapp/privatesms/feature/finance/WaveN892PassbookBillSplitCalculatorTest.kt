@@ -77,7 +77,6 @@ class WaveN892PassbookBillSplitCalculatorTest {
         assertTrue(valid is PassbookSplitCalculationResult.Valid)
         valid as PassbookSplitCalculationResult.Valid
         assertEquals(0L, valid.selfSharePaise)
-        assertEquals(150_000L, valid.counterpartyTotalPaise)
 
         val underAllocated =
             PassbookBillSplitCalculator.calculate(

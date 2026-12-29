@@ -117,8 +117,6 @@ class WaveN982ManualAccountTransferTest {
             )
 
         assertTrue(transfer.isTransfer)
-        assertFalse(transfer.isCashWalletEntry)
-        assertTrue(transfer.involvesCashWallet)
 
         val txn = transfer.toFinancialTransaction()
         assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, txn.state)

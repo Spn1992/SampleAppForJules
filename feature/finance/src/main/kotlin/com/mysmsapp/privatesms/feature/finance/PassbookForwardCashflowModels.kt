@@ -79,9 +79,6 @@ data class PassbookHorizonForecast(
     val hasShortfall: Boolean
         get() = endingLiquidBalancePaise != null && endingLiquidBalancePaise < 0L
 
-    val hasOverdueBills: Boolean
-        get() = overdueBillsPaise > 0L
-
     val maxMonthlyFlowPaise: Long
         get() = monthlyPoints.maxOfOrNull { maxOf(it.projectedIncomePaise, it.projectedBillsPaise) } ?: 0L
 

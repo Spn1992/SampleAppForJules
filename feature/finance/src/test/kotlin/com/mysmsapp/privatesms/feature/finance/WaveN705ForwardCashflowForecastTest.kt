@@ -525,7 +525,6 @@ class WaveN705ForwardCashflowForecastTest {
             assertEquals(550_000L, h.totalProjectedBillsPaise)
             assertEquals(400_000L, h.overdueBillsPaise)
             assertEquals(1, h.overdueBillCount)
-            assertTrue(h.hasOverdueBills)
             assertEquals(450_000L, h.endingLiquidBalancePaise)
         }
         assertEquals(400_000L, forecast.overdueBillsPaise)

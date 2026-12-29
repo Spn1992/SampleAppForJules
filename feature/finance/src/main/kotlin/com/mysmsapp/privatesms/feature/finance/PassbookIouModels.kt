@@ -130,9 +130,6 @@ data class PassbookIouLedgerSummary(
     val hasAnyEntries: Boolean
         get() = counterparties.isNotEmpty()
 
-    val isMultiCurrency: Boolean
-        get() = currencyTotals.size > 1
-
     val openCounterpartyCount: Int
         get() = counterparties.count { !it.isSettled }
 

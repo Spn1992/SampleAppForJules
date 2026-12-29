@@ -411,6 +411,70 @@ internal fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): Par
     )
 }
 
+@Composable
+private fun passbookAccountSurfaceColor(isSelected: Boolean): Color =
+    if (isSelected) {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    }
+
+@Composable
+private fun passbookAccountSurfaceBorder(isSelected: Boolean): BorderStroke =
+    if (isSelected) {
+        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    }
+
+@Composable
+private fun PassbookAccountCarouselCardShell(
+    isSelected: Boolean,
+    legacyTestTag: String?,
+    surfaceModifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = passbookAccountSurfaceColor(isSelected),
+            border = passbookAccountSurfaceBorder(isSelected),
+            modifier = surfaceModifier,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun AccountCardNicknameHeader(
+    displayLabel: String,
+    originalDisplayLabel: String?,
+    verticalSpacing: Dp,
+    trailingBadge: (@Composable () -> Unit)? = null,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(verticalSpacing)) {
+        Text(
+            text = displayLabel,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (originalDisplayLabel != null) {
+            Text(
+                text = originalDisplayLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        trailingBadge?.invoke()
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun BankAccountCarouselCard(
@@ -450,78 +514,50 @@ private fun BankAccountCarouselCard(
             filterActionHint,
         )
 
-    Box(
-        modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
+    PassbookAccountCarouselCardShell(
+        isSelected = isSelected,
+        legacyTestTag = legacyTestTag,
+        surfaceModifier =
+            Modifier
+                .widthIn(min = 168.dp, max = 260.dp)
+                .heightIn(min = 128.dp)
+                .testTag("account_card_${account.accountId}")
+                .clickable(onClick = onClick)
+                .passbookMaskedContainerSemantics(
+                    contentDescription = cardDescription,
+                    role = Role.Button,
+                    selected = isSelected,
+                ),
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color =
-                if (isSelected) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLowest
-                },
-            border =
-                if (isSelected) {
-                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                },
-            modifier =
-                Modifier
-                    .widthIn(min = 168.dp, max = 260.dp)
-                    .heightIn(min = 128.dp)
-                    .testTag("account_card_${account.accountId}")
-                    .clickable(onClick = onClick)
-                    .passbookMaskedContainerSemantics(
-                        contentDescription = cardDescription,
-                        role = Role.Button,
-                        selected = isSelected,
-                    ),
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = displayLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (hasCustomNickname) {
-                        Text(
-                            text = originalDisplayLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = stringResource(R.string.passbook_account_avl_bal),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = balanceText,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = dateDisclosure,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            AccountCardNicknameHeader(
+                displayLabel = displayLabel,
+                originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
+                verticalSpacing = 2.dp,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.passbook_account_avl_bal),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = balanceText,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = dateDisclosure,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -672,180 +708,154 @@ private fun CreditCardCarouselCard(
             fontScale = LocalDensity.current.fontScale,
         )
 
-    Box(
-        modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
+    PassbookAccountCarouselCardShell(
+        isSelected = isSelected,
+        legacyTestTag = legacyTestTag,
+        surfaceModifier =
+            Modifier
+                .widthIn(min = CREDIT_CARD_MIN_WIDTH, max = cardMaxWidth)
+                .heightIn(min = 128.dp),
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color =
-                if (isSelected) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLowest
-                },
-            border =
-                if (isSelected) {
-                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                },
-            modifier =
-                Modifier
-                    .widthIn(min = CREDIT_CARD_MIN_WIDTH, max = cardMaxWidth)
-                    .heightIn(min = 128.dp),
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("account_card_${account.accountId}")
+                        .clickable(onClick = onClick)
+                        .passbookMaskedContainerSemantics(
+                            contentDescription = cardDescription,
+                            role = Role.Button,
+                            selected = isSelected,
+                        ),
             ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("account_card_${account.accountId}")
-                            .clickable(onClick = onClick)
-                            .passbookMaskedContainerSemantics(
-                                contentDescription = cardDescription,
-                                role = Role.Button,
-                                selected = isSelected,
-                            ),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = displayLabel,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (hasCustomNickname) {
-                            Text(
-                                text = originalDisplayLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                AccountCardNicknameHeader(
+                    displayLabel = displayLabel,
+                    originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
+                    verticalSpacing = 4.dp,
+                    trailingBadge = {
                         StateBadgePill(
                             text = stringResource(R.string.passbook_account_card_liability),
                             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
                             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    },
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text =
+                            buildAnnotatedString {
+                                append(primarySpendLabelPrefix)
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                ) {
+                                    append(primarySpendText)
+                                }
+                            },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (showSeparateUpiBreakdown && account.cycleUpiSpendPaise > 0L) {
+                        val upiPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
                         Text(
-                            text =
-                                buildAnnotatedString {
-                                    append(primarySpendLabelPrefix)
-                                    withStyle(
-                                        SpanStyle(
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        ),
-                                    ) {
-                                        append(primarySpendText)
-                                    }
-                                },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (showSeparateUpiBreakdown && account.cycleUpiSpendPaise > 0L) {
-                            val upiPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
-                            Text(
-                                text = "$upiPrefix$upiSpendText",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.passbook_account_avl_limit, limitText),
+                            text = "$upiPrefix$upiSpendText",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (totalLimitText != null) {
+                    }
+                    Text(
+                        text = stringResource(R.string.passbook_account_avl_limit, limitText),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (totalLimitText != null) {
+                        Text(
+                            text = stringResource(R.string.passbook_account_total_limit, totalLimitText),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardTotalLimit(account.accountId)),
+                        )
+                    }
+                    if (utilization != null && utilizationText != null) {
+                        val barColor =
+                            when {
+                                utilization.utilizationPercent >= UTILIZATION_HIGH_PCT -> MaterialTheme.colorScheme.error
+                                utilization.utilizationPercent >= UTILIZATION_MEDIUM_PCT -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier =
+                                Modifier
+                                    .padding(top = 2.dp)
+                                    .testTag(PassbookAccountCardsTestTags.cardUtilization(account.accountId)),
+                        ) {
                             Text(
-                                text = stringResource(R.string.passbook_account_total_limit, totalLimitText),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardTotalLimit(account.accountId)),
+                                text = utilizationText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (hideBalances) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
                             )
-                        }
-                        if (utilization != null && utilizationText != null) {
-                            val barColor =
-                                when {
-                                    utilization.utilizationPercent >= UTILIZATION_HIGH_PCT -> MaterialTheme.colorScheme.error
-                                    utilization.utilizationPercent >= UTILIZATION_MEDIUM_PCT -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.primary
-                                }
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier =
-                                    Modifier
-                                        .padding(top = 2.dp)
-                                        .testTag(PassbookAccountCardsTestTags.cardUtilization(account.accountId)),
-                            ) {
-                                Text(
-                                    text = utilizationText,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (hideBalances) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
-                                )
-                                if (!hideBalances) {
-                                    val utilizationProgressCd =
-                                        stringResource(
-                                            R.string.passbook_account_utilization_progress_cd,
-                                            displayLabel,
-                                            utilization.utilizationPercent,
-                                        )
-                                    AccessibleProgressIndicator(
-                                        contentDescription = utilizationProgressCd,
-                                        variant = AccessibleProgressIndicatorVariant.Linear,
-                                        progress = { utilization.utilizationFraction },
-                                        color = barColor,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .height(4.dp),
+                            if (!hideBalances) {
+                                val utilizationProgressCd =
+                                    stringResource(
+                                        R.string.passbook_account_utilization_progress_cd,
+                                        displayLabel,
+                                        utilization.utilizationPercent,
                                     )
-                                }
+                                AccessibleProgressIndicator(
+                                    contentDescription = utilizationProgressCd,
+                                    variant = AccessibleProgressIndicatorVariant.Linear,
+                                    progress = { utilization.utilizationFraction },
+                                    color = barColor,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp),
+                                )
                             }
                         }
-                        if (billingCycleWindowText != null) {
-                            Text(
-                                text = billingCycleWindowText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillingCycle(account.accountId)),
-                            )
-                        }
+                    }
+                    if (billingCycleWindowText != null) {
                         Text(
-                            text = dateDisclosure,
+                            text = billingCycleWindowText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillingCycle(account.accountId)),
                         )
                     }
-                }
-                if (billDue != null) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                        thickness = 1.dp,
-                    )
-                    CardBillDueSection(
-                        accountId = account.accountId,
-                        displayLabel = displayLabel,
-                        billDue = billDue,
-                        hideBalances = hideBalances,
-                        referenceTimeMillis = referenceTimeMillis,
-                        onOpenBillReminder = onOpenBillReminder,
+                    Text(
+                        text = dateDisclosure,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+            if (billDue != null) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 1.dp,
+                )
+                CardBillDueSection(
+                    accountId = account.accountId,
+                    displayLabel = displayLabel,
+                    billDue = billDue,
+                    hideBalances = hideBalances,
+                    referenceTimeMillis = referenceTimeMillis,
+                    onOpenBillReminder = onOpenBillReminder,
+                )
             }
         }
     }
@@ -1042,18 +1052,8 @@ private fun WalletAccountStrip(
                 filterActionHint,
             )
         }
-    val surfaceColor =
-        if (isSelected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        }
-    val surfaceBorder =
-        if (isSelected) {
-            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-        }
+    val surfaceColor = passbookAccountSurfaceColor(isSelected)
+    val surfaceBorder = passbookAccountSurfaceBorder(isSelected)
 
     if (isUnconfiguredManualCash && onOpenCashOpeningBalanceSetup != null) {
         SplitCashWalletAccountStrip(
@@ -1970,22 +1970,6 @@ private fun ManageAccountRow(
                 stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
             else -> null
         }
-    val cashOpeningDisplay =
-        if (isManualCash) {
-            cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
-        } else {
-            null
-        }
-    val cashEffectiveDateFormatted =
-        if (isManualCash && cashWalletOpeningBalance != null) {
-            formatEpochMillisForCashDateDisplay(
-                cashWalletOpeningBalance.effectiveDateEpochMillis,
-                LocalLocale.current.platformLocale,
-            )
-        } else {
-            null
-        }
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2023,33 +2007,10 @@ private fun ManageAccountRow(
                     )
                 }
                 if (isManualCash) {
-                    if (cashOpeningDisplay != null && cashEffectiveDateFormatted != null) {
-                        PassbookMaskedText(
-                            visualText =
-                                stringResource(
-                                    R.string.passbook_accounts_cash_opening_balance_summary,
-                                    cashOpeningDisplay.visualText,
-                                    cashEffectiveDateFormatted,
-                                ),
-                            spokenText =
-                                stringResource(
-                                    R.string.passbook_accounts_cash_opening_balance_summary,
-                                    cashOpeningDisplay.spokenText,
-                                    cashEffectiveDateFormatted,
-                                ),
-                            isMasked = hideBalances,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.passbook_accounts_cash_opening_balance_unset),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
-                        )
-                    }
+                    CashOpeningBalanceSummaryText(
+                        cashWalletOpeningBalance = cashWalletOpeningBalance,
+                        hideBalances = hideBalances,
+                    )
                 }
                 Text(
                     text =
@@ -2168,6 +2129,49 @@ private fun ManageAccountRow(
     }
 }
 
+@Composable
+private fun CashOpeningBalanceSummaryText(
+    cashWalletOpeningBalance: CashWalletOpeningBalance?,
+    hideBalances: Boolean,
+) {
+    val cashOpeningDisplay =
+        cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
+    val effectiveDateFormatted =
+        cashWalletOpeningBalance?.let {
+            formatEpochMillisForCashDateDisplay(
+                it.effectiveDateEpochMillis,
+                LocalLocale.current.platformLocale,
+            )
+        }
+    if (cashOpeningDisplay != null && effectiveDateFormatted != null) {
+        PassbookMaskedText(
+            visualText =
+                stringResource(
+                    R.string.passbook_accounts_cash_opening_balance_summary,
+                    cashOpeningDisplay.visualText,
+                    effectiveDateFormatted,
+                ),
+            spokenText =
+                stringResource(
+                    R.string.passbook_accounts_cash_opening_balance_summary,
+                    cashOpeningDisplay.spokenText,
+                    effectiveDateFormatted,
+                ),
+            isMasked = hideBalances,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+        )
+    } else {
+        Text(
+            text = stringResource(R.string.passbook_accounts_cash_opening_balance_unset),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
+        )
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun CashWalletSetupSection(
@@ -2186,15 +2190,6 @@ private fun CashWalletSetupSection(
     onCancel: () -> Unit,
     editorModifier: Modifier = Modifier,
 ) {
-    val cashOpeningDisplay =
-        cashWalletOpeningBalance?.openingBalancePaise?.let { passbookMaskedAmountDisplay(it, hideBalances) }
-    val effectiveDateFormatted =
-        cashWalletOpeningBalance?.let {
-            formatEpochMillisForCashDateDisplay(
-                it.effectiveDateEpochMillis,
-                LocalLocale.current.platformLocale,
-            )
-        }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2214,33 +2209,10 @@ private fun CashWalletSetupSection(
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (cashOpeningDisplay != null && effectiveDateFormatted != null) {
-                    PassbookMaskedText(
-                        visualText =
-                            stringResource(
-                                R.string.passbook_accounts_cash_opening_balance_summary,
-                                cashOpeningDisplay.visualText,
-                                effectiveDateFormatted,
-                            ),
-                        spokenText =
-                            stringResource(
-                                R.string.passbook_accounts_cash_opening_balance_summary,
-                                cashOpeningDisplay.spokenText,
-                                effectiveDateFormatted,
-                            ),
-                        isMasked = hideBalances,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.passbook_accounts_cash_opening_balance_unset),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY),
-                    )
-                }
+                CashOpeningBalanceSummaryText(
+                    cashWalletOpeningBalance = cashWalletOpeningBalance,
+                    hideBalances = hideBalances,
+                )
             }
             TextButton(
                 onClick = onStartEdit,
