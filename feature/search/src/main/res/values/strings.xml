@@ -91,6 +91,12 @@
     <string name="offline_search_contact_filter_label">Sender filter</string>
     <string name="offline_search_contact_filter_placeholder">Filter by sender name or number…</string>
     <string name="offline_search_contact_filter_clear_cd">Clear sender filter</string>
+    <string name="offline_search_suggested_contacts_header">Contacts</string>
+    <string name="offline_search_suggested_contact_cd">Filter messages from %1$s</string>
+    <string name="offline_search_live_contacts_header">Matching contacts</string>
+    <string name="offline_search_live_contact_cd">Filter search by contact %1$s</string>
+    <string name="offline_search_filter_sender_suggestions_header">Suggested senders</string>
+    <string name="offline_search_filter_sender_suggestion_cd">Select sender %1$s</string>
     <string name="offline_search_sim_badge">SIM %1$d</string>
     <string name="offline_search_category_transactions">Transactions</string>
     <string name="offline_search_category_promotions">Promotions</string>

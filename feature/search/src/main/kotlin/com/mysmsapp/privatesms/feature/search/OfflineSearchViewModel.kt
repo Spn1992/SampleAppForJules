@@ -82,6 +82,9 @@ data class OfflineSearchUiState(
     val savedSearches: List<SavedSearchPreset> = emptyList(),
     val availableCustomFolders: List<String> = emptyList(),
     val availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
+    val suggestedContacts: List<SearchContactSuggestion> = emptyList(),
+    val matchingContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    val filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
@@ -141,6 +144,9 @@ class OfflineSearchViewModel(
 
     private var searchJob: Job? = null
     private var silentRefreshJob: Job? = null
+    private var suggestedContactsJob: Job? = null
+    private var matchingContactsJob: Job? = null
+    private var filterSheetContactsJob: Job? = null
     private val expansionJobs = mutableMapOf<Long, Job>()
     private var pendingRetryAction: (() -> Unit)? = null
     private var nextCursorTimestampMillis: Long? = null
@@ -211,6 +217,133 @@ class OfflineSearchViewModel(
             }
         }
         observeSearchInvalidations()
+        refreshSuggestedContacts()
+        observeContactSuggestionInvalidations()
+    }
+
+    private fun observeContactSuggestionInvalidations() {
+        viewModelScope.launch {
+            repository
+                .observeSearchInvalidations(includeDrafts = false)
+                .conflate()
+                .collectLatest {
+                    if (invalidationDebounceMillis > 0L) {
+                        delay(invalidationDebounceMillis)
+                    }
+                    refreshAllContactSuggestions()
+                }
+        }
+    }
+
+    private fun refreshAllContactSuggestions() {
+        refreshSuggestedContacts()
+        val state = _uiState.value
+        if (state.query.isNotBlank() && state.filters.contactFilter.isBlank()) {
+            scheduleMatchingContactSuggestions(state.query, debounce = false)
+        }
+        if (state.filters.contactFilter.isNotBlank()) {
+            scheduleFilterSheetContactSuggestions(state.filters.contactFilter, debounce = false)
+        }
+    }
+
+    private fun refreshSuggestedContacts() {
+        suggestedContactsJob?.cancel()
+        suggestedContactsJob =
+            viewModelScope.launch {
+                val contacts =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.loadSuggestedContacts(limit = MAX_SUGGESTED_CONTACTS)
+                        }
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
+                    }.getOrDefault(emptyList())
+                _uiState.update { it.copy(suggestedContacts = contacts) }
+            }
+    }
+
+    private fun scheduleMatchingContactSuggestions(
+        rawQuery: String,
+        debounce: Boolean,
+    ) {
+        matchingContactsJob?.cancel()
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty() ||
+            _uiState.value.filters.contactFilter
+                .isNotBlank()
+        ) {
+            _uiState.update { it.copy(matchingContactSuggestions = emptyList()) }
+            return
+        }
+        matchingContactsJob =
+            viewModelScope.launch {
+                if (debounce && debounceMillis > 0L) {
+                    delay(debounceMillis)
+                }
+                val latest = _uiState.value
+                if (latest.query.trim() != trimmed || latest.filters.contactFilter.isNotBlank()) {
+                    return@launch
+                }
+                val matches =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.loadMatchingContactSuggestions(
+                                rawQuery = trimmed,
+                                limit = MAX_LIVE_MATCHING_CONTACTS,
+                            )
+                        }
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
+                    }.getOrDefault(emptyList())
+                _uiState.update { state ->
+                    if (state.query.trim() == trimmed && state.filters.contactFilter.isBlank()) {
+                        state.copy(matchingContactSuggestions = matches)
+                    } else {
+                        state
+                    }
+                }
+            }
+    }
+
+    private fun scheduleFilterSheetContactSuggestions(
+        rawContactFilter: String,
+        debounce: Boolean,
+    ) {
+        filterSheetContactsJob?.cancel()
+        val trimmed = rawContactFilter.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(filterSheetContactSuggestions = emptyList()) }
+            return
+        }
+        filterSheetContactsJob =
+            viewModelScope.launch {
+                if (debounce && debounceMillis > 0L) {
+                    delay(debounceMillis)
+                }
+                if (_uiState.value.filters.contactFilter
+                        .trim() != trimmed
+                ) {
+                    return@launch
+                }
+                val matches =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.loadMatchingContactSuggestions(
+                                rawQuery = trimmed,
+                                limit = MAX_FILTER_SHEET_CONTACT_SUGGESTIONS,
+                            )
+                        }
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
+                    }.getOrDefault(emptyList())
+                _uiState.update { state ->
+                    if (state.filters.contactFilter.trim() == trimmed) {
+                        state.copy(filterSheetContactSuggestions = matches)
+                    } else {
+                        state
+                    }
+                }
+            }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -253,6 +386,7 @@ class OfflineSearchViewModel(
         pendingRetryAction = null
         _uiState.update { it.copy(query = newQuery, errorMessage = null, errorMessageRes = null) }
         scheduleSearch(debounce = true, recordRecent = false)
+        scheduleMatchingContactSuggestions(newQuery, debounce = true)
     }
 
     fun submitSearch() {
@@ -397,10 +531,18 @@ class OfflineSearchViewModel(
     fun clearQuery() {
         searchJob?.cancel()
         silentRefreshJob?.cancel()
+        matchingContactsJob?.cancel()
         pendingRetryAction = null
         val hasFilters = _uiState.value.filters.hasActiveFilters
         if (hasFilters) {
-            _uiState.update { it.copy(query = "", errorMessage = null, errorMessageRes = null) }
+            _uiState.update {
+                it.copy(
+                    query = "",
+                    matchingContactSuggestions = emptyList(),
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
+            }
             scheduleSearch(debounce = false, recordRecent = false)
         } else {
             cancelAndClearExpansions()
@@ -416,6 +558,7 @@ class OfflineSearchViewModel(
                     expandedThreadStates = emptyMap(),
                     categoriesByMetaId = emptyMap(),
                     archivedMetaIds = emptySet(),
+                    matchingContactSuggestions = emptyList(),
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -696,8 +839,11 @@ class OfflineSearchViewModel(
                     },
             )
         }
-        if (permissionChanged && current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
-            scheduleSearch(debounce = false, recordRecent = false)
+        if (permissionChanged) {
+            refreshAllContactSuggestions()
+            if (current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
+                scheduleSearch(debounce = false, recordRecent = false)
+            }
         }
     }
 
@@ -716,17 +862,55 @@ class OfflineSearchViewModel(
                     },
             )
         }
-        if (permissionChanged && current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
-            scheduleSearch(debounce = false, recordRecent = false)
+        if (permissionChanged) {
+            refreshAllContactSuggestions()
+            if (current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
+                scheduleSearch(debounce = false, recordRecent = false)
+            }
         }
     }
 
     fun setContactFilter(contact: String) {
         pendingRetryAction = null
+        val hasContact = contact.isNotBlank()
+        if (hasContact) {
+            matchingContactsJob?.cancel()
+        }
         _uiState.update { current ->
-            current.copy(filters = current.filters.copy(contactFilter = contact))
+            current.copy(
+                filters = current.filters.copy(contactFilter = contact),
+                matchingContactSuggestions = if (hasContact) emptyList() else current.matchingContactSuggestions,
+                filterSheetContactSuggestions = if (hasContact) current.filterSheetContactSuggestions else emptyList(),
+            )
         }
         scheduleSearch(debounce = true, recordRecent = false)
+        if (hasContact) {
+            scheduleFilterSheetContactSuggestions(contact, debounce = true)
+        } else {
+            filterSheetContactsJob?.cancel()
+            val activeQuery = _uiState.value.query
+            if (activeQuery.isNotBlank()) {
+                scheduleMatchingContactSuggestions(activeQuery, debounce = false)
+            }
+        }
+    }
+
+    fun selectContactSuggestion(suggestion: SearchContactSuggestion) {
+        pendingRetryAction = null
+        matchingContactsJob?.cancel()
+        filterSheetContactsJob?.cancel()
+        val contactToken = suggestion.filterQueryValue.trim()
+        if (contactToken.isEmpty()) return
+        _uiState.update { current ->
+            current.copy(
+                filters = current.filters.copy(contactFilter = contactToken),
+                matchingContactSuggestions = emptyList(),
+                filterSheetContactSuggestions = emptyList(),
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
     }
 
     fun setResultGrouping(resultGrouping: SearchResultGrouping) {
@@ -970,6 +1154,7 @@ class OfflineSearchViewModel(
 
     fun clearFilters() {
         pendingRetryAction = null
+        filterSheetContactsJob?.cancel()
         _uiState.update { current ->
             current.copy(
                 filters =
@@ -977,9 +1162,14 @@ class OfflineSearchViewModel(
                         sortOrder = current.filters.sortOrder,
                         resultGrouping = current.filters.resultGrouping,
                     ),
+                filterSheetContactSuggestions = emptyList(),
             )
         }
         scheduleSearch(debounce = false, recordRecent = false)
+        val activeQuery = _uiState.value.query
+        if (activeQuery.isNotBlank()) {
+            scheduleMatchingContactSuggestions(activeQuery, debounce = false)
+        }
     }
 
     fun retrySearch() {
@@ -1251,6 +1441,9 @@ class OfflineSearchViewModel(
     companion object {
         const val DEFAULT_DEBOUNCE_MILLIS = 250L
         const val DEFAULT_INVALIDATION_DEBOUNCE_MILLIS = 150L
+        const val MAX_SUGGESTED_CONTACTS = MessageSearchRepository.DEFAULT_SUGGESTED_CONTACTS_LIMIT
+        const val MAX_LIVE_MATCHING_CONTACTS = MessageSearchRepository.DEFAULT_MATCHING_CONTACTS_LIMIT
+        const val MAX_FILTER_SHEET_CONTACT_SUGGESTIONS = 5
         private const val MAX_SILENT_REFRESH_PAGE_LIMIT = 1000
         const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
         const val GROUP_LOAD_ERROR_MESSAGE = "Could not load matching messages for this conversation."

@@ -211,6 +211,10 @@ fun OfflineSearchRoute(
         onToggleLinksOnly = viewModel::toggleLinksOnly,
         onCycleMediaFilter = viewModel::cycleMediaFilter,
         onContactFilterChange = viewModel::setContactFilter,
+        onSelectContactSuggestion = viewModel::selectContactSuggestion,
+        suggestedContacts = state.suggestedContacts,
+        matchingContactSuggestions = state.matchingContactSuggestions,
+        filterSheetContactSuggestions = state.filterSheetContactSuggestions,
         onToggleStarredOnly = viewModel::toggleStarredOnly,
         onSetMediaFilter = viewModel::setMediaFilter,
         onSetDateRange = viewModel::setDateRange,
@@ -306,7 +310,14 @@ fun OfflineSearchTab(
     onToggleConversationGroupExpanded: ((Long) -> Unit)? = null,
     onLoadMoreConversationGroupMatches: ((Long) -> Unit)? = null,
     onRetryConversationGroupMatches: ((Long) -> Unit)? = null,
+    suggestedContacts: List<SearchContactSuggestion> = emptyList(),
+    matchingContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
+    val effectiveSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? =
+        onSelectContactSuggestion
+            ?: onContactFilterChange?.let { setContact -> { suggestion -> setContact(suggestion.filterQueryValue) } }
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
             onToggleCategoryFilter = onToggleCategoryFilter,
@@ -327,6 +338,7 @@ fun OfflineSearchTab(
             onToggleLinksOnly = onToggleLinksOnly,
             onToggleAmountOnly = onToggleAmountOnly,
             onContactFilterChange = onContactFilterChange,
+            onSelectContactSuggestion = effectiveSelectContactSuggestion,
             onClearFilters = onClearFilters,
         )
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
@@ -392,6 +404,17 @@ fun OfflineSearchTab(
                 )
             }
 
+            val isTypingUnfilteredQuery = query.isNotBlank() && filters.contactFilter.isBlank()
+            if (isTypingUnfilteredQuery &&
+                matchingContactSuggestions.isNotEmpty() &&
+                effectiveSelectContactSuggestion != null
+            ) {
+                LiveContactSuggestionsStrip(
+                    suggestions = matchingContactSuggestions,
+                    onSelectContact = effectiveSelectContactSuggestion,
+                )
+            }
+
             if (errorMessage != null) {
                 OfflineSearchErrorBanner(
                     errorMessage = errorMessage,
@@ -430,6 +453,8 @@ fun OfflineSearchTab(
                 onSelectRecentQuery = onSelectRecentQuery,
                 onDeleteRecentQuery = onDeleteRecentQuery,
                 onClearAllRecentQueries = onClearAllRecentQueries,
+                suggestedContacts = suggestedContacts,
+                onSelectContactSuggestion = effectiveSelectContactSuggestion,
                 onClearFilters = onClearFilters,
                 hasMore = hasMore,
                 isLoadingMore = isLoadingMore,
@@ -482,6 +507,8 @@ fun OfflineSearchTab(
         onRequestContactsPermission = onRequestContactsPermission,
         availableCustomFolders = availableCustomFolders,
         availableCustomFolderOptions = availableCustomFolderOptions,
+        suggestedContacts = suggestedContacts,
+        filterSheetContactSuggestions = filterSheetContactSuggestions,
         filterCallbacks = filterCallbacks,
         onSaveCurrentSearch = onSaveCurrentSearch,
         onDeleteSavedSearch = onDeleteSavedSearch,
@@ -505,6 +532,8 @@ private fun OfflineSearchDialogs(
     onRequestContactsPermission: (() -> Unit)?,
     availableCustomFolders: List<String>,
     availableCustomFolderOptions: List<CustomFolderPresentation>,
+    suggestedContacts: List<SearchContactSuggestion>,
+    filterSheetContactSuggestions: List<SearchContactSuggestion>,
     filterCallbacks: OfflineSearchFilterCallbacks,
     onSaveCurrentSearch: ((String?) -> Unit)?,
     onDeleteSavedSearch: ((String) -> Unit)?,
@@ -520,6 +549,8 @@ private fun OfflineSearchDialogs(
             onRequestContactsPermission = onRequestContactsPermission,
             availableCustomFolders = availableCustomFolders,
             availableCustomFolderOptions = availableCustomFolderOptions,
+            suggestedContacts = suggestedContacts,
+            filterSheetContactSuggestions = filterSheetContactSuggestions,
             callbacks = filterCallbacks,
             onDismissRequest = onDismissFiltersSheet,
         )
@@ -581,6 +612,8 @@ private fun OfflineSearchBodyContent(
     onSelectRecentQuery: (String) -> Unit,
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecentQueries: () -> Unit,
+    suggestedContacts: List<SearchContactSuggestion>,
+    onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)?,
     onClearFilters: (() -> Unit)?,
     hasMore: Boolean,
     isLoadingMore: Boolean,
@@ -605,6 +638,8 @@ private fun OfflineSearchBodyContent(
                 onSelectRecentQuery = onSelectRecentQuery,
                 onDeleteRecentQuery = onDeleteRecentQuery,
                 onClearAllRecentQueries = onClearAllRecentQueries,
+                suggestedContacts = suggestedContacts,
+                onSelectContactSuggestion = onSelectContactSuggestion,
                 modifier = modifier,
             )
         OfflineSearchResultsState.Loading ->

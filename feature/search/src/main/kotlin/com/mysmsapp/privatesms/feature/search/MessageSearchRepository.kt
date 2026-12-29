@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.database.GroupedFilterSearchSqlBuilder
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ProviderBackedConversationSearchRow
+import com.mysmsapp.privatesms.core.database.ProviderBackedRecentSenderProjection
 import com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
@@ -27,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
@@ -190,6 +192,26 @@ internal fun normalizeDateBounds(
     } else {
         startMillis to endMillis
     }
+
+data class SearchContactSuggestion(
+    val threadId: Long,
+    val address: String,
+    val normalizedAddress: String,
+    val displayName: String,
+    val filterQueryValue: String = displayName.trim().ifEmpty { address.trim() },
+    val photoThumbnailUri: String? = null,
+    val latestTimestampMillis: Long = 0L,
+) {
+    val avatarInitials: String
+        get() = ContactSummary.computeContactInitials(displayName.ifBlank { address })
+
+    val subtitle: String?
+        get() {
+            val cleanAddress = address.trim()
+            val cleanName = displayName.trim()
+            return cleanAddress.takeIf { it.isNotEmpty() && !it.equals(cleanName, ignoreCase = true) }
+        }
+}
 
 data class ConversationSearchGroup(
     val threadId: Long,
@@ -701,6 +723,220 @@ class MessageSearchRepository private constructor(
         }
         return vaultSnapshot.isVaulted(threadId = entity.threadId, address = entity.address)
     }
+
+    /**
+     * Loads recent distinct `PROVIDER_BACKED` senders ordered by latest message timestamp,
+     * filtered fail-closed through [VaultMembershipResolver.loadSnapshot] and batch-enriched
+     * via [ContactsResolver.lookupBatchByPhoneNumbers].
+     *
+     * Any Vault snapshot read or JSON decode failure returns an empty list so vaulted or
+     * pre-registered contacts can never leak into search suggestions.
+     */
+    suspend fun loadSuggestedContacts(limit: Int = DEFAULT_SUGGESTED_CONTACTS_LIMIT): List<SearchContactSuggestion> {
+        val boundedLimit = limit.coerceIn(1, MAX_SUGGESTED_CONTACTS_LIMIT)
+        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return emptyList()
+        val candidates =
+            querySafeProviderBackedSenders(
+                contactLikePattern = null,
+                vaultSnapshot = vaultSnapshot,
+                scanLimit = SUGGESTED_CONTACTS_SCAN_LIMIT,
+                limit = boundedLimit * 2,
+            ).take(boundedLimit)
+        return enrichContactSuggestions(candidates)
+    }
+
+    /**
+     * Loads distinct `PROVIDER_BACKED` contact suggestions matching [rawQuery] by enriched display
+     * name, local `displayTitle`, raw address, or normalized phone digits. Enforces the same
+     * fail-closed Private Vault and Trash exclusion as [loadSuggestedContacts].
+     */
+    suspend fun loadMatchingContactSuggestions(
+        rawQuery: String,
+        limit: Int = DEFAULT_MATCHING_CONTACTS_LIMIT,
+    ): List<SearchContactSuggestion> {
+        val needle = rawQuery.trim()
+        if (needle.isEmpty()) return emptyList()
+        val boundedLimit = limit.coerceIn(1, MAX_SUGGESTED_CONTACTS_LIMIT)
+        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return emptyList()
+        val sqlLikePattern = buildAsciiSqlContactPattern(needle)
+        val sqlMatches =
+            if (sqlLikePattern != null) {
+                querySafeProviderBackedSenders(
+                    contactLikePattern = sqlLikePattern,
+                    vaultSnapshot = vaultSnapshot,
+                    scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
+                    limit = boundedLimit * 3,
+                )
+            } else {
+                emptyList()
+            }
+        val recentSenders =
+            querySafeProviderBackedSenders(
+                contactLikePattern = null,
+                vaultSnapshot = vaultSnapshot,
+                scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
+                limit = RECENT_ENRICH_MATCH_POOL_LIMIT,
+            )
+        val mergedCandidates = deduplicateSenderCandidates(sqlMatches + recentSenders)
+        val enriched = enrichContactSuggestions(mergedCandidates)
+        val needleDigits = needle.filter { it.isDigit() }
+        return enriched
+            .filter { suggestion -> matchesContactSuggestionQuery(suggestion, needle, needleDigits) }
+            .sortedWith(
+                compareBy<SearchContactSuggestion> { contactSuggestionMatchRank(it, needle, needleDigits) }
+                    .thenByDescending { it.latestTimestampMillis },
+            ).take(boundedLimit)
+    }
+
+    private suspend fun querySafeProviderBackedSenders(
+        contactLikePattern: String?,
+        vaultSnapshot: VaultMembershipSnapshot,
+        scanLimit: Int,
+        limit: Int,
+    ): List<ProviderBackedRecentSenderProjection> {
+        val rawRows =
+            if (boundedQueryDao != null) {
+                val sqlExcluded = resolveSqlExcludedVaultAddresses(vaultSnapshot)
+                boundedQueryDao.getRecentProviderBackedSenders(
+                    contactLikePattern = contactLikePattern,
+                    hasExcludedVaultAddresses = sqlExcluded.isNotEmpty(),
+                    excludedVaultAddresses = sqlExcluded.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
+                    scanLimit = scanLimit,
+                    limit = limit,
+                )
+            } else {
+                dao
+                    .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                    .asSequence()
+                    .filter { it.storageState == MessageStorageState.PROVIDER_BACKED && it.address.isNotBlank() }
+                    .sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
+                    .take(scanLimit)
+                    .map { entity ->
+                        ProviderBackedRecentSenderProjection(
+                            threadId = entity.threadId,
+                            address = entity.address,
+                            normalizedAddress = entity.normalizedAddress,
+                            displayTitle = entity.displayTitle,
+                            latestTimestampMillis = entity.timestampMillis,
+                        )
+                    }.toList()
+            }
+        return deduplicateSenderCandidates(
+            rawRows.filter { row -> row.address.isNotBlank() && !isSenderExcludedByVault(row, vaultSnapshot) },
+        ).take(limit)
+    }
+
+    private fun isSenderExcludedByVault(
+        candidate: ProviderBackedRecentSenderProjection,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): Boolean {
+        if (vaultSnapshot.isEmpty) return false
+        val normalized =
+            candidate.normalizedAddress.ifEmpty {
+                SenderAddressNormalizer.DEFAULT.normalize(candidate.address)
+            }
+        if (normalized.isNotEmpty() && normalized in vaultSnapshot.vaultedNormalizedAddresses) {
+            return true
+        }
+        return vaultSnapshot.isVaulted(threadId = candidate.threadId, address = candidate.address)
+    }
+
+    private fun deduplicateSenderCandidates(
+        candidates: List<ProviderBackedRecentSenderProjection>,
+    ): List<ProviderBackedRecentSenderProjection> {
+        if (candidates.isEmpty()) return emptyList()
+        val bestByKey = LinkedHashMap<String, ProviderBackedRecentSenderProjection>(candidates.size)
+        for (candidate in candidates) {
+            val trimmedAddress = candidate.address.trim()
+            if (trimmedAddress.isEmpty()) continue
+            val canonicalKey =
+                candidate.normalizedAddress
+                    .trim()
+                    .ifEmpty { SenderAddressNormalizer.DEFAULT.normalize(trimmedAddress) }
+                    .ifEmpty { trimmedAddress.lowercase(Locale.ROOT) }
+            val existing = bestByKey[canonicalKey]
+            if (existing == null || candidate.latestTimestampMillis > existing.latestTimestampMillis) {
+                bestByKey[canonicalKey] = candidate
+            }
+        }
+        return bestByKey.values.sortedByDescending { it.latestTimestampMillis }
+    }
+
+    private fun enrichContactSuggestions(candidates: List<ProviderBackedRecentSenderProjection>): List<SearchContactSuggestion> {
+        if (candidates.isEmpty()) return emptyList()
+        val resolvedByAddress =
+            runCatching {
+                contactsResolver.lookupBatchByPhoneNumbers(candidates.map { it.address })
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }.getOrDefault(emptyMap())
+        return candidates.map { candidate ->
+            val summary = resolvedByAddress[candidate.address]
+            val localTitle = candidate.displayTitle.trim()
+            val trimmedAddress = candidate.address.trim()
+            val displayName =
+                summary
+                    ?.displayName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: localTitle.ifEmpty { trimmedAddress }
+            val filterValue =
+                if (localTitle.isNotEmpty() && localTitle.contains(displayName, ignoreCase = true)) {
+                    displayName
+                } else if (trimmedAddress.isNotEmpty()) {
+                    trimmedAddress
+                } else {
+                    displayName
+                }
+            val normalized =
+                candidate.normalizedAddress
+                    .trim()
+                    .ifEmpty { SenderAddressNormalizer.DEFAULT.normalize(trimmedAddress) }
+            SearchContactSuggestion(
+                threadId = candidate.threadId,
+                address = trimmedAddress,
+                normalizedAddress = normalized,
+                displayName = displayName,
+                filterQueryValue = filterValue,
+                photoThumbnailUri = summary?.photoThumbnailUri?.trim()?.takeIf { it.isNotEmpty() },
+                latestTimestampMillis = candidate.latestTimestampMillis,
+            )
+        }
+    }
+
+    private fun matchesContactSuggestionQuery(
+        suggestion: SearchContactSuggestion,
+        needle: String,
+        needleDigits: String,
+    ): Boolean {
+        if (suggestion.displayName.contains(needle, ignoreCase = true) ||
+            suggestion.address.contains(needle, ignoreCase = true) ||
+            suggestion.normalizedAddress.contains(needle, ignoreCase = true)
+        ) {
+            return true
+        }
+        if (needleDigits.length >= MIN_PHONE_DIGIT_MATCH_LENGTH) {
+            val addressDigits = suggestion.address.filter { it.isDigit() }
+            val normalizedDigits = suggestion.normalizedAddress.filter { it.isDigit() }
+            if (addressDigits.contains(needleDigits) || normalizedDigits.contains(needleDigits)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun contactSuggestionMatchRank(
+        suggestion: SearchContactSuggestion,
+        needle: String,
+        needleDigits: String,
+    ): Int =
+        when {
+            suggestion.displayName.startsWith(needle, ignoreCase = true) -> 0
+            suggestion.address.startsWith(needle, ignoreCase = true) -> 1
+            needleDigits.length >= MIN_PHONE_DIGIT_MATCH_LENGTH &&
+                suggestion.normalizedAddress.filter { it.isDigit() }.endsWith(needleDigits) -> 2
+            else -> 3
+        }
 
     @Suppress("LongMethod", "CyclomaticComplexMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
@@ -3900,6 +4136,13 @@ class MessageSearchRepository private constructor(
     companion object {
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val DEFAULT_THREAD_DRILLDOWN_PAGE_LIMIT = 50
+        const val DEFAULT_SUGGESTED_CONTACTS_LIMIT = 10
+        const val DEFAULT_MATCHING_CONTACTS_LIMIT = 3
+        private const val MAX_SUGGESTED_CONTACTS_LIMIT = 20
+        private const val SUGGESTED_CONTACTS_SCAN_LIMIT = BoundedMessageQueryDao.DEFAULT_RECENT_SENDER_SCAN_LIMIT
+        private const val MATCHING_CONTACTS_SCAN_LIMIT = 500
+        private const val RECENT_ENRICH_MATCH_POOL_LIMIT = 40
+        private const val MIN_PHONE_DIGIT_MATCH_LENGTH = 2
         const val MAX_SCANNED_PAGES_PER_SEARCH = 10
         private const val MAX_THREAD_RECONCILIATION_PAGES = 20
         private const val BATCH_RECONCILIATION_ROW_BUDGET = BoundedMessageQueryDao.DEFAULT_THREAD_BATCH_LIMIT

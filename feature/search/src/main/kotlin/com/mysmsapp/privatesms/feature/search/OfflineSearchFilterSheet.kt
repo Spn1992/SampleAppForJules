@@ -84,6 +84,7 @@ internal data class OfflineSearchFilterCallbacks(
     val onToggleLinksOnly: (() -> Unit)? = null,
     val onToggleAmountOnly: (() -> Unit)? = null,
     val onContactFilterChange: ((String) -> Unit)? = null,
+    val onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
     val onClearFilters: (() -> Unit)? = null,
 ) {
     val hasAnyFilterCallback: Boolean
@@ -106,6 +107,7 @@ internal data class OfflineSearchFilterCallbacks(
                 onToggleLinksOnly != null ||
                 onToggleAmountOnly != null ||
                 onContactFilterChange != null ||
+                onSelectContactSuggestion != null ||
                 onClearFilters != null
 }
 
@@ -120,6 +122,8 @@ internal fun OfflineSearchFiltersBottomSheet(
     onRequestContactsPermission: (() -> Unit)? = null,
     availableCustomFolders: List<String> = emptyList(),
     availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
+    suggestedContacts: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
     callbacks: OfflineSearchFilterCallbacks,
     onDismissRequest: () -> Unit,
 ) {
@@ -200,7 +204,10 @@ internal fun OfflineSearchFiltersBottomSheet(
 
             SenderTextFilterSection(
                 contactFilter = filters.contactFilter,
+                suggestedContacts = suggestedContacts,
+                filterSheetContactSuggestions = filterSheetContactSuggestions,
                 onContactFilterChange = callbacks.onContactFilterChange,
+                onSelectContactSuggestion = callbacks.onSelectContactSuggestion,
             )
 
             HorizontalDivider()
@@ -858,15 +865,47 @@ private fun StatusAndContentFilterSection(
 @Composable
 private fun SenderTextFilterSection(
     contactFilter: String,
+    suggestedContacts: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
     onContactFilterChange: ((String) -> Unit)?,
+    onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
     if (onContactFilterChange == null) return
+    val trimmed = contactFilter.trim()
+    val rawAutocomplete =
+        if (trimmed.isNotEmpty()) {
+            filterSheetContactSuggestions
+        } else {
+            suggestedContacts.take(OfflineSearchViewModel.MAX_FILTER_SHEET_CONTACT_SUGGESTIONS)
+        }
+    val autocompleteSuggestions =
+        if (
+            trimmed.isNotEmpty() &&
+            rawAutocomplete.size == 1 &&
+            rawAutocomplete.first().filterQueryValue.equals(trimmed, ignoreCase = true)
+        ) {
+            emptyList()
+        } else {
+            rawAutocomplete
+        }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_sender))
         OfflineSearchContactFilterField(
             contactFilter = contactFilter,
             onContactFilterChange = onContactFilterChange,
         )
+        if (autocompleteSuggestions.isNotEmpty()) {
+            FilterSheetContactAutocompleteList(
+                suggestions = autocompleteSuggestions,
+                onSelectContact = { suggestion ->
+                    if (onSelectContactSuggestion != null) {
+                        onSelectContactSuggestion(suggestion)
+                    } else {
+                        onContactFilterChange(suggestion.filterQueryValue)
+                    }
+                },
+            )
+        }
     }
 }
 
