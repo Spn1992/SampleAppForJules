@@ -257,7 +257,12 @@ class RemindMeSourceMessageIdLeakRegressionTest {
             }
         val storeClass = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore")
         val indexStore = storeClass.getConstructor(Context::class.java, providerInterface).newInstance(app, wrappingKeyProvider)
-        val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
+        val coordinatorCtor =
+            DirectBootScheduleCoordinator::class.java.constructors.first { ctor ->
+                !ctor.isSynthetic &&
+                    ctor.parameterCount == 11 &&
+                    ctor.parameterTypes[9].name.endsWith("CoroutineDispatcher")
+            }
         val notificationHelper =
             ScheduleNotificationHelper::class.java.constructors
                 .first { it.parameterCount == 3 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }

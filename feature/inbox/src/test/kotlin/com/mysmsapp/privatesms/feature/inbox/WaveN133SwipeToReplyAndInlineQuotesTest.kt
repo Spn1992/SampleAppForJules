@@ -1000,9 +1000,14 @@ private fun createTestScheduledDispatcher(
             database.scheduledMessageLedgerDao()
         }
     lateinit var coordinator: DirectBootScheduleCoordinator
-    val dispatcherCtor = ScheduledSmsRadioDispatcher::class.java.constructors.first { it.parameterCount == 17 }
-    val dispatcher =
-        dispatcherCtor.newInstance(
+    val dispatcherCtor =
+        ScheduledSmsRadioDispatcher::class.java.constructors.first { ctor ->
+            !ctor.isSynthetic &&
+                ctor.parameterCount >= 12 &&
+                ctor.parameterTypes[9].name.endsWith("CoroutineDispatcher")
+        }
+    val requiredArgs =
+        arrayOf<Any?>(
             context,
             ledgerProvider,
             directBootIndexStore,
@@ -1015,12 +1020,9 @@ private fun createTestScheduledDispatcher(
             Dispatchers.Unconfined,
             TelephonyMetadataPreferenceReader.defaultDisabled(),
             EmptyActiveSimProvider,
-            null,
-            null,
-            null,
-            null,
-            null,
-        ) as ScheduledSmsRadioDispatcher
+        )
+    val dispatcherArgs = Array<Any?>(dispatcherCtor.parameterCount) { index -> requiredArgs.getOrNull(index) }
+    val dispatcher = dispatcherCtor.newInstance(*dispatcherArgs) as ScheduledSmsRadioDispatcher
     coordinator =
         createTestScheduleCoordinator(
             context = context,
@@ -1053,7 +1055,12 @@ private fun createTestScheduleCoordinator(
     database: PrivateSmsDatabase,
     dispatcher: ScheduledSmsRadioDispatcher,
 ): DirectBootScheduleCoordinator {
-    val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
+    val coordinatorCtor =
+        DirectBootScheduleCoordinator::class.java.constructors.first { ctor ->
+            !ctor.isSynthetic &&
+                ctor.parameterCount == 11 &&
+                ctor.parameterTypes[9].name.endsWith("CoroutineDispatcher")
+        }
     val userUnlockedChecker =
         object : UserUnlockedChecker {
             override fun isUserUnlocked(): Boolean = true
