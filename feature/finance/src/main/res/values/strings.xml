@@ -194,7 +194,6 @@
     <string name="passbook_budget_rollover_breakdown_zero_cd">Base limit %1$s, no carryover yet, effective limit %2$s</string>
     <string name="passbook_budget_rollover_breakdown_masked_cd">Base limit %1$s, carryover hidden, effective limit %2$s</string>
     <string name="passbook_budget_progress_with_rollover_cd">%1$s. %2$s</string>
-    <string name="passbook_budget_left_to_budget_title">Left to budget</string>
     <string name="passbook_budget_left_to_budget_income_label">Income</string>
     <string name="passbook_budget_left_to_budget_allocated_label">Budgeted</string>
     <string name="passbook_budget_left_to_budget_remaining_label">Left to budget</string>
