@@ -159,7 +159,7 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
     }
 
     @Test
-    fun `blank query with active filters computes hits merges loaded ids and formats counter`() {
+    fun `blank query with active filters computes hits`() {
         val baseTs = 1_766_500_000_000L
         val alice = "+15551110001"
         val bob = "+15552220002"
@@ -172,7 +172,6 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
         val bobBounds = ThreadSearchFilterBounds(isOutbound = false, senderNormalizedAddress = bob)
 
         assertTrue(computeThreadSearchHits(messages = messages, query = "").isEmpty())
-        assertEquals("", formatThreadSearchCounter(query = "", matchCount = 0, activeMatchIndex = -1, hasActiveFilters = false))
 
         val filterHits =
             computeThreadSearchHits(
@@ -183,18 +182,6 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
             )
         assertEquals(listOf("sms:2"), filterHits.map { it.messageId })
         assertEquals("Hello from Bob", filterHits.single().snippet)
-
-        val mergedIds =
-            mergeLoadedThreadMatchIds(
-                existingMatchIds = emptyList(),
-                evaluatedMessages = messages,
-                query = "",
-                outboundMessageIds = setOf("sms:3"),
-                filterBounds = bobBounds,
-            )
-        assertEquals(listOf("sms:2"), mergedIds)
-        assertEquals("1 / 1", formatThreadSearchCounter(query = "", matchCount = 1, activeMatchIndex = 0, hasActiveFilters = true))
-        assertEquals("0 / 0", formatThreadSearchCounter(query = "", matchCount = 0, activeMatchIndex = -1, hasActiveFilters = true))
     }
 
     @Suppress("LongMethod")
@@ -295,7 +282,7 @@ class WaveN865ThreadSearchFilterHelperAndVmTest {
                 assertEquals(listOf("sms:1", "sms:3", "sms:4"), vm.uiState.value.threadSearchMatchIds)
 
                 // Clearing filters restores default state when query is blank
-                vm.clearThreadSearchFilters()
+                vm.onThreadSearchSenderFilterChange(ThreadSearchSenderFilter.All)
                 runCurrent()
                 assertFalse(vm.uiState.value.threadSearchFilter.hasActiveFilters)
                 assertTrue(

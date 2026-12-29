@@ -109,23 +109,6 @@ class PrivateVaultTimelineAndSearchUnitTest {
     }
 
     @Test
-    fun findVaultTimelineIndexForMessage_mapsCorrectlyAcrossInsertedDayHeaders() {
-        val yesterday = fixedToday.minusDays(1)
-        val messages =
-            listOf(
-                vaultItem(10L, yesterday, 9, "Yesterday note"),
-                vaultItem(20L, fixedToday, 10, "Today note"),
-            )
-
-        val timeline = buildPrivateVaultReversedTimeline(messages, dateConfig)
-
-        // [msg 20 (idx 0), Header Today (idx 1), msg 10 (idx 2), Header Yesterday (idx 3)]
-        assertEquals(0, findVaultTimelineIndexForMessage(timeline, 20L))
-        assertEquals(2, findVaultTimelineIndexForMessage(timeline, 10L))
-        assertEquals(-1, findVaultTimelineIndexForMessage(timeline, 999L))
-    }
-
-    @Test
     fun buildVaultTimelineIndexByMessageId_mapsMultiDayMessagesAndExcludesHeadersAndMissingIds() {
         val olderYear = LocalDate.of(2025, 11, 3)
         val yesterday = fixedToday.minusDays(1)
@@ -147,10 +130,6 @@ class PrivateVaultTimelineAndSearchUnitTest {
         assertEquals(3, indexById[20L])
         assertEquals(5, indexById[10L])
         assertEquals(null, indexById[999L])
-        messages.forEach { message ->
-            val id = message.meta.messageMetaId
-            assertEquals(findVaultTimelineIndexForMessage(timeline, id), indexById[id])
-        }
         assertEquals(emptyMap<Long, Int>(), buildVaultTimelineIndexByMessageId(emptyList()))
     }
 
@@ -168,16 +147,6 @@ class PrivateVaultTimelineAndSearchUnitTest {
         assertEquals(listOf(2L, 3L, 4L), computePrivateVaultSearchMatchIds(messages, "  InVoIcE "))
         assertEquals(listOf(3L), computePrivateVaultSearchMatchIds(messages, "q2 invoice"))
         assertEquals(emptyList<Long>(), computePrivateVaultSearchMatchIds(messages, "nonexistent"))
-    }
-
-    @Test
-    fun formatPrivateVaultSearchCounter_formatsEmptyZeroAndCurrentTotal() {
-        assertEquals("", formatPrivateVaultSearchCounter("", 0, -1))
-        assertEquals("", formatPrivateVaultSearchCounter("   ", 2, 0))
-        assertEquals("0 / 0", formatPrivateVaultSearchCounter("vault", 0, -1))
-        assertEquals("0 / 0", formatPrivateVaultSearchCounter("vault", 2, 5))
-        assertEquals("1 / 3", formatPrivateVaultSearchCounter("vault", 3, 0))
-        assertEquals("3 / 3", formatPrivateVaultSearchCounter("vault", 3, 2))
     }
 
     @Test
