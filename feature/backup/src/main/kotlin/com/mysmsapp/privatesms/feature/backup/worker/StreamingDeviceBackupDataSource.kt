@@ -113,6 +113,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import java.io.InputStream
 import java.util.Base64
+import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 
 private const val MANUAL_RECURRING_PAGE_SIZE = 200
@@ -1240,10 +1241,22 @@ internal class StreamingDeviceBackupDataSource(
         flow {
             val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
             if (entities.isEmpty()) return@flow
-            val activeTransactionIds = loadActiveReceiptParentTransactionIds()
+            val candidateTransactionIds =
+                entities
+                    .asSequence()
+                    .map { it.transactionId.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .toList()
+            if (candidateTransactionIds.isEmpty()) return@flow
+            val activeTransactionIds = loadActiveReceiptParentTransactionIds(candidateTransactionIds)
             for (entity in entities) {
                 currentCoroutineContext().ensureActive()
                 if (entity.transactionId.trim() !in activeTransactionIds) {
+                    continue
+                }
+                val expectedSha256Hex = entity.sha256Hex
+                if (expectedSha256Hex.isBlank() || expectedSha256Hex.trim() != expectedSha256Hex) {
                     continue
                 }
                 val decryptedBytes =
@@ -1252,16 +1265,12 @@ internal class StreamingDeviceBackupDataSource(
                             relativeFilePath = entity.relativeFilePath,
                             attachmentId = entity.attachmentId,
                             mimeType = entity.mimeType,
-                            expectedSha256Hex = entity.sha256Hex,
+                            expectedSha256Hex = expectedSha256Hex,
                         )
                     }.getOrNull() ?: continue
                 if (decryptedBytes.isEmpty() ||
                     decryptedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES
                 ) {
-                    continue
-                }
-                val computedSha256 = PassbookReceiptVaultCrypto.computeSha256Hex(decryptedBytes)
-                if (!computedSha256.equals(entity.sha256Hex, ignoreCase = true)) {
                     continue
                 }
                 val payloadBase64 = Base64.getEncoder().encodeToString(decryptedBytes)
@@ -1272,7 +1281,7 @@ internal class StreamingDeviceBackupDataSource(
                         displayName = entity.displayName,
                         mimeType = entity.mimeType,
                         plaintextByteSize = decryptedBytes.size.toLong(),
-                        sha256Hex = computedSha256,
+                        sha256Hex = expectedSha256Hex.lowercase(Locale.ROOT),
                         imageWidth = entity.imageWidth,
                         imageHeight = entity.imageHeight,
                         pageCount = entity.pageCount,
@@ -1284,14 +1293,24 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
-    private suspend fun loadActiveReceiptParentTransactionIds(): Set<String> {
-        val activeIds = HashSet<String>()
-        for (txn in database.passbookDao().getTransactionsSnapshot()) {
-            activeIds.add(txn.id.trim())
+    private suspend fun loadActiveReceiptParentTransactionIds(candidateTransactionIds: List<String>): Set<String> {
+        if (candidateTransactionIds.isEmpty()) return emptySet()
+        val activeIds = HashSet<String>(candidateTransactionIds.size)
+        currentCoroutineContext().ensureActive()
+        for (txnId in database.passbookDao().getExistingTransactionIds(candidateTransactionIds)) {
+            activeIds.add(txnId.trim())
         }
-        for (csvTxn in database.passbookCsvImportDao().getAllTransactionsSnapshot()) {
-            activeIds.add(csvTxn.id.trim())
+        val remainingAfterSms = candidateTransactionIds.filterNot { it in activeIds }
+        if (remainingAfterSms.isEmpty()) return activeIds
+
+        currentCoroutineContext().ensureActive()
+        for (csvTxnId in database.passbookCsvImportDao().getExistingTransactionIds(remainingAfterSms)) {
+            activeIds.add(csvTxnId.trim())
         }
+        val remainingAfterCsv = remainingAfterSms.filterNot { it in activeIds }
+        if (remainingAfterCsv.isEmpty()) return activeIds
+
+        currentCoroutineContext().ensureActive()
         val rawManualExpenses =
             database
                 .appMetadataDao()
