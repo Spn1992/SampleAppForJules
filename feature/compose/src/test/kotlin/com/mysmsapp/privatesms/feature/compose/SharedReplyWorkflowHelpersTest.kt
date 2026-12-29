@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -191,12 +192,16 @@ class SharedReplyWorkflowHelpersTest {
                     attachmentPreparer = MmsAttachmentPreparer(),
                 )
 
-            started.await()
             val updatedBody = "Updated longer message body"
-            state.update { it.copy(textBody = updatedBody) }
-            gate.complete(Unit)
-            assertNotNull(job)
-            job?.join()
+            try {
+                withTimeout(5_000L) { started.await() }
+                state.update { it.copy(textBody = updatedBody) }
+                gate.complete(Unit)
+                assertNotNull(job)
+                withTimeout(5_000L) { job?.join() }
+            } finally {
+                gate.complete(Unit)
+            }
 
             val budget = state.value.mmsBudget
             assertNotNull(budget)
@@ -263,10 +268,14 @@ class SharedReplyWorkflowHelpersTest {
                     attachmentPreparer = MmsAttachmentPreparer(),
                 )
 
-            started.await()
-            state.update { it.copy(pendingAttachments = listOf(secondAttachment)) }
-            gate.complete(Unit)
-            job?.join()
+            try {
+                withTimeout(5_000L) { started.await() }
+                state.update { it.copy(pendingAttachments = listOf(secondAttachment)) }
+                gate.complete(Unit)
+                withTimeout(5_000L) { job?.join() }
+            } finally {
+                gate.complete(Unit)
+            }
 
             assertNull(state.value.mmsBudget)
         }
