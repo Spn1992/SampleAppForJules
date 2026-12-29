@@ -741,6 +741,7 @@ open class PassbookLedgerEngine(
     open fun extractDeltaCandidates(
         newMessages: List<PassbookSmsRecord>,
         alreadyGated: Boolean = false,
+        alreadyGatedSmsIds: Set<String> = emptySet(),
     ): PassbookDeltaExtraction {
         if (newMessages.isEmpty()) {
             return PassbookDeltaExtraction.EMPTY
@@ -753,7 +754,7 @@ open class PassbookLedgerEngine(
         val bankSelfTransferTimestamps = ArrayList<Long>()
         val affectedAccountIds = LinkedHashSet<String>()
 
-        val extractedBatch = extractBatchWithCache(sortedNew, alreadyGated)
+        val extractedBatch = extractBatchWithCache(sortedNew, alreadyGated, alreadyGatedSmsIds)
         for (i in extractedBatch.indices) {
             val txn = extractedBatch[i] ?: continue
             extracted.add(txn)
