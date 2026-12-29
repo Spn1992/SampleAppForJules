@@ -4197,13 +4197,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 )
             }
         val billedInrOverridePaise = record.billedInrOverridePaise?.takeIf { it > 0L }
+        val excludeFromSpendOverride = record.excludeFromSpendOverride
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
                 personalSharePaise != null ||
                 categorySplits.isNotEmpty() ||
-                billedInrOverridePaise != null
+                billedInrOverridePaise != null ||
+                excludeFromSpendOverride != null
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
@@ -4214,6 +4216,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             personalSharePaise = personalSharePaise,
             categorySplits = categorySplits,
             billedInrOverridePaise = billedInrOverridePaise,
+            excludeFromSpendOverride = excludeFromSpendOverride,
         )
     }
 
