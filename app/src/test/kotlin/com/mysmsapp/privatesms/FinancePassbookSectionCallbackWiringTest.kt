@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions", "LargeClass")
+
 package com.mysmsapp.privatesms
 
 import android.app.Activity
@@ -49,16 +51,25 @@ import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookBudgetStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCategoryOverrideStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookCustomCategoryStore
 import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookLocalMetadataStore
+import com.mysmsapp.privatesms.feature.finance.InMemoryPassbookNetWorthStore
+import com.mysmsapp.privatesms.feature.finance.ManualCashExpense
+import com.mysmsapp.privatesms.feature.finance.PassbookAccountCardsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookActiveFiltersTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookAnalyticsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportFeedback
 import com.mysmsapp.privatesms.feature.finance.PassbookCsvExportScope
 import com.mysmsapp.privatesms.feature.finance.PassbookCustomCategoryCreateResult
+import com.mysmsapp.privatesms.feature.finance.PassbookExpenseCategory
 import com.mysmsapp.privatesms.feature.finance.PassbookExportFormat
+import com.mysmsapp.privatesms.feature.finance.PassbookManualAccountCategory
+import com.mysmsapp.privatesms.feature.finance.PassbookManualAccountSide
+import com.mysmsapp.privatesms.feature.finance.PassbookManualCashTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookPeriodScope
+import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachResult
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentRepository
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookRefundLinkingTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -77,6 +88,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -676,6 +688,498 @@ class FinancePassbookSectionCallbackWiringTest {
             database.close()
             tempFilesDir.deleteRecursively()
         }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_manualCashSaveAndDelete_reconcileNetWorthAndCleanUpReceipts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val tempFilesDir = Files.createTempDirectory("passbook_manual_cash_wiring_test").toFile()
+        try {
+            val now = istEpoch(2026, 12, 20)
+            val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+            val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+            val categoryOverrideStore = InMemoryPassbookCategoryOverrideStore()
+            val netWorthStore = InMemoryPassbookNetWorthStore()
+            val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val receiptRepository =
+                PassbookReceiptAttachmentRepository(
+                    context = context,
+                    dao = database.passbookReceiptAttachmentDao(),
+                    vaultCrypto = PassbookReceiptVaultCrypto.createForTest(tempFilesDir, key),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = now,
+                    engine = PassbookLedgerEngine(),
+                    repository = null,
+                    financeAuthSessionManager = financeAuth,
+                    localMetadataStore = localMetadataStore,
+                    categoryOverrideStore = categoryOverrideStore,
+                    customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                    budgetStore = InMemoryPassbookBudgetStore(),
+                    netWorthStore = netWorthStore,
+                    receiptAttachmentRepository = receiptRepository,
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            val manualAccount =
+                requireNotNull(
+                    viewModel.createManualAccount(
+                        name = "Cash Reserve",
+                        side = PassbookManualAccountSide.ASSET,
+                        category = PassbookManualAccountCategory.OTHER_ASSET,
+                        currentBalancePaise = 1_000_000L,
+                    ),
+                )
+            val pets = (viewModel.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+            val initialSnapshotCount = netWorthStore.snapshots.value.size
+
+            composeRule.setContent {
+                MySmsTheme {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Save manual cash expense with custom category & linked manual Net Worth account via UI
+            composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+            composeRule.waitForIdle()
+            composeRule
+                .onNodeWithTag("passbook_lazy_list")
+                .performScrollToNode(hasTestTag(PassbookManualCashTestTags.ADD_CASH_BUTTON))
+            composeRule.onNodeWithTag(PassbookManualCashTestTags.ADD_CASH_BUTTON).performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(PassbookManualCashTestTags.ACCOUNT_PICKER_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule
+                .onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(manualAccount.accountId))
+                .performScrollTo()
+                .performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(PassbookManualCashTestTags.AMOUNT_INPUT).performScrollTo().performTextInput("500")
+            composeRule
+                .onNodeWithTag(PassbookManualCashTestTags.MERCHANT_INPUT)
+                .performScrollTo()
+                .performTextInput("Pet Store")
+            composeRule
+                .onNodeWithTag(PassbookManualCashTestTags.categoryChipByKey(pets.key))
+                .performScrollTo()
+                .performClick()
+            composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+
+            val savedExpense = localMetadataStore.manualCashExpenses.value.single()
+            assertEquals(manualAccount.accountId, savedExpense.accountId)
+            assertEquals(50_000L, savedExpense.amountPaise)
+            assertNull(savedExpense.category)
+            assertTrue(savedExpense.adjustsManualNetWorthBalance)
+            assertEquals(pets.key, viewModel.uiState.value.categoryKeyOverrides[savedExpense.id])
+            assertEquals(
+                950_000L,
+                netWorthStore.manualAccounts.value
+                    .first { it.accountId == manualAccount.accountId }
+                    .currentBalancePaise,
+            )
+            assertTrue(netWorthStore.snapshots.value.size >= initialSnapshotCount)
+
+            // Attach an encrypted PDF receipt to the manual cash entry
+            val attachResult =
+                runBlocking {
+                    receiptRepository.attachFromStream(
+                        transactionId = savedExpense.id,
+                        displayName = "pet_receipt.pdf",
+                        mimeType = "application/pdf",
+                        openInputStream = {
+                            ByteArrayInputStream("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n".toByteArray())
+                        },
+                        nowEpochMillis = now,
+                    )
+                }
+            assertTrue(attachResult is PassbookReceiptAttachResult.Success)
+            assertEquals(
+                1,
+                runBlocking { database.passbookReceiptAttachmentDao().countByTransactionId(savedExpense.id) },
+            )
+
+            // Delete manual cash expense via transaction detail sheet -> reconciles Net Worth & deletes receipt
+            viewModel.selectTransaction(savedExpense.id)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("detail_delete_cash_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(PassbookManualCashTestTags.DELETE_CONFIRM_BUTTON).performClick()
+            composeRule.waitForIdle()
+            ShadowLooper.idleMainLooper()
+
+            assertTrue(localMetadataStore.manualCashExpenses.value.isEmpty())
+            assertNull(categoryOverrideStore.keyOverrides.value[savedExpense.id])
+            assertEquals(
+                1_000_000L,
+                netWorthStore.manualAccounts.value
+                    .first { it.accountId == manualAccount.accountId }
+                    .currentBalancePaise,
+            )
+            assertEquals(
+                0,
+                runBlocking { database.passbookReceiptAttachmentDao().countByTransactionId(savedExpense.id) },
+            )
+        } finally {
+            database.close()
+            tempFilesDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_restoreAllHiddenAccounts_restoresSmsAndManualNetWorthAccounts() {
+        val now = istEpoch(2026, 12, 20)
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+        val netWorthStore = InMemoryPassbookNetWorthStore()
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = now,
+                engine = PassbookLedgerEngine(),
+                repository = null,
+                financeAuthSessionManager = financeAuth,
+                localMetadataStore = localMetadataStore,
+                categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                budgetStore = InMemoryPassbookBudgetStore(),
+                netWorthStore = netWorthStore,
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            viewModel.ingestMessages(
+                listOf(debitSms("sms-hide-1", "Swiggy", 450, istEpoch(2026, 12, 10))),
+                referenceTimeMillis = now,
+            )
+        }
+        val smsAccountId =
+            viewModel.uiState.value.summary.accounts
+                .first()
+                .accountId
+        val manualAccount =
+            requireNotNull(
+                viewModel.createManualAccount(
+                    name = "Gold ETF",
+                    side = PassbookManualAccountSide.ASSET,
+                    category = PassbookManualAccountCategory.GOLD,
+                    currentBalancePaise = 2_500_000L,
+                ),
+            )
+        viewModel.setAccountHidden(smsAccountId, true)
+        viewModel.setManualAccountHidden(manualAccount.accountId, true)
+        assertTrue(localMetadataStore.hiddenAccountIds.value.contains(smsAccountId))
+        assertTrue(
+            netWorthStore.manualAccounts.value
+                .first { it.accountId == manualAccount.accountId }
+                .isHidden,
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookTabTestTags.OVERVIEW_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON))
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.RESTORE_ALL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        ShadowLooper.idleMainLooper()
+
+        assertTrue(localMetadataStore.hiddenAccountIds.value.isEmpty())
+        assertTrue(
+            viewModel.uiState.value.hiddenAccounts
+                .isEmpty(),
+        )
+        assertFalse(
+            netWorthStore.manualAccounts.value
+                .first { it.accountId == manualAccount.accountId }
+                .isHidden,
+        )
+        assertTrue(
+            viewModel.uiState.value.manualAccounts
+                .none { it.isHidden },
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_setCategoryKeyOverrideOnManualCash_syncsManualCashCategory() {
+        val now = istEpoch(2026, 12, 20)
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+        val categoryOverrideStore = InMemoryPassbookCategoryOverrideStore()
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = now,
+                engine = PassbookLedgerEngine(),
+                repository = null,
+                financeAuthSessionManager = financeAuth,
+                localMetadataStore = localMetadataStore,
+                categoryOverrideStore = categoryOverrideStore,
+                customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                budgetStore = InMemoryPassbookBudgetStore(),
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        viewModel.upsertManualCashExpense(
+            ManualCashExpense(
+                id = "manual_cash_cat_sync",
+                merchantName = "Local Cafe",
+                amountPaise = 35_000L,
+                occurredAtEpochMillis = istEpoch(2026, 12, 12),
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+            ),
+        )
+        val pets = (viewModel.addCustomCategory("Pets") as PassbookCustomCategoryCreateResult.Created).category
+        val manualId =
+            localMetadataStore.manualCashExpenses.value
+                .single()
+                .id
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch manual cash entry to custom category -> clears ManualCashExpense.category and stores key override
+        viewModel.selectTransaction(manualId)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("category_chip_${pets.key.rawKey}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(pets.key, viewModel.uiState.value.categoryKeyOverrides[manualId])
+        assertNull(
+            localMetadataStore.manualCashExpenses.value
+                .first { it.id == manualId }
+                .category,
+        )
+
+        // Switch manual cash entry to built-in Travel -> clears key override and syncs ManualCashExpense.category
+        viewModel.selectTransaction(manualId)
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("category_chip_${PassbookExpenseCategory.TRAVEL.name}")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("save_override_button").performClick()
+        composeRule.waitForIdle()
+
+        assertNull(viewModel.uiState.value.categoryKeyOverrides[manualId])
+        assertEquals(
+            PassbookExpenseCategory.TRAVEL,
+            localMetadataStore.manualCashExpenses.value
+                .first { it.id == manualId }
+                .category,
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_linkAndUnlinkRefund_routesThroughViewModelAndEnforcesCurrency() {
+        val now = istEpoch(2026, 12, 20)
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = now,
+                engine = PassbookLedgerEngine(),
+                repository = null,
+                financeAuthSessionManager = financeAuth,
+                localMetadataStore = localMetadataStore,
+                categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                budgetStore = InMemoryPassbookBudgetStore(),
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            viewModel.ingestMessages(
+                listOf(
+                    debitSms("sms-debit-inr", "Amazon", 1000, istEpoch(2026, 12, 10)),
+                    PassbookSmsRecord(
+                        smsId = "sms-refund-inr",
+                        senderAddress = "AX-HDFCBK",
+                        body = "Rs.1000.00 credited to HDFC Bank A/c XX4321 as refund from Amazon on 12-12-26.",
+                        timestampEpochMillis = istEpoch(2026, 12, 12),
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "sms-debit-usd",
+                        senderAddress = "AD-HDFCBK-T",
+                        body = "USD 20.00 spent on HDFC Bank Card XX1234 at OPENAI on 15-12-26.",
+                        timestampEpochMillis = istEpoch(2026, 12, 15),
+                    ),
+                ),
+                referenceTimeMillis = now,
+            )
+        }
+        val allTxns = viewModel.uiState.value.summary.allTransactions
+        val inrDebit = allTxns.first { it.sourceSmsId == "sms-debit-inr" }
+        val inrRefund = allTxns.first { it.sourceSmsId == "sms-refund-inr" }
+        val usdDebit = allTxns.first { it.sourceSmsId == "sms-debit-usd" }
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        viewModel.selectTransaction(inrRefund.id)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_more_details_toggle").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        // Link refund through UI -> routes through PassbookViewModel.linkRefund
+        composeRule
+            .onNodeWithTag(PassbookRefundLinkingTestTags.suggestionLinkButton(inrDebit.id))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, viewModel.uiState.value.refundLinks.size)
+        assertEquals(
+            inrRefund.id,
+            localMetadataStore.refundLinks.value
+                .single()
+                .refundTransactionId,
+        )
+        assertEquals(
+            inrDebit.id,
+            localMetadataStore.refundLinks.value
+                .single()
+                .debitTransactionId,
+        )
+
+        // Unlink refund through UI -> routes through PassbookViewModel.unlinkRefund
+        composeRule
+            .onNodeWithTag(PassbookRefundLinkingTestTags.unlinkButton(inrRefund.id, inrDebit.id))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(
+            viewModel.uiState.value.refundLinks
+                .isEmpty(),
+        )
+        assertTrue(localMetadataStore.refundLinks.value.isEmpty())
+
+        // Verify ViewModel currency guard rejects mismatched-currency refund linking
+        viewModel.linkRefund(
+            refundTransactionId = inrRefund.id,
+            debitTransactionId = usdDebit.id,
+            appliedAmountPaise = 10_000L,
+        )
+        assertTrue(
+            viewModel.uiState.value.refundLinks
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun financePassbookSection_setFinancialMonthStartDay_updatesViewModelAndClearsSelections() {
+        val now = istEpoch(2026, 12, 20)
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+        val viewModel =
+            PassbookViewModel(
+                initialReferenceTimeMillis = now,
+                engine = PassbookLedgerEngine(),
+                repository = null,
+                financeAuthSessionManager = financeAuth,
+                localMetadataStore = localMetadataStore,
+                categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+                customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+                budgetStore = InMemoryPassbookBudgetStore(),
+                defaultDispatcher = Dispatchers.Unconfined,
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+        runBlocking {
+            viewModel.ingestMessages(
+                listOf(
+                    debitSms("sms-month-11", "Swiggy", 750, istEpoch(2026, 11, 10)),
+                    debitSms("sms-month-12", "Swiggy", 900, istEpoch(2026, 12, 12)),
+                ),
+                referenceTimeMillis = now,
+            )
+        }
+        viewModel.toggleTrendMonthFilter(YearMonth.of(2026, 12))
+        viewModel.toggleCalendarDateSelection(LocalDate.of(2026, 12, 12))
+        viewModel.navigateCalendarMonth(-1)
+        assertEquals(1, viewModel.uiState.value.financialMonthStartDay)
+        assertNotNull(viewModel.uiState.value.selectedTrendYearMonth)
+        assertNotNull(viewModel.uiState.value.selectedCalendarDate)
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("passbook_cycle_start_day_chip").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_cycle_day_15").performScrollTo().performClick()
+        composeRule.onNodeWithTag("passbook_cycle_start_day_apply_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(15, viewModel.uiState.value.financialMonthStartDay)
+        assertEquals(15, localMetadataStore.financialMonthStartDay.value)
+        assertNotNull(viewModel.uiState.value.activeFinancialCycleDateRange)
+        assertTrue(
+            viewModel.uiState.value.activeFinancialCycleDateRange
+                .orEmpty()
+                .contains("15"),
+        )
     }
 }
 
