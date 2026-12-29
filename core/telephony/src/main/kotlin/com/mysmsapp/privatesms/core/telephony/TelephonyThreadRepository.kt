@@ -507,6 +507,21 @@ interface TelephonyThreadRepository {
 
     suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
 
+    suspend fun loadThreadParticipantsBatch(threadIds: Collection<Long>): Map<Long, List<String>> {
+        val positiveIds =
+            threadIds
+                .asSequence()
+                .filter { it > 0L }
+                .distinct()
+                .toList()
+        if (positiveIds.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<Long, List<String>>(positiveIds.size)
+        for (threadId in positiveIds) {
+            result[threadId] = loadThreadParticipants(threadId)
+        }
+        return result
+    }
+
     companion object {
         const val DEFAULT_THREAD_PAGE_SIZE = 50
     }
@@ -2725,6 +2740,170 @@ class AndroidTelephonyThreadRepository(
             }
             queryMmsFallbackParticipantsForThread(threadId)
         }
+
+    override suspend fun loadThreadParticipantsBatch(threadIds: Collection<Long>): Map<Long, List<String>> =
+        withContext(ioDispatcher) {
+            val positiveIds =
+                threadIds
+                    .asSequence()
+                    .filter { it > 0L }
+                    .distinct()
+                    .toList()
+            if (positiveIds.isEmpty() || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext emptyMap()
+            }
+            val batchRecipientIds = queryRecipientIdsBatchForThreads(positiveIds)
+            val allRecipientIds =
+                batchRecipientIds.recipientIdsByThread.values
+                    .asSequence()
+                    .flatten()
+                    .distinct()
+                    .toList()
+            val batchAddresses = queryCanonicalAddressesBatch(allRecipientIds)
+            val result = LinkedHashMap<Long, List<String>>(positiveIds.size)
+            for (threadId in positiveIds) {
+                result[threadId] =
+                    resolveBatchThreadParticipants(
+                        threadId = threadId,
+                        batchRecipientIds = batchRecipientIds,
+                        batchAddresses = batchAddresses,
+                    )
+            }
+            result
+        }
+
+    private data class BatchRecipientIdsResult(
+        val recipientIdsByThread: Map<Long, List<Long>>,
+        val failedThreadIds: Set<Long>,
+    )
+
+    private data class BatchCanonicalAddressesResult(
+        val addressesById: Map<Long, String>,
+        val failedRecipientIds: Set<Long>,
+    )
+
+    private fun resolveBatchThreadParticipants(
+        threadId: Long,
+        batchRecipientIds: BatchRecipientIdsResult,
+        batchAddresses: BatchCanonicalAddressesResult,
+    ): List<String> {
+        if (threadId in batchRecipientIds.failedThreadIds) {
+            return queryCanonicalParticipantsForThread(threadId).ifEmpty {
+                queryMmsFallbackParticipantsForThread(threadId)
+            }
+        }
+        val recipientIds = batchRecipientIds.recipientIdsByThread[threadId].orEmpty()
+        if (recipientIds.any { it in batchAddresses.failedRecipientIds }) {
+            return queryCanonicalParticipantsForThread(threadId).ifEmpty {
+                queryMmsFallbackParticipantsForThread(threadId)
+            }
+        }
+        val ordered = recipientIds.mapNotNull { batchAddresses.addressesById[it] }
+        val deduped = deduplicateAddresses(ordered, ::normalizeAddressForMatch)
+        return deduped.ifEmpty { queryMmsFallbackParticipantsForThread(threadId) }
+    }
+
+    private fun queryRecipientIdsBatchForThreads(threadIds: List<Long>): BatchRecipientIdsResult {
+        val recipientIdsByThread = HashMap<Long, List<Long>>(threadIds.size)
+        val failedThreadIds = LinkedHashSet<Long>()
+        for (chunk in threadIds.chunked(MMS_MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            val succeeded = queryRecipientIdsChunk(chunk, recipientIdsByThread)
+            if (!succeeded) {
+                failedThreadIds.addAll(chunk)
+            }
+        }
+        return BatchRecipientIdsResult(
+            recipientIdsByThread = recipientIdsByThread,
+            failedThreadIds = failedThreadIds,
+        )
+    }
+
+    private fun queryRecipientIdsChunk(
+        chunk: List<Long>,
+        recipientIdsByThread: MutableMap<Long, List<Long>>,
+    ): Boolean {
+        val idSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${BaseColumns._ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        return runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.simpleConversationsUri(),
+                    arrayOf(BaseColumns._ID, Telephony.ThreadsColumns.RECIPIENT_IDS),
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowTid = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                        if (rowTid !in idSet) continue
+                        val rawIds = cursor.getStringOrEmpty(Telephony.ThreadsColumns.RECIPIENT_IDS).trim()
+                        if (rawIds.isNotEmpty()) {
+                            recipientIdsByThread[rowTid] =
+                                rawIds
+                                    .split(WHITESPACE_SPLIT_REGEX)
+                                    .mapNotNull { it.toLongOrNull()?.takeIf { id -> id > 0L } }
+                                    .distinct()
+                        }
+                    }
+                    true
+                } ?: false
+        }.onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(false)
+    }
+
+    private fun queryCanonicalAddressesBatch(recipientIds: List<Long>): BatchCanonicalAddressesResult {
+        if (recipientIds.isEmpty()) {
+            return BatchCanonicalAddressesResult(emptyMap(), emptySet())
+        }
+        val addressesById = HashMap<Long, String>(recipientIds.size)
+        val failedRecipientIds = LinkedHashSet<Long>()
+        for (chunk in recipientIds.chunked(MMS_MAX_IN_CLAUSE_CHUNK_SIZE)) {
+            val succeeded = queryCanonicalAddressesChunk(chunk, addressesById)
+            if (!succeeded) {
+                failedRecipientIds.addAll(chunk)
+            }
+        }
+        return BatchCanonicalAddressesResult(
+            addressesById = addressesById,
+            failedRecipientIds = failedRecipientIds,
+        )
+    }
+
+    private fun queryCanonicalAddressesChunk(
+        chunk: List<Long>,
+        addressesById: MutableMap<Long, String>,
+    ): Boolean {
+        val idSet = chunk.toHashSet()
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "${BaseColumns._ID} IN ($placeholders)"
+        val selectionArgs = chunk.map { it.toString() }.toTypedArray()
+        return runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.canonicalAddressesUri(),
+                    arrayOf(BaseColumns._ID, Telephony.CanonicalAddressesColumns.ADDRESS),
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                        if (id !in idSet) continue
+                        val addr =
+                            cursor
+                                .getStringOrEmpty(Telephony.CanonicalAddressesColumns.ADDRESS)
+                                .trim()
+                        if (addr.isNotEmpty()) {
+                            addressesById[id] = addr
+                        }
+                    }
+                    true
+                } ?: false
+        }.onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(false)
+    }
 
     private fun queryCanonicalParticipantsForThread(threadId: Long): List<String> {
         val recipientIds = queryRecipientIdsForThread(threadId)
