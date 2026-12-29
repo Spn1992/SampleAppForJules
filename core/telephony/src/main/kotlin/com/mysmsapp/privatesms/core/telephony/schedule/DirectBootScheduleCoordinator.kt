@@ -113,6 +113,12 @@ data class AutoReconciledBillPayment(
     val amountPaise: Long? = null,
 )
 
+data class ManualBillPaymentOutcome(
+    val logged: Boolean,
+    val settledCurrentCycle: Boolean = false,
+    val advancedToNextCycleEpochMillis: Long? = null,
+)
+
 interface FallbackWorkScheduler {
     fun scheduleInexactFallbackWork(
         uniqueKey: String,
@@ -1144,16 +1150,38 @@ class DirectBootScheduleCoordinator(
         paidAtEpochMillis: Long = System.currentTimeMillis(),
         note: String? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean {
-        if (amountPaise <= 0L) return false
+    ): Boolean =
+        logManualBillPaymentWithOutcome(
+            reminderId = reminderId,
+            amountPaise = amountPaise,
+            paidAtEpochMillis = paidAtEpochMillis,
+            note = note,
+            nowEpochMillis = nowEpochMillis,
+        ).logged
+
+    /**
+     * Logs a manual partial or full payment against a bill reminder and returns structured
+     * settlement metadata indicating whether the payment completed the current cycle and, for
+     * recurring bills, the next cycle due timestamp.
+     */
+    suspend fun logManualBillPaymentWithOutcome(
+        reminderId: String,
+        amountPaise: Long,
+        paidAtEpochMillis: Long = System.currentTimeMillis(),
+        note: String? = null,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): ManualBillPaymentOutcome {
+        if (amountPaise <= 0L) return ManualBillPaymentOutcome(logged = false)
         var shouldReconcile = false
-        val logged =
+        val outcome =
             withContext(ioDispatcher) {
                 check(userUnlockedChecker.isUserUnlocked()) {
                     "Cannot log bill payment before user unlock."
                 }
                 val reminderDao = reminderDaoProvider.get()
-                val bundle = reminderDao.getReminderWithSchedules(reminderId) ?: return@withContext false
+                val bundle =
+                    reminderDao.getReminderWithSchedules(reminderId)
+                        ?: return@withContext ManualBillPaymentOutcome(logged = false)
                 val reminder = bundle.reminder
                 reminderDao.insertReminderPaymentIgnoreConflict(
                     ReminderPaymentEntity(
@@ -1171,27 +1199,33 @@ class DirectBootScheduleCoordinator(
                 val totalBillPaise = reminder.amountPaise
                 val cumulativePaidPaise = bundle.paidAmountPaise + amountPaise
                 if (totalBillPaise != null && totalBillPaise > 0L && cumulativePaidPaise >= totalBillPaise) {
-                    completeSingleReminderLocked(
-                        reminderDao = reminderDao,
-                        reminderId = reminder.reminderId,
-                        matchedTransactionId = null,
-                        nowEpochMillis = nowEpochMillis,
-                        preloadedBundle = bundle,
-                    )
+                    val nextCycleEpochMillis =
+                        completeSingleReminderLocked(
+                            reminderDao = reminderDao,
+                            reminderId = reminder.reminderId,
+                            matchedTransactionId = null,
+                            nowEpochMillis = nowEpochMillis,
+                            preloadedBundle = bundle,
+                        )
                     shouldReconcile = true
+                    ManualBillPaymentOutcome(
+                        logged = true,
+                        settledCurrentCycle = true,
+                        advancedToNextCycleEpochMillis = nextCycleEpochMillis,
+                    )
                 } else {
                     reminderDao.updateReminderStatus(
                         reminderId = reminder.reminderId,
                         status = reminder.status,
                         updatedAtEpochMillis = nowEpochMillis,
                     )
+                    ManualBillPaymentOutcome(logged = true)
                 }
-                true
             }
         if (shouldReconcile) {
             reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
         }
-        return logged
+        return outcome
     }
 
     /**
@@ -1455,7 +1489,7 @@ class DirectBootScheduleCoordinator(
         matchedTransactionId: String?,
         nowEpochMillis: Long,
         preloadedBundle: ReminderWithSchedules? = null,
-    ) {
+    ): Long? {
         val bundle = preloadedBundle ?: reminderDao.getReminderWithSchedules(reminderId)
         val normalizedRule = ReminderRecurrenceCalculator.normalizeSupportedRule(bundle?.reminder?.recurrenceRule)
         val nextEventEpochMillis =
@@ -1469,7 +1503,7 @@ class DirectBootScheduleCoordinator(
             } else {
                 null
             }
-        if (bundle != null && normalizedRule != null && nextEventEpochMillis != null) {
+        return if (bundle != null && normalizedRule != null && nextEventEpochMillis != null) {
             rescheduleRecurringReminder(
                 reminderDao = reminderDao,
                 bundle = bundle,
@@ -1479,6 +1513,7 @@ class DirectBootScheduleCoordinator(
                 reconciledPaymentEpochMillis = nowEpochMillis,
                 reconciledTransactionId = matchedTransactionId,
             )
+            nextEventEpochMillis
         } else {
             bundle?.let {
                 cancelReminderScheduleAlarms(it.reminder.reminderType, it.schedules)
@@ -1490,6 +1525,7 @@ class DirectBootScheduleCoordinator(
                 matchedTransactionId = matchedTransactionId,
                 updatedAtEpochMillis = nowEpochMillis,
             )
+            null
         }
     }
 

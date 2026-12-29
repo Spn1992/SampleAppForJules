@@ -34,6 +34,18 @@ data class ReminderScheduleRecord(
 )
 
 @Serializable
+data class ReminderPaymentRecord(
+    val paymentId: String,
+    val amountPaise: Long,
+    val paidAtEpochMillis: Long,
+    val sourceType: String,
+    val note: String? = null,
+    val linkedTransactionId: String? = null,
+    val cycleEventEpochMillis: Long,
+    val createdAtEpochMillis: Long,
+)
+
+@Serializable
 data class ReminderRecord(
     val id: String,
     val title: String,
@@ -45,6 +57,7 @@ data class ReminderRecord(
     val providerName: String? = null,
     val recurrenceRule: String? = null,
     val schedules: List<ReminderScheduleRecord> = emptyList(),
+    val payments: List<ReminderPaymentRecord> = emptyList(),
     val lastReconciledPaymentEpochMillis: Long? = null,
     val lastReconciledTransactionId: String? = null,
     val matchedTransactionId: String? = null,

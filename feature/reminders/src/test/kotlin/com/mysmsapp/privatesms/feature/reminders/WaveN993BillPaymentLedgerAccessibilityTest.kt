@@ -182,6 +182,9 @@ class WaveN993BillPaymentLedgerAccessibilityTest {
         assertNotEquals(manualCd, autoCd)
 
         composeRule.onNodeWithTag(RemindersTestTags.deletePaymentButton("pay-manual")).performClick()
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_CONFIRM_DIALOG).assertIsDisplayed()
+        assertNull(deletedPaymentId)
+        composeRule.onNodeWithTag(RemindersTestTags.PAYMENT_DELETE_CONFIRM_BUTTON).performClick()
         assertEquals("pay-manual", deletedPaymentId)
     }
 

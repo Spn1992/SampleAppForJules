@@ -56,4 +56,9 @@
     <string name="reminder_dialog_cancel">Cancel</string>
     <string name="reminder_bill_payment_amount_error">Enter a payment amount greater than zero.</string>
     <string name="reminder_bill_payment_progress_cd_format">Bill payment progress: %1$d%%</string>
+    <string name="reminder_bill_payment_delete_confirm_title">Delete payment?</string>
+    <string name="reminder_bill_payment_delete_manual_confirm_body">Delete the %1$s payment from this bill? Your remaining bill balance will be recalculated.</string>
+    <string name="reminder_bill_payment_delete_auto_confirm_body">Delete the %1$s payment from this bill? Deleting an auto-reconciled payment stops automatic SMS matching for this reminder.</string>
+    <string name="reminder_bill_payment_cycle_settled_format">Current cycle paid in full. Moved to next due date: %1$s.</string>
+    <string name="reminder_bill_payment_cycle_settled_snackbar">Paid \"%1$s\" for this cycle. Next due: %2$s.</string>
 </resources>

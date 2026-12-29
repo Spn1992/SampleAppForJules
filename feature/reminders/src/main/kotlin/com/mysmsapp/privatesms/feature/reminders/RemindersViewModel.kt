@@ -104,6 +104,12 @@ sealed interface RemindersUiEvent {
         val snoozeLabel: String,
     ) : RemindersUiEvent
 
+    data class RecurringBillCycleSettled(
+        val reminderId: String,
+        val title: String,
+        val formattedNextDueDate: String,
+    ) : RemindersUiEvent
+
     data class ReminderMutationFailed(
         @StringRes val messageRes: Int,
         val canRetry: Boolean = true,
@@ -216,6 +222,15 @@ class RemindersViewModel(
         val isClearingCompleted: Boolean,
     )
 
+    private data class BillPaymentLedgerMutationState(
+        val savingReminderId: String? = null,
+        val saveSuccessToken: Long = 0L,
+        val errorReminderId: String? = null,
+        @StringRes val errorMessageRes: Int? = null,
+        val settlementReminderId: String? = null,
+        val settlementNextDueDate: String? = null,
+    )
+
     private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
     private val failedLoadStreamsFlow = MutableStateFlow<Set<LoadStream>>(emptySet())
     private val remindersStreamRetryTrigger = MutableStateFlow(0)
@@ -225,6 +240,7 @@ class RemindersViewModel(
     private val pendingSnoozeFlow = MutableStateFlow<Map<String, StagedSnooze>>(emptyMap())
     private val searchQueryFlow = MutableStateFlow("")
     private val isClearingCompletedFlow = MutableStateFlow(false)
+    private val billPaymentLedgerStateFlow = MutableStateFlow(BillPaymentLedgerMutationState())
     internal var currentTimeMillisProvider: () -> Long = System::currentTimeMillis
     internal var zoneIdProvider: () -> ZoneId = ZoneId::systemDefault
     internal var searchFieldsMatcher: SearchFieldsMatcher = ::matchesSearchFields
@@ -433,7 +449,8 @@ class RemindersViewModel(
             mappedAttentionMessagesFlow,
             headerStateFlow,
             errorAndLoadStateFlow,
-        ) { filteredSections, attentionSms, headerState, errorAndLoad ->
+            billPaymentLedgerStateFlow,
+        ) { filteredSections, attentionSms, headerState, errorAndLoad, paymentLedgerState ->
             if (filteredSections.trimmedQuery != headerState.searchQuery.trim()) {
                 return@combine null
             }
@@ -464,6 +481,12 @@ class RemindersViewModel(
                 errorMessageRes = errorState?.messageRes,
                 canRetryError = errorState?.retryAction != null || errorAndLoad.hasLoadError,
                 hasLoadError = errorAndLoad.hasLoadError,
+                savingBillPaymentReminderId = paymentLedgerState.savingReminderId,
+                billPaymentSaveSuccessToken = paymentLedgerState.saveSuccessToken,
+                billPaymentErrorReminderId = paymentLedgerState.errorReminderId,
+                billPaymentErrorMessageRes = paymentLedgerState.errorMessageRes,
+                billPaymentSettlementReminderId = paymentLedgerState.settlementReminderId,
+                billPaymentSettlementNextDueDate = paymentLedgerState.settlementNextDueDate,
             )
         }.filterNotNull()
             .distinctUntilChanged()
@@ -629,21 +652,112 @@ class RemindersViewModel(
         note: String? = null,
     ) {
         if (amountPaise <= 0L) return
-        runMutation(
-            failureMessageRes = R.string.reminders_error_save,
-            onFailure = {
-                uiEventsChannel.trySend(
-                    RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_save),
-                )
-            },
-        ) {
-            val now = currentTimeMillisProvider()
-            coordinator.logManualBillPayment(
+        if (billPaymentLedgerStateFlow.value.savingReminderId != null) return
+        billPaymentLedgerStateFlow.update {
+            it.copy(
+                savingReminderId = reminderId,
+                errorReminderId = null,
+                errorMessageRes = null,
+                settlementReminderId = null,
+                settlementNextDueDate = null,
+            )
+        }
+        val performSave: suspend () -> Unit = {
+            persistManualBillPayment(reminderId = reminderId, amountPaise = amountPaise, note = note)
+        }
+        viewModelScope.launch {
+            try {
+                runCatching { performSave() }
+                    .onSuccess { errorFlow.value = null }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        recordBillPaymentSaveFailure(reminderId = reminderId, performSave = performSave)
+                    }
+            } finally {
+                billPaymentLedgerStateFlow.update { current -> current.copy(savingReminderId = null) }
+            }
+        }
+    }
+
+    private suspend fun persistManualBillPayment(
+        reminderId: String,
+        amountPaise: Long,
+        note: String?,
+    ) {
+        val now = currentTimeMillisProvider()
+        val outcome =
+            coordinator.logManualBillPaymentWithOutcome(
                 reminderId = reminderId,
                 amountPaise = amountPaise,
                 paidAtEpochMillis = now,
                 note = note,
                 nowEpochMillis = now,
+            )
+        check(outcome.logged) { "Could not log bill payment for reminder." }
+        val nextDueDate = outcome.advancedToNextCycleEpochMillis?.let(TelephonyTimeFormatters::formatDateTime)
+        val title = if (nextDueDate != null) resolveReminderTitle(reminderId) else ""
+        billPaymentLedgerStateFlow.update { current ->
+            current.copy(
+                saveSuccessToken = current.saveSuccessToken + 1L,
+                errorReminderId = null,
+                errorMessageRes = null,
+                settlementReminderId = if (nextDueDate != null) reminderId else null,
+                settlementNextDueDate = nextDueDate,
+            )
+        }
+        if (nextDueDate != null) {
+            uiEventsChannel.trySend(
+                RemindersUiEvent.RecurringBillCycleSettled(
+                    reminderId = reminderId,
+                    title = title,
+                    formattedNextDueDate = nextDueDate,
+                ),
+            )
+        }
+    }
+
+    private fun recordBillPaymentSaveFailure(
+        reminderId: String,
+        performSave: suspend () -> Unit,
+    ) {
+        val setError: () -> Unit = {
+            billPaymentLedgerStateFlow.update { current ->
+                current.copy(
+                    errorReminderId = reminderId,
+                    errorMessageRes = R.string.reminders_error_save,
+                )
+            }
+        }
+        setError()
+        errorFlow.value =
+            RemindersErrorState(
+                messageRes = R.string.reminders_error_save,
+                retryAction = {
+                    billPaymentLedgerStateFlow.update { current ->
+                        current.copy(savingReminderId = reminderId, errorReminderId = null, errorMessageRes = null)
+                    }
+                    try {
+                        performSave()
+                        errorFlow.value = null
+                    } finally {
+                        billPaymentLedgerStateFlow.update { current -> current.copy(savingReminderId = null) }
+                    }
+                },
+                onFailure = {
+                    setError()
+                    uiEventsChannel.trySend(RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_save))
+                },
+            )
+        uiEventsChannel.trySend(RemindersUiEvent.ReminderMutationFailed(R.string.reminders_error_save))
+    }
+
+    fun onClearBillPaymentFeedback() {
+        billPaymentLedgerStateFlow.update { current ->
+            current.copy(
+                errorReminderId = null,
+                errorMessageRes = null,
+                settlementReminderId = null,
+                settlementNextDueDate = null,
             )
         }
     }

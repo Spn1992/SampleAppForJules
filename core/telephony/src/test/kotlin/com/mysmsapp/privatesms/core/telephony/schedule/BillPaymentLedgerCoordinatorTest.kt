@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -318,6 +319,43 @@ class BillPaymentLedgerCoordinatorTest {
             // Historical payments remain persisted under the prior cycle timestamp
             assertEquals(2, nextCycle.payments.size)
             assertTrue(nextCycle.currentCyclePayments.isEmpty())
+        }
+
+    @Test
+    fun `logManualBillPaymentWithOutcome reports recurring cycle settlement and next due date`() =
+        runTest {
+            seedBillReminder(reminderId = "bill-rec-manual", amountPaise = 500_000L, recurrenceRule = "FREQ=MONTHLY")
+
+            val partialOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-rec-manual",
+                    amountPaise = 200_000L,
+                    note = "Partial",
+                    paidAtEpochMillis = dueEpoch - 200_000L,
+                    nowEpochMillis = dueEpoch - 200_000L,
+                )
+            assertTrue(partialOutcome.logged)
+            assertEquals(false, partialOutcome.settledCurrentCycle)
+            assertNull(partialOutcome.advancedToNextCycleEpochMillis)
+
+            val settledOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-rec-manual",
+                    amountPaise = 300_000L,
+                    note = "Final",
+                    paidAtEpochMillis = dueEpoch - 100_000L,
+                    nowEpochMillis = dueEpoch - 100_000L,
+                )
+            assertTrue(settledOutcome.logged)
+            assertTrue(settledOutcome.settledCurrentCycle)
+            val nextCycleEpoch = settledOutcome.advancedToNextCycleEpochMillis
+            assertNotNull(nextCycleEpoch)
+            assertTrue(nextCycleEpoch!! > dueEpoch)
+
+            val advanced = db.reminderScheduleDao().getReminderWithSchedules("bill-rec-manual")!!
+            assertEquals(nextCycleEpoch, advanced.reminder.eventEpochMillis)
+            assertEquals(0L, advanced.paidAmountPaise)
+            assertTrue(advanced.currentCyclePayments.isEmpty())
         }
 
     @Test

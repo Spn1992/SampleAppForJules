@@ -198,6 +198,11 @@ object RemindersTestTags {
     const val PAYMENT_AMOUNT_INPUT = "reminders_payment_amount_input"
     const val PAYMENT_NOTE_INPUT = "reminders_payment_note_input"
     const val PAYMENT_SAVE_BUTTON = "reminders_payment_save_button"
+    const val PAYMENT_DELETE_CONFIRM_DIALOG = "reminders_payment_delete_confirm_dialog"
+    const val PAYMENT_DELETE_CONFIRM_BUTTON = "reminders_payment_delete_confirm_button"
+    const val PAYMENT_DELETE_DISMISS_BUTTON = "reminders_payment_delete_dismiss_button"
+    const val PAYMENT_ERROR_MESSAGE = "reminders_payment_error_message"
+    const val PAYMENT_SETTLEMENT_NOTICE = "reminders_payment_settlement_notice"
 
     fun billPaymentProgress(reminderId: String): String = "reminder_bill_payment_progress_$reminderId"
 
@@ -338,6 +343,12 @@ data class RemindersUiState(
     @StringRes val errorMessageRes: Int? = null,
     val canRetryError: Boolean = false,
     val hasLoadError: Boolean = false,
+    val savingBillPaymentReminderId: String? = null,
+    val billPaymentSaveSuccessToken: Long = 0L,
+    val billPaymentErrorReminderId: String? = null,
+    @StringRes val billPaymentErrorMessageRes: Int? = null,
+    val billPaymentSettlementReminderId: String? = null,
+    val billPaymentSettlementNextDueDate: String? = null,
 )
 
 @Composable
@@ -530,6 +541,7 @@ fun RemindersRoute(
         onClearCompletedRemindersClick = viewModel::onClearCompletedReminders,
         onLogPartialPaymentClick = viewModel::onLogPartialPayment,
         onDeleteBillPaymentClick = viewModel::onDeleteBillPayment,
+        onClearBillPaymentFeedback = viewModel::onClearBillPaymentFeedback,
         onRetryErrorClick = {
             snackbarHostState.currentSnackbarData?.dismiss()
             viewModel.onRetryLastError()
@@ -620,6 +632,12 @@ private fun resolveShortEventMessage(
             resources.getString(R.string.reminders_deleted_snackbar, event.title)
         is RemindersUiEvent.ReminderSnoozed ->
             resources.getString(R.string.reminders_snoozed_snackbar, event.title, event.snoozeLabel)
+        is RemindersUiEvent.RecurringBillCycleSettled ->
+            resources.getString(
+                R.string.reminder_bill_payment_cycle_settled_snackbar,
+                event.title,
+                event.formattedNextDueDate,
+            )
         else -> null
     }
 
@@ -685,6 +703,7 @@ fun RemindersScreen(
     onClearCompletedRemindersClick: () -> Unit = {},
     onLogPartialPaymentClick: (String, Long, String?) -> Unit = { _, _, _ -> },
     onDeleteBillPaymentClick: (String) -> Unit = {},
+    onClearBillPaymentFeedback: () -> Unit = {},
     focusedReminderId: String? = null,
     onFocusedReminderConsumed: () -> Unit = {},
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
@@ -1465,13 +1484,31 @@ fun RemindersScreen(
         }
 
         paymentLedgerReminder?.let { target ->
+            val paymentErrorMessage =
+                state.billPaymentErrorMessageRes
+                    ?.takeIf { state.billPaymentErrorReminderId == target.reminderId }
+                    ?.let { stringResource(it) }
+            val settlementNoticeMessage =
+                state.billPaymentSettlementNextDueDate
+                    ?.takeIf { state.billPaymentSettlementReminderId == target.reminderId }
+                    ?.let { nextDue ->
+                        stringResource(R.string.reminder_bill_payment_cycle_settled_format, nextDue)
+                    }
             BillPaymentLedgerDialog(
                 item = target,
                 onLogPayment = { amountPaise, note ->
                     onLogPartialPaymentClick(target.reminderId, amountPaise, note)
                 },
                 onDeletePayment = onDeleteBillPaymentClick,
-                onDismiss = { paymentLedgerReminderId = null },
+                onDismiss = {
+                    onClearBillPaymentFeedback()
+                    paymentLedgerReminderId = null
+                },
+                isSavingPayment = state.savingBillPaymentReminderId == target.reminderId,
+                paymentSaveSuccessToken = state.billPaymentSaveSuccessToken,
+                paymentErrorMessage = paymentErrorMessage,
+                settlementNoticeMessage = settlementNoticeMessage,
+                onClearPaymentFeedback = onClearBillPaymentFeedback,
             )
         }
 
@@ -3025,34 +3062,45 @@ internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
     }
 }
 
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun BillPaymentLedgerDialog(
     item: ReminderCardUiModel,
     onLogPayment: (Long, String?) -> Unit,
     onDeletePayment: (String) -> Unit,
     onDismiss: () -> Unit,
+    isSavingPayment: Boolean = false,
+    paymentSaveSuccessToken: Long = 0L,
+    paymentErrorMessage: String? = null,
+    settlementNoticeMessage: String? = null,
+    onClearPaymentFeedback: () -> Unit = {},
 ) {
     var amountInput by rememberSaveable(item.reminderId) { mutableStateOf("") }
     var noteInput by rememberSaveable(item.reminderId) { mutableStateOf("") }
-    val parsedPaise =
-        remember(amountInput) {
-            amountInput
-                .trim()
-                .replace(",", "")
-                .toDoubleOrNull()
-                ?.takeIf { it.isFinite() && it > 0.0 }
-                ?.let { (it * 100.0).roundToLong() }
-                ?.takeIf { it > 0L }
-        }
+    var lastHandledSuccessToken by rememberSaveable(item.reminderId) { mutableStateOf(paymentSaveSuccessToken) }
+    var pendingDeletePaymentId by rememberSaveable(item.reminderId) { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(paymentSaveSuccessToken) {
+        if (paymentSaveSuccessToken > lastHandledSuccessToken) {
+            lastHandledSuccessToken = paymentSaveSuccessToken
+            amountInput = ""
+            noteInput = ""
+        }
+    }
+
+    val pendingDeletePayment =
+        remember(pendingDeletePaymentId, item.payments) {
+            pendingDeletePaymentId?.let { id -> item.payments.firstOrNull { it.paymentId == id } }
+        }
+    val parsedPaise = remember(amountInput) { parsePositivePaymentAmountPaise(amountInput) }
     val showAmountError = amountInput.isNotBlank() && parsedPaise == null
     val amountErrorMessage =
-        if (showAmountError) {
-            stringResource(R.string.reminder_bill_payment_amount_error)
-        } else {
-            null
+        if (showAmountError) stringResource(R.string.reminder_bill_payment_amount_error) else null
+    val clearFeedbackIfPresent = {
+        if (paymentErrorMessage != null || settlementNoticeMessage != null) {
+            onClearPaymentFeedback()
         }
+    }
 
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
@@ -3071,121 +3119,251 @@ internal fun BillPaymentLedgerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val totalPaise = item.amountPaise
-                val remainingPaise = item.remainingAmountPaise
-                val summaryLine =
-                    if (totalPaise != null && remainingPaise != null) {
-                        val paidText = InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)
-                        val totalText = InrCurrencyFormatter.formatRupeesFromPaise(totalPaise)
-                        val remainingText = InrCurrencyFormatter.formatRupeesFromPaise(remainingPaise)
-                        "Paid $paidText of $totalText · Remaining $remainingText"
-                    } else {
-                        "Paid ${InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)}"
-                    }
                 AccessibleInlineStatusText(
-                    text = summaryLine,
+                    text = formatBillPaymentSummaryLine(item),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                BillPaymentFeedbackBanners(
+                    settlementNoticeMessage = settlementNoticeMessage,
+                    paymentErrorMessage = paymentErrorMessage,
+                )
+
                 if (!item.isCompleted) {
-                    PrivateSmsLabeledTextField(
-                        value = amountInput,
-                        onValueChange = { amountInput = it },
-                        label = "Payment amount (₹)",
-                        isError = showAmountError,
-                        errorMessage = amountErrorMessage,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(RemindersTestTags.PAYMENT_AMOUNT_INPUT),
-                    )
-                    PrivateSmsLabeledTextField(
-                        value = noteInput,
-                        onValueChange = { noteInput = it },
-                        label = "Note (optional)",
-                        singleLine = true,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(RemindersTestTags.PAYMENT_NOTE_INPUT),
-                    )
-                    Button(
-                        onClick = {
-                            val paise = parsedPaise ?: return@Button
-                            onLogPayment(paise, noteInput.trim().ifBlank { null })
-                            amountInput = ""
-                            noteInput = ""
+                    BillPaymentEntryForm(
+                        amountInput = amountInput,
+                        noteInput = noteInput,
+                        showAmountError = showAmountError,
+                        amountErrorMessage = amountErrorMessage,
+                        isSavingPayment = isSavingPayment,
+                        canSubmit = parsedPaise != null && !isSavingPayment,
+                        onAmountChange = {
+                            amountInput = it
+                            clearFeedbackIfPresent()
                         },
-                        enabled = parsedPaise != null,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(RemindersTestTags.PAYMENT_SAVE_BUTTON),
-                    ) {
-                        Text("Log payment")
-                    }
+                        onNoteChange = {
+                            noteInput = it
+                            clearFeedbackIfPresent()
+                        },
+                        onSubmit = {
+                            val paise = parsedPaise ?: return@BillPaymentEntryForm
+                            onLogPayment(paise, noteInput.trim().ifBlank { null })
+                        },
+                    )
                 }
 
-                if (item.payments.isNotEmpty()) {
-                    HorizontalDivider()
-                    SectionHeader(
-                        title = "Payment history",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    item.payments.forEach { payment ->
-                        val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(payment.amountPaise)
-                        val sourceLabel = if (payment.isAutoReconciled) "Auto-reconciled" else "Manual"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = formattedAmount,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "$sourceLabel · ${payment.formattedPaidAt}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                payment.note?.takeIf { it.isNotBlank() }?.let { note ->
-                                    Text(
-                                        text = note,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { onDeletePayment(payment.paymentId) },
-                                modifier =
-                                    Modifier
-                                        .contextualActionSemantics(
-                                            visibleLabel = "Delete payment",
-                                            context = "$formattedAmount, $sourceLabel, ${payment.formattedPaidAt}",
-                                        ).testTag(RemindersTestTags.deletePaymentButton(payment.paymentId)),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
+                BillPaymentHistorySection(
+                    payments = item.payments,
+                    onRequestDelete = { paymentId -> pendingDeletePaymentId = paymentId },
+                )
             }
         },
+    )
+
+    pendingDeletePayment?.let { target ->
+        BillPaymentDeleteConfirmDialog(
+            payment = target,
+            onDismiss = { pendingDeletePaymentId = null },
+            onConfirm = {
+                pendingDeletePaymentId = null
+                onDeletePayment(target.paymentId)
+            },
+        )
+    }
+}
+
+private fun parsePositivePaymentAmountPaise(amountInput: String): Long? =
+    amountInput
+        .trim()
+        .replace(",", "")
+        .toDoubleOrNull()
+        ?.takeIf { it.isFinite() && it > 0.0 }
+        ?.let { (it * 100.0).roundToLong() }
+        ?.takeIf { it > 0L }
+
+private fun formatBillPaymentSummaryLine(item: ReminderCardUiModel): String {
+    val totalPaise = item.amountPaise
+    val remainingPaise = item.remainingAmountPaise
+    return if (totalPaise != null && remainingPaise != null) {
+        val paidText = InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)
+        val totalText = InrCurrencyFormatter.formatRupeesFromPaise(totalPaise)
+        val remainingText = InrCurrencyFormatter.formatRupeesFromPaise(remainingPaise)
+        "Paid $paidText of $totalText · Remaining $remainingText"
+    } else {
+        "Paid ${InrCurrencyFormatter.formatRupeesFromPaise(item.paidAmountPaise)}"
+    }
+}
+
+@Composable
+private fun BillPaymentFeedbackBanners(
+    settlementNoticeMessage: String?,
+    paymentErrorMessage: String?,
+) {
+    settlementNoticeMessage?.let { notice ->
+        AccessibleInlineStatusText(
+            text = notice,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag(RemindersTestTags.PAYMENT_SETTLEMENT_NOTICE),
+        )
+    }
+
+    paymentErrorMessage?.let { errorText ->
+        AccessibleInlineStatusText(
+            text = errorText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag(RemindersTestTags.PAYMENT_ERROR_MESSAGE),
+        )
+    }
+}
+
+@Composable
+private fun BillPaymentHistorySection(
+    payments: List<ReminderPaymentUiModel>,
+    onRequestDelete: (String) -> Unit,
+) {
+    if (payments.isEmpty()) return
+    HorizontalDivider()
+    SectionHeader(
+        title = "Payment history",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    payments.forEach { payment ->
+        BillPaymentHistoryRow(
+            payment = payment,
+            onRequestDelete = { onRequestDelete(payment.paymentId) },
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun BillPaymentEntryForm(
+    amountInput: String,
+    noteInput: String,
+    showAmountError: Boolean,
+    amountErrorMessage: String?,
+    isSavingPayment: Boolean,
+    canSubmit: Boolean,
+    onAmountChange: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+) {
+    PrivateSmsLabeledTextField(
+        value = amountInput,
+        onValueChange = onAmountChange,
+        label = "Payment amount (₹)",
+        isError = showAmountError,
+        errorMessage = amountErrorMessage,
+        enabled = !isSavingPayment,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.PAYMENT_AMOUNT_INPUT),
+    )
+    PrivateSmsLabeledTextField(
+        value = noteInput,
+        onValueChange = onNoteChange,
+        label = "Note (optional)",
+        enabled = !isSavingPayment,
+        singleLine = true,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.PAYMENT_NOTE_INPUT),
+    )
+    Button(
+        onClick = onSubmit,
+        enabled = canSubmit,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag(RemindersTestTags.PAYMENT_SAVE_BUTTON),
+    ) {
+        Text("Log payment")
+    }
+}
+
+@Composable
+private fun BillPaymentHistoryRow(
+    payment: ReminderPaymentUiModel,
+    onRequestDelete: () -> Unit,
+) {
+    val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(payment.amountPaise)
+    val sourceLabel = if (payment.isAutoReconciled) "Auto-reconciled" else "Manual"
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = formattedAmount,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "$sourceLabel · ${payment.formattedPaidAt}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            payment.note?.takeIf { it.isNotBlank() }?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        IconButton(
+            onClick = onRequestDelete,
+            modifier =
+                Modifier
+                    .contextualActionSemantics(
+                        visibleLabel = "Delete payment",
+                        context = "$formattedAmount, $sourceLabel, ${payment.formattedPaidAt}",
+                    ).testTag(RemindersTestTags.deletePaymentButton(payment.paymentId)),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BillPaymentDeleteConfirmDialog(
+    payment: ReminderPaymentUiModel,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(payment.amountPaise)
+    val impactSummary =
+        if (payment.isAutoReconciled) {
+            stringResource(R.string.reminder_bill_payment_delete_auto_confirm_body, formattedAmount)
+        } else {
+            stringResource(R.string.reminder_bill_payment_delete_manual_confirm_body, formattedAmount)
+        }
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.reminder_bill_payment_delete_confirm_title),
+        impactSummary = impactSummary,
+        confirmLabel = stringResource(R.string.reminders_delete_confirm_cta),
+        cancelLabel = stringResource(R.string.reminders_delete_cancel_cta),
+        dialogTestTag = RemindersTestTags.PAYMENT_DELETE_CONFIRM_DIALOG,
+        confirmTestTag = RemindersTestTags.PAYMENT_DELETE_CONFIRM_BUTTON,
+        dismissTestTag = RemindersTestTags.PAYMENT_DELETE_DISMISS_BUTTON,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }

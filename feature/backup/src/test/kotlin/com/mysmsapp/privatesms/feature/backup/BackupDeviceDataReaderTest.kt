@@ -13,6 +13,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
@@ -208,12 +210,53 @@ class BackupDeviceDataReaderTest {
                 createdAtEpochMillis = 1_765_000_000_000L,
                 updatedAtEpochMillis = 1_765_000_000_000L,
             )
-        val bundledReminder = ReminderWithSchedules(reminderEntity, listOf(scheduleEntity)).toReminderRecord()
+        val manualPayment =
+            ReminderPaymentEntity(
+                paymentId = "pay-manual-1",
+                reminderId = "rem-1",
+                amountPaise = 50_000L,
+                paidAtEpochMillis = 1_765_100_000_000L,
+                sourceType = ReminderPaymentSource.MANUAL,
+                note = "Part 1 UPI",
+                linkedTransactionId = null,
+                cycleEventEpochMillis = 1_765_200_000_000L,
+                createdAtEpochMillis = 1_765_100_001_000L,
+            )
+        val autoPayment =
+            ReminderPaymentEntity(
+                paymentId = "pay-auto-1",
+                reminderId = "rem-1",
+                amountPaise = 100_000L,
+                paidAtEpochMillis = 1_765_150_000_000L,
+                sourceType = ReminderPaymentSource.AUTO_RECONCILED,
+                note = null,
+                linkedTransactionId = "txn-elec-1",
+                cycleEventEpochMillis = 1_765_200_000_000L,
+                createdAtEpochMillis = 1_765_150_001_000L,
+            )
+        val bundledReminder =
+            ReminderWithSchedules(
+                reminder = reminderEntity,
+                schedules = listOf(scheduleEntity),
+                payments = listOf(manualPayment, autoPayment),
+            ).toReminderRecord()
         assertEquals(1, bundledReminder.schedules.size)
         assertEquals("sched-1", bundledReminder.schedules[0].scheduleId)
         assertEquals(1_765_196_400_000L, bundledReminder.schedules[0].triggerEpochMillis)
         assertEquals(1_765_196_401_000L, bundledReminder.schedules[0].firedAtEpochMillis)
         assertEquals(1_765_197_000_000L, bundledReminder.schedules[0].snoozedUntilMillis)
+        assertEquals(2, bundledReminder.payments.size)
+        assertEquals("pay-manual-1", bundledReminder.payments[0].paymentId)
+        assertEquals(50_000L, bundledReminder.payments[0].amountPaise)
+        assertEquals(ReminderPaymentSource.MANUAL, bundledReminder.payments[0].sourceType)
+        assertEquals("Part 1 UPI", bundledReminder.payments[0].note)
+        assertEquals(null, bundledReminder.payments[0].linkedTransactionId)
+        assertEquals(1_765_200_000_000L, bundledReminder.payments[0].cycleEventEpochMillis)
+        assertEquals(1_765_100_001_000L, bundledReminder.payments[0].createdAtEpochMillis)
+        assertEquals("pay-auto-1", bundledReminder.payments[1].paymentId)
+        assertEquals(100_000L, bundledReminder.payments[1].amountPaise)
+        assertEquals(ReminderPaymentSource.AUTO_RECONCILED, bundledReminder.payments[1].sourceType)
+        assertEquals("txn-elec-1", bundledReminder.payments[1].linkedTransactionId)
     }
 
     @Test

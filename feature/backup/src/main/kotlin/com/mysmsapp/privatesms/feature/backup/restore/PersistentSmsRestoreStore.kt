@@ -46,6 +46,8 @@ import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
@@ -2385,25 +2387,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     .observeAllRemindersWithSchedules()
                     .first()
                     .associateBy { it.reminder.reminderId }
+            val (seenPaymentIds, seenReminderTxnPairs) = collectExistingReminderPaymentKeys(existingById)
 
             for (chunk in reminders.chunked(DB_BATCH_CHUNK_SIZE)) {
                 val reminderEntities = ArrayList<ReminderEntity>(chunk.size)
                 val scheduleEntities = ArrayList<ReminderScheduleEntity>(chunk.size)
+                val paymentEntities = ArrayList<ReminderPaymentEntity>()
                 for (item in chunk) {
                     val record = item.record
                     val existingBundle = existingById[record.id]
                     val resolvedType = parseReminderType(record.reminderType)
                     val resolvedStatus = parseReminderStatus(record.status)
                     val resolvedSourceMessageId =
-                        if (!item.sourceMessageFingerprint.isNullOrBlank()) {
-                            resolveProviderIdByFingerprint(
-                                fingerprint = item.sourceMessageFingerprint,
-                                protocol = item.protocol,
-                                resolveSmsProviderId = resolveSmsProviderId,
-                            )
-                        } else {
-                            existingBundle?.reminder?.sourceMessageId
-                        }
+                        resolveRestoredReminderSourceMessageId(
+                            item = item,
+                            existingBundle = existingBundle,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        )
                     val existingReminder = existingBundle?.reminder
                     val keepExistingUserEdit = shouldKeepExistingReminderUserEdit(existingReminder, item)
                     reminderEntities.add(
@@ -2420,14 +2420,57 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         scheduleEntities.addAll(
                             buildRestoredReminderScheduleEntities(record, existingBundle?.schedules.orEmpty(), resolvedStatus),
                         )
+                        paymentEntities.addAll(
+                            buildRestoredReminderPaymentEntities(
+                                record = record,
+                                seenPaymentIds = seenPaymentIds,
+                                seenReminderTxnPairs = seenReminderTxnPairs,
+                            ),
+                        )
                     }
                 }
-                dao.upsertRemindersWithSchedulesBatch(reminderEntities, scheduleEntities)
+                dao.upsertRemindersWithSchedulesAndPaymentsBatch(
+                    reminders = reminderEntities,
+                    schedules = scheduleEntities,
+                    payments = paymentEntities,
+                )
             }
 
             // Keep reminder alarm reconciliation outside any open SQLite write transaction.
             reconcileRestoredReminderAlarms()
         }
+    }
+
+    private fun resolveRestoredReminderSourceMessageId(
+        item: RestorableReminderRecord,
+        existingBundle: com.mysmsapp.privatesms.core.database.ReminderWithSchedules?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Long? =
+        if (!item.sourceMessageFingerprint.isNullOrBlank()) {
+            resolveProviderIdByFingerprint(
+                fingerprint = item.sourceMessageFingerprint,
+                protocol = item.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            )
+        } else {
+            existingBundle?.reminder?.sourceMessageId
+        }
+
+    private fun collectExistingReminderPaymentKeys(
+        existingById: Map<String, com.mysmsapp.privatesms.core.database.ReminderWithSchedules>,
+    ): Pair<MutableSet<String>, MutableSet<Pair<String, String>>> {
+        val seenPaymentIds = HashSet<String>()
+        val seenReminderTxnPairs = HashSet<Pair<String, String>>()
+        for (existingBundle in existingById.values) {
+            for (existingPayment in existingBundle.payments) {
+                seenPaymentIds.add(existingPayment.paymentId)
+                existingPayment.linkedTransactionId
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { txnId -> seenReminderTxnPairs.add(existingPayment.reminderId to txnId) }
+            }
+        }
+        return seenPaymentIds to seenReminderTxnPairs
     }
 
     private suspend fun reconcileRestoredReminderAlarms() {
@@ -2667,6 +2710,47 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         } else {
             emptyList()
         }
+    }
+
+    private fun buildRestoredReminderPaymentEntities(
+        record: ReminderRecord,
+        seenPaymentIds: MutableSet<String>,
+        seenReminderTxnPairs: MutableSet<Pair<String, String>>,
+    ): List<ReminderPaymentEntity> {
+        if (record.payments.isEmpty()) return emptyList()
+        val restored = ArrayList<ReminderPaymentEntity>(record.payments.size)
+        for (payment in record.payments) {
+            val paymentId = payment.paymentId.trim()
+            if (paymentId.isEmpty() || payment.amountPaise <= 0L) continue
+            val linkedTransactionId = payment.linkedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+            val reminderTxnKey = linkedTransactionId?.let { record.id to it }
+            if (paymentId in seenPaymentIds) continue
+            if (reminderTxnKey != null && reminderTxnKey in seenReminderTxnPairs) continue
+            seenPaymentIds.add(paymentId)
+            if (reminderTxnKey != null) {
+                seenReminderTxnPairs.add(reminderTxnKey)
+            }
+            val normalizedSourceType =
+                if (payment.sourceType.equals(ReminderPaymentSource.AUTO_RECONCILED, ignoreCase = true)) {
+                    ReminderPaymentSource.AUTO_RECONCILED
+                } else {
+                    ReminderPaymentSource.MANUAL
+                }
+            restored.add(
+                ReminderPaymentEntity(
+                    paymentId = paymentId,
+                    reminderId = record.id,
+                    amountPaise = payment.amountPaise,
+                    paidAtEpochMillis = payment.paidAtEpochMillis,
+                    sourceType = normalizedSourceType,
+                    note = payment.note?.trim()?.takeIf { it.isNotEmpty() },
+                    linkedTransactionId = linkedTransactionId,
+                    cycleEventEpochMillis = payment.cycleEventEpochMillis,
+                    createdAtEpochMillis = payment.createdAtEpochMillis,
+                ),
+            )
+        }
+        return restored
     }
 
     override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> =
