@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -189,9 +190,22 @@ class ConversationInlineScheduleTest {
             .assertContentDescriptionEquals("Schedule SMS")
 
         // Verify Stitch ScheduleSendBottomSheet contents
+        val expectedLaterTodayLabel =
+            if (
+                ScheduleSendPresetResolver
+                    .resolvePreset(
+                        preset = ScheduleSendPreset.LATER_TODAY,
+                        nowEpochMillis = now,
+                    ).isRolledOver
+            ) {
+                "Tomorrow evening"
+            } else {
+                "Later today"
+            }
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).assertIsDisplayed()
         composeRule.onNodeWithText("Schedule send").assertIsDisplayed()
-        composeRule.onNodeWithText("Later today").assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.presetLaterToday).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedLaterTodayLabel).assertIsDisplayed()
         composeRule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing enabled · Works after reboot").assertIsDisplayed()
