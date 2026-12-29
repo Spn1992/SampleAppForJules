@@ -8709,42 +8709,41 @@ class LiveConversationViewModel(
             boundSenderAddress?.trim().orEmpty().ifEmpty {
                 snapshot.threadHeader.rawSender.trim()
             }
-        val records =
-            withContext(ioDispatcher) {
+        val threadId = boundThreadId
+        return withContext(ioDispatcher) {
+            val records =
                 telephonyThreadRepository.loadMessagesForThread(
-                    threadId = boundThreadId,
+                    threadId = threadId,
                     fallbackAddress = fallbackSender.ifEmpty { null },
                 )
+            if (records.isEmpty()) {
+                return@withContext buildExportableChatMessages(
+                    messages = snapshot.messages,
+                    outboundMetaByMessageId = snapshot.outboundMetaByMessageId,
+                    senderDisplayNamesByAddress = snapshot.senderDisplayNamesByAddress,
+                )
             }
-        if (records.isEmpty()) {
-            return buildExportableChatMessages(
-                messages = snapshot.messages,
-                outboundMetaByMessageId = snapshot.outboundMetaByMessageId,
-                senderDisplayNamesByAddress = snapshot.senderDisplayNamesByAddress,
-            )
-        }
-        val evaluatedById = snapshot.messages.associateBy { it.sms.messageId }
-        val displayNames = snapshot.senderDisplayNamesByAddress
-        return records.map { rec ->
-            val evaluated = evaluatedById[rec.stableMessageId]
-            val rawSender = rec.address.trim().ifEmpty { fallbackSender }
-            val displaySender =
-                if (rec.isOutbound) {
-                    "You"
-                } else {
-                    displayNames[rawSender] ?: rawSender.ifEmpty { "Unknown" }
-                }
-            ExportableChatMessage(
-                messageId = rec.stableMessageId,
-                timestampEpochMs = rec.timestampEpochMs,
-                direction = if (rec.isOutbound) "OUTBOUND" else "INBOUND",
-                sender = displaySender,
-                category = evaluated?.decision?.category?.name ?: SmsCategory.PERSONAL.name,
-                body = rec.body,
-                isOtpLabeled =
-                    evaluated?.let { MessageLabel.OTP in it.decision.labels }
-                        ?: (OtpCodeExtractor.extractOtpCode(rec.body) != null),
-            )
+            val evaluatedById = snapshot.messages.associateBy { it.sms.messageId }
+            val displayNames = snapshot.senderDisplayNamesByAddress
+            records.map { rec ->
+                val evaluated = evaluatedById[rec.stableMessageId]
+                val rawSender = rec.address.trim().ifEmpty { fallbackSender }
+                val displaySender =
+                    if (rec.isOutbound) {
+                        "You"
+                    } else {
+                        displayNames[rawSender] ?: rawSender.ifEmpty { "Unknown" }
+                    }
+                ExportableChatMessage(
+                    messageId = rec.stableMessageId,
+                    timestampEpochMs = rec.timestampEpochMs,
+                    direction = if (rec.isOutbound) "OUTBOUND" else "INBOUND",
+                    sender = displaySender,
+                    category = evaluated?.decision?.category?.name ?: SmsCategory.PERSONAL.name,
+                    body = rec.body,
+                    isOtpLabeled = evaluated?.let { MessageLabel.OTP in it.decision.labels } ?: false,
+                )
+            }
         }
     }
 
