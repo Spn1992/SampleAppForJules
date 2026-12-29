@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissio
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoTransform
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -115,6 +116,9 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoCropRect
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditRequest
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditor
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
@@ -129,6 +133,8 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeCoordi
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.replaceDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.shouldDeleteSupersededStagedAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadGrants
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
@@ -633,6 +639,9 @@ class LiveConversationViewModel(
             onConfirmLocalPromoMute = { confirmLocalPromoMute() },
             onUndoPromoOptOut = { undoPromoOptOut() },
             onConversationMovedToVaultOrTrash = { onThreadMovedToVaultOrTrash() },
+            onEditStagedPhotoAttachment = { oldUri, transform ->
+                editStagedPhotoAttachment(oldUri, transform)
+            },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -4584,6 +4593,80 @@ class LiveConversationViewModel(
                 attachments = remainingAttachments,
             )
         }
+    }
+
+    suspend fun editStagedPhotoAttachment(
+        oldUri: String,
+        transform: StagedPhotoTransform,
+    ): Boolean {
+        val currentSnapshot = _uiState.value
+        if (currentSnapshot.isSendingReply || currentSnapshot.pendingDelayedSend != null) return false
+        val store = draftMmsAttachmentStore ?: return false
+        val expectedGeneration = bindGeneration.get()
+        val threadId = boundThreadId
+        val address = boundSenderAddress?.trim().orEmpty()
+        val request =
+            DraftMmsPhotoEditRequest(
+                rotationDegrees = transform.normalizedRotationDegrees,
+                cropRect =
+                    DraftMmsPhotoCropRect(
+                        left = transform.cropRect.left,
+                        top = transform.cropRect.top,
+                        right = transform.cropRect.right,
+                        bottom = transform.cropRect.bottom,
+                    ),
+            )
+        val staged =
+            DraftMmsPhotoEditor.transformAndRestagePhoto(
+                sourceUri = oldUri,
+                request = request,
+                draftMmsAttachmentStore = store,
+                attachmentUriLoader = mmsAttachmentUriLoader,
+            ) ?: return false
+
+        if (bindGeneration.get() != expectedGeneration) {
+            withContext(ioDispatcher) { store.deleteStagedAttachment(staged.uri) }
+            return false
+        }
+        return commitEditedStagedAttachment(
+            store = store,
+            oldUri = oldUri,
+            staged = staged,
+            threadId = threadId,
+            address = address,
+        )
+    }
+
+    private suspend fun commitEditedStagedAttachment(
+        store: DraftMmsAttachmentStore,
+        oldUri: String,
+        staged: DraftMmsAttachment,
+        threadId: Long,
+        address: String,
+    ): Boolean {
+        var changed = false
+        var updatedAttachments: List<DraftMmsAttachment> = emptyList()
+        _uiState.update { current ->
+            if (current.isSendingReply || current.pendingDelayedSend != null) return@update current
+            val transition = replaceDraftAttachmentByUri(current.pendingAttachments, oldUri, staged)
+            changed = transition.changed
+            updatedAttachments = transition.attachments
+            if (!transition.changed) current else current.copy(pendingAttachments = transition.attachments, mmsStatusMessage = null)
+        }
+        if (!changed) {
+            withContext(ioDispatcher) { store.deleteStagedAttachment(staged.uri) }
+            return false
+        }
+        if (shouldDeleteSupersededStagedAttachment(oldUri, updatedAttachments)) {
+            viewModelScope.launch(ioDispatcher) { store.deleteStagedAttachment(oldUri) }
+        }
+        recalculateMmsBudget()
+        schedulePersistReplyAttachmentsDraft(
+            threadId = threadId,
+            address = address,
+            attachments = updatedAttachments,
+        )
+        return true
     }
 
     fun onDismissMmsStatus() {

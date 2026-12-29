@@ -7,6 +7,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -139,11 +140,24 @@ fun defaultPhotoLightboxLabels(retryActionLabel: String? = null): PhotoLightboxL
     )
 
 private sealed interface PhotoLightboxLoadState {
+    val isLoaded: Boolean get() = false
+    val loadedSize: IntSize get() = IntSize.Zero
+
+    fun releaseIfLoaded() = Unit
+
     data object Loading : PhotoLightboxLoadState
 
     data class Loaded(
         val image: PhotoLightboxLoadedImage,
-    ) : PhotoLightboxLoadState
+    ) : PhotoLightboxLoadState {
+        override val isLoaded: Boolean get() = true
+        override val loadedSize: IntSize
+            get() = IntSize(image.imageBitmap.width, image.imageBitmap.height)
+
+        override fun releaseIfLoaded() {
+            image.release()
+        }
+    }
 
     data object Failed : PhotoLightboxLoadState
 }
@@ -175,6 +189,12 @@ fun <T> PrivateSmsPhotoLightbox(
     onUserInteraction: () -> Unit = {},
     pageCounterFormatter: (@Composable (currentPage: Int, totalPages: Int) -> String)? = null,
     topBarActions: (@Composable RowScope.(activeItem: T) -> Unit)? = null,
+    userScrollEnabled: Boolean = true,
+    gesturesEnabled: Boolean = true,
+    showZoomControls: Boolean = true,
+    onActivePageChanged: ((index: Int, item: T) -> Unit)? = null,
+    pageOverlay: (@Composable BoxScope.(activeItem: T, imageSize: IntSize, viewportSize: IntSize) -> Unit)? = null,
+    bottomOverlay: (@Composable BoxScope.(activeItem: T) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
 
@@ -199,8 +219,21 @@ fun <T> PrivateSmsPhotoLightbox(
     var offset by remember(pagerState.currentPage, activeKey) { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var activePageLoaded by remember(pagerState.currentPage, activeKey) { mutableStateOf(false) }
+    var activeImageSize by remember(pagerState.currentPage, activeKey) { mutableStateOf(IntSize.Zero) }
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val latestOnActivePageChanged by rememberUpdatedState(onActivePageChanged)
+
+    LaunchedEffect(activeIndex, activeItem) {
+        latestOnActivePageChanged?.invoke(activeIndex, activeItem)
+    }
+
+    LaunchedEffect(gesturesEnabled) {
+        if (!gesturesEnabled) {
+            scale = PHOTO_LIGHTBOX_MIN_ZOOM_SCALE
+            offset = Offset.Zero
+        }
+    }
 
     val updateZoom: (Float) -> Unit = { targetScale ->
         latestOnUserInteraction()
@@ -304,11 +337,16 @@ fun <T> PrivateSmsPhotoLightbox(
                 pagerState = pagerState,
                 scale = scale,
                 offset = offset,
+                userScrollEnabled = userScrollEnabled,
+                gesturesEnabled = gesturesEnabled,
                 testTagPrefix = testTagPrefix,
                 labels = labels,
                 loadPageImage = loadPageImage,
                 onUserInteraction = { latestOnUserInteraction() },
-                onActivePageLoadedChanged = { activePageLoaded = it },
+                onActivePageLoadedChanged = { loaded, imageSize ->
+                    activePageLoaded = loaded
+                    activeImageSize = imageSize
+                },
                 onTransform = { pan, zoom ->
                     latestOnUserInteraction()
                     val (nextScale, nextOffset) =
@@ -333,76 +371,148 @@ fun <T> PrivateSmsPhotoLightbox(
                     },
             )
 
-            if (hasMultiplePhotos) {
-                PhotoLightboxPageNavButtons(
-                    canGoPrevious = canGoPrevious,
-                    canGoNext = canGoNext,
-                    onPrevious = { goToPageOffset(-1) },
-                    onNext = { goToPageOffset(1) },
-                    testTagPrefix = testTagPrefix,
-                    labels = labels,
-                    navFocusController = navFocusController,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .semantics {
-                                isTraversalGroup = true
-                                traversalIndex = 2f
-                            },
-                )
-            }
-
-            val pageCounterLabel =
-                if (hasMultiplePhotos) {
-                    pageCounterFormatter?.invoke(pagerState.currentPage, items.size)
-                        ?: formatPhotoLightboxPageCounter(pagerState.currentPage, items.size)
-                } else {
-                    null
-                }
-            PhotoLightboxTopBar(
-                title = itemTitle(activeItem),
-                pageCounterLabel = pageCounterLabel,
+            PhotoLightboxOverlayChrome(
+                activeItem = activeItem,
+                activePageLoaded = activePageLoaded,
+                activeImageSize = activeImageSize,
+                viewportSize = viewportSize,
+                hasMultiplePhotos = hasMultiplePhotos,
+                userScrollEnabled = userScrollEnabled,
+                canGoPrevious = canGoPrevious,
+                canGoNext = canGoNext,
+                currentPage = pagerState.currentPage,
+                totalPages = items.size,
+                scale = scale,
+                maxZoomScale = maxZoomScale,
+                showZoomControls = showZoomControls,
+                testTagPrefix = testTagPrefix,
+                labels = labels,
+                navFocusController = navFocusController,
+                closeButtonFocusRequester = closeButtonFocusRequester,
+                itemTitle = itemTitle,
+                pageCounterFormatter = pageCounterFormatter,
+                topBarActions = topBarActions,
+                pageOverlay = pageOverlay,
+                bottomOverlay = bottomOverlay,
                 onDismiss = {
                     latestOnUserInteraction()
                     onDismiss()
                 },
-                testTagPrefix = testTagPrefix,
-                closeContentDescription = labels.closeContentDescription,
-                closeButtonFocusRequester = closeButtonFocusRequester,
-                actions = topBarActions?.let { actionsSlot -> { actionsSlot(activeItem) } },
-                modifier =
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .semantics {
-                            isTraversalGroup = true
-                            traversalIndex = 0f
-                        },
+                onPrevious = { goToPageOffset(-1) },
+                onNext = { goToPageOffset(1) },
+                onZoomOut = zoomOut,
+                onResetZoom = resetZoom,
+                onZoomIn = zoomIn,
+                onPan = { dxSign, dySign -> panBy(dxSign * panStepX, dySign * panStepY) },
             )
-
-            if (activePageLoaded) {
-                PhotoLightboxBottomControls(
-                    scale = scale,
-                    maxZoomScale = maxZoomScale,
-                    onZoomOut = zoomOut,
-                    onResetZoom = resetZoom,
-                    onZoomIn = zoomIn,
-                    onPanLeft = { panBy(panStepX, 0f) },
-                    onPanUp = { panBy(0f, panStepY) },
-                    onPanDown = { panBy(0f, -panStepY) },
-                    onPanRight = { panBy(-panStepX, 0f) },
-                    testTagPrefix = testTagPrefix,
-                    labels = labels,
-                    closeButtonFocusRequester = closeButtonFocusRequester,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .semantics {
-                                isTraversalGroup = true
-                                traversalIndex = 3f
-                            },
-                )
-            }
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun <T> BoxScope.PhotoLightboxOverlayChrome(
+    activeItem: T,
+    activePageLoaded: Boolean,
+    activeImageSize: IntSize,
+    viewportSize: IntSize,
+    hasMultiplePhotos: Boolean,
+    userScrollEnabled: Boolean,
+    canGoPrevious: Boolean,
+    canGoNext: Boolean,
+    currentPage: Int,
+    totalPages: Int,
+    scale: Float,
+    maxZoomScale: Float,
+    showZoomControls: Boolean,
+    testTagPrefix: String,
+    labels: PhotoLightboxLabels,
+    navFocusController: LightboxNavFocusController,
+    closeButtonFocusRequester: FocusRequester,
+    itemTitle: @Composable (item: T) -> String,
+    pageCounterFormatter: (@Composable (currentPage: Int, totalPages: Int) -> String)?,
+    topBarActions: (@Composable RowScope.(activeItem: T) -> Unit)?,
+    pageOverlay: (@Composable BoxScope.(activeItem: T, imageSize: IntSize, viewportSize: IntSize) -> Unit)?,
+    bottomOverlay: (@Composable BoxScope.(activeItem: T) -> Unit)?,
+    onDismiss: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onZoomOut: () -> Unit,
+    onResetZoom: () -> Unit,
+    onZoomIn: () -> Unit,
+    onPan: (dxSign: Float, dySign: Float) -> Unit,
+) {
+    if (activePageLoaded && pageOverlay != null) {
+        pageOverlay(activeItem, activeImageSize, viewportSize)
+    }
+
+    if (hasMultiplePhotos && userScrollEnabled) {
+        PhotoLightboxPageNavButtons(
+            canGoPrevious = canGoPrevious,
+            canGoNext = canGoNext,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            testTagPrefix = testTagPrefix,
+            labels = labels,
+            navFocusController = navFocusController,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .semantics {
+                        isTraversalGroup = true
+                        traversalIndex = 2f
+                    },
+        )
+    }
+
+    val pageCounterLabel =
+        if (hasMultiplePhotos) {
+            pageCounterFormatter?.invoke(currentPage, totalPages)
+                ?: formatPhotoLightboxPageCounter(currentPage, totalPages)
+        } else {
+            null
+        }
+    PhotoLightboxTopBar(
+        title = itemTitle(activeItem),
+        pageCounterLabel = pageCounterLabel,
+        onDismiss = onDismiss,
+        testTagPrefix = testTagPrefix,
+        closeContentDescription = labels.closeContentDescription,
+        closeButtonFocusRequester = closeButtonFocusRequester,
+        actions = topBarActions?.let { actionsSlot -> { actionsSlot(activeItem) } },
+        modifier =
+            Modifier
+                .align(Alignment.TopCenter)
+                .semantics {
+                    isTraversalGroup = true
+                    traversalIndex = 0f
+                },
+    )
+
+    if (bottomOverlay != null) {
+        bottomOverlay(activeItem)
+    } else if (activePageLoaded && showZoomControls) {
+        PhotoLightboxBottomControls(
+            scale = scale,
+            maxZoomScale = maxZoomScale,
+            onZoomOut = onZoomOut,
+            onResetZoom = onResetZoom,
+            onZoomIn = onZoomIn,
+            onPanLeft = { onPan(1f, 0f) },
+            onPanUp = { onPan(0f, 1f) },
+            onPanDown = { onPan(0f, -1f) },
+            onPanRight = { onPan(-1f, 0f) },
+            testTagPrefix = testTagPrefix,
+            labels = labels,
+            closeButtonFocusRequester = closeButtonFocusRequester,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .semantics {
+                        isTraversalGroup = true
+                        traversalIndex = 3f
+                    },
+        )
     }
 }
 
@@ -414,11 +524,13 @@ private fun <T> PhotoLightboxPagerContent(
     pagerState: PagerState,
     scale: Float,
     offset: Offset,
+    userScrollEnabled: Boolean,
+    gesturesEnabled: Boolean,
     testTagPrefix: String,
     labels: PhotoLightboxLabels,
     loadPageImage: suspend (item: T) -> PhotoLightboxLoadedImage?,
     onUserInteraction: () -> Unit,
-    onActivePageLoadedChanged: (Boolean) -> Unit,
+    onActivePageLoadedChanged: (Boolean, IntSize) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -426,7 +538,7 @@ private fun <T> PhotoLightboxPagerContent(
     if (items.size > 1) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = scale <= PHOTO_LIGHTBOX_MIN_ZOOM_SCALE,
+            userScrollEnabled = userScrollEnabled && scale <= PHOTO_LIGHTBOX_MIN_ZOOM_SCALE,
             key = { page -> itemKey(page, items[page]) },
             modifier =
                 modifier
@@ -442,12 +554,13 @@ private fun <T> PhotoLightboxPagerContent(
                 scale = if (isCurrentPage) scale else PHOTO_LIGHTBOX_MIN_ZOOM_SCALE,
                 offset = if (isCurrentPage) offset else Offset.Zero,
                 isCurrentPage = isCurrentPage,
+                gesturesEnabled = gesturesEnabled,
                 testTagPrefix = testTagPrefix,
                 labels = labels,
                 loadPageImage = loadPageImage,
                 onUserInteraction = onUserInteraction,
-                onLoadedStateChanged = { loaded ->
-                    if (page == pagerState.currentPage) onActivePageLoadedChanged(loaded)
+                onLoadedStateChanged = { loaded, imageSize ->
+                    if (page == pagerState.currentPage) onActivePageLoadedChanged(loaded, imageSize)
                 },
                 onTransform = { pan, zoom ->
                     if (page == pagerState.currentPage) onTransform(pan, zoom)
@@ -472,6 +585,7 @@ private fun <T> PhotoLightboxPagerContent(
                 scale = scale,
                 offset = offset,
                 isCurrentPage = true,
+                gesturesEnabled = gesturesEnabled,
                 testTagPrefix = testTagPrefix,
                 labels = labels,
                 loadPageImage = loadPageImage,
@@ -492,11 +606,12 @@ private fun <T> PhotoLightboxPage(
     scale: Float,
     offset: Offset,
     isCurrentPage: Boolean,
+    gesturesEnabled: Boolean,
     testTagPrefix: String,
     labels: PhotoLightboxLabels,
     loadPageImage: suspend (item: T) -> PhotoLightboxLoadedImage?,
     onUserInteraction: () -> Unit,
-    onLoadedStateChanged: (Boolean) -> Unit,
+    onLoadedStateChanged: (Boolean, IntSize) -> Unit,
     onTransform: (pan: Offset, zoom: Float) -> Unit,
     onDoubleTap: () -> Unit,
 ) {
@@ -506,9 +621,9 @@ private fun <T> PhotoLightboxPage(
     val currentOnUserInteraction by rememberUpdatedState(onUserInteraction)
 
     LaunchedEffect(pageKey, item, retryAttempt) {
-        val previousLoaded = photoState as? PhotoLightboxLoadState.Loaded
+        val previous = photoState
         photoState = PhotoLightboxLoadState.Loading
-        previousLoaded?.image?.release()
+        previous.releaseIfLoaded()
 
         val loaded =
             withContext(Dispatchers.IO) {
@@ -535,9 +650,9 @@ private fun <T> PhotoLightboxPage(
 
     DisposableEffect(pageKey) {
         onDispose {
-            val loaded = photoState as? PhotoLightboxLoadState.Loaded
+            val previous = photoState
             photoState = PhotoLightboxLoadState.Loading
-            loaded?.image?.release()
+            previous.releaseIfLoaded()
         }
     }
 
@@ -548,7 +663,7 @@ private fun <T> PhotoLightboxPage(
 
     LaunchedEffect(photoState, isCurrentPage) {
         if (isCurrentPage) {
-            currentOnLoadedStateChanged(photoState is PhotoLightboxLoadState.Loaded)
+            currentOnLoadedStateChanged(photoState.isLoaded, photoState.loadedSize)
         }
     }
 
@@ -603,14 +718,21 @@ private fun <T> PhotoLightboxPage(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .pointerInput(pageKey) {
-                                detectZoomAwareTransformGestures(
-                                    scope = this,
-                                    isZoomed = { currentScale > PHOTO_LIGHTBOX_MIN_ZOOM_SCALE },
-                                    onGesture = { pan, zoom -> currentOnTransform(pan, zoom) },
-                                )
-                            }.pointerInput(pageKey) {
-                                detectTapGestures(onDoubleTap = { currentOnDoubleTap() })
+                            .let { base ->
+                                if (gesturesEnabled) {
+                                    base
+                                        .pointerInput(pageKey, gesturesEnabled) {
+                                            detectZoomAwareTransformGestures(
+                                                scope = this,
+                                                isZoomed = { currentScale > PHOTO_LIGHTBOX_MIN_ZOOM_SCALE },
+                                                onGesture = { pan, zoom -> currentOnTransform(pan, zoom) },
+                                            )
+                                        }.pointerInput(pageKey, gesturesEnabled) {
+                                            detectTapGestures(onDoubleTap = { currentOnDoubleTap() })
+                                        }
+                                } else {
+                                    base
+                                }
                             }.graphicsLayer(
                                 scaleX = scale,
                                 scaleY = scale,

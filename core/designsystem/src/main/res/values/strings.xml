@@ -140,6 +140,35 @@
 
     <!-- MmsAttachmentComponents -->
     <string name="mms_attachment_remove_cd_format">Remove %1$s</string>
+    <string name="mms_attachment_preview_edit_cd_format">Preview or edit %1$s</string>
+    <string name="mms_attachment_preview_edit_action">Preview or edit photo</string>
+
+    <!-- StagedPhotoPreviewEditDialog -->
+    <string name="staged_photo_editor_rotate_label">Rotate 90°</string>
+    <string name="staged_photo_editor_rotate_cd">Rotate photo 90 degrees clockwise</string>
+    <string name="staged_photo_editor_crop_label">Crop</string>
+    <string name="staged_photo_editor_crop_cd">Toggle crop overlay</string>
+    <string name="staged_photo_editor_crop_done_label">Done cropping</string>
+    <string name="staged_photo_editor_crop_done_cd">Finish adjusting crop</string>
+    <string name="staged_photo_editor_reset_label">Reset</string>
+    <string name="staged_photo_editor_reset_cd">Reset rotation and crop</string>
+    <string name="staged_photo_editor_remove_label">Remove</string>
+    <string name="staged_photo_editor_remove_cd">Remove staged photo</string>
+    <string name="staged_photo_editor_save_label">Save</string>
+    <string name="staged_photo_editor_save_cd">Save edited photo</string>
+    <string name="staged_photo_editor_saving_cd">Saving edited photo</string>
+    <string name="staged_photo_editor_save_failed">Unable to save edited photo. Try again.</string>
+    <string name="staged_photo_editor_aspect_free">Free</string>
+    <string name="staged_photo_editor_aspect_free_cd">Free crop aspect ratio</string>
+    <string name="staged_photo_editor_aspect_1_1">1:1</string>
+    <string name="staged_photo_editor_aspect_1_1_cd">1 to 1 square crop aspect ratio</string>
+    <string name="staged_photo_editor_aspect_4_3">4:3</string>
+    <string name="staged_photo_editor_aspect_4_3_cd">4 to 3 crop aspect ratio</string>
+    <string name="staged_photo_editor_aspect_16_9">16:9</string>
+    <string name="staged_photo_editor_aspect_16_9_cd">16 to 9 crop aspect ratio</string>
+    <string name="staged_photo_editor_rotation_announcement_format">Rotated %1$d degrees clockwise</string>
+    <string name="staged_photo_editor_reset_announcement">Edits reset to original photo</string>
+    <string name="staged_photo_editor_crop_overlay_cd">Crop selection area</string>
 
     <!-- ScheduleStatusBanners -->
     <string name="schedule_exact_timing_paused_title">Exact timing paused</string>
