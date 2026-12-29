@@ -149,6 +149,7 @@ data class PassbookAnalyticsSnapshot(
     val forwardCashflowSummary: PassbookForwardCashflowSummary? = null,
     val visibleAccounts30dObligations: Passbook30dObligationsSummary? = null,
     val activityCalendarMonth: PassbookActivityCalendarMonth? = null,
+    val budgetSummary: PassbookBudgetSummary? = null,
 )
 
 internal data class PassbookCalendarAnalyticsInputKey(
@@ -196,6 +197,10 @@ internal data class PassbookAnalyticsInputKey(
     val forecastToday: LocalDate? = null,
     val calendarInputKey: PassbookCalendarAnalyticsInputKey? = null,
     val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
+    val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
+    val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
+    val manualCashExpenses: List<ManualCashExpense> = emptyList(),
 )
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -236,6 +241,31 @@ class PassbookDerivedCache {
         val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     )
 
+    private data class CompiledMerchantRuleIndexKey(
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val merchantPatternRules: List<PassbookMerchantPatternRule>,
+        val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+    )
+
+    private data class CompiledMerchantRuleIndexEntry(
+        val key: CompiledMerchantRuleIndexKey,
+        val index: CompiledMerchantRuleIndex,
+    )
+
+    private data class SettledLedgerRuleOverlayKey(
+        val summary: MonthlyPassbookSummary,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val merchantPatternRules: List<PassbookMerchantPatternRule>,
+        val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+    )
+
+    private data class SettledLedgerRuleOverlayResult(
+        val key: SettledLedgerRuleOverlayKey,
+        val effectiveAnnotations: Map<String, TransactionAnnotation>,
+        val displaySettledActivity: List<FinancialTransaction>,
+    )
+
     private data class CategoryCacheEntry(
         val summary: MonthlyPassbookSummary,
         val keyOverrides: Map<String, PassbookCategoryKey>,
@@ -246,12 +276,7 @@ class PassbookDerivedCache {
         val exactRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
         val customCategoriesById: Map<String, PassbookCustomCategory> =
             customCategories.associateBy { it.id },
-        val compiledRuleIndex: CompiledMerchantRuleIndex =
-            CompiledMerchantRuleIndex.compile(
-                exactRules = merchantRules,
-                patternRules = merchantPatternRules,
-                exactRuleActions = exactRuleActions,
-            ),
+        val compiledRuleIndex: CompiledMerchantRuleIndex,
         val categoriesByTxnId: ConcurrentHashMap<String, PassbookResolvedCategory> = ConcurrentHashMap(),
     )
 
@@ -625,6 +650,15 @@ class PassbookDerivedCache {
     internal val calendarBaseIndexCacheHitCount = AtomicInteger(0)
     internal val calendarMonthProjectionComputeCount = AtomicInteger(0)
     internal val calendarMonthProjectionCacheHitCount = AtomicInteger(0)
+    internal val compiledRuleIndexComputeCount = AtomicInteger(0)
+    internal val settledLedgerRuleOverlayComputeCount = AtomicInteger(0)
+    internal val filterOverlayResolveCount = AtomicInteger(0)
+
+    @Volatile
+    private var cachedCompiledRuleIndex: CompiledMerchantRuleIndexEntry? = null
+
+    @Volatile
+    private var cachedSettledLedgerRuleOverlay: SettledLedgerRuleOverlayResult? = null
 
     @Volatile
     private var cachedMonthSummary: MonthlyPassbookSummary? = null
@@ -840,10 +874,10 @@ class PassbookDerivedCache {
         val processedTxnIds = HashSet<String>()
         if (summary != null && hasRuleTags) {
             val ruleIndex =
-                CompiledMerchantRuleIndex.compile(
-                    exactRules = merchantCategoryRules,
-                    patternRules = merchantPatternRules,
-                    exactRuleActions = exactMerchantRuleActions,
+                compiledMerchantRuleIndex(
+                    merchantCategoryRules = merchantCategoryRules,
+                    merchantPatternRules = merchantPatternRules,
+                    exactMerchantRuleActions = exactMerchantRuleActions,
                 )
             summary.allTransactions.forEach { txn ->
                 processedTxnIds.add(txn.id)
@@ -1099,10 +1133,10 @@ class PassbookDerivedCache {
         }
         val ruleIndex =
             if (hasSpendExcludingRules) {
-                CompiledMerchantRuleIndex.compile(
-                    exactRules = state.merchantCategoryRules,
-                    patternRules = state.merchantPatternRules,
-                    exactRuleActions = state.exactMerchantRuleActions,
+                compiledMerchantRuleIndex(
+                    merchantCategoryRules = state.merchantCategoryRules,
+                    merchantPatternRules = state.merchantPatternRules,
+                    exactMerchantRuleActions = state.exactMerchantRuleActions,
                 )
             } else {
                 CompiledMerchantRuleIndex.EMPTY
@@ -1247,6 +1281,7 @@ class PassbookDerivedCache {
         customCategories: List<PassbookCustomCategory>,
         txn: FinancialTransaction,
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+        exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     ): PassbookResolvedCategory {
         val current = cachedCategoryEntry
         val isSameInput =
@@ -1256,12 +1291,19 @@ class PassbookDerivedCache {
                 current.manualCategories == manualCategories &&
                 current.merchantRules == merchantCategoryRules &&
                 current.merchantPatternRules == merchantPatternRules &&
+                current.exactRuleActions == exactMerchantRuleActions &&
                 current.customCategories == customCategories
         val entry =
             if (isSameInput) {
                 current!!
             } else {
                 categoryCacheRebuildCount.incrementAndGet()
+                val compiledIndex =
+                    compiledMerchantRuleIndex(
+                        merchantCategoryRules = merchantCategoryRules,
+                        merchantPatternRules = merchantPatternRules,
+                        exactMerchantRuleActions = exactMerchantRuleActions,
+                    )
                 CategoryCacheEntry(
                     summary = summary,
                     keyOverrides = categoryKeyOverrides,
@@ -1269,6 +1311,8 @@ class PassbookDerivedCache {
                     merchantRules = merchantCategoryRules,
                     merchantPatternRules = merchantPatternRules,
                     customCategories = customCategories,
+                    exactRuleActions = exactMerchantRuleActions,
+                    compiledRuleIndex = compiledIndex,
                 ).also {
                     cachedCategoryEntry = it
                 }
@@ -1334,6 +1378,20 @@ class PassbookDerivedCache {
                 SmsDateFormatter.financialCycleEpochBounds(ym, trendStartDay)
             } ?: activePeriodBounds(state)
         val trimmedQuery = state.searchQuery.trim()
+        val hasRuleOverlays = hasRuleOverlays(state)
+        val needsOverlay =
+            hasRuleOverlays &&
+                (state.selectedTag != null || key.selectedCategoryKey != null || trimmedQuery.isNotEmpty())
+        val compiledRuleIndex =
+            if (needsOverlay) {
+                compiledMerchantRuleIndex(
+                    merchantCategoryRules = state.merchantCategoryRules,
+                    merchantPatternRules = state.merchantPatternRules,
+                    exactMerchantRuleActions = state.exactMerchantRuleActions,
+                )
+            } else {
+                CompiledMerchantRuleIndex.EMPTY
+            }
 
         fun filterFor(source: List<FinancialTransaction>): List<FinancialTransaction> =
             filterList(
@@ -1358,6 +1416,8 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
                 offlineFxRates = key.offlineFxRatesForAmountFilter,
+                hasRuleOverlays = hasRuleOverlays,
+                compiledRuleIndex = compiledRuleIndex,
             )
         val settled = filterFor(state.summary.settledActivity)
         val mandateCaps = filterFor(state.summary.mandateRegistrations)
@@ -1639,43 +1699,129 @@ class PassbookDerivedCache {
         )
     }
 
-    private fun effectiveAnnotationsForAnalytics(state: PassbookUiState): Map<String, TransactionAnnotation> {
-        val hasOverlayActions =
-            state.exactMerchantRuleActions.values.any { it.tagsToAdd.isNotEmpty() || it.excludeFromSpend } ||
-                state.merchantPatternRules.any { it.tagsToAdd.isNotEmpty() || it.excludeFromSpend }
-        if (!hasOverlayActions) return state.transactionAnnotations
-        val ruleIndex =
-            CompiledMerchantRuleIndex.compile(
-                exactRules = state.merchantCategoryRules,
-                patternRules = state.merchantPatternRules,
-                exactRuleActions = state.exactMerchantRuleActions,
+    internal fun compiledMerchantRuleIndex(
+        merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        merchantPatternRules: List<PassbookMerchantPatternRule>,
+        exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
+    ): CompiledMerchantRuleIndex {
+        if (merchantCategoryRules.isEmpty() && merchantPatternRules.isEmpty() && exactMerchantRuleActions.isEmpty()) {
+            return CompiledMerchantRuleIndex.EMPTY
+        }
+        val key =
+            CompiledMerchantRuleIndexKey(
+                merchantCategoryRules = merchantCategoryRules,
+                merchantPatternRules = merchantPatternRules,
+                exactMerchantRuleActions = exactMerchantRuleActions,
             )
-        val merged = LinkedHashMap<String, TransactionAnnotation>(state.transactionAnnotations)
-        state.summary.settledActivity.forEach { txn ->
-            val existing = state.transactionAnnotations[txn.id]
-            val overlay = resolveEffectiveTransactionOverlay(txn, existing, ruleIndex)
+        cachedCompiledRuleIndex?.takeIf { it.key == key }?.let { return it.index }
+        compiledRuleIndexComputeCount.incrementAndGet()
+        val compiled =
+            CompiledMerchantRuleIndex.compile(
+                exactRules = merchantCategoryRules,
+                patternRules = merchantPatternRules,
+                exactRuleActions = exactMerchantRuleActions,
+            )
+        cachedCompiledRuleIndex = CompiledMerchantRuleIndexEntry(key = key, index = compiled)
+        return compiled
+    }
+
+    private fun hasOverlayActions(state: PassbookUiState): Boolean =
+        state.exactMerchantRuleActions.values.any { it.tagsToAdd.isNotEmpty() || it.excludeFromSpend } ||
+            state.merchantPatternRules.any { it.tagsToAdd.isNotEmpty() || it.excludeFromSpend }
+
+    private fun hasRenameRules(state: PassbookUiState): Boolean =
+        state.exactMerchantRuleActions.values.any { it.renameMerchantTo != null } ||
+            state.merchantPatternRules.any { it.renameMerchantTo != null }
+
+    private fun hasRuleOverlays(state: PassbookUiState): Boolean = hasOverlayActions(state) || hasRenameRules(state)
+
+    private fun applyTransactionOverlay(
+        txn: FinancialTransaction,
+        actions: PassbookMerchantRuleActions?,
+        baseAnnotations: Map<String, TransactionAnnotation>,
+        mergedAnnotations: MutableMap<String, TransactionAnnotation>?,
+        renamedSettledActivity: MutableList<FinancialTransaction>?,
+    ) {
+        if (mergedAnnotations != null) {
+            val existing = baseAnnotations[txn.id]
+            val overlay = resolveEffectiveTransactionOverlay(txn, existing, actions)
             if (overlay.isExcludedByRule || overlay.ruleTagsAdded.isNotEmpty()) {
-                overlay.toEffectiveAnnotation(txn.id, existing)?.let { merged[txn.id] = it }
+                overlay.toEffectiveAnnotation(txn.id, existing)?.let { mergedAnnotations[txn.id] = it }
             }
         }
-        return merged
+        if (renamedSettledActivity != null) {
+            val rename = actions?.renameMerchantTo
+            renamedSettledActivity.add(if (rename != null) txn.copy(merchantDisplayName = rename) else txn)
+        }
+    }
+
+    private fun settledLedgerRuleOverlay(
+        state: PassbookUiState,
+        hasOverlayActions: Boolean,
+        hasRenameRules: Boolean,
+    ): SettledLedgerRuleOverlayResult {
+        val key =
+            SettledLedgerRuleOverlayKey(
+                summary = state.summary,
+                transactionAnnotations = state.transactionAnnotations,
+                merchantCategoryRules = state.merchantCategoryRules,
+                merchantPatternRules = state.merchantPatternRules,
+                exactMerchantRuleActions = state.exactMerchantRuleActions,
+            )
+        cachedSettledLedgerRuleOverlay?.takeIf { it.key == key }?.let { return it }
+        settledLedgerRuleOverlayComputeCount.incrementAndGet()
+        val ruleIndex =
+            compiledMerchantRuleIndex(
+                merchantCategoryRules = state.merchantCategoryRules,
+                merchantPatternRules = state.merchantPatternRules,
+                exactMerchantRuleActions = state.exactMerchantRuleActions,
+            )
+        val mergedAnnotations =
+            if (hasOverlayActions) {
+                LinkedHashMap<String, TransactionAnnotation>(state.transactionAnnotations)
+            } else {
+                null
+            }
+        val renamedSettledActivity =
+            if (hasRenameRules) {
+                ArrayList<FinancialTransaction>(state.summary.settledActivity.size)
+            } else {
+                null
+            }
+        state.summary.settledActivity.forEach { txn ->
+            applyTransactionOverlay(
+                txn = txn,
+                actions = ruleIndex.resolveActions(txn),
+                baseAnnotations = state.transactionAnnotations,
+                mergedAnnotations = mergedAnnotations,
+                renamedSettledActivity = renamedSettledActivity,
+            )
+        }
+        return SettledLedgerRuleOverlayResult(
+            key = key,
+            effectiveAnnotations = mergedAnnotations ?: state.transactionAnnotations,
+            displaySettledActivity = renamedSettledActivity ?: state.summary.settledActivity,
+        ).also { cachedSettledLedgerRuleOverlay = it }
+    }
+
+    private fun effectiveAnnotationsForAnalytics(state: PassbookUiState): Map<String, TransactionAnnotation> {
+        val hasOverlays = hasOverlayActions(state)
+        if (!hasOverlays) return state.transactionAnnotations
+        return settledLedgerRuleOverlay(
+            state = state,
+            hasOverlayActions = true,
+            hasRenameRules = hasRenameRules(state),
+        ).effectiveAnnotations
     }
 
     private fun effectiveSettledActivityForDisplay(state: PassbookUiState): List<FinancialTransaction> {
-        val hasRenameRules =
-            state.exactMerchantRuleActions.values.any { it.renameMerchantTo != null } ||
-                state.merchantPatternRules.any { it.renameMerchantTo != null }
-        if (!hasRenameRules) return state.summary.settledActivity
-        val ruleIndex =
-            CompiledMerchantRuleIndex.compile(
-                exactRules = state.merchantCategoryRules,
-                patternRules = state.merchantPatternRules,
-                exactRuleActions = state.exactMerchantRuleActions,
-            )
-        return state.summary.settledActivity.map { txn ->
-            val rename = ruleIndex.resolveActions(txn)?.renameMerchantTo
-            if (rename != null) txn.copy(merchantDisplayName = rename) else txn
-        }
+        val hasRenames = hasRenameRules(state)
+        if (!hasRenames) return state.summary.settledActivity
+        return settledLedgerRuleOverlay(
+            state = state,
+            hasOverlayActions = hasOverlayActions(state),
+            hasRenameRules = true,
+        ).displaySettledActivity
     }
 
     private fun buildResolvedCategorizer(
@@ -1691,6 +1837,7 @@ class PassbookDerivedCache {
                 customCategories = key.customCategories,
                 txn = txn,
                 merchantPatternRules = key.merchantPatternRules,
+                exactMerchantRuleActions = key.exactMerchantRuleActions,
             )
         }
 
@@ -1728,36 +1875,39 @@ class PassbookDerivedCache {
     internal fun categorySpendBreakdown(state: PassbookUiState): List<PassbookCategorySpendBreakdownItem> =
         computeCategoryTotals(state).breakdown
 
+    private fun buildBudgetSummaryKey(state: PassbookUiState): BudgetSummaryKey {
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
+        val activeFilteredDismissals =
+            if (state.selectedAccountId != null) state.filteredDismissedBudgetAlerts else emptySet()
+        return BudgetSummaryKey(
+            summary = state.summary,
+            periodScope = state.periodScope,
+            selectedAccountId = state.selectedAccountId,
+            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+            manualCategories = state.manualCashCategories,
+            merchantCategoryRules = state.merchantCategoryRules,
+            merchantPatternRules = state.merchantPatternRules,
+            exactMerchantRuleActions = state.exactMerchantRuleActions,
+            customCategories = state.customCategories,
+            budgetConfigs = state.budgetConfigs,
+            filteredDismissedBudgetAlerts = activeFilteredDismissals,
+            transactionAnnotations = state.transactionAnnotations,
+            refundLinks = state.refundLinks,
+            financialMonthStartDay = normalizedStartDay,
+            hiddenAccountIds = state.hiddenAccountIds,
+            loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
+            offlineFxRates = state.offlineFxRates,
+        )
+    }
+
     @Suppress("LongMethod")
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
         if (state.periodScope !is PassbookPeriodScope.Month) {
             return PassbookBudgetSummary()
         }
-        val manualCategories = state.manualCashCategories
-        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
-        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
-        val activeFilteredDismissals =
-            if (state.selectedAccountId != null) state.filteredDismissedBudgetAlerts else emptySet()
-        val key =
-            BudgetSummaryKey(
-                summary = state.summary,
-                periodScope = state.periodScope,
-                selectedAccountId = state.selectedAccountId,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                merchantPatternRules = state.merchantPatternRules,
-                exactMerchantRuleActions = state.exactMerchantRuleActions,
-                customCategories = state.customCategories,
-                budgetConfigs = state.budgetConfigs,
-                filteredDismissedBudgetAlerts = activeFilteredDismissals,
-                transactionAnnotations = state.transactionAnnotations,
-                refundLinks = state.refundLinks,
-                financialMonthStartDay = normalizedStartDay,
-                hiddenAccountIds = state.hiddenAccountIds,
-                loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
-                offlineFxRates = state.offlineFxRates,
-            )
+        val key = buildBudgetSummaryKey(state)
+        val normalizedStartDay = key.financialMonthStartDay
+        val activeFilteredDismissals = key.filteredDismissedBudgetAlerts
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         budgetSummaryComputeCount.incrementAndGet()
         val categoryTotals = computeCategoryTotals(state)
@@ -2428,10 +2578,18 @@ class PassbookDerivedCache {
         return cached.takeIf { it.key == key }?.month
     }
 
+    private fun cachedBudgetSummaryIfValid(state: PassbookUiState): PassbookBudgetSummary? {
+        if (state.periodScope !is PassbookPeriodScope.Month) return null
+        val cached = cachedBudgetSummary ?: return null
+        val key = buildBudgetSummaryKey(state)
+        return cached.takeIf { it.key == key }?.budgetSummary
+    }
+
     private fun retainValidOverviewSlices(
         state: PassbookUiState,
         recurringBills: PassbookRecurringBillsSummary?,
         activityCalendarMonth: PassbookActivityCalendarMonth? = null,
+        budgetSummary: PassbookBudgetSummary? = cachedBudgetSummaryIfValid(state),
     ): PassbookAnalyticsSnapshot {
         val needsSpendKey =
             cachedTopMerchantSpends != null ||
@@ -2449,6 +2607,7 @@ class PassbookDerivedCache {
             forwardCashflowSummary = cachedForwardCashflowSummaryIfValid(state),
             visibleAccounts30dObligations = cachedVisibleAccounts30dObligationsIfValid(state),
             activityCalendarMonth = activityCalendarMonth,
+            budgetSummary = budgetSummary,
         )
     }
 
@@ -2470,6 +2629,8 @@ class PassbookDerivedCache {
         val forwardCashflow = forwardCashflowSummary(state)
         onBeforeSlice()
         val visibleObligations = visibleAccounts30dObligations(state)
+        onBeforeSlice()
+        val budget = budgetSummary(state)
         return PassbookAnalyticsSnapshot(
             categorySpendBreakdown = categoryBreakdown,
             topMerchantSpends = topMerchants,
@@ -2480,6 +2641,7 @@ class PassbookDerivedCache {
             forwardCashflowSummary = forwardCashflow,
             visibleAccounts30dObligations = visibleObligations,
             activityCalendarMonth = cachedCalendarMonthIfValid(state),
+            budgetSummary = budget,
         )
     }
 
@@ -2494,11 +2656,14 @@ class PassbookDerivedCache {
             PassbookTab.OVERVIEW -> precomputeOverviewAnalytics(state, onBeforeSlice)
             PassbookTab.BUDGETS_AND_BILLS -> {
                 onBeforeSlice()
+                val budget = budgetSummary(state)
+                onBeforeSlice()
                 val recurringBills = recurringBillsSummary(state)
                 retainValidOverviewSlices(
                     state = state,
                     recurringBills = recurringBills,
                     activityCalendarMonth = cachedCalendarMonthIfValid(state),
+                    budgetSummary = budget,
                 )
             }
             PassbookTab.ACTIVITY ->
@@ -2551,34 +2716,32 @@ class PassbookDerivedCache {
         customCategories: List<PassbookCustomCategory>,
         transactionAnnotations: Map<String, TransactionAnnotation>,
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
-    ): List<FinancialTransaction> {
-        val customCategoriesById =
-            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
-        val hasRuleOverlays =
+        hasRuleOverlays: Boolean =
             exactMerchantRuleActions.values.any {
                 it.renameMerchantTo != null || it.tagsToAdd.isNotEmpty() || it.excludeFromSpend
             } ||
                 merchantPatternRules.any {
                     it.renameMerchantTo != null || it.tagsToAdd.isNotEmpty() || it.excludeFromSpend
-                }
-        val compiledRuleIndex =
-            if (hasRuleOverlays) {
-                CompiledMerchantRuleIndex.compile(
-                    exactRules = merchantCategoryRules,
-                    patternRules = merchantPatternRules,
-                    exactRuleActions = exactMerchantRuleActions,
+                },
+        compiledRuleIndex: CompiledMerchantRuleIndex? = null,
+    ): List<FinancialTransaction> {
+        val customCategoriesById =
+            if (customCategories.isEmpty()) emptyMap() else customCategories.associateBy { it.id }
+        val needsOverlay =
+            hasRuleOverlays &&
+                (selectedTag != null || selectedCategoryKey != null || trimmedQuery.isNotEmpty())
+        val effectiveRuleIndex =
+            if (needsOverlay) {
+                compiledRuleIndex ?: compiledMerchantRuleIndex(
+                    merchantCategoryRules = merchantCategoryRules,
+                    merchantPatternRules = merchantPatternRules,
+                    exactMerchantRuleActions = exactMerchantRuleActions,
                 )
             } else {
                 CompiledMerchantRuleIndex.EMPTY
             }
         return source.filter { txn ->
             val annotation = transactionAnnotations[txn.id]
-            val overlay =
-                if (hasRuleOverlays) {
-                    resolveEffectiveTransactionOverlay(txn, annotation, compiledRuleIndex)
-                } else {
-                    null
-                }
             if (
                 !matchesCheapTransactionFilters(
                     txn = txn,
@@ -2596,6 +2759,16 @@ class PassbookDerivedCache {
             ) {
                 return@filter false
             }
+            if (selectedTag == null && selectedCategoryKey == null && trimmedQuery.isEmpty()) {
+                return@filter true
+            }
+            val overlay =
+                if (needsOverlay) {
+                    filterOverlayResolveCount.incrementAndGet()
+                    resolveEffectiveTransactionOverlay(txn, annotation, effectiveRuleIndex)
+                } else {
+                    null
+                }
             if (selectedTag != null) {
                 val effectiveTags = overlay?.effectiveTags ?: annotation?.tags.orEmpty()
                 val hasExactTag =
@@ -2618,6 +2791,7 @@ class PassbookDerivedCache {
                 manualCategories = manualCategories,
                 merchantCategoryRules = merchantCategoryRules,
                 merchantPatternRules = merchantPatternRules,
+                exactMerchantRuleActions = exactMerchantRuleActions,
                 customCategories = customCategories,
                 customCategoriesById = customCategoriesById,
             )
@@ -2636,6 +2810,7 @@ class PassbookDerivedCache {
         manualCategories: Map<String, PassbookExpenseCategory>,
         merchantCategoryRules: Map<String, PassbookCategoryKey>,
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
+        exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
         customCategories: List<PassbookCustomCategory>,
         customCategoriesById: Map<String, PassbookCustomCategory>,
     ): Boolean {
@@ -2664,6 +2839,7 @@ class PassbookDerivedCache {
                         customCategories = customCategories,
                         txn = txn,
                         merchantPatternRules = merchantPatternRules,
+                        exactMerchantRuleActions = exactMerchantRuleActions,
                     ).also { resolved ->
                         if (resolved.key != selectedCategoryKey) return false
                     }
@@ -2691,6 +2867,7 @@ class PassbookDerivedCache {
                 customCategories = customCategories,
                 txn = txn,
                 merchantPatternRules = merchantPatternRules,
+                exactMerchantRuleActions = exactMerchantRuleActions,
             )
         return effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
     }
@@ -3223,10 +3400,15 @@ data class PassbookUiState(
             manualCategories = manualCashCategories,
             merchantCategoryRules = merchantCategoryRules,
             merchantPatternRules = merchantPatternRules,
+            exactMerchantRuleActions = exactMerchantRuleActions,
             customCategories = customCategories,
             transactionAnnotations = transactionAnnotations,
             refundLinks = refundLinks,
             offlineFxRates = offlineFxRates,
+            budgetConfigs = budgetConfigs,
+            filteredDismissedBudgetAlerts = filteredDismissedBudgetAlerts,
+            loadedLedgerWindowBounds = loadedLedgerWindowBounds,
+            manualCashExpenses = manualCashExpenses,
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
             persistedAvailableYearMonths = persistedAvailableYearMonths,
             excludedIncomeSmsIds = if (isFinanceLocked) emptySet() else derivedCache.excludedIncomeSmsIds(this),
@@ -3244,31 +3426,33 @@ data class PassbookUiState(
                 } else {
                     null
                 },
-            calendarInputKey =
-                if (!isFinanceLocked &&
-                    selectedTab == PassbookTab.ACTIVITY &&
-                    activityViewMode == PassbookActivityViewMode.CALENDAR
-                ) {
-                    PassbookCalendarAnalyticsInputKey(
-                        cardBillDueByAccountId = cardBillDueByAccountId,
-                        searchQuery = searchQuery,
-                        directionFilter = directionFilter,
-                        selectedCurrencyCode = selectedCurrencyCode,
-                        selectedTag = selectedTag,
-                        selectedCategoryKey = effectiveSelectedCategoryKey,
-                        selectedMerchantKey = selectedMerchantKey,
-                        selectedTrendYearMonth = selectedTrendYearMonth,
-                        selectedRecurringMerchantKey = selectedRecurringMerchantKey,
-                        minAmountPaise = minAmountPaise,
-                        maxAmountPaise = maxAmountPaise,
-                        calendarDisplayedYearMonth = calendarDisplayedYearMonth,
-                        selectedCalendarDate = selectedCalendarDate,
-                        today = PassbookActivityCalendarCalculator.localDateOf(referenceTimeMillis),
-                    )
-                } else {
-                    null
-                },
+            calendarInputKey = buildCalendarAnalyticsInputKey(),
         )
+
+    private fun buildCalendarAnalyticsInputKey(): PassbookCalendarAnalyticsInputKey? {
+        if (isFinanceLocked ||
+            selectedTab != PassbookTab.ACTIVITY ||
+            activityViewMode != PassbookActivityViewMode.CALENDAR
+        ) {
+            return null
+        }
+        return PassbookCalendarAnalyticsInputKey(
+            cardBillDueByAccountId = cardBillDueByAccountId,
+            searchQuery = searchQuery,
+            directionFilter = directionFilter,
+            selectedCurrencyCode = selectedCurrencyCode,
+            selectedTag = selectedTag,
+            selectedCategoryKey = effectiveSelectedCategoryKey,
+            selectedMerchantKey = selectedMerchantKey,
+            selectedTrendYearMonth = selectedTrendYearMonth,
+            selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+            minAmountPaise = minAmountPaise,
+            maxAmountPaise = maxAmountPaise,
+            calendarDisplayedYearMonth = calendarDisplayedYearMonth,
+            selectedCalendarDate = selectedCalendarDate,
+            today = PassbookActivityCalendarCalculator.localDateOf(referenceTimeMillis),
+        )
+    }
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
@@ -5500,10 +5684,10 @@ class PassbookViewModel(
                 preparedTransactions = PreparedMerchantRuleTransactions.from(currentState.summary.allTransactions),
                 categoryKeyOverrides = currentState.effectiveCategoryKeyOverrides,
                 compiledRuleIndex =
-                    CompiledMerchantRuleIndex.compile(
-                        exactRules = currentState.merchantCategoryRules,
-                        patternRules = currentState.merchantPatternRules,
-                        exactRuleActions = currentState.exactMerchantRuleActions,
+                    currentState.derivedCache.compiledMerchantRuleIndex(
+                        merchantCategoryRules = currentState.merchantCategoryRules,
+                        merchantPatternRules = currentState.merchantPatternRules,
+                        exactMerchantRuleActions = currentState.exactMerchantRuleActions,
                     ),
                 pattern = pattern,
                 matchMode = matchMode,

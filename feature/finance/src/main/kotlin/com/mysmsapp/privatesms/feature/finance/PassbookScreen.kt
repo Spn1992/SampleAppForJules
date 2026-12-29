@@ -1918,7 +1918,7 @@ fun PassbookScreen(
 
                     when (effectiveSelectedTab) {
                         PassbookTab.OVERVIEW -> {
-                            val budgetSummary = effectiveState.budgetSummary
+                            val budgetSummary = activePrecomputedAnalytics?.budgetSummary ?: effectiveState.budgetSummary
                             val liquidPositionSummary = effectiveState.liquidPositionSummary
                             passbookOverviewTabItems(
                                 showLiquidPositionSummary = liquidPositionSummary.shouldDisplay,
@@ -2030,8 +2030,8 @@ fun PassbookScreen(
                                         },
                                         topMerchantsCard = {
                                             val budgetedMerchantKeys =
-                                                remember(effectiveState.budgetSummary.merchantProgresses) {
-                                                    effectiveState.budgetSummary.merchantProgresses
+                                                remember(budgetSummary.merchantProgresses) {
+                                                    budgetSummary.merchantProgresses
                                                         .mapNotNull { it.merchantKey }
                                                         .toSet()
                                                 }
@@ -2243,7 +2243,7 @@ fun PassbookScreen(
                         }
 
                         PassbookTab.BUDGETS_AND_BILLS -> {
-                            val budgetSummary = effectiveState.budgetSummary
+                            val budgetSummary = activePrecomputedAnalytics?.budgetSummary ?: effectiveState.budgetSummary
                             passbookBudgetsAndBillsTabItems(
                                 activeAlerts =
                                     if (effectiveState.isMonthlyBudgetScope) budgetSummary.activeAlerts else emptyList(),
