@@ -77,49 +77,10 @@ interface SystemBlockedNumbersProvider {
     suspend fun blockNumbers(
         numbers: List<String>,
         existingSnapshot: List<SystemBlockedNumberEntry>? = null,
-    ): SystemBlocklistBatchWriteResult {
-        var appliedCount = 0
-        var failedCount = 0
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        for (number in numbers) {
-            when (val result = blockNumber(number)) {
-                SystemBlocklistWriteResult.Applied -> appliedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    failedCount++
-                    if (firstFailure == null) {
-                        firstFailure = result.reason
-                    }
-                }
-            }
-        }
-        return SystemBlocklistBatchWriteResult(
-            appliedCount = appliedCount,
-            failedCount = failedCount,
-            firstFailureReason = firstFailure,
-        )
-    }
+    ): SystemBlocklistBatchWriteResult = accumulateBatchWrites(numbers) { number -> blockNumber(number) }
 
-    suspend fun unblockNumbers(numbers: List<String>): SystemBlocklistBatchWriteResult {
-        var appliedCount = 0
-        var failedCount = 0
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        for (number in numbers) {
-            when (val result = unblockNumber(number)) {
-                SystemBlocklistWriteResult.Applied -> appliedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    failedCount++
-                    if (firstFailure == null) {
-                        firstFailure = result.reason
-                    }
-                }
-            }
-        }
-        return SystemBlocklistBatchWriteResult(
-            appliedCount = appliedCount,
-            failedCount = failedCount,
-            firstFailureReason = firstFailure,
-        )
-    }
+    suspend fun unblockNumbers(numbers: List<String>): SystemBlocklistBatchWriteResult =
+        accumulateBatchWrites(numbers) { number -> unblockNumber(number) }
 }
 
 object UnavailableSystemBlockedNumbersProvider : SystemBlockedNumbersProvider {
@@ -376,24 +337,14 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         }
 
     private fun insertSingleNumberWithoutPrecheck(number: String): SystemBlocklistWriteResult =
-        try {
-            ops.insertBlockedNumber(context, number)
-            SystemBlocklistWriteResult.Applied
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: SecurityException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.SECURITY_EXCEPTION)
-        } catch (_: IllegalArgumentException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: IllegalStateException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        } catch (_: UnsupportedOperationException) {
-            SystemBlocklistWriteResult.Unavailable(SystemBlocklistUnavailableReason.PROVIDER_ERROR)
-        }
+        executeSingleRowWrite { ops.insertBlockedNumber(context, number) }
 
     private fun deleteSingleNumberWithoutPrecheck(number: String): SystemBlocklistWriteResult =
+        executeSingleRowWrite { ops.deleteBlockedNumber(context, number) }
+
+    private inline fun executeSingleRowWrite(write: () -> Unit): SystemBlocklistWriteResult =
         try {
-            ops.deleteBlockedNumber(context, number)
+            write()
             SystemBlocklistWriteResult.Applied
         } catch (e: CancellationException) {
             throw e
@@ -410,89 +361,34 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     private fun applyBulkInsertChunks(
         numbersToInsert: List<String>,
         alreadyPresentCount: Int,
-    ): SystemBlocklistBatchWriteResult {
-        var appliedCount = alreadyPresentCount
-        var failedCount = 0
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        val chunkSize = batchOps.batchChunkSize.coerceAtLeast(1)
-        for (chunk in numbersToInsert.chunked(chunkSize)) {
-            when (tryBulkInsertChunk(chunk)) {
-                BatchChunkOutcome.APPLIED -> appliedCount += chunk.size
-                BatchChunkOutcome.FALLBACK_SINGLE_ROW -> {
-                    val fallback = runSingleRowBlockFallback(chunk)
-                    appliedCount += fallback.appliedCount
-                    failedCount += fallback.failedCount
-                    if (firstFailure == null) firstFailure = fallback.firstFailureReason
-                }
-
-                BatchChunkOutcome.SECURITY_EXCEPTION -> {
-                    failedCount += chunk.size
-                    if (firstFailure == null) firstFailure = SystemBlocklistUnavailableReason.SECURITY_EXCEPTION
-                }
-
-                BatchChunkOutcome.PROVIDER_ERROR -> {
-                    failedCount += chunk.size
-                    if (firstFailure == null) firstFailure = SystemBlocklistUnavailableReason.PROVIDER_ERROR
-                }
-            }
-        }
-        return SystemBlocklistBatchWriteResult(
-            appliedCount = appliedCount,
-            failedCount = failedCount,
-            firstFailureReason = firstFailure,
+    ): SystemBlocklistBatchWriteResult =
+        executeBatchChunks(
+            items = numbersToInsert,
+            initialAppliedCount = alreadyPresentCount,
+            extractChunkNumbers = { it },
+            runChunk = ::tryBulkInsertChunk,
+            runFallback = ::runSingleRowBlockFallback,
         )
-    }
 
     private fun tryBulkInsertChunk(chunk: List<String>): BatchChunkOutcome =
-        try {
-            batchOps.bulkInsertBlockedNumbers(context, chunk)
-            BatchChunkOutcome.APPLIED
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: UnsupportedOperationException) {
-            BatchChunkOutcome.FALLBACK_SINGLE_ROW
-        } catch (_: OperationApplicationException) {
-            BatchChunkOutcome.FALLBACK_SINGLE_ROW
-        } catch (_: IllegalArgumentException) {
-            BatchChunkOutcome.FALLBACK_SINGLE_ROW
-        } catch (_: SecurityException) {
-            BatchChunkOutcome.SECURITY_EXCEPTION
-        } catch (_: IllegalStateException) {
-            BatchChunkOutcome.PROVIDER_ERROR
-        }
+        runBatchChunk { batchOps.bulkInsertBlockedNumbers(context, chunk) }
 
     private fun applyBatchDeleteFromRows(
         cleaned: List<String>,
         rows: List<SystemBlockedNumberRow>,
     ): SystemBlocklistBatchWriteResult {
         val matchPlan = matchUnblockTargets(cleaned, rows)
-        var appliedCount = matchPlan.absentCount
-        var failedCount = 0
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        val chunkSize = batchOps.batchChunkSize.coerceAtLeast(1)
-        for (chunk in matchPlan.rowIdTargets.chunked(chunkSize)) {
-            val chunkRowIds = chunk.map { it.first }
-            val chunkNumbers = chunk.map { it.second }.distinct()
-            when (tryBatchDeleteChunk(chunkRowIds)) {
-                BatchChunkOutcome.APPLIED -> appliedCount += chunkNumbers.size
-                BatchChunkOutcome.FALLBACK_SINGLE_ROW -> {
-                    val fallback = runSingleRowUnblockFallback(chunkNumbers)
-                    appliedCount += fallback.appliedCount
-                    failedCount += fallback.failedCount
-                    if (firstFailure == null) firstFailure = fallback.firstFailureReason
-                }
-
-                BatchChunkOutcome.SECURITY_EXCEPTION -> {
-                    failedCount += chunkNumbers.size
-                    if (firstFailure == null) firstFailure = SystemBlocklistUnavailableReason.SECURITY_EXCEPTION
-                }
-
-                BatchChunkOutcome.PROVIDER_ERROR -> {
-                    failedCount += chunkNumbers.size
-                    if (firstFailure == null) firstFailure = SystemBlocklistUnavailableReason.PROVIDER_ERROR
-                }
-            }
-        }
+        val chunkResult =
+            executeBatchChunks(
+                items = matchPlan.rowIdTargets,
+                initialAppliedCount = matchPlan.absentCount,
+                extractChunkNumbers = { chunk -> chunk.map { it.second }.distinct() },
+                runChunk = { chunk -> tryBatchDeleteChunk(chunk.map { it.first }) },
+                runFallback = ::runSingleRowUnblockFallback,
+            )
+        var appliedCount = chunkResult.appliedCount
+        var failedCount = chunkResult.failedCount
+        var firstFailure = chunkResult.firstFailureReason
         if (matchPlan.fallbackNumbersWithoutRowId.isNotEmpty()) {
             val fallback = runSingleRowUnblockFallback(matchPlan.fallbackNumbersWithoutRowId)
             appliedCount += fallback.appliedCount
@@ -507,8 +403,14 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
     }
 
     private fun tryBatchDeleteChunk(rowIds: List<Long>): BatchChunkOutcome =
+        runBatchChunk(mapRemoteException = true) { batchOps.batchDeleteBlockedRowIds(context, rowIds) }
+
+    private inline fun runBatchChunk(
+        mapRemoteException: Boolean = false,
+        operation: () -> Unit,
+    ): BatchChunkOutcome =
         try {
-            batchOps.batchDeleteBlockedRowIds(context, rowIds)
+            operation()
             BatchChunkOutcome.APPLIED
         } catch (e: CancellationException) {
             throw e
@@ -522,22 +424,44 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
             BatchChunkOutcome.SECURITY_EXCEPTION
         } catch (_: IllegalStateException) {
             BatchChunkOutcome.PROVIDER_ERROR
-        } catch (_: RemoteException) {
-            BatchChunkOutcome.PROVIDER_ERROR
+        } catch (e: RemoteException) {
+            if (mapRemoteException) BatchChunkOutcome.PROVIDER_ERROR else throw e
         }
 
-    private fun runSingleRowBlockFallback(numbers: List<String>): SystemBlocklistBatchWriteResult {
-        var appliedCount = 0
+    private inline fun <T> executeBatchChunks(
+        items: List<T>,
+        initialAppliedCount: Int,
+        extractChunkNumbers: (List<T>) -> List<String>,
+        runChunk: (List<T>) -> BatchChunkOutcome,
+        runFallback: (List<String>) -> SystemBlocklistBatchWriteResult,
+    ): SystemBlocklistBatchWriteResult {
+        var appliedCount = initialAppliedCount
         var failedCount = 0
         var firstFailure: SystemBlocklistUnavailableReason? = null
-        for (number in numbers) {
-            when (val result = insertSingleNumberWithoutPrecheck(number)) {
-                SystemBlocklistWriteResult.Applied -> appliedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    failedCount++
-                    if (firstFailure == null) firstFailure = result.reason
+        val chunkSize = batchOps.batchChunkSize.coerceAtLeast(1)
+        for (chunk in items.chunked(chunkSize)) {
+            val chunkNumbers = extractChunkNumbers(chunk)
+            val chunkResult =
+                when (runChunk(chunk)) {
+                    BatchChunkOutcome.APPLIED ->
+                        SystemBlocklistBatchWriteResult(appliedCount = chunkNumbers.size, failedCount = 0)
+                    BatchChunkOutcome.FALLBACK_SINGLE_ROW -> runFallback(chunkNumbers)
+                    BatchChunkOutcome.SECURITY_EXCEPTION ->
+                        SystemBlocklistBatchWriteResult(
+                            appliedCount = 0,
+                            failedCount = chunkNumbers.size,
+                            firstFailureReason = SystemBlocklistUnavailableReason.SECURITY_EXCEPTION,
+                        )
+                    BatchChunkOutcome.PROVIDER_ERROR ->
+                        SystemBlocklistBatchWriteResult(
+                            appliedCount = 0,
+                            failedCount = chunkNumbers.size,
+                            firstFailureReason = SystemBlocklistUnavailableReason.PROVIDER_ERROR,
+                        )
                 }
-            }
+            appliedCount += chunkResult.appliedCount
+            failedCount += chunkResult.failedCount
+            if (firstFailure == null) firstFailure = chunkResult.firstFailureReason
         }
         return SystemBlocklistBatchWriteResult(
             appliedCount = appliedCount,
@@ -546,25 +470,11 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
         )
     }
 
-    private fun runSingleRowUnblockFallback(numbers: List<String>): SystemBlocklistBatchWriteResult {
-        var appliedCount = 0
-        var failedCount = 0
-        var firstFailure: SystemBlocklistUnavailableReason? = null
-        for (number in numbers) {
-            when (val result = deleteSingleNumberWithoutPrecheck(number)) {
-                SystemBlocklistWriteResult.Applied -> appliedCount++
-                is SystemBlocklistWriteResult.Unavailable -> {
-                    failedCount++
-                    if (firstFailure == null) firstFailure = result.reason
-                }
-            }
-        }
-        return SystemBlocklistBatchWriteResult(
-            appliedCount = appliedCount,
-            failedCount = failedCount,
-            firstFailureReason = firstFailure,
-        )
-    }
+    private fun runSingleRowBlockFallback(numbers: List<String>): SystemBlocklistBatchWriteResult =
+        accumulateBatchWrites(numbers) { insertSingleNumberWithoutPrecheck(it) }
+
+    private fun runSingleRowUnblockFallback(numbers: List<String>): SystemBlocklistBatchWriteResult =
+        accumulateBatchWrites(numbers) { deleteSingleNumberWithoutPrecheck(it) }
 
     private sealed interface RowQueryOutcome {
         data class Success(
@@ -577,6 +487,31 @@ class AndroidSystemBlockedNumbersProvider internal constructor(
             val reason: SystemBlocklistUnavailableReason,
         ) : RowQueryOutcome
     }
+}
+
+private inline fun accumulateBatchWrites(
+    numbers: List<String>,
+    writeSingle: (String) -> SystemBlocklistWriteResult,
+): SystemBlocklistBatchWriteResult {
+    var appliedCount = 0
+    var failedCount = 0
+    var firstFailure: SystemBlocklistUnavailableReason? = null
+    for (number in numbers) {
+        when (val result = writeSingle(number)) {
+            SystemBlocklistWriteResult.Applied -> appliedCount++
+            is SystemBlocklistWriteResult.Unavailable -> {
+                failedCount++
+                if (firstFailure == null) {
+                    firstFailure = result.reason
+                }
+            }
+        }
+    }
+    return SystemBlocklistBatchWriteResult(
+        appliedCount = appliedCount,
+        failedCount = failedCount,
+        firstFailureReason = firstFailure,
+    )
 }
 
 private data class UnblockMatchPlan(

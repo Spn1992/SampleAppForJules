@@ -210,6 +210,52 @@ interface TelephonyReceiverEntryPoint {
     fun smsNotificationDispatcher(): SmsNotificationDispatcher
 }
 
+private class AsyncBroadcastRunner(
+    asyncDispatcher: CoroutineDispatcher,
+    exceptionHandler: CoroutineExceptionHandler = CoroutineExceptionHandler { _, _ -> },
+) {
+    private val scope = CoroutineScope(SupervisorJob() + asyncDispatcher + exceptionHandler)
+
+    @Volatile
+    var lastJob: Job? = null
+        private set
+
+    fun launch(
+        pendingResult: BroadcastReceiver.PendingResult?,
+        block: suspend () -> Unit,
+    ): Job {
+        val job =
+            scope.launch {
+                try {
+                    block()
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
+        lastJob = job
+        return job
+    }
+}
+
+private suspend fun withOutboundSmsCustody(
+    appContext: Context,
+    accessGuardOverride: TelephonyAccessGuard?,
+    outboundHandlerOverride: OutboundSmsCustodyHandler?,
+    block: suspend (OutboundSmsCustodyHandler) -> Unit,
+) {
+    val resolved =
+        if (accessGuardOverride != null && outboundHandlerOverride != null) {
+            null
+        } else {
+            TelephonyCustodyDependencyResolver.resolve(appContext)
+        }
+    val guard = accessGuardOverride ?: resolved!!.accessGuard
+    if (!guard.canAcceptInboundCustody()) return
+
+    val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
+    block(handler)
+}
+
 /**
  * Required default-SMS `SMS_DELIVER` receiver (`SPEC.md` Section 4.1).
  *
@@ -235,10 +281,10 @@ class SmsDeliverReceiver(
     internal var lastPersistenceError: Throwable? = null
         private set
 
-    private val receiverScope =
-        CoroutineScope(
-            SupervisorJob() +
-                asyncDispatcher +
+    private val asyncRunner =
+        AsyncBroadcastRunner(
+            asyncDispatcher = asyncDispatcher,
+            exceptionHandler =
                 CoroutineExceptionHandler { _, throwable ->
                     lastPersistenceError = throwable
                     logger.error(
@@ -250,9 +296,8 @@ class SmsDeliverReceiver(
                 },
         )
 
-    @Volatile
-    internal var lastAsyncJob: Job? = null
-        private set
+    internal val lastAsyncJob: Job?
+        get() = asyncRunner.lastJob
 
     override fun onReceive(
         context: Context,
@@ -273,42 +318,37 @@ class SmsDeliverReceiver(
         val pendingResult = goAsync()
         lastPersistenceError = null
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    val result =
-                        runCatching {
-                            val resolved =
-                                if (accessGuardOverride != null && persistenceHandlerOverride != null) {
-                                    null
-                                } else {
-                                    TelephonyCustodyDependencyResolver.resolve(appContext)
-                                }
-                            val guard = accessGuardOverride ?: resolved!!.accessGuard
-                            if (!guard.canAcceptInboundCustody()) {
-                                return@runCatching
-                            }
-                            val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
-                            val insertedUri =
-                                handler.persistInboundSmsSuspend(
-                                    messages = messages,
-                                    subId = subId,
-                                )
-                            if (insertedUri == null) {
-                                val failure = IllegalStateException("Inbound SMS persistence returned null URI")
-                                recordPersistenceFailure(pendingResult, messages.size, failure)
-                            }
+        asyncRunner.launch(pendingResult) {
+            val result =
+                runCatching {
+                    val resolved =
+                        if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+                            null
+                        } else {
+                            TelephonyCustodyDependencyResolver.resolve(appContext)
                         }
-                    result.exceptionOrNull()?.let { failure ->
-                        if (failure is CancellationException) {
-                            throw failure
-                        }
+                    val guard = accessGuardOverride ?: resolved!!.accessGuard
+                    if (!guard.canAcceptInboundCustody()) {
+                        return@runCatching
+                    }
+                    val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
+                    val insertedUri =
+                        handler.persistInboundSmsSuspend(
+                            messages = messages,
+                            subId = subId,
+                        )
+                    if (insertedUri == null) {
+                        val failure = IllegalStateException("Inbound SMS persistence returned null URI")
                         recordPersistenceFailure(pendingResult, messages.size, failure)
                     }
-                } finally {
-                    pendingResult?.finish()
                 }
+            result.exceptionOrNull()?.let { failure ->
+                if (failure is CancellationException) {
+                    throw failure
+                }
+                recordPersistenceFailure(pendingResult, messages.size, failure)
             }
+        }
     }
 
     private fun recordPersistenceFailure(
@@ -356,12 +396,10 @@ class WapPushDeliverReceiver(
     var preferenceReader: TelephonyMetadataPreferenceReader? = null
     var roamingChecker: CellularRoamingChecker? = null
 
-    private val receiverScope =
-        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+    private val asyncRunner = AsyncBroadcastRunner(asyncDispatcher = asyncDispatcher)
 
-    @Volatile
-    internal var lastAsyncJob: Job? = null
-        private set
+    internal val lastAsyncJob: Job?
+        get() = asyncRunner.lastJob
 
     override fun onReceive(
         context: Context,
@@ -402,45 +440,40 @@ class WapPushDeliverReceiver(
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    val resolved =
-                        if (hasAsyncOverrides()) {
-                            null
-                        } else {
-                            TelephonyCustodyDependencyResolver.resolve(appContext)
-                        }
-                    val guard = accessGuard ?: accessGuardOverride ?: resolved!!.accessGuard
-                    if (!guard.canAcceptInboundCustody()) {
-                        return@launch
-                    }
-
-                    val autoDownload = resolveAutoDownloadSuspend(subId, resolved)
-                    val resolvedCoordinator =
-                        if (persistenceHandlerOverride == null) {
-                            resolved?.mmsTransportCoordinator
-                        } else {
-                            null
-                        }
-                    if (resolvedCoordinator != null) {
-                        resolvedCoordinator.handleInboundWapPushSuspend(
-                            rawPduBytes = pduBytes,
-                            subscriptionId = subId,
-                            autoDownload = autoDownload,
-                        )
-                    } else {
-                        val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
-                        handler.persistAndDownloadInboundMmsSuspend(
-                            wapPushPduBytes = pduBytes,
-                            subId = subId,
-                            autoDownload = autoDownload,
-                        )
-                    }
-                } finally {
-                    pendingResult?.finish()
+        asyncRunner.launch(pendingResult) {
+            val resolved =
+                if (hasAsyncOverrides()) {
+                    null
+                } else {
+                    TelephonyCustodyDependencyResolver.resolve(appContext)
                 }
+            val guard = accessGuard ?: accessGuardOverride ?: resolved!!.accessGuard
+            if (!guard.canAcceptInboundCustody()) {
+                return@launch
             }
+
+            val autoDownload = resolveAutoDownloadSuspend(subId, resolved)
+            val resolvedCoordinator =
+                if (persistenceHandlerOverride == null) {
+                    resolved?.mmsTransportCoordinator
+                } else {
+                    null
+                }
+            if (resolvedCoordinator != null) {
+                resolvedCoordinator.handleInboundWapPushSuspend(
+                    rawPduBytes = pduBytes,
+                    subscriptionId = subId,
+                    autoDownload = autoDownload,
+                )
+            } else {
+                val handler = persistenceHandlerOverride ?: resolved!!.inboundMmsHandler
+                handler.persistAndDownloadInboundMmsSuspend(
+                    wapPushPduBytes = pduBytes,
+                    subId = subId,
+                    autoDownload = autoDownload,
+                )
+            }
+        }
     }
 
     private fun hasSyncOverrides(): Boolean {
@@ -452,10 +485,10 @@ class WapPushDeliverReceiver(
 
     private fun hasAsyncOverrides(): Boolean = hasSyncOverrides() && persistenceHandlerOverride != null
 
-    private fun resolveAutoDownload(
+    private fun resolveAutoDownloadInputs(
         subId: Int,
         resolved: ResolvedTelephonyCustodyDependencies?,
-    ): Boolean {
+    ): Pair<TelephonyMetadataPreferenceReader, Boolean> {
         val reader =
             preferenceReader
                 ?: preferenceReaderOverride
@@ -466,6 +499,14 @@ class WapPushDeliverReceiver(
                 ?: roamingCheckerOverride
                 ?: resolved?.cellularRoamingChecker
         val isRoaming = checker?.isNetworkRoaming(subId) ?: false
+        return reader to isRoaming
+    }
+
+    private fun resolveAutoDownload(
+        subId: Int,
+        resolved: ResolvedTelephonyCustodyDependencies?,
+    ): Boolean {
+        val (reader, isRoaming) = resolveAutoDownloadInputs(subId, resolved)
         return reader.shouldAutoDownloadMms(isRoaming)
     }
 
@@ -473,16 +514,7 @@ class WapPushDeliverReceiver(
         subId: Int,
         resolved: ResolvedTelephonyCustodyDependencies?,
     ): Boolean {
-        val reader =
-            preferenceReader
-                ?: preferenceReaderOverride
-                ?: resolved?.preferenceReader
-                ?: TelephonyMetadataPreferenceReader.defaultDisabled()
-        val checker =
-            roamingChecker
-                ?: roamingCheckerOverride
-                ?: resolved?.cellularRoamingChecker
-        val isRoaming = checker?.isNetworkRoaming(subId) ?: false
+        val (reader, isRoaming) = resolveAutoDownloadInputs(subId, resolved)
         return reader.shouldAutoDownloadMmsSuspend(isRoaming)
     }
 
@@ -661,12 +693,10 @@ class MmsDownloadResultReceiver(
         asyncDispatcher = Dispatchers.IO,
     )
 
-    private val receiverScope =
-        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+    private val asyncRunner = AsyncBroadcastRunner(asyncDispatcher = asyncDispatcher)
 
-    @Volatile
-    internal var lastAsyncJob: Job? = null
-        private set
+    internal val lastAsyncJob: Job?
+        get() = asyncRunner.lastJob
 
     override fun onReceive(
         context: Context,
@@ -687,26 +717,21 @@ class MmsDownloadResultReceiver(
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    val handler =
-                        persistenceHandlerOverride
-                            ?: TelephonyCustodyDependencyResolver.resolve(appContext).inboundMmsHandler
-                    if (capturedResultCode == Activity.RESULT_OK) {
-                        handler.markMmsDownloadCompletedSuspend(
-                            mmsId = mmsId,
-                            stagingUri = stagingUri,
-                            subId = subId,
-                            receivedAtEpochMs = receivedAtEpochMs,
-                        )
-                    } else {
-                        handler.markMmsDownloadRetryable(mmsId)
-                    }
-                } finally {
-                    pendingResult?.finish()
-                }
+        asyncRunner.launch(pendingResult) {
+            val handler =
+                persistenceHandlerOverride
+                    ?: TelephonyCustodyDependencyResolver.resolve(appContext).inboundMmsHandler
+            if (capturedResultCode == Activity.RESULT_OK) {
+                handler.markMmsDownloadCompletedSuspend(
+                    mmsId = mmsId,
+                    stagingUri = stagingUri,
+                    subId = subId,
+                    receivedAtEpochMs = receivedAtEpochMs,
+                )
+            } else {
+                handler.markMmsDownloadRetryable(mmsId)
             }
+        }
     }
 
     companion object {
@@ -732,12 +757,10 @@ class QuickReplySendStatusReceiver(
         asyncDispatcher = Dispatchers.IO,
     )
 
-    private val receiverScope =
-        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+    private val asyncRunner = AsyncBroadcastRunner(asyncDispatcher = asyncDispatcher)
 
-    @Volatile
-    internal var lastAsyncJob: Job? = null
-        private set
+    internal val lastAsyncJob: Job?
+        get() = asyncRunner.lastJob
 
     override fun onReceive(
         context: Context,
@@ -753,31 +776,22 @@ class QuickReplySendStatusReceiver(
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    val resolved =
-                        if (accessGuardOverride != null && outboundHandlerOverride != null) {
-                            null
-                        } else {
-                            TelephonyCustodyDependencyResolver.resolve(appContext)
-                        }
-                    val guard = accessGuardOverride ?: resolved!!.accessGuard
-                    if (!guard.canAcceptInboundCustody()) return@launch
-
-                    val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
-                    handler.onSendStatusResultSuspend(
-                        smsUri = smsUri,
-                        recipient = recipient,
-                        partIndex = partIndex,
-                        totalParts = totalParts,
-                        resultCode = capturedResultCode,
-                        carrierErrorCode = capturedErrorCode,
-                    )
-                } finally {
-                    pendingResult?.finish()
-                }
+        asyncRunner.launch(pendingResult) {
+            withOutboundSmsCustody(
+                appContext = appContext,
+                accessGuardOverride = accessGuardOverride,
+                outboundHandlerOverride = outboundHandlerOverride,
+            ) { handler ->
+                handler.onSendStatusResultSuspend(
+                    smsUri = smsUri,
+                    recipient = recipient,
+                    partIndex = partIndex,
+                    totalParts = totalParts,
+                    resultCode = capturedResultCode,
+                    carrierErrorCode = capturedErrorCode,
+                )
             }
+        }
     }
 
     companion object {
@@ -865,12 +879,10 @@ class SmsDeliveryStatusReceiver(
         asyncDispatcher = Dispatchers.IO,
     )
 
-    private val receiverScope =
-        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+    private val asyncRunner = AsyncBroadcastRunner(asyncDispatcher = asyncDispatcher)
 
-    @Volatile
-    internal var lastAsyncJob: Job? = null
-        private set
+    internal val lastAsyncJob: Job?
+        get() = asyncRunner.lastJob
 
     override fun onReceive(
         context: Context,
@@ -890,29 +902,20 @@ class SmsDeliveryStatusReceiver(
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
-        lastAsyncJob =
-            receiverScope.launch {
-                try {
-                    val resolved =
-                        if (accessGuardOverride != null && outboundHandlerOverride != null) {
-                            null
-                        } else {
-                            TelephonyCustodyDependencyResolver.resolve(appContext)
-                        }
-                    val guard = accessGuardOverride ?: resolved!!.accessGuard
-                    if (!guard.canAcceptInboundCustody()) return@launch
-
-                    val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
-                    handler.onDeliveryStatusResultSuspend(
-                        smsUri = smsUri,
-                        partIndex = partIndex,
-                        totalParts = totalParts,
-                        providerDeliveryStatus = providerDeliveryStatus,
-                    )
-                } finally {
-                    pendingResult?.finish()
-                }
+        asyncRunner.launch(pendingResult) {
+            withOutboundSmsCustody(
+                appContext = appContext,
+                accessGuardOverride = accessGuardOverride,
+                outboundHandlerOverride = outboundHandlerOverride,
+            ) { handler ->
+                handler.onDeliveryStatusResultSuspend(
+                    smsUri = smsUri,
+                    partIndex = partIndex,
+                    totalParts = totalParts,
+                    providerDeliveryStatus = providerDeliveryStatus,
+                )
             }
+        }
     }
 
     private fun isValidSmsRowUri(uri: Uri): Boolean =
