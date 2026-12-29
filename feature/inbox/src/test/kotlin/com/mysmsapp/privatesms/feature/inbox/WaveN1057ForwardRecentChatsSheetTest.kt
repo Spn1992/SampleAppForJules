@@ -12,7 +12,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.database.VaultedThreadLookupDao
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -24,11 +28,13 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+@Suppress("TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -258,6 +265,131 @@ class WaveN1057ForwardRecentChatsSheetTest {
             assertEquals("David", contactFallback.single().displayLabel)
             assertEquals(listOf("+15553334444"), contactFallback.single().recipientAddresses)
         }
+
+    @Test
+    fun resolver_excludesPreRegisteredVaultContactsWhenLockedAndIncludesWhenUnlocked() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    summaryEntity(threadId = 1L, sender = "+15550000001", ts = baseTs + 100L),
+                    summaryEntity(threadId = 77L, sender = "+15550000077", ts = baseTs + 200L),
+                ),
+            )
+            VaultPreRegisteredContactsStore(db.appMetadataDao())
+                .registerContact(rawAddress = "+1 (555) 000-0077", displayName = "PreRegistered Secret", nowMillis = baseTs)
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+
+            val lockedChats = loadChatsWithResolver(resolver = resolver, isPrivateVaultLocked = true)
+            assertEquals(listOf(1L), lockedChats.map { it.threadId })
+
+            val unlockedChats = loadChatsWithResolver(resolver = resolver, isPrivateVaultLocked = false)
+            assertEquals(listOf(77L, 1L), unlockedChats.map { it.threadId })
+        }
+
+    @Test
+    fun resolver_excludesGroupMmsContainingVaultedOrPreRegisteredParticipantWhenLocked() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    summaryEntity(threadId = 10L, sender = "+15550000001", ts = baseTs + 100L),
+                    summaryEntity(threadId = 20L, sender = "Group MMS", ts = baseTs + 400L, isMms = true),
+                    summaryEntity(threadId = 21L, sender = "+15550000002", ts = baseTs + 300L, isMms = true),
+                    summaryEntity(threadId = 22L, sender = "Group MMS", ts = baseTs + 200L, isMms = true),
+                ),
+            )
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 40L, normalizedAddressKey = "+15550000004", lockedAtMillis = baseTs),
+            )
+            VaultPreRegisteredContactsStore(db.appMetadataDao())
+                .registerContact(rawAddress = "+15550000077", displayName = "Secret Member", nowMillis = baseTs)
+            val participantsByThread =
+                mapOf(
+                    20L to listOf("+15550000002", "+15550000004"),
+                    21L to listOf("+15550000002", "+15550000077"),
+                    22L to listOf("+15550000002", "+15550000003"),
+                )
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.loadThreadParticipantsBatch(any()) } answers {
+                firstArg<Collection<Long>>().associateWith { participantsByThread[it].orEmpty() }
+            }
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+
+            val lockedChats = loadChatsWithResolver(resolver = resolver, isPrivateVaultLocked = true, threadRepo = threadRepo)
+            assertEquals(listOf(22L, 10L), lockedChats.map { it.threadId })
+
+            val unlockedChats = loadChatsWithResolver(resolver = resolver, isPrivateVaultLocked = false, threadRepo = threadRepo)
+            assertEquals(listOf(20L, 21L, 22L, 10L), unlockedChats.map { it.threadId })
+        }
+
+    @Test
+    fun resolver_normalizesUnnormalizedVaultedAddressKeyEntriesWhenLocked() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    summaryEntity(threadId = 1L, sender = "+15550000001", ts = baseTs + 100L),
+                    summaryEntity(threadId = 88L, sender = "+15550000088", ts = baseTs + 200L),
+                ),
+            )
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 999L, normalizedAddressKey = "+1 (555) 000-0088", lockedAtMillis = baseTs),
+            )
+            val resolver = VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+
+            val lockedChats = loadChatsWithResolver(resolver = resolver, isPrivateVaultLocked = true)
+            assertEquals(listOf(1L), lockedChats.map { it.threadId })
+        }
+
+    @Test
+    fun resolver_failsClosedWhenVaultSourceIsNullOrThrowsWhileLockedAndRethrowsCancellation() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(summaryEntity(threadId = 1L, sender = "+15550000001", ts = baseTs + 100L)),
+            )
+
+            assertTrue(loadChatsWithResolver(resolver = null, isPrivateVaultLocked = true).isEmpty())
+            assertEquals(listOf(1L), loadChatsWithResolver(resolver = null, isPrivateVaultLocked = false).map { it.threadId })
+
+            val throwingDao = mockk<VaultTrashDao>()
+            coEvery { throwingDao.getAllVaultedThreads() } throws IllegalStateException("vault db failure")
+            val throwingResolver = VaultMembershipResolver(throwingDao, db.appMetadataDao())
+            assertTrue(loadChatsWithResolver(resolver = throwingResolver, isPrivateVaultLocked = true).isEmpty())
+
+            val cancellingDao = mockk<VaultedThreadLookupDao>()
+            coEvery { cancellingDao.getAllVaultedThreads() } throws CancellationException("cancelled")
+            try {
+                loadChatsWithResolver(resolver = null, lookupDao = cancellingDao, isPrivateVaultLocked = true)
+                fail("Expected CancellationException to be rethrown")
+            } catch (_: CancellationException) {
+                // Expected
+            }
+        }
+
+    private suspend fun loadChatsWithResolver(
+        resolver: VaultMembershipResolver?,
+        lookupDao: VaultedThreadLookupDao? = null,
+        isPrivateVaultLocked: Boolean,
+        threadRepo: TelephonyThreadRepository = mockk(relaxed = true),
+    ): List<ForwardRecentChatItem> {
+        val simProvider = mockk<ActiveSimProvider>()
+        every { simProvider.getActiveSims() } returns emptyList()
+        val contacts = mockk<ContactsResolver>()
+        every { contacts.lookupBatchByPhoneNumbers(any()) } returns emptyMap()
+        return RecentForwardChatsResolver.loadRecentChats(
+            boundedMessageQueryDao = db.boundedMessageQueryDao(),
+            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+            vaultMembershipResolver = resolver,
+            vaultedThreadLookupDao = lookupDao,
+            isPrivateVaultLocked = isPrivateVaultLocked,
+            telephonyThreadRepository = threadRepo,
+            activeSimProvider = simProvider,
+            contactsResolver = contacts,
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
 
     @Test
     fun forwardSheet_displaysGroupMmsAndNewMessageAndDispatchesSelectedRecipients() {

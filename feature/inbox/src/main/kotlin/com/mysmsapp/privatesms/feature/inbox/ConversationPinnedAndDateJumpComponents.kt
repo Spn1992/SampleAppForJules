@@ -675,7 +675,6 @@ internal data class ConversationPinnedMessagesStrings(
     val attachmentFallback: String,
     val pinnedFeedback: String,
     val unpinnedFeedback: String,
-    val unpinnedAllFeedback: String,
 )
 
 @Suppress("TooManyFunctions")
@@ -916,7 +915,6 @@ internal fun rememberConversationPinnedMessagesController(
             attachmentFallback = stringResource(R.string.inbox_pinned_attachment_fallback),
             pinnedFeedback = stringResource(R.string.inbox_feedback_message_pinned),
             unpinnedFeedback = stringResource(R.string.inbox_feedback_message_unpinned),
-            unpinnedAllFeedback = stringResource(R.string.inbox_feedback_all_messages_unpinned),
         )
     val controller =
         remember(state.threadHeader.rawSender) {

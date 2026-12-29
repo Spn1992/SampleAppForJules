@@ -210,11 +210,6 @@ object OfflineReactionEmojiCatalog {
             ReactionEmojiEntry("🔔", "Bell", listOf("alert", "notify", "reminder", "ding"), ReactionEmojiCategory.SYMBOLS),
         )
 
-    private val entryByNormalizedEmoji: Map<String, ReactionEmojiEntry> =
-        allEntries.associateBy { normalizeReactionEmoji(it.emoji) }
-
-    fun nameForEmoji(emoji: String): String = entryByNormalizedEmoji[normalizeReactionEmoji(emoji)]?.name ?: emoji
-
     fun filter(
         query: String,
         category: ReactionEmojiCategory? = null,
