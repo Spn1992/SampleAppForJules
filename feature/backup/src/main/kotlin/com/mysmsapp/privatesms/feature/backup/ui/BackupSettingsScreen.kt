@@ -168,7 +168,6 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupRunDestination
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunTrigger
-import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
@@ -696,16 +695,13 @@ fun BackupSettingsRoute(
                 )
             },
             onSaveScheduleWithSkipUnchanged = { frequency, wifiOnly, chargingOnly, hourOfDay, minute, skipUnchanged ->
-                SharedPrefsBackupConfigRepository.persistSkipScheduledIfUnchanged(
-                    context = context.applicationContext,
-                    skipUnchanged = skipUnchanged,
-                )
                 viewModel.onUpdateSchedule(
                     frequency = frequency,
                     wifiOnlyForDriveMirror = wifiOnly,
                     chargingOnly = chargingOnly,
                     hourOfDay = hourOfDay,
                     minute = minute,
+                    skipScheduledIfUnchanged = skipUnchanged,
                 )
             },
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
@@ -761,23 +757,8 @@ fun BackupSettingsRoute(
             onCancelPlaintextExport = viewModel::onCancelPlaintextExport,
             onClickRetention = { viewModel.onOpenRetentionDialog(true) },
             onDismissRetentionDialog = { viewModel.onOpenRetentionDialog(false) },
-            onUpdateRetention = { count ->
-                SharedPrefsBackupConfigRepository.persistRetentionPolicy(
-                    context = context.applicationContext,
-                    mode = BackupRetentionMode.COUNT,
-                    value = count,
-                )
-                viewModel.onUpdateRetention(count)
-            },
-            onUpdateRetentionPolicy = { mode, value ->
-                SharedPrefsBackupConfigRepository.persistRetentionPolicy(
-                    context = context.applicationContext,
-                    mode = mode,
-                    value = value,
-                )
-                val keepCount = if (mode == BackupRetentionMode.COUNT) value else state.scheduleConfig.keepLastN
-                viewModel.onUpdateRetention(keepCount)
-            },
+            onUpdateRetention = viewModel::onUpdateRetention,
+            onUpdateRetentionPolicy = viewModel::onUpdateRetentionPolicy,
             onClickSetPassphrase = { launchBackupAuth(PendingBackupAuthAction.CHANGE_PASSPHRASE) },
             onDismissPassphraseDialog = { viewModel.onOpenPassphraseDialog(false) },
             onSavePassphrase = viewModel::onSaveBackupPassphrase,

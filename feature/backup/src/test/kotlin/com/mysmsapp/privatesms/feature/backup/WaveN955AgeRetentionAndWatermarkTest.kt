@@ -2,8 +2,10 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -25,11 +27,17 @@ import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
+import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.ui.evaluateOverdueScheduleAlert
 import com.mysmsapp.privatesms.feature.backup.ui.evaluateStaleBackupAlert
 import com.mysmsapp.privatesms.feature.backup.worker.BackupChangeWatermarkProvider
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunDestination
@@ -41,9 +49,12 @@ import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -60,6 +71,12 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 
 @RunWith(RobolectricTestRunner::class)
@@ -394,18 +411,204 @@ class WaveN955AgeRetentionAndWatermarkTest {
     }
 
     @Test
-    fun sharedPrefsScheduleHelpers_persistRetentionPolicyAndSkipFlag() {
-        SharedPrefsBackupConfigRepository.persistRetentionPolicy(context, BackupRetentionMode.DAYS, 30)
-        SharedPrefsBackupConfigRepository.persistSkipScheduledIfUnchanged(context, true)
-        val repo =
-            SharedPrefsBackupConfigRepository(
-                context = context,
-                registerErasureHook = false,
+    fun viewModel_onUpdateSchedule_persistsSkipFlagOnceOnIoWithoutMainThreadCommit() {
+        withScheduleViewModelHarness(context, tempFolder, prefsName = "n955_vm_skip_flag") { harness ->
+            harness.runOnMainBlocking {
+                harness.viewModel.onOpenScheduleDialog(true)
+                harness.viewModel.onUpdateSchedule(
+                    frequency = ScheduleFrequency.DAILY,
+                    wifiOnlyForDriveMirror = true,
+                    chargingOnly = true,
+                    hourOfDay = 3,
+                    minute = 15,
+                    skipScheduledIfUnchanged = true,
+                )
+                assertFalse(harness.viewModel.uiState.value.showScheduleDialog)
+                assertTrue(harness.viewModel.uiState.value.scheduleConfig.skipScheduledIfUnchanged)
+            }
+            harness.drainIoAndMain()
+
+            val persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(ScheduleFrequency.DAILY, persisted.frequency)
+            assertTrue(persisted.wifiOnlyForDriveMirror)
+            assertTrue(persisted.chargingOnly)
+            assertEquals(3, persisted.hourOfDay)
+            assertEquals(15, persisted.minute)
+            assertTrue(persisted.skipScheduledIfUnchanged)
+            assertEquals(1, harness.prefs.scheduleWrites.size)
+            assertTrue(
+                harness.prefs.scheduleWrites
+                    .single()
+                    .threadName
+                    .startsWith(harness.ioThreadPrefix),
             )
-        val schedule = repo.getScheduleConfig()
-        assertEquals(BackupRetentionMode.DAYS, schedule.retentionMode)
-        assertEquals(30, schedule.maxAgeDays)
-        assertTrue(schedule.skipScheduledIfUnchanged)
+            assertFalse(
+                harness.prefs.scheduleWrites
+                    .single()
+                    .usedCommit,
+            )
+            assertTrue("Expected zero SharedPreferences.Editor.commit() calls", harness.prefs.commitThreads.isEmpty())
+
+            // Omitting skipScheduledIfUnchanged preserves the existing flag.
+            harness.prefs.clearRecords()
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateSchedule(
+                    frequency = ScheduleFrequency.WEEKLY,
+                    wifiOnlyForDriveMirror = false,
+                )
+            }
+            harness.drainIoAndMain()
+
+            val afterSecondSave = harness.baseRepo.getScheduleConfig()
+            assertEquals(ScheduleFrequency.WEEKLY, afterSecondSave.frequency)
+            assertTrue(afterSecondSave.skipScheduledIfUnchanged)
+            assertEquals(1, harness.prefs.scheduleWrites.size)
+            assertTrue(
+                harness.prefs.scheduleWrites
+                    .single()
+                    .threadName
+                    .startsWith(harness.ioThreadPrefix),
+            )
+            assertTrue(harness.prefs.commitThreads.isEmpty())
+        }
+    }
+
+    @Test
+    fun viewModel_onUpdateRetentionPolicy_persistsDaysAndCountModesWithoutMainThreadCommit() {
+        withScheduleViewModelHarness(context, tempFolder, prefsName = "n955_vm_retention_modes") { harness ->
+            harness.runOnMainBlocking {
+                harness.viewModel.onOpenRetentionDialog(true)
+                harness.viewModel.onUpdateRetentionPolicy(BackupRetentionMode.DAYS, 30)
+                assertFalse(harness.viewModel.uiState.value.showRetentionDialog)
+                assertEquals(BackupRetentionMode.DAYS, harness.viewModel.uiState.value.scheduleConfig.retentionMode)
+                assertEquals(30, harness.viewModel.uiState.value.scheduleConfig.maxAgeDays)
+            }
+            harness.drainIoAndMain()
+
+            var persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(BackupRetentionMode.DAYS, persisted.retentionMode)
+            assertEquals(30, persisted.maxAgeDays)
+            harness.assertSingleIoApplyWrite()
+
+            // Switch to COUNT mode and verify positive value persists while preserving maxAgeDays.
+            harness.prefs.clearRecords()
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateRetentionPolicy(BackupRetentionMode.COUNT, 12)
+                assertEquals(BackupRetentionMode.COUNT, harness.viewModel.uiState.value.scheduleConfig.retentionMode)
+                assertEquals(12, harness.viewModel.uiState.value.scheduleConfig.keepLastN)
+            }
+            harness.drainIoAndMain()
+
+            persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(BackupRetentionMode.COUNT, persisted.retentionMode)
+            assertEquals(12, persisted.keepLastN)
+            assertEquals(30, persisted.maxAgeDays)
+            harness.assertSingleIoApplyWrite()
+        }
+    }
+
+    @Test
+    fun viewModel_onUpdateRetentionPolicy_clampsLowerBoundsForDaysAndCount() {
+        withScheduleViewModelHarness(context, tempFolder, prefsName = "n955_vm_retention_clamp") { harness ->
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateRetentionPolicy(BackupRetentionMode.DAYS, 0)
+                assertEquals(1, harness.viewModel.uiState.value.scheduleConfig.maxAgeDays)
+            }
+            harness.drainIoAndMain()
+
+            var persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(BackupRetentionMode.DAYS, persisted.retentionMode)
+            assertEquals(1, persisted.maxAgeDays)
+            harness.assertSingleIoApplyWrite()
+
+            // onUpdateRetention delegates to COUNT mode and clamps to MIN_RETAINED_ARCHIVES.
+            harness.prefs.clearRecords()
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateRetention(0)
+                assertEquals(
+                    BackupRetentionPolicy.MIN_RETAINED_ARCHIVES,
+                    harness.viewModel.uiState.value.scheduleConfig.keepLastN,
+                )
+            }
+            harness.drainIoAndMain()
+
+            persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(BackupRetentionMode.COUNT, persisted.retentionMode)
+            assertEquals(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES, persisted.keepLastN)
+            harness.assertSingleIoApplyWrite()
+        }
+    }
+
+    @Test
+    fun viewModel_concurrentScheduleAndRetentionUpdates_serializeUnderScheduleMutationMutex() {
+        val firstReadEntered = CountDownLatch(1)
+        val allowFirstWriteToContinue = CountDownLatch(1)
+        val gateNextScheduleRead = AtomicInteger(0)
+
+        withScheduleViewModelHarness(
+            context = context,
+            tempFolder = tempFolder,
+            prefsName = "n955_vm_concurrent_mutex",
+            ioThreads = 2,
+            repoDecorator = { delegate ->
+                object : BackupConfigRepository by delegate {
+                    override fun getScheduleConfig(): BackupScheduleConfig {
+                        val config = delegate.getScheduleConfig()
+                        if (gateNextScheduleRead.compareAndSet(1, 2)) {
+                            firstReadEntered.countDown()
+                            assertTrue(
+                                "Timed out waiting to release first schedule mutation",
+                                allowFirstWriteToContinue.await(5, TimeUnit.SECONDS),
+                            )
+                        }
+                        return config
+                    }
+                }
+            },
+        ) { harness ->
+            harness.prefs.clearRecords()
+            gateNextScheduleRead.set(1)
+
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateSchedule(
+                    frequency = ScheduleFrequency.WEEKLY,
+                    wifiOnlyForDriveMirror = true,
+                    chargingOnly = true,
+                    hourOfDay = 4,
+                    minute = 45,
+                    skipScheduledIfUnchanged = true,
+                )
+            }
+            assertTrue(
+                "Timed out waiting for schedule mutation to enter IO read",
+                firstReadEntered.await(5, TimeUnit.SECONDS),
+            )
+
+            // Fire a concurrent retention update while the first schedule write is still holding scheduleMutationMutex.
+            harness.runOnMainBlocking {
+                harness.viewModel.onUpdateRetentionPolicy(BackupRetentionMode.DAYS, 45)
+            }
+            // Give the second coroutine a moment to queue on the mutex; it must not write before the first completes.
+            Thread.sleep(50)
+            assertEquals(0, harness.prefs.scheduleWrites.size)
+
+            allowFirstWriteToContinue.countDown()
+            harness.awaitCondition { harness.prefs.scheduleWrites.size == 2 }
+            harness.drainIoAndMain()
+
+            val persisted = harness.baseRepo.getScheduleConfig()
+            assertEquals(ScheduleFrequency.WEEKLY, persisted.frequency)
+            assertTrue(persisted.wifiOnlyForDriveMirror)
+            assertTrue(persisted.chargingOnly)
+            assertEquals(4, persisted.hourOfDay)
+            assertEquals(45, persisted.minute)
+            assertTrue(persisted.skipScheduledIfUnchanged)
+            assertEquals(BackupRetentionMode.DAYS, persisted.retentionMode)
+            assertEquals(45, persisted.maxAgeDays)
+            assertEquals(2, harness.prefs.scheduleWrites.size)
+            assertTrue(harness.prefs.scheduleWrites.all { it.threadName.startsWith(harness.ioThreadPrefix) })
+            assertTrue("Expected zero SharedPreferences.Editor.commit() calls", harness.prefs.commitThreads.isEmpty())
+        }
     }
 
     @Test
@@ -621,3 +824,194 @@ private fun daysRetentionMmsSource(
                 )
             }
     }
+
+@Suppress("LongParameterList")
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun withScheduleViewModelHarness(
+    context: Application,
+    tempFolder: TemporaryFolder,
+    prefsName: String,
+    ioThreads: Int = 1,
+    repoDecorator: (BackupConfigRepository) -> BackupConfigRepository = { it },
+    block: (ScheduleViewModelHarness) -> Unit,
+) {
+    val ioThreadPrefix = "n955-vm-io"
+    val ioCounter = AtomicInteger(0)
+    val viewModelStore = ViewModelStore()
+    val mainExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "n955-vm-main") }
+    val ioExecutor = Executors.newFixedThreadPool(ioThreads) { r -> Thread(r, "$ioThreadPrefix-${ioCounter.incrementAndGet()}") }
+    val mainDispatcher = mainExecutor.asCoroutineDispatcher()
+    val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+    Dispatchers.setMain(mainDispatcher)
+
+    try {
+        val recordingPrefs = RecordingScheduleSharedPreferences(context.getSharedPreferences(prefsName, Context.MODE_PRIVATE))
+        val aesKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val credDir = File(context.noBackupFilesDir, "${prefsName}_creds").apply { mkdirs() }
+        val baseRepo =
+            SharedPrefsBackupConfigRepository(
+                context = context,
+                prefs = recordingPrefs,
+                credentialStore = KeystoreBackupCredentialStore(noBackupDir = credDir, wrappingKeyProvider = { aesKey }),
+                registerErasureHook = false,
+            )
+        val hydratedLatch = CountDownLatch(1)
+        val decoratedRepo =
+            repoDecorator(
+                object : BackupConfigRepository by baseRepo {
+                    override fun getScheduleConfig(): BackupScheduleConfig = baseRepo.getScheduleConfig().also { hydratedLatch.countDown() }
+                },
+            )
+        val viewModel =
+            buildScheduleTestViewModel(
+                context = context,
+                safDir = tempFolder.newFolder("${prefsName}_saf"),
+                viewModelStore = viewModelStore,
+                repo = decoratedRepo,
+                mainDispatcher = mainDispatcher,
+                ioDispatcher = ioDispatcher,
+            )
+        assertTrue("Timed out waiting for initial ViewModel hydration", hydratedLatch.await(5, TimeUnit.SECONDS))
+        val harness = ScheduleViewModelHarness(viewModel, baseRepo, recordingPrefs, mainExecutor, ioExecutor, ioThreadPrefix)
+        harness.drainIoAndMain()
+        recordingPrefs.clearRecords()
+        block(harness)
+    } finally {
+        tearDownBackupViewModelTest(viewModelStore = viewModelStore, ioExecutor, mainExecutor)
+    }
+}
+
+@Suppress("LongParameterList")
+private fun buildScheduleTestViewModel(
+    context: Application,
+    safDir: File,
+    viewModelStore: ViewModelStore,
+    repo: BackupConfigRepository,
+    mainDispatcher: CoroutineDispatcher,
+    ioDispatcher: CoroutineDispatcher,
+): BackupSettingsViewModel {
+    val logger = PrivacySafeLogger()
+    val dispatchers =
+        object : DispatcherProvider {
+            override val io: CoroutineDispatcher = ioDispatcher
+            override val default: CoroutineDispatcher = ioDispatcher
+            override val main: CoroutineDispatcher = mainDispatcher
+        }
+    val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(safDir), logger)
+    return registerBackupViewModelInStore(
+        viewModelStore,
+        BackupSettingsViewModel(
+            configRepository = repo,
+            orchestrator =
+                BackupOrchestrator(
+                    configRepository = repo,
+                    safStorage = safStorage,
+                    driveSyncClient = NoOpDriveSyncClient,
+                    logger = logger,
+                    dispatcherProvider = dispatchers,
+                ),
+            restoreManager =
+                BackupRestoreManager(
+                    store = InMemorySmsRestoreStore(),
+                    logger = logger,
+                    dispatcherProvider = dispatchers,
+                ),
+            dispatcherProvider = dispatchers,
+            options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = ioDispatcher),
+            safStorage = safStorage,
+            resources = context.resources,
+        ),
+    )
+}
+
+private class ScheduleViewModelHarness(
+    val viewModel: BackupSettingsViewModel,
+    val baseRepo: SharedPrefsBackupConfigRepository,
+    val prefs: RecordingScheduleSharedPreferences,
+    private val mainExecutor: ExecutorService,
+    private val ioExecutor: ExecutorService,
+    val ioThreadPrefix: String,
+) {
+    fun runOnMainBlocking(block: () -> Unit) {
+        mainExecutor.submit(block).get(5, TimeUnit.SECONDS)
+    }
+
+    fun drainIoAndMain() {
+        repeat(3) {
+            ioExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            mainExecutor.submit {}.get(5, TimeUnit.SECONDS)
+        }
+    }
+
+    fun awaitCondition(
+        timeoutMs: Long = 5_000L,
+        predicate: () -> Boolean,
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!predicate()) {
+            assertTrue("Condition was not satisfied within ${timeoutMs}ms", System.currentTimeMillis() < deadline)
+            Thread.sleep(10)
+        }
+    }
+
+    fun assertSingleIoApplyWrite() {
+        assertEquals(1, prefs.scheduleWrites.size)
+        val write = prefs.scheduleWrites.single()
+        assertTrue(write.threadName.startsWith(ioThreadPrefix))
+        assertFalse(write.usedCommit)
+        assertTrue("Expected zero SharedPreferences.Editor.commit() calls", prefs.commitThreads.isEmpty())
+    }
+}
+
+private data class ScheduleWriteRecord(
+    val threadName: String,
+    val usedCommit: Boolean,
+)
+
+private class RecordingScheduleSharedPreferences(
+    private val delegate: SharedPreferences,
+) : SharedPreferences by delegate {
+    val scheduleWrites = CopyOnWriteArrayList<ScheduleWriteRecord>()
+    val commitThreads = CopyOnWriteArrayList<String>()
+
+    fun clearRecords() {
+        scheduleWrites.clear()
+        commitThreads.clear()
+    }
+
+    override fun edit(): SharedPreferences.Editor = RecordingEditor(delegate.edit())
+
+    private inner class RecordingEditor(
+        private val editorDelegate: SharedPreferences.Editor,
+    ) : SharedPreferences.Editor by editorDelegate {
+        private var wroteScheduleConfig = false
+
+        override fun putString(
+            key: String?,
+            value: String?,
+        ): SharedPreferences.Editor {
+            if (key == SharedPrefsBackupConfigRepository.KEY_SCHEDULE_CONFIG) {
+                wroteScheduleConfig = true
+            }
+            editorDelegate.putString(key, value)
+            return this
+        }
+
+        override fun commit(): Boolean {
+            val threadName = Thread.currentThread().name
+            commitThreads += threadName
+            if (wroteScheduleConfig) {
+                scheduleWrites += ScheduleWriteRecord(threadName = threadName, usedCommit = true)
+            }
+            return editorDelegate.commit()
+        }
+
+        override fun apply() {
+            val threadName = Thread.currentThread().name
+            if (wroteScheduleConfig) {
+                scheduleWrites += ScheduleWriteRecord(threadName = threadName, usedCommit = false)
+            }
+            editorDelegate.apply()
+        }
+    }
+}

@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
+import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -624,12 +626,14 @@ class BackupSettingsViewModel
             }
         }
 
+        @Suppress("LongParameterList")
         fun onUpdateSchedule(
             frequency: ScheduleFrequency,
             wifiOnlyForDriveMirror: Boolean,
             chargingOnly: Boolean? = null,
             hourOfDay: Int? = null,
             minute: Int? = null,
+            skipScheduledIfUnchanged: Boolean? = null,
         ) {
             if (hourOfDay != null) {
                 require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
@@ -647,6 +651,8 @@ class BackupSettingsViewModel
                             chargingOnly = chargingOnly ?: it.scheduleConfig.chargingOnly,
                             hourOfDay = hourOfDay ?: it.scheduleConfig.hourOfDay,
                             minute = minute ?: it.scheduleConfig.minute,
+                            skipScheduledIfUnchanged =
+                                skipScheduledIfUnchanged ?: it.scheduleConfig.skipScheduledIfUnchanged,
                         ),
                 )
             }
@@ -661,6 +667,8 @@ class BackupSettingsViewModel
                                 chargingOnly = chargingOnly ?: current.chargingOnly,
                                 hourOfDay = hourOfDay ?: current.hourOfDay,
                                 minute = minute ?: current.minute,
+                                skipScheduledIfUnchanged =
+                                    skipScheduledIfUnchanged ?: current.skipScheduledIfUnchanged,
                             )
                         configRepository.updateScheduleConfig(updated)
                         onScheduleUpdated(updated)
@@ -2088,11 +2096,39 @@ class BackupSettingsViewModel
         }
 
         fun onUpdateRetention(keepLastN: Int) {
-            _uiState.update { it.copy(showRetentionDialog = false) }
+            onUpdateRetentionPolicy(BackupRetentionMode.COUNT, keepLastN)
+        }
+
+        fun onUpdateRetentionPolicy(
+            mode: BackupRetentionMode,
+            value: Int,
+        ) {
+            fun BackupScheduleConfig.withUpdatedRetention(): BackupScheduleConfig =
+                when (mode) {
+                    BackupRetentionMode.COUNT ->
+                        copy(
+                            retentionMode = BackupRetentionMode.COUNT,
+                            keepLastN = value.coerceAtLeast(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES),
+                        )
+                    BackupRetentionMode.DAYS ->
+                        copy(
+                            retentionMode = BackupRetentionMode.DAYS,
+                            maxAgeDays = value.coerceAtLeast(1),
+                        )
+                }
+
+            _uiState.update {
+                it.copy(
+                    showRetentionDialog = false,
+                    scheduleConfig = it.scheduleConfig.withUpdatedRetention(),
+                )
+            }
             viewModelScope.launch {
-                withContext(effectiveIoDispatcher) {
-                    val updated = configRepository.getScheduleConfig().copy(keepLastN = keepLastN)
-                    configRepository.updateScheduleConfig(updated)
+                scheduleMutationMutex.withLock {
+                    withContext(effectiveIoDispatcher) {
+                        val updated = configRepository.getScheduleConfig().withUpdatedRetention()
+                        configRepository.updateScheduleConfig(updated)
+                    }
                 }
                 refreshStateSuspend()
             }
