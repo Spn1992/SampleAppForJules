@@ -214,6 +214,7 @@ fun OffersRoute(
     activeSimLabel: String? = null,
     resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)? = null,
     onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> Boolean)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -265,6 +266,7 @@ fun OffersRoute(
         onSendStopSms = onSendStopSms,
         onRecordPromoOptOut = viewModel::recordPromoOptOut,
         onUndoPromoOptOut = viewModel::undoPromoOptOut,
+        snackbarHostState = snackbarHostState,
     )
 }
 
@@ -306,10 +308,10 @@ fun OffersScreen(
     onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> Boolean)? = null,
     onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)? = null,
     onUndoPromoOptOut: ((senderAddress: String) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
     var showBrandPickerSheet by remember { mutableStateOf(false) }

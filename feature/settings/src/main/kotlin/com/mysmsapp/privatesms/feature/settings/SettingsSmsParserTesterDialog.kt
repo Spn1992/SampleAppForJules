@@ -82,12 +82,6 @@ internal fun SettingsSmsParserTesterSheet(
 ) {
     FlagSecureScreenEffect(enabled = true)
 
-    LaunchedEffect(isFinanceLocked) {
-        if (!isFinanceLocked) {
-            onLoadRecentLocalSms()
-        }
-    }
-
     var sender by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var diagnostic by remember { mutableStateOf<SmsExtractionDiagnostic?>(null) }
@@ -97,6 +91,20 @@ internal fun SettingsSmsParserTesterSheet(
     var selectedAmountIndex by remember { mutableStateOf<Int?>(null) }
     var ruleError by remember { mutableStateOf<CustomSmsParserRuleValidationError?>(null) }
     var ruleSaved by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isFinanceLocked) {
+        if (isFinanceLocked) {
+            sender = ""
+            body = ""
+            diagnostic = null
+            showInlineRuleForm = false
+            selectedAmountIndex = null
+            ruleError = null
+            ruleSaved = false
+        } else {
+            onLoadRecentLocalSms()
+        }
+    }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,

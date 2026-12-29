@@ -35,6 +35,8 @@ interface PassbookNetWorthStore {
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): PassbookManualAccount?
 
     @Suppress("LongParameterList")
@@ -46,6 +48,8 @@ interface PassbookNetWorthStore {
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): Boolean
 
     fun setManualAccountHidden(
@@ -92,6 +96,8 @@ class InMemoryPassbookNetWorthStore(
         currentBalancePaise: Long,
         currencyCode: String,
         note: String?,
+        aprBps: Int?,
+        minimumMonthlyPaymentPaise: Long?,
     ): PassbookManualAccount? {
         val transition =
             PassbookNetWorthStateTransitions.createManualAccount(
@@ -104,6 +110,8 @@ class InMemoryPassbookNetWorthStore(
                 currentBalancePaise = currentBalancePaise,
                 currencyCode = currencyCode,
                 note = note,
+                aprBps = aprBps,
+                minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
             )
         if (transition.value != null) {
             _manualAccounts.value = transition.accounts
@@ -119,6 +127,8 @@ class InMemoryPassbookNetWorthStore(
         currentBalancePaise: Long,
         currencyCode: String,
         note: String?,
+        aprBps: Int?,
+        minimumMonthlyPaymentPaise: Long?,
     ): Boolean {
         val transition =
             PassbookNetWorthStateTransitions.updateManualAccount(
@@ -131,6 +141,8 @@ class InMemoryPassbookNetWorthStore(
                 currentBalancePaise = currentBalancePaise,
                 currencyCode = currencyCode,
                 note = note,
+                aprBps = aprBps,
+                minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
             )
         if (transition.value) {
             _manualAccounts.value = transition.accounts
@@ -289,6 +301,8 @@ class RoomPassbookNetWorthStore(
         currentBalancePaise: Long,
         currencyCode: String,
         note: String?,
+        aprBps: Int?,
+        minimumMonthlyPaymentPaise: Long?,
     ): PassbookManualAccount? =
         coordinator.withLock {
             val transition =
@@ -302,6 +316,8 @@ class RoomPassbookNetWorthStore(
                     currentBalancePaise = currentBalancePaise,
                     currencyCode = currencyCode,
                     note = note,
+                    aprBps = aprBps,
+                    minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
                 )
             val created = transition.value ?: return@withLock null
             _manualAccounts.value = transition.accounts
@@ -317,6 +333,8 @@ class RoomPassbookNetWorthStore(
         currentBalancePaise: Long,
         currencyCode: String,
         note: String?,
+        aprBps: Int?,
+        minimumMonthlyPaymentPaise: Long?,
     ): Boolean =
         coordinator.withLock {
             val transition =
@@ -330,6 +348,8 @@ class RoomPassbookNetWorthStore(
                     currentBalancePaise = currentBalancePaise,
                     currencyCode = currencyCode,
                     note = note,
+                    aprBps = aprBps,
+                    minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
                 )
             if (!transition.value) return@withLock false
             val updated = transition.accounts.first { it.accountId == accountId }
@@ -457,11 +477,16 @@ internal object PassbookNetWorthStateTransitions {
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): ManualAccountTransition<PassbookManualAccount?> {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty() || currentBalancePaise < 0L) {
             return ManualAccountTransition(accounts = accounts, value = null)
         }
+        val resolvedTerms =
+            resolveLiabilityTerms(side, aprBps, minimumMonthlyPaymentPaise)
+                ?: return ManualAccountTransition(accounts = accounts, value = null)
         val now = clockMillis()
         val normalizedCategory =
             if (category.side == side) category else PassbookManualAccountCategory.defaultFor(side)
@@ -475,6 +500,8 @@ internal object PassbookNetWorthStateTransitions {
                 currencyCode = normalizeCurrencyCode(currencyCode),
                 note = note?.trim()?.takeIf { it.isNotEmpty() },
                 isHidden = false,
+                aprBps = resolvedTerms.first,
+                minimumMonthlyPaymentPaise = resolvedTerms.second,
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
@@ -495,11 +522,16 @@ internal object PassbookNetWorthStateTransitions {
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): ManualAccountTransition<Boolean> {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty() || currentBalancePaise < 0L) {
             return ManualAccountTransition(accounts = accounts, value = false)
         }
+        val resolvedTerms =
+            resolveLiabilityTerms(side, aprBps, minimumMonthlyPaymentPaise)
+                ?: return ManualAccountTransition(accounts = accounts, value = false)
         val existing =
             accounts.firstOrNull { it.accountId == accountId }
                 ?: return ManualAccountTransition(accounts = accounts, value = false)
@@ -513,10 +545,29 @@ internal object PassbookNetWorthStateTransitions {
                 currentBalancePaise = currentBalancePaise,
                 currencyCode = normalizeCurrencyCode(currencyCode),
                 note = note?.trim()?.takeIf { it.isNotEmpty() },
+                aprBps = resolvedTerms.first,
+                minimumMonthlyPaymentPaise = resolvedTerms.second,
                 updatedAtEpochMillis = clockMillis(),
             )
         val next = accounts.map { if (it.accountId == accountId) updated else it }.sortedManualAccounts()
         return ManualAccountTransition(accounts = next, value = true)
+    }
+
+    private fun resolveLiabilityTerms(
+        side: PassbookManualAccountSide,
+        aprBps: Int?,
+        minimumMonthlyPaymentPaise: Long?,
+    ): Pair<Int?, Long?>? {
+        if (side == PassbookManualAccountSide.ASSET) {
+            return null to null
+        }
+        if (aprBps != null && aprBps !in MIN_LIABILITY_APR_BPS..MAX_LIABILITY_APR_BPS) {
+            return null
+        }
+        if (minimumMonthlyPaymentPaise != null && minimumMonthlyPaymentPaise < 0L) {
+            return null
+        }
+        return aprBps to minimumMonthlyPaymentPaise
     }
 
     fun setManualAccountHidden(
@@ -662,6 +713,9 @@ private fun PassbookManualAccountEntity.toDomain(): PassbookManualAccount {
         currencyCode = currencyCode,
         note = note,
         isHidden = isHidden,
+        aprBps = if (parsedSide == PassbookManualAccountSide.LIABILITY) aprBps else null,
+        minimumMonthlyPaymentPaise =
+            if (parsedSide == PassbookManualAccountSide.LIABILITY) minimumMonthlyPaymentPaise else null,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )
@@ -677,6 +731,9 @@ private fun PassbookManualAccount.toEntity(): PassbookManualAccountEntity =
         currencyCode = currencyCode,
         note = note,
         isHidden = isHidden,
+        aprBps = if (side == PassbookManualAccountSide.LIABILITY) aprBps else null,
+        minimumMonthlyPaymentPaise =
+            if (side == PassbookManualAccountSide.LIABILITY) minimumMonthlyPaymentPaise else null,
         createdAtEpochMillis = createdAtEpochMillis,
         updatedAtEpochMillis = updatedAtEpochMillis,
     )

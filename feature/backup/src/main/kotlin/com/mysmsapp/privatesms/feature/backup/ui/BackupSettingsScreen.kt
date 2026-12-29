@@ -3468,6 +3468,19 @@ internal fun ScheduleFrequency.labelRes(): Int =
         ScheduleFrequency.MANUAL -> R.string.backup_schedule_frequency_manual
     }
 
+internal fun formatBackupRetentionSummary(
+    config: BackupScheduleConfig,
+    resources: Resources? = null,
+): String =
+    when (config.retentionMode) {
+        BackupRetentionMode.COUNT ->
+            resources?.getString(R.string.backup_retention_keep_last, config.keepLastN)
+                ?: "Keep last ${config.keepLastN} encrypted backups"
+        BackupRetentionMode.DAYS ->
+            resources?.getString(R.string.backup_retention_keep_days, config.maxAgeDays)
+                ?: "Keep backups for ${config.maxAgeDays} days"
+    }
+
 @Suppress("LongParameterList")
 internal fun formatBackupScheduleSummary(
     config: BackupScheduleConfig,
@@ -3661,7 +3674,13 @@ private fun collectBackupScheduleConstraints(
             add(resolveScheduleConstraintLabel(resources, R.string.backup_schedule_summary_wifi_only, "Wi-Fi only"))
         }
         if (isScheduled && config.skipScheduledIfUnchanged) {
-            add("Skip if unchanged")
+            add(
+                resolveScheduleConstraintLabel(
+                    resources,
+                    R.string.backup_schedule_summary_skip_unchanged,
+                    "Skip if unchanged",
+                ),
+            )
         }
     }
 }

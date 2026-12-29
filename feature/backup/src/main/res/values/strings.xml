@@ -258,6 +258,7 @@
     <string name="backup_schedule_summary_battery_not_low">Battery not low</string>
     <string name="backup_schedule_summary_device_idle">Device idle</string>
     <string name="backup_schedule_summary_wifi_only">Wi-Fi only</string>
+    <string name="backup_schedule_summary_skip_unchanged">Skip if unchanged</string>
     <string name="backup_schedule_time_label">Backup time</string>
     <string name="backup_schedule_time_picker_title">Choose backup time</string>
     <string name="backup_schedule_time_picker_confirm">Set time</string>

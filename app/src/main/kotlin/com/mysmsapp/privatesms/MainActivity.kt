@@ -87,6 +87,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -122,6 +123,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -197,6 +199,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsExtendedFloatingActionButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderPalette
 import com.mysmsapp.privatesms.core.designsystem.theme.CustomFolderStyle
@@ -1751,25 +1754,14 @@ class MainActivity : FragmentActivity() {
                                                     ),
                                                 undoAction = {
                                                     resumeScope.launchGuarded(Dispatchers.IO) {
-                                                        val candidateKeys =
-                                                            SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+                                                        val restored =
+                                                            unarchiveConversationThread(
                                                                 threadId = archivedThreadId,
                                                                 senderAddress = archivedSenderAddress,
-                                                                includeSenderKeysWithThreadId = true,
-                                                                includeLowercaseRawSender = true,
+                                                                privateSmsDatabase = privateSmsDatabase.get(),
+                                                                backgroundInboxSorter = backgroundInboxSorter,
                                                             )
-                                                        if (candidateKeys.isEmpty()) return@launchGuarded
-                                                        val undoResult =
-                                                            runSuspendCatching {
-                                                                privateSmsDatabase
-                                                                    .get()
-                                                                    .threadTriageStateDao()
-                                                                    .clearArchivedForThreadKeys(
-                                                                        threadKeys = candidateKeys,
-                                                                        updatedAtMillis = System.currentTimeMillis(),
-                                                                    )
-                                                            }
-                                                        if (undoResult.isFailure) {
+                                                        if (!restored) {
                                                             withContext(Dispatchers.Main) {
                                                                 showInboxStatus(
                                                                     message =
@@ -1779,8 +1771,6 @@ class MainActivity : FragmentActivity() {
                                                                     isError = true,
                                                                 )
                                                             }
-                                                        } else {
-                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
                                                         }
                                                     }
                                                 },
@@ -3093,9 +3083,24 @@ class MainActivity : FragmentActivity() {
                                             liveFontScale = conversationState.chatFontScale,
                                         )
 
+                                    val conversationSnackbarHostState = remember { SnackbarHostState() }
+
                                     ConsumeComposeExitConfirmationEffect(
                                         backStackEntry = backStackEntry,
                                         onConfirmation = conversationViewModel::showActionFeedback,
+                                    )
+
+                                    ConsumeConversationArchivedExitSnackbarEffect(
+                                        backStackEntry = backStackEntry,
+                                        snackbarHostState = conversationSnackbarHostState,
+                                        onUndoArchive = { archivedThreadId, archivedSenderAddress ->
+                                            unarchiveConversationThread(
+                                                threadId = archivedThreadId,
+                                                senderAddress = archivedSenderAddress,
+                                                privateSmsDatabase = privateSmsDatabase.get(),
+                                                backgroundInboxSorter = backgroundInboxSorter,
+                                            )
+                                        },
                                     )
 
                                     LaunchedEffect(roleRefreshGeneration) {
@@ -3259,6 +3264,7 @@ class MainActivity : FragmentActivity() {
                                         hostIsSmsRoleHeld = isRoleHeld,
                                         roleRefreshTrigger = roleRefreshGeneration,
                                         onRoleStateRefreshed = { currentlyHeld -> isRoleHeld = currentlyHeld },
+                                        snackbarHostState = conversationSnackbarHostState,
                                         chatFontScale = effectiveChatFontScaleState.fontScale,
                                         onChatFontScaleChanged = { scale ->
                                             effectiveChatFontScaleState.markLocalPinch()
@@ -3525,7 +3531,20 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                composable<OffersDestination> {
+                                composable<OffersDestination> { offersBackStackEntry ->
+                                    val offersSnackbarHostState = remember { SnackbarHostState() }
+                                    ConsumeConversationArchivedExitSnackbarEffect(
+                                        backStackEntry = offersBackStackEntry,
+                                        snackbarHostState = offersSnackbarHostState,
+                                        onUndoArchive = { archivedThreadId, archivedSenderAddress ->
+                                            unarchiveConversationThread(
+                                                threadId = archivedThreadId,
+                                                senderAddress = archivedSenderAddress,
+                                                privateSmsDatabase = privateSmsDatabase.get(),
+                                                backgroundInboxSorter = backgroundInboxSorter,
+                                            )
+                                        },
+                                    )
                                     val offersIsSmsRoleHeld = smsRoleController.isSmsRoleHeld()
                                     val offersActiveSimLabel by
                                         produceState<String?>(initialValue = null, key1 = activeSimProvider) {
@@ -3540,6 +3559,7 @@ class MainActivity : FragmentActivity() {
                                         }
                                     OffersRoute(
                                         onBackClick = { navController.popBackStack() },
+                                        snackbarHostState = offersSnackbarHostState,
                                         onOpenSourceSms = { smsId, senderAddress ->
                                             navController.navigate(
                                                 AppRoutes.conversationRoute(
@@ -7584,13 +7604,100 @@ internal fun deliverConversationArchivedExit(
     if (threadId <= 0L && normalizedSender.isEmpty()) return
     val targetEntry =
         navController.previousBackStackEntry
-            ?.takeIf { it.destination.hasRoute<AppRoutes.Inbox>() }
             ?: runCatching { navController.getBackStackEntry<AppRoutes.Inbox>() }.getOrNull()
             ?: return
     targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_THREAD_ID_KEY] = threadId
     targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_SENDER_KEY] = normalizedSender
     targetEntry.savedStateHandle[CONVERSATION_ARCHIVED_NONCE_KEY] =
         nextConversationArchivedNonce.getAndIncrement()
+}
+
+internal suspend fun unarchiveConversationThread(
+    threadId: Long,
+    senderAddress: String,
+    privateSmsDatabase: PrivateSmsDatabase,
+    backgroundInboxSorter: BackgroundInboxSorter,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Boolean {
+    val candidateKeys =
+        SenderAddressNormalizer.DEFAULT.buildCandidateThreadKeys(
+            threadId = threadId,
+            senderAddress = senderAddress,
+            includeSenderKeysWithThreadId = true,
+            includeLowercaseRawSender = true,
+        )
+    if (candidateKeys.isEmpty()) return true
+    val undoResult =
+        withContext(ioDispatcher) {
+            runSuspendCatching {
+                privateSmsDatabase
+                    .threadTriageStateDao()
+                    .clearArchivedForThreadKeys(
+                        threadKeys = candidateKeys,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+            }
+        }
+    if (undoResult.isFailure) return false
+    backgroundInboxSorter.refreshInboxIfAuthorized()
+    return true
+}
+
+internal suspend fun showConversationArchivedUndoSnackbar(
+    snackbarHostState: SnackbarHostState,
+    accessibilityManager: AccessibilityManager?,
+    context: Context,
+    onUndo: suspend () -> Boolean,
+): Boolean {
+    snackbarHostState.currentSnackbarData?.dismiss()
+    val result =
+        showAccessibleActionSnackbar(
+            snackbarHostState = snackbarHostState,
+            accessibilityManager = accessibilityManager,
+            message =
+                context.resources.getQuantityString(
+                    R.plurals.inbox_feedback_archived_conversations,
+                    1,
+                    1,
+                ),
+            actionLabel = context.getString(R.string.action_undo),
+        )
+    if (result != SnackbarResult.ActionPerformed) {
+        return false
+    }
+    val restored = onUndo()
+    if (!restored) {
+        showAccessibleActionSnackbar(
+            snackbarHostState = snackbarHostState,
+            accessibilityManager = accessibilityManager,
+            message = context.getString(R.string.inbox_feedback_update_conversations_failed),
+        )
+    }
+    return true
+}
+
+@Composable
+internal fun ConsumeConversationArchivedExitSnackbarEffect(
+    backStackEntry: NavBackStackEntry,
+    snackbarHostState: SnackbarHostState,
+    onUndoArchive: suspend (threadId: Long, senderAddress: String) -> Boolean,
+) {
+    val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
+    val scope = rememberCoroutineScope()
+    ConsumeConversationArchivedExitEffect(
+        backStackEntry = backStackEntry,
+        onArchived = { archivedThreadId, archivedSenderAddress ->
+            scope.launch {
+                showConversationArchivedUndoSnackbar(
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    context = context,
+                    onUndo = { onUndoArchive(archivedThreadId, archivedSenderAddress) },
+                )
+            }
+        },
+    )
 }
 
 @Composable

@@ -40,6 +40,11 @@ internal object PassbookManualAccountsTestTags {
     const val BALANCE_REVEAL_BUTTON = "passbook_manual_accounts_balance_reveal"
     const val BALANCE_PRIVACY_HINT = "passbook_manual_accounts_balance_privacy_hint"
     const val BALANCE_ERROR = "passbook_manual_accounts_balance_error"
+    const val APR_INPUT = "passbook_manual_accounts_apr_input"
+    const val APR_ERROR = "passbook_manual_accounts_apr_error"
+    const val MIN_PAYMENT_INPUT = "passbook_manual_accounts_min_payment_input"
+    const val MIN_PAYMENT_REVEAL_BUTTON = "passbook_manual_accounts_min_payment_reveal"
+    const val MIN_PAYMENT_ERROR = "passbook_manual_accounts_min_payment_error"
     const val NOTE_INPUT = "passbook_manual_accounts_note_input"
     const val SAVE_BUTTON = "passbook_manual_accounts_save_button"
     const val CANCEL_BUTTON = "passbook_manual_accounts_cancel_button"
@@ -62,10 +67,15 @@ internal data class ManualAccountEditorDraft(
     val name: String = "",
     val note: String = "",
     val savedBalancePaise: Long? = null,
+    val aprInput: String = "",
+    val savedMinMonthlyPaymentPaise: Long? = null,
     val nameInvalid: Boolean = false,
     val balanceInvalid: Boolean = false,
+    val aprInvalid: Boolean = false,
+    val minPaymentInvalid: Boolean = false,
 )
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookManualAccountsSection(
     manualAccounts: List<PassbookManualAccount>,
@@ -81,6 +91,7 @@ internal fun PassbookManualAccountsSection(
     onToggleHidden: (String, Boolean) -> Unit,
     onRequestDelete: (PassbookManualAccount) -> Unit,
     modifier: Modifier = Modifier,
+    minPaymentState: PassbookPrivacyAmountState? = null,
 ) {
     Column(
         modifier =
@@ -116,6 +127,7 @@ internal fun PassbookManualAccountsSection(
             ManualAccountEditorForm(
                 draft = draft,
                 balanceState = balanceState,
+                minPaymentState = minPaymentState,
                 onDraftChange = onDraftChange,
                 onSave = onSaveDraft,
                 onCancel = onCancelEditor,
@@ -145,10 +157,12 @@ internal fun PassbookManualAccountsSection(
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun ManualAccountEditorForm(
     draft: ManualAccountEditorDraft,
     balanceState: PassbookPrivacyAmountState,
+    minPaymentState: PassbookPrivacyAmountState?,
     onDraftChange: (ManualAccountEditorDraft) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
@@ -181,7 +195,16 @@ private fun ManualAccountEditorForm(
                             } else {
                                 PassbookManualAccountCategory.defaultFor(PassbookManualAccountSide.ASSET)
                             }
-                        onDraftChange(draft.copy(side = PassbookManualAccountSide.ASSET, category = nextCategory))
+                        onDraftChange(
+                            draft.copy(
+                                side = PassbookManualAccountSide.ASSET,
+                                category = nextCategory,
+                                aprInput = "",
+                                savedMinMonthlyPaymentPaise = null,
+                                aprInvalid = false,
+                                minPaymentInvalid = false,
+                            ),
+                        )
                     },
                     role = Role.RadioButton,
                     label = { Text(text = stringResource(R.string.passbook_manual_accounts_side_asset)) },
@@ -264,6 +287,14 @@ private fun ManualAccountEditorForm(
                 hintTestTag = PassbookManualAccountsTestTags.BALANCE_PRIVACY_HINT,
             )
 
+            if (draft.side == PassbookManualAccountSide.LIABILITY) {
+                ManualAccountLiabilityTermsFields(
+                    draft = draft,
+                    minPaymentState = minPaymentState,
+                    onDraftChange = onDraftChange,
+                )
+            }
+
             PrivateSmsLabeledTextField(
                 value = draft.note,
                 onValueChange = { onDraftChange(draft.copy(note = it)) },
@@ -301,6 +332,53 @@ private fun ManualAccountEditorForm(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ManualAccountLiabilityTermsFields(
+    draft: ManualAccountEditorDraft,
+    minPaymentState: PassbookPrivacyAmountState?,
+    onDraftChange: (ManualAccountEditorDraft) -> Unit,
+) {
+    PrivateSmsLabeledTextField(
+        value = draft.aprInput,
+        onValueChange = { onDraftChange(draft.copy(aprInput = it, aprInvalid = false)) },
+        label = stringResource(R.string.passbook_manual_accounts_apr_label),
+        placeholder = stringResource(R.string.passbook_manual_accounts_apr_placeholder),
+        errorMessage =
+            if (draft.aprInvalid) {
+                stringResource(R.string.passbook_manual_accounts_apr_error)
+            } else {
+                null
+            },
+        errorTestTag = PassbookManualAccountsTestTags.APR_ERROR,
+        singleLine = true,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookManualAccountsTestTags.APR_INPUT),
+    )
+
+    if (minPaymentState != null) {
+        PassbookPrivacyAmountField(
+            state = minPaymentState,
+            label = stringResource(R.string.passbook_manual_accounts_min_payment_label),
+            placeholder = stringResource(R.string.passbook_manual_accounts_min_payment_placeholder),
+            privacyHint = stringResource(R.string.passbook_manual_accounts_balance_privacy_hint),
+            revealContentDescription = stringResource(R.string.passbook_manual_accounts_balance_privacy_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_manual_accounts_balance_privacy_hide_cd),
+            errorMessage =
+                if (draft.minPaymentInvalid) {
+                    stringResource(R.string.passbook_manual_accounts_min_payment_error)
+                } else {
+                    null
+                },
+            onUserValueChange = { onDraftChange(draft.copy(minPaymentInvalid = false)) },
+            inputTestTag = PassbookManualAccountsTestTags.MIN_PAYMENT_INPUT,
+            errorTestTag = PassbookManualAccountsTestTags.MIN_PAYMENT_ERROR,
+            revealButtonTestTag = PassbookManualAccountsTestTags.MIN_PAYMENT_REVEAL_BUTTON,
+        )
     }
 }
 
@@ -366,6 +444,12 @@ private fun ManualAccountListRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (account.side == PassbookManualAccountSide.LIABILITY) {
+                    ManualAccountLiabilityTermsSummary(
+                        account = account,
+                        hideBalances = hideBalances,
+                    )
+                }
             }
             PassbookMaskedAmountText(
                 paise = account.currentBalancePaise,
@@ -426,6 +510,46 @@ private fun ManualAccountListRow(
         }
     }
 }
+
+@Composable
+private fun ManualAccountLiabilityTermsSummary(
+    account: PassbookManualAccount,
+    hideBalances: Boolean,
+) {
+    val aprText = account.aprBps?.let(::formatAprPercentFromBps)
+    val minPayDisplay =
+        account.minimumMonthlyPaymentPaise?.let { minPaise ->
+            passbookMaskedAmountDisplay(
+                paise = minPaise,
+                hideBalances = hideBalances,
+                currencyCode = account.currencyCode,
+            )
+        }
+    val visualText = formatLiabilityTermsLabel(aprText, minPayDisplay?.visualText) ?: return
+    val spokenText = formatLiabilityTermsLabel(aprText, minPayDisplay?.spokenText) ?: return
+    PassbookMaskedText(
+        visualText = visualText,
+        spokenText = spokenText,
+        isMasked = hideBalances && minPayDisplay != null,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun formatLiabilityTermsLabel(
+    aprText: String?,
+    minPayText: String?,
+): String? =
+    when {
+        aprText != null && minPayText != null ->
+            stringResource(R.string.passbook_manual_accounts_liability_terms_meta, aprText, minPayText)
+        aprText != null ->
+            stringResource(R.string.passbook_manual_accounts_liability_apr_only_meta, aprText)
+        minPayText != null ->
+            stringResource(R.string.passbook_manual_accounts_liability_min_only_meta, minPayText)
+        else -> null
+    }
 
 @Composable
 internal fun DeleteManualAccountConfirmDialog(

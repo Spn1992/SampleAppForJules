@@ -29,6 +29,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -367,9 +369,10 @@ class ComposeScreenDualSimAndSegmentsTest {
                             showScheduleSheet = true,
                             selectedPreset = SchedulePresetOption.TOMORROW_MORNING,
                             customScheduledEpochMillis =
-                                SchedulePresetCalculator.computePresetEpochMillis(
-                                    SchedulePresetOption.TOMORROW_MORNING,
-                                ),
+                                ScheduleSendPresetResolver
+                                    .resolvePreset(
+                                        ScheduleSendPreset.TOMORROW_MORNING,
+                                    ).epochMillis,
                         ),
                     onRecipientsChanged = {},
                     onBodyChanged = {},
@@ -391,8 +394,9 @@ class ComposeScreenDualSimAndSegmentsTest {
 
         composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_SHEET).assertIsDisplayed()
         composeRule.onAllNodesWithText("Schedule send").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("Tonight, 8:00 PM").assertIsDisplayed()
-        composeRule.onNodeWithText("Tomorrow, 8:30 AM").assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_PRESET_TONIGHT).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.SCHEDULE_PRESET_TOMORROW).assertIsDisplayed()
+        composeRule.onNodeWithText("Tomorrow morning", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON).assertIsDisplayed()
 

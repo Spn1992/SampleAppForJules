@@ -75,6 +75,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -1046,8 +1047,22 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun passbookSavingsGoals(): Flow<PassbookSavingsGoalBackupRecord> =
         flow {
-            for (entity in database.passbookSavingsGoalDao().getAllGoalsSnapshot()) {
+            val dao = database.passbookSavingsGoalDao()
+            val linksByGoalId = dao.getAllLinksSnapshot().groupBy { it.goalId }
+            for (entity in dao.getAllGoalsSnapshot()) {
                 currentCoroutineContext().ensureActive()
+                val linkRecords =
+                    linksByGoalId[entity.goalId].orEmpty().map { link ->
+                        PassbookSavingsGoalLinkBackupRecord(
+                            linkId = link.linkId,
+                            linkType = link.linkType,
+                            targetId = link.targetId,
+                            allocationCapPaise = link.allocationCapPaise,
+                            allocationPercentBps = link.allocationPercentBps,
+                            createdAtEpochMillis = link.createdAtEpochMillis,
+                            updatedAtEpochMillis = link.updatedAtEpochMillis,
+                        )
+                    }
                 emit(
                     PassbookSavingsGoalBackupRecord(
                         goalId = entity.goalId,
@@ -1059,6 +1074,7 @@ internal class StreamingDeviceBackupDataSource(
                         isArchived = entity.isArchived,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        links = linkRecords,
                     ),
                 )
             }
@@ -1142,6 +1158,8 @@ internal class StreamingDeviceBackupDataSource(
                         isHidden = entity.isHidden,
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        aprBps = entity.aprBps,
+                        minimumMonthlyPaymentPaise = entity.minimumMonthlyPaymentPaise,
                     ),
                 )
             }

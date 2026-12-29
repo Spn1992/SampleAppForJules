@@ -151,6 +151,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionS
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -831,6 +832,8 @@ fun PassbookScreen(
     var showManageAccountsSheet by remember { mutableStateOf(false) }
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
+    var openManageAccountsEditManualAccountId by remember { mutableStateOf<String?>(null) }
+    var showDebtPayoffPlannerSheet by remember { mutableStateOf(false) }
     var showOfflineFxRatesSheet by remember { mutableStateOf(false) }
     var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
     var showMerchantRulesSheet by remember { mutableStateOf(false) }
@@ -855,27 +858,6 @@ fun PassbookScreen(
     var showSavingsGoalEditor by remember { mutableStateOf(false) }
     var editingSavingsGoal by remember { mutableStateOf<PassbookSavingsGoal?>(null) }
     var contributingGoalId by remember { mutableStateOf<String?>(null) }
-    val effectiveOnCreateSavingsGoal: (String, Long, Long?, String?, String) -> Unit =
-        onCreateSavingsGoal ?: { name, targetPaise, targetDateMillis, note, currencyCode ->
-            PassbookSavingsGoalStoreRegistry.getOrCreate(context).createGoal(
-                name = name,
-                targetAmountPaise = targetPaise,
-                currencyCode = currencyCode,
-                targetDateEpochMillis = targetDateMillis,
-                note = note,
-            )
-        }
-    val effectiveOnUpdateSavingsGoal: (String, String, Long, Long?, String?, String) -> Unit =
-        onUpdateSavingsGoal ?: { goalId, name, targetPaise, targetDateMillis, note, currencyCode ->
-            PassbookSavingsGoalStoreRegistry.getOrCreate(context).updateGoal(
-                goalId = goalId,
-                name = name,
-                targetAmountPaise = targetPaise,
-                currencyCode = currencyCode,
-                targetDateEpochMillis = targetDateMillis,
-                note = note,
-            )
-        }
     val effectiveOnSetSavingsGoalArchived: (String, Boolean) -> Unit =
         onSetSavingsGoalArchived ?: { goalId, archived ->
             PassbookSavingsGoalStoreRegistry.getOrCreate(context).setGoalArchived(goalId, archived)
@@ -928,40 +910,6 @@ fun PassbookScreen(
     val effectiveOnDeleteIouEntry: (String) -> Unit =
         onDeleteIouEntry ?: { iouId ->
             PassbookIouStoreRegistry.getOrCreate(context).deleteEntry(iouId)
-        }
-    val effectiveOnCreateManualAccount: (
-        String,
-        PassbookManualAccountSide,
-        PassbookManualAccountCategory,
-        Long,
-        String?,
-    ) -> Unit =
-        onCreateManualAccount ?: { name, side, category, balancePaise, note ->
-            PassbookNetWorthStoreRegistry.getOrCreate(context).createManualAccount(
-                name = name,
-                side = side,
-                category = category,
-                currentBalancePaise = balancePaise,
-                note = note,
-            )
-        }
-    val effectiveOnUpdateManualAccount: (
-        String,
-        String,
-        PassbookManualAccountSide,
-        PassbookManualAccountCategory,
-        Long,
-        String?,
-    ) -> Unit =
-        onUpdateManualAccount ?: { accountId, name, side, category, balancePaise, note ->
-            PassbookNetWorthStoreRegistry.getOrCreate(context).updateManualAccount(
-                accountId = accountId,
-                name = name,
-                side = side,
-                category = category,
-                currentBalancePaise = balancePaise,
-                note = note,
-            )
         }
     val effectiveOnSetManualAccountHidden: (String, Boolean) -> Unit =
         onSetManualAccountHidden ?: { accountId, hidden ->
@@ -2480,7 +2428,13 @@ fun PassbookScreen(
                                                     if (!state.isFinanceLocked) {
                                                         openManageAccountsInCashEditMode = false
                                                         openManageAccountsInManualAddMode = true
+                                                        openManageAccountsEditManualAccountId = null
                                                         showManageAccountsSheet = true
+                                                    }
+                                                },
+                                                onOpenDebtPayoffPlannerClick = {
+                                                    if (!state.isFinanceLocked) {
+                                                        showDebtPayoffPlannerSheet = true
                                                     }
                                                 },
                                                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -2683,56 +2637,45 @@ fun PassbookScreen(
             )
         }
 
-        if (showSavingsGoalEditor && !state.isFinanceLocked) {
-            val targetGoal = editingSavingsGoal
-            PassbookSavingsGoalEditorDialog(
-                existingGoal = targetGoal,
+        if (!state.isFinanceLocked) {
+            PassbookGoalAndDebtModalsHost(
+                state = effectiveState,
+                smsAccounts = summary.accounts,
+                accountNicknames = state.accountNicknames,
                 hideBalances = hideBalances,
-                referenceTimeMillis = effectiveState.referenceTimeMillis,
-                onDismiss = {
+                showSavingsGoalEditor = showSavingsGoalEditor,
+                editingSavingsGoal = editingSavingsGoal,
+                contributingGoalId = contributingGoalId,
+                showDebtPayoffPlannerSheet = showDebtPayoffPlannerSheet,
+                onDismissSavingsGoalEditor = {
                     showSavingsGoalEditor = false
                     editingSavingsGoal = null
                 },
-                onSave = { name, targetPaise, targetDateMillis, note ->
-                    if (targetGoal == null) {
-                        effectiveOnCreateSavingsGoal(name, targetPaise, targetDateMillis, note, "INR")
-                    } else {
-                        effectiveOnUpdateSavingsGoal(
-                            targetGoal.goalId,
-                            name,
-                            targetPaise,
-                            targetDateMillis,
-                            note,
-                            targetGoal.currencyCode,
-                        )
+                onDismissContributionSheet = { contributingGoalId = null },
+                onDismissDebtPayoffPlannerSheet = { showDebtPayoffPlannerSheet = false },
+                onCreateSavingsGoal = onCreateSavingsGoal,
+                onUpdateSavingsGoal = onUpdateSavingsGoal,
+                onDeleteSavingsGoal = { goalId ->
+                    effectiveOnDeleteSavingsGoal(goalId)
+                    if (contributingGoalId == goalId) {
+                        contributingGoalId = null
                     }
                 },
-                onDelete =
-                    targetGoal?.let {
-                        { goalId ->
-                            effectiveOnDeleteSavingsGoal(goalId)
-                            if (contributingGoalId == goalId) {
-                                contributingGoalId = null
-                            }
-                        }
-                    },
-            )
-        }
-
-        val activeContributingProgress =
-            contributingGoalId?.let { goalId ->
-                effectiveState.savingsGoalProgresses.firstOrNull { it.goal.goalId == goalId }
-            }
-        if (activeContributingProgress != null && !state.isFinanceLocked) {
-            PassbookSavingsGoalContributionSheet(
-                progress = activeContributingProgress,
-                hideBalances = hideBalances,
-                onDismiss = { contributingGoalId = null },
-                onLogContribution = { goalId, amountPaise, note ->
-                    effectiveOnLogSavingsGoalContribution(goalId, amountPaise, note)
+                onLogSavingsGoalContribution = effectiveOnLogSavingsGoalContribution,
+                onDeleteSavingsGoalContribution = effectiveOnDeleteSavingsGoalContribution,
+                onAddLiabilityClick = {
+                    showDebtPayoffPlannerSheet = false
+                    openManageAccountsInCashEditMode = false
+                    openManageAccountsInManualAddMode = true
+                    openManageAccountsEditManualAccountId = null
+                    showManageAccountsSheet = true
                 },
-                onDeleteContribution = { contributionId ->
-                    effectiveOnDeleteSavingsGoalContribution(contributionId)
+                onEditLiabilityClick = { account ->
+                    showDebtPayoffPlannerSheet = false
+                    openManageAccountsInCashEditMode = false
+                    openManageAccountsInManualAddMode = false
+                    openManageAccountsEditManualAccountId = account.accountId
+                    showManageAccountsSheet = true
                 },
             )
         }
@@ -2941,57 +2884,47 @@ fun PassbookScreen(
             )
         }
 
-        if (showManageAccountsSheet && !state.isFinanceLocked) {
-            PassbookManageAccountsSheet(
+        if ((showManageAccountsSheet || showOfflineFxRatesSheet) && !state.isFinanceLocked) {
+            PassbookManageAccountsAndFxModalsHost(
+                state = effectiveState,
                 visibleAccounts = summary.accounts,
-                hiddenAccounts = state.hiddenAccounts,
-                accountNicknames = state.accountNicknames,
                 hideBalances = hideBalances,
-                onSetAccountHidden = effectiveOnSetAccountHidden,
-                onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
-                onSetAccountNickname = effectiveOnSetAccountNickname,
-                onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
-                onDismiss = {
+                showManageAccountsSheet = showManageAccountsSheet,
+                openInCashEditMode = openManageAccountsInCashEditMode,
+                openInManualAddMode = openManageAccountsInManualAddMode,
+                editManualAccountId = openManageAccountsEditManualAccountId,
+                showOfflineFxRatesSheet = showOfflineFxRatesSheet,
+                offlineFxInitialCurrencyCode = offlineFxInitialCurrencyCode,
+                onDismissManageAccounts = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
+                    openManageAccountsEditManualAccountId = null
                 },
-                cashWalletOpeningBalance = state.cashWalletOpeningBalance,
-                referenceTimeMillis = effectiveState.referenceTimeMillis,
-                onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
-                onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
-                initialEditCashOpeningBalance = openManageAccountsInCashEditMode,
-                manualAccounts = state.manualAccounts,
-                onCreateManualAccount = effectiveOnCreateManualAccount,
-                onUpdateManualAccount = effectiveOnUpdateManualAccount,
-                onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
-                onDeleteManualAccount = effectiveOnDeleteManualAccount,
-                initialAddManualAccount = openManageAccountsInManualAddMode,
-                offlineFxRateCount = effectiveState.offlineFxRates.size,
                 onOpenOfflineFxRates = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
+                    openManageAccountsEditManualAccountId = null
                     offlineFxInitialCurrencyCode = null
                     showOfflineFxRatesSheet = true
                 },
-            )
-        }
-
-        if (showOfflineFxRatesSheet && !state.isFinanceLocked) {
-            PassbookOfflineFxRatesSheet(
-                offlineFxRates = effectiveState.offlineFxRates,
-                detectedForeignCurrencies =
-                    effectiveState.availableCurrencyCodes.filterNot {
-                        it == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
-                    },
-                initialCurrencyCode = offlineFxInitialCurrencyCode,
-                onSaveRate = effectiveOnSaveOfflineFxRate,
-                onRemoveRate = effectiveOnRemoveOfflineFxRate,
-                onDismiss = {
+                onDismissOfflineFxRates = {
                     showOfflineFxRatesSheet = false
                     offlineFxInitialCurrencyCode = null
                 },
+                onSetAccountHidden = effectiveOnSetAccountHidden,
+                onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
+                onSetAccountNickname = effectiveOnSetAccountNickname,
+                onSetCreditCardConfig = effectiveOnSetCreditCardConfig,
+                onSetCashWalletOpeningBalance = effectiveOnSetCashWalletOpeningBalance,
+                onClearCashWalletOpeningBalance = effectiveOnClearCashWalletOpeningBalance,
+                onCreateManualAccount = onCreateManualAccount,
+                onUpdateManualAccount = onUpdateManualAccount,
+                onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
+                onDeleteManualAccount = effectiveOnDeleteManualAccount,
+                onSaveOfflineFxRate = effectiveOnSaveOfflineFxRate,
+                onRemoveOfflineFxRate = effectiveOnRemoveOfflineFxRate,
             )
         }
 
@@ -7970,4 +7903,345 @@ private fun PassbookMerchantRulesSheetHost(
         onOpenCustomSmsParserRules = customSmsRulesCallbacks?.let { { showCustomSmsRulesSheet = true } },
         onDismiss = onDismiss,
     )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookGoalAndDebtModalsHost(
+    state: PassbookUiState,
+    smsAccounts: List<FinancialAccountRef>,
+    accountNicknames: Map<String, String>,
+    hideBalances: Boolean,
+    showSavingsGoalEditor: Boolean,
+    editingSavingsGoal: PassbookSavingsGoal?,
+    contributingGoalId: String?,
+    showDebtPayoffPlannerSheet: Boolean,
+    onDismissSavingsGoalEditor: () -> Unit,
+    onDismissContributionSheet: () -> Unit,
+    onDismissDebtPayoffPlannerSheet: () -> Unit,
+    onCreateSavingsGoal: ((String, Long, Long?, String?, String) -> Unit)?,
+    onUpdateSavingsGoal: ((String, String, Long, Long?, String?, String) -> Unit)?,
+    onDeleteSavingsGoal: (String) -> Unit,
+    onLogSavingsGoalContribution: (String, Long, String?) -> Unit,
+    onDeleteSavingsGoalContribution: (String) -> Unit,
+    onAddLiabilityClick: () -> Unit,
+    onEditLiabilityClick: (PassbookManualAccount) -> Unit,
+) {
+    val context = LocalContext.current
+    if (showSavingsGoalEditor) {
+        val targetGoal = editingSavingsGoal
+        val existingGoalLinks =
+            remember(targetGoal?.goalId, state.savingsGoalLinks) {
+                targetGoal
+                    ?.let { goal ->
+                        state.savingsGoalLinks.filter { it.goalId == goal.goalId }
+                    }.orEmpty()
+            }
+        val availableGoalTags =
+            remember(state.transactionAnnotations) {
+                state.transactionAnnotations.values
+                    .flatMap { it.tags }
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .sorted()
+            }
+        PassbookSavingsGoalEditorDialog(
+            existingGoal = targetGoal,
+            hideBalances = hideBalances,
+            referenceTimeMillis = state.referenceTimeMillis,
+            onDismiss = onDismissSavingsGoalEditor,
+            onSave = { name, targetPaise, targetDateMillis, note ->
+                saveSavingsGoalWithOptionalLinks(
+                    context = context,
+                    targetGoal = targetGoal,
+                    name = name,
+                    targetPaise = targetPaise,
+                    targetDateMillis = targetDateMillis,
+                    note = note,
+                    links = emptyList(),
+                    hadExistingLinks = false,
+                    onCreateSavingsGoal = onCreateSavingsGoal,
+                    onUpdateSavingsGoal = onUpdateSavingsGoal,
+                )
+            },
+            existingLinks = existingGoalLinks,
+            smsAccounts = smsAccounts,
+            manualAccounts = state.manualAccounts,
+            availableTags = availableGoalTags,
+            accountNicknames = accountNicknames,
+            onSaveWithLinks = { name, targetPaise, targetDateMillis, note, links ->
+                saveSavingsGoalWithOptionalLinks(
+                    context = context,
+                    targetGoal = targetGoal,
+                    name = name,
+                    targetPaise = targetPaise,
+                    targetDateMillis = targetDateMillis,
+                    note = note,
+                    links = links,
+                    hadExistingLinks = existingGoalLinks.isNotEmpty(),
+                    onCreateSavingsGoal = onCreateSavingsGoal,
+                    onUpdateSavingsGoal = onUpdateSavingsGoal,
+                )
+            },
+            onDelete = targetGoal?.let { { goalId -> onDeleteSavingsGoal(goalId) } },
+        )
+    }
+
+    val activeContributingProgress =
+        contributingGoalId?.let { goalId ->
+            state.savingsGoalProgresses.firstOrNull { it.goal.goalId == goalId }
+        }
+    if (activeContributingProgress != null) {
+        PassbookSavingsGoalContributionSheet(
+            progress = activeContributingProgress,
+            hideBalances = hideBalances,
+            onDismiss = onDismissContributionSheet,
+            onLogContribution = onLogSavingsGoalContribution,
+            onDeleteContribution = onDeleteSavingsGoalContribution,
+        )
+    }
+
+    if (showDebtPayoffPlannerSheet) {
+        PassbookDebtPayoffPlannerSheet(
+            manualAccounts = state.manualAccounts,
+            cardBillDues = state.cardBillDueByAccountId,
+            hideBalances = hideBalances,
+            referenceTimeMillis = state.referenceTimeMillis,
+            onDismiss = onDismissDebtPayoffPlannerSheet,
+            onAddLiabilityClick = onAddLiabilityClick,
+            onEditLiabilityClick = onEditLiabilityClick,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun saveSavingsGoalWithOptionalLinks(
+    context: android.content.Context,
+    targetGoal: PassbookSavingsGoal?,
+    name: String,
+    targetPaise: Long,
+    targetDateMillis: Long?,
+    note: String?,
+    links: List<PassbookSavingsGoalLinkInput>,
+    hadExistingLinks: Boolean,
+    onCreateSavingsGoal: ((String, Long, Long?, String?, String) -> Unit)?,
+    onUpdateSavingsGoal: ((String, String, Long, Long?, String?, String) -> Unit)?,
+) {
+    if (targetGoal == null) {
+        if (links.isEmpty() && onCreateSavingsGoal != null) {
+            onCreateSavingsGoal(name, targetPaise, targetDateMillis, note, "INR")
+        } else {
+            PassbookSavingsGoalStoreRegistry.getOrCreate(context).createGoal(
+                name = name,
+                targetAmountPaise = targetPaise,
+                currencyCode = "INR",
+                targetDateEpochMillis = targetDateMillis,
+                note = note,
+                links = links,
+            )
+        }
+    } else if (links.isEmpty() && !hadExistingLinks && onUpdateSavingsGoal != null) {
+        onUpdateSavingsGoal(targetGoal.goalId, name, targetPaise, targetDateMillis, note, targetGoal.currencyCode)
+    } else {
+        PassbookSavingsGoalStoreRegistry.getOrCreate(context).updateGoal(
+            goalId = targetGoal.goalId,
+            name = name,
+            targetAmountPaise = targetPaise,
+            currencyCode = targetGoal.currencyCode,
+            targetDateEpochMillis = targetDateMillis,
+            note = note,
+            links = links,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun saveManualAccountWithOptionalTerms(
+    context: android.content.Context,
+    onCreateManualAccount: ((String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)?,
+    name: String,
+    side: PassbookManualAccountSide,
+    category: PassbookManualAccountCategory,
+    balancePaise: Long,
+    note: String?,
+    aprBps: Int?,
+    minPaymentPaise: Long?,
+) {
+    if (aprBps == null && minPaymentPaise == null && onCreateManualAccount != null) {
+        onCreateManualAccount(name, side, category, balancePaise, note)
+    } else {
+        PassbookNetWorthStoreRegistry.getOrCreate(context).createManualAccount(
+            name = name,
+            side = side,
+            category = category,
+            currentBalancePaise = balancePaise,
+            note = note,
+            aprBps = aprBps,
+            minimumMonthlyPaymentPaise = minPaymentPaise,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+private fun updateManualAccountWithOptionalTerms(
+    context: android.content.Context,
+    existingAccounts: List<PassbookManualAccount>,
+    onUpdateManualAccount: (
+        (String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit
+    )?,
+    accountId: String,
+    name: String,
+    side: PassbookManualAccountSide,
+    category: PassbookManualAccountCategory,
+    balancePaise: Long,
+    note: String?,
+    aprBps: Int?,
+    minPaymentPaise: Long?,
+) {
+    val existingAccount = existingAccounts.firstOrNull { it.accountId == accountId }
+    val hadExistingTerms = existingAccount?.aprBps != null || existingAccount?.minimumMonthlyPaymentPaise != null
+    val hasNoTermsChange = aprBps == null && minPaymentPaise == null && !hadExistingTerms
+    if (hasNoTermsChange && onUpdateManualAccount != null) {
+        onUpdateManualAccount(accountId, name, side, category, balancePaise, note)
+    } else {
+        PassbookNetWorthStoreRegistry.getOrCreate(context).updateManualAccount(
+            accountId = accountId,
+            name = name,
+            side = side,
+            category = category,
+            currentBalancePaise = balancePaise,
+            note = note,
+            aprBps = aprBps,
+            minimumMonthlyPaymentPaise = minPaymentPaise,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookManageAccountsAndFxModalsHost(
+    state: PassbookUiState,
+    visibleAccounts: List<FinancialAccountRef>,
+    hideBalances: Boolean,
+    showManageAccountsSheet: Boolean,
+    openInCashEditMode: Boolean,
+    openInManualAddMode: Boolean,
+    editManualAccountId: String?,
+    showOfflineFxRatesSheet: Boolean,
+    offlineFxInitialCurrencyCode: String?,
+    onDismissManageAccounts: () -> Unit,
+    onOpenOfflineFxRates: () -> Unit,
+    onDismissOfflineFxRates: () -> Unit,
+    onSetAccountHidden: (String, Boolean) -> Unit,
+    onRestoreAllHiddenAccounts: () -> Unit,
+    onSetAccountNickname: (String, String) -> Unit,
+    onSetCreditCardConfig: (String, Long?, Int?) -> Unit,
+    onSetCashWalletOpeningBalance: (Long, Long) -> Unit,
+    onClearCashWalletOpeningBalance: () -> Unit,
+    onCreateManualAccount: ((String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)?,
+    onUpdateManualAccount: (
+        (String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit
+    )?,
+    onSetManualAccountHidden: (String, Boolean) -> Unit,
+    onDeleteManualAccount: (String) -> Unit,
+    onSaveOfflineFxRate: (String, Long) -> Unit,
+    onRemoveOfflineFxRate: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    if (showManageAccountsSheet) {
+        PassbookManageAccountsSheet(
+            visibleAccounts = visibleAccounts,
+            hiddenAccounts = state.hiddenAccounts,
+            accountNicknames = state.accountNicknames,
+            hideBalances = hideBalances,
+            onSetAccountHidden = onSetAccountHidden,
+            onRestoreAllHiddenAccounts = onRestoreAllHiddenAccounts,
+            onSetAccountNickname = onSetAccountNickname,
+            onSetCreditCardConfig = onSetCreditCardConfig,
+            onDismiss = onDismissManageAccounts,
+            cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+            referenceTimeMillis = state.referenceTimeMillis,
+            onSetCashWalletOpeningBalance = onSetCashWalletOpeningBalance,
+            onClearCashWalletOpeningBalance = onClearCashWalletOpeningBalance,
+            initialEditCashOpeningBalance = openInCashEditMode,
+            manualAccounts = state.manualAccounts,
+            onCreateManualAccount = { name, side, category, balancePaise, note ->
+                saveManualAccountWithOptionalTerms(
+                    context = context,
+                    onCreateManualAccount = onCreateManualAccount,
+                    name = name,
+                    side = side,
+                    category = category,
+                    balancePaise = balancePaise,
+                    note = note,
+                    aprBps = null,
+                    minPaymentPaise = null,
+                )
+            },
+            onUpdateManualAccount = { accountId, name, side, category, balancePaise, note ->
+                updateManualAccountWithOptionalTerms(
+                    context = context,
+                    existingAccounts = state.manualAccounts,
+                    onUpdateManualAccount = onUpdateManualAccount,
+                    accountId = accountId,
+                    name = name,
+                    side = side,
+                    category = category,
+                    balancePaise = balancePaise,
+                    note = note,
+                    aprBps = null,
+                    minPaymentPaise = null,
+                )
+            },
+            onSetManualAccountHidden = onSetManualAccountHidden,
+            onDeleteManualAccount = onDeleteManualAccount,
+            initialAddManualAccount = openInManualAddMode,
+            initialEditManualAccountId = editManualAccountId,
+            onCreateManualAccountWithTerms = { name, side, category, balancePaise, note, aprBps, minPaymentPaise ->
+                saveManualAccountWithOptionalTerms(
+                    context = context,
+                    onCreateManualAccount = onCreateManualAccount,
+                    name = name,
+                    side = side,
+                    category = category,
+                    balancePaise = balancePaise,
+                    note = note,
+                    aprBps = aprBps,
+                    minPaymentPaise = minPaymentPaise,
+                )
+            },
+            onUpdateManualAccountWithTerms = { accountId, name, side, category, balancePaise, note, aprBps, minPaymentPaise ->
+                updateManualAccountWithOptionalTerms(
+                    context = context,
+                    existingAccounts = state.manualAccounts,
+                    onUpdateManualAccount = onUpdateManualAccount,
+                    accountId = accountId,
+                    name = name,
+                    side = side,
+                    category = category,
+                    balancePaise = balancePaise,
+                    note = note,
+                    aprBps = aprBps,
+                    minPaymentPaise = minPaymentPaise,
+                )
+            },
+            offlineFxRateCount = state.offlineFxRates.size,
+            onOpenOfflineFxRates = onOpenOfflineFxRates,
+        )
+    }
+
+    if (showOfflineFxRatesSheet) {
+        PassbookOfflineFxRatesSheet(
+            offlineFxRates = state.offlineFxRates,
+            detectedForeignCurrencies =
+                state.availableCurrencyCodes.filterNot {
+                    it == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+                },
+            initialCurrencyCode = offlineFxInitialCurrencyCode,
+            onSaveRate = onSaveOfflineFxRate,
+            onRemoveRate = onRemoveOfflineFxRate,
+            onDismiss = onDismissOfflineFxRates,
+        )
+    }
 }

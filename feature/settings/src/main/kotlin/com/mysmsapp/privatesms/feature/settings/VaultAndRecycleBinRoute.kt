@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.security.awaitThrottleCountdown
 import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
@@ -85,6 +86,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 enum class VaultSettingsDestination {
     HUB,
@@ -842,6 +844,12 @@ private fun VaultDestinationContent(
 
     when (destination) {
         VaultSettingsDestination.HUB -> {
+            val defaultSmsStatusCheckJobRef = remember(roleController) { AtomicReference<Job?>(null) }
+            DisposableEffect(roleController) {
+                onDispose {
+                    defaultSmsStatusCheckJobRef.getAndSet(null)?.cancel()
+                }
+            }
             val activeBanner = feedback.statusBanner
             VaultAndRecycleBinScreen(
                 inventory = observedData.hubInventory,
@@ -861,14 +869,24 @@ private fun VaultDestinationContent(
                 },
                 onCheckDefaultSmsStatusClick = {
                     authSessionManager.onVaultUserInteraction()
-                    val state = roleController.refreshRoleState()
-                    val statusMsg =
-                        if (state.isDefaultSmsApp) {
-                            strings.defaultSmsActiveMsg
-                        } else {
-                            strings.defaultSmsInactiveMsg
-                        }
-                    feedback.showStatusBanner(statusMsg, AccessibleStatusBannerSeverity.Info)
+                    defaultSmsStatusCheckJobRef.getAndSet(null)?.cancel()
+                    defaultSmsStatusCheckJobRef.set(
+                        scope.launch {
+                            val isDefaultSms =
+                                runVaultGuarded {
+                                    withContext(Dispatchers.IO) {
+                                        roleController.refreshRoleState().isDefaultSmsApp
+                                    }
+                                }.getOrDefault(false)
+                            val statusMsg =
+                                if (isDefaultSms) {
+                                    strings.defaultSmsActiveMsg
+                                } else {
+                                    strings.defaultSmsInactiveMsg
+                                }
+                            feedback.showStatusBanner(statusMsg, AccessibleStatusBannerSeverity.Info)
+                        },
+                    )
                 },
                 unacknowledgedIntrusionCount = if (authUi.isVaultUnlocked) unacknowledgedIntrusionCount else 0,
                 intrusionAuditEntries = if (authUi.isVaultUnlocked) intrusionAuditEntries else emptyList(),
@@ -881,27 +899,35 @@ private fun VaultDestinationContent(
         }
 
         VaultSettingsDestination.PRIVATE_VAULT -> {
-            var isDefaultSmsApp by remember(roleController) {
-                mutableStateOf(runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false))
-            }
-            var activeSims by remember(activeSimProvider) {
-                mutableStateOf(runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList()))
-            }
+            var isDefaultSmsApp by remember(roleController) { mutableStateOf(false) }
+            var activeSims by remember(activeSimProvider) { mutableStateOf<List<ActiveSimSlot>>(emptyList()) }
             var defaultSmsSubId by remember(activeSimProvider) {
-                mutableIntStateOf(
-                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
-                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID),
-                )
+                mutableIntStateOf(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
             }
             LifecycleResumeEffect(roleController, activeSimProvider) {
-                isDefaultSmsApp =
-                    runCatching { roleController.refreshRoleState().isDefaultSmsApp }.getOrDefault(false)
-                activeSims =
-                    runCatching { activeSimProvider.getActiveSims() }.getOrDefault(emptyList())
-                defaultSmsSubId =
-                    runCatching { activeSimProvider.getDefaultSmsSubscriptionId() }
-                        .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-                onPauseOrDispose { }
+                val refreshJob =
+                    scope.launch {
+                        val (refreshedIsDefaultSmsApp, refreshedActiveSims, refreshedDefaultSmsSubId) =
+                            withContext(Dispatchers.IO) {
+                                val roleIsDefault =
+                                    runVaultGuarded { roleController.refreshRoleState().isDefaultSmsApp }
+                                        .getOrDefault(false)
+                                val sims =
+                                    runVaultGuarded { activeSimProvider.getActiveSims() }
+                                        .getOrDefault(emptyList())
+                                val defaultSubId =
+                                    sims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                                        ?: runVaultGuarded { activeSimProvider.getDefaultSmsSubscriptionId() }
+                                            .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                                Triple(roleIsDefault, sims, defaultSubId)
+                            }
+                        isDefaultSmsApp = refreshedIsDefaultSmsApp
+                        activeSims = refreshedActiveSims
+                        defaultSmsSubId = refreshedDefaultSmsSubId
+                    }
+                onPauseOrDispose {
+                    refreshJob.cancel()
+                }
             }
             val retryingMessageIds =
                 outboundSmsCustodyHandler

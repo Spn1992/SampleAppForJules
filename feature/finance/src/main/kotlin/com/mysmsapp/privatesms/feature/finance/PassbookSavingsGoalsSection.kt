@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -460,6 +461,22 @@ private fun PassbookSavingsGoalItemCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (progress.links.isNotEmpty()) {
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goal_linked_summary, progress.links.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (progress.isOverAllocated) {
+                    Text(
+                        text = stringResource(R.string.passbook_savings_goal_over_allocated_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
 
             goal.note?.let { note ->
@@ -537,6 +554,20 @@ internal fun PassbookSavingsGoalEditorDialog(
     onDismiss: () -> Unit,
     onSave: (name: String, targetAmountPaise: Long, targetDateEpochMillis: Long?, note: String?) -> Unit,
     onDelete: ((String) -> Unit)? = null,
+    existingLinks: List<PassbookSavingsGoalLink> = emptyList(),
+    smsAccounts: List<FinancialAccountRef> = emptyList(),
+    manualAccounts: List<PassbookManualAccount> = emptyList(),
+    availableTags: List<String> = emptyList(),
+    accountNicknames: Map<String, String> = emptyMap(),
+    onSaveWithLinks: (
+        (
+            name: String,
+            targetAmountPaise: Long,
+            targetDateEpochMillis: Long?,
+            note: String?,
+            links: List<PassbookSavingsGoalLinkInput>,
+        ) -> Unit
+    )? = null,
 ) {
     val systemZone = ZoneId.systemDefault()
     val effectiveCurrencyCode = PassbookSavingsGoalCalculator.normalizeCurrencyCode(existingGoal?.currencyCode)
@@ -556,6 +587,10 @@ internal fun PassbookSavingsGoalEditorDialog(
     }
     val initialNote = existingGoal?.note.orEmpty()
     var note by remember(existingGoal?.goalId) { mutableStateOf(initialNote) }
+    val initialLinkDrafts = remember(existingGoal?.goalId, existingLinks) { existingLinks.map { it.toDraft() } }
+    var linkDrafts by remember(existingGoal?.goalId, existingLinks) { mutableStateOf(initialLinkDrafts) }
+    var linkCapErrorTargetId by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
+    var linkPercentErrorTargetId by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
     var nameError by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
     var targetError by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
     var showDatePicker by remember(existingGoal?.goalId) { mutableStateOf(false) }
@@ -566,7 +601,8 @@ internal fun PassbookSavingsGoalEditorDialog(
         name.trim() != initialName.trim() ||
             targetAmountState.isDirty ||
             selectedTargetDateMillis != initialTargetDateMillis ||
-            note.trim() != initialNote.trim()
+            note.trim() != initialNote.trim() ||
+            linkDrafts != initialLinkDrafts
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -695,6 +731,28 @@ internal fun PassbookSavingsGoalEditorDialog(
                 modifier = Modifier.fillMaxWidth().testTag(PassbookSavingsGoalsTestTags.EDITOR_NOTE_INPUT),
             )
 
+            val hasAvailableLinkTargets =
+                smsAccounts.isNotEmpty() || manualAccounts.isNotEmpty() || availableTags.isNotEmpty()
+            val showLinksEditor = onSaveWithLinks != null || hasAvailableLinkTargets || existingLinks.isNotEmpty()
+            if (showLinksEditor) {
+                PassbookSavingsGoalLinksEditorSection(
+                    drafts = linkDrafts,
+                    currencyCode = effectiveCurrencyCode,
+                    hideBalances = hideBalances,
+                    smsAccounts = smsAccounts,
+                    manualAccounts = manualAccounts,
+                    availableTags = availableTags,
+                    accountNicknames = accountNicknames,
+                    capErrorTargetId = linkCapErrorTargetId,
+                    percentErrorTargetId = linkPercentErrorTargetId,
+                    onDraftsChange = { updated ->
+                        linkDrafts = updated
+                        linkCapErrorTargetId = null
+                        linkPercentErrorTargetId = null
+                    },
+                )
+            }
+
             if (existingGoal != null && onDelete != null) {
                 PrivateSmsOutlinedButton(
                     onClick = { showDeleteConfirm = true },
@@ -727,9 +785,30 @@ internal fun PassbookSavingsGoalEditorDialog(
                         targetError = targetInvalidError
                         return@PassbookSheetActionFooter
                     }
+                    val linkValidation = validateSavingsGoalLinkDrafts(linkDrafts)
+                    if (!linkValidation.isValid) {
+                        nameError = null
+                        targetError = null
+                        linkCapErrorTargetId = linkValidation.capErrorTargetId
+                        linkPercentErrorTargetId = linkValidation.percentErrorTargetId
+                        return@PassbookSheetActionFooter
+                    }
                     nameError = null
                     targetError = null
-                    onSave(sanitizedName, targetPaise, selectedTargetDateMillis, note.trim().ifEmpty { null })
+                    linkCapErrorTargetId = null
+                    linkPercentErrorTargetId = null
+                    val cleanedNote = note.trim().ifEmpty { null }
+                    if (onSaveWithLinks != null) {
+                        onSaveWithLinks(
+                            sanitizedName,
+                            targetPaise,
+                            selectedTargetDateMillis,
+                            cleanedNote,
+                            linkValidation.inputs,
+                        )
+                    } else {
+                        onSave(sanitizedName, targetPaise, selectedTargetDateMillis, cleanedNote)
+                    }
                     onDismiss()
                 },
                 cancelButtonTestTag = PassbookSavingsGoalsTestTags.EDITOR_CANCEL_BUTTON,
@@ -858,6 +937,11 @@ internal fun PassbookSavingsGoalContributionSheet(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.semantics { heading() },
+            )
+
+            PassbookSavingsGoalSourcesBreakdownSection(
+                progress = progress,
+                hideBalances = hideBalances,
             )
 
             PrivateSmsSingleSelectChipGroup(

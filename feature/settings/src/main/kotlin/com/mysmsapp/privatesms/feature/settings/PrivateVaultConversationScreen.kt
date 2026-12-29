@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -217,7 +218,7 @@ fun PrivateVaultConversationScreen(
     var isSearchOpen by remember(thread.threadKey) { mutableStateOf(false) }
     var searchQuery by remember(thread.threadKey) { mutableStateOf("") }
     var searchMatchIds by remember(thread.threadKey) { mutableStateOf<List<Long>>(emptyList()) }
-    var activeMatchIndex by remember(thread.threadKey) { mutableIntStateOf(-1) }
+    var activeMatchMessageId by remember(thread.threadKey) { mutableStateOf<Long?>(null) }
     var searchJumpNonce by remember(thread.threadKey) { mutableIntStateOf(0) }
     var completedSearchQuery by remember(thread.threadKey) { mutableStateOf("") }
     // In-memory only (never rememberSaveable) multi-select state keyed to thread.threadKey.
@@ -234,7 +235,7 @@ fun PrivateVaultConversationScreen(
         isSearchOpen = false
         searchQuery = ""
         searchMatchIds = emptyList()
-        activeMatchIndex = -1
+        activeMatchMessageId = null
         completedSearchQuery = ""
     }
     val clearMultiSelectState = {
@@ -300,7 +301,7 @@ fun PrivateVaultConversationScreen(
     LaunchedEffect(isSearchOpen, thread.threadKey, messages, searchQuery, searchDebounceMs, searchDispatcher) {
         if (!isSearchOpen || trimmedSearchQuery.isEmpty()) {
             searchMatchIds = emptyList()
-            activeMatchIndex = -1
+            activeMatchMessageId = null
             completedSearchQuery = ""
             return@LaunchedEffect
         }
@@ -315,28 +316,38 @@ fun PrivateVaultConversationScreen(
         searchMatchIds = computedMatches
         completedSearchQuery = trimmedSearchQuery
         if (computedMatches.isEmpty()) {
-            activeMatchIndex = -1
+            activeMatchMessageId = null
         } else if (queryChanged) {
-            activeMatchIndex = computedMatches.lastIndex
+            activeMatchMessageId = computedMatches.last()
             searchJumpNonce += 1
-        } else if (activeMatchIndex !in computedMatches.indices) {
-            activeMatchIndex = computedMatches.lastIndex
+        } else if (activeMatchMessageId == null || activeMatchMessageId !in computedMatches) {
+            activeMatchMessageId = computedMatches.last()
         }
     }
 
     val resolvedActiveMatchIndex =
-        when {
-            !isSearchOpen || searchMatchIds.isEmpty() -> -1
-            activeMatchIndex in searchMatchIds.indices -> activeMatchIndex
-            else -> searchMatchIds.lastIndex
+        if (!isSearchOpen || searchMatchIds.isEmpty()) {
+            -1
+        } else {
+            searchMatchIds.indexOf(activeMatchMessageId)
         }
-    val activeMatchMessageId =
-        if (isSearchOpen) searchMatchIds.getOrNull(resolvedActiveMatchIndex) else null
+    val resolvedActiveMatchMessageId =
+        if (isSearchOpen && resolvedActiveMatchIndex in searchMatchIds.indices) {
+            searchMatchIds[resolvedActiveMatchIndex]
+        } else {
+            null
+        }
+    val activeHighlightQuery =
+        if (isSearchOpen && completedSearchQuery.isNotBlank()) {
+            completedSearchQuery
+        } else {
+            ""
+        }
 
     val latestTimelineIndexByMessageId by rememberUpdatedState(timelineIndexByMessageId)
-    LaunchedEffect(isSearchOpen, activeMatchMessageId, searchJumpNonce) {
-        if (!isSearchOpen || activeMatchMessageId == null) return@LaunchedEffect
-        val targetIndex = latestTimelineIndexByMessageId[activeMatchMessageId] ?: -1
+    LaunchedEffect(isSearchOpen, resolvedActiveMatchMessageId, searchJumpNonce) {
+        if (!isSearchOpen || resolvedActiveMatchMessageId == null) return@LaunchedEffect
+        val targetIndex = latestTimelineIndexByMessageId[resolvedActiveMatchMessageId] ?: -1
         if (targetIndex >= 0) {
             listState.animateScrollToItem(targetIndex)
         }
@@ -349,7 +360,7 @@ fun PrivateVaultConversationScreen(
             onUserInteraction()
             searchQuery = ""
             searchMatchIds = emptyList()
-            activeMatchIndex = -1
+            activeMatchMessageId = null
             completedSearchQuery = ""
         },
         onClearFilters = {
@@ -549,22 +560,24 @@ fun PrivateVaultConversationScreen(
                     },
                     onPreviousMatchClick = {
                         onUserInteraction()
-                        activeMatchIndex =
+                        val nextIndex =
                             stepPrivateVaultSearchMatchIndex(
                                 currentIndex = resolvedActiveMatchIndex,
                                 matchCount = searchMatchIds.size,
                                 forward = false,
                             )
+                        activeMatchMessageId = searchMatchIds.getOrNull(nextIndex)
                         searchJumpNonce += 1
                     },
                     onNextMatchClick = {
                         onUserInteraction()
-                        activeMatchIndex =
+                        val nextIndex =
                             stepPrivateVaultSearchMatchIndex(
                                 currentIndex = resolvedActiveMatchIndex,
                                 matchCount = searchMatchIds.size,
                                 forward = true,
                             )
+                        activeMatchMessageId = searchMatchIds.getOrNull(nextIndex)
                         searchJumpNonce += 1
                     },
                 )
@@ -774,7 +787,8 @@ fun PrivateVaultConversationScreen(
                                         item = item,
                                         isDefaultSmsApp = isDefaultSmsApp,
                                         isRetrying = messageMetaId in retryingMessageIds,
-                                        isActiveSearchMatch = messageMetaId == activeMatchMessageId,
+                                        isActiveSearchMatch = messageMetaId == resolvedActiveMatchMessageId,
+                                        searchHighlightQuery = activeHighlightQuery,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = messageMetaId in selectedMessageIds,
                                         onEnterMultiSelect = onEnterItemMultiSelect,
@@ -919,6 +933,7 @@ private fun PrivateVaultConversationBubble(
     isDefaultSmsApp: Boolean,
     isRetrying: Boolean,
     isActiveSearchMatch: Boolean = false,
+    searchHighlightQuery: String = "",
     isMultiSelectMode: Boolean = false,
     isSelected: Boolean = false,
     onEnterMultiSelect: () -> Unit = {},
@@ -1007,6 +1022,18 @@ private fun PrivateVaultConversationBubble(
         remember(item.attachments) {
             item.attachments.filter { it.isPreviewableImage }
         }
+    val searchHighlightColors =
+        if (isActiveSearchMatch) {
+            VaultSearchHighlightColors(
+                background = MaterialTheme.colorScheme.primary,
+                content = MaterialTheme.colorScheme.onPrimary,
+            )
+        } else {
+            VaultSearchHighlightColors(
+                background = MaterialTheme.colorScheme.tertiaryContainer,
+                content = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
 
     Column(
         modifier =
@@ -1023,39 +1050,41 @@ private fun PrivateVaultConversationBubble(
             modifier = Modifier.widthIn(max = 312.dp),
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            if (isMultiSelectMode) {
+                                selected = isSelected
+                                if (selectionStateLabel != null) {
+                                    stateDescription = selectionStateLabel
+                                }
+                            }
+                        }.combinedClickable(
+                            role = if (isMultiSelectMode) Role.Checkbox else null,
+                            onClickLabel = if (isMultiSelectMode) toggleActionLabel else null,
+                            onLongClickLabel = if (!isMultiSelectMode) longPressActionLabel else null,
+                            onClick = {
+                                if (isMultiSelectMode) {
+                                    onToggleSelect()
+                                } else {
+                                    onUserInteraction()
+                                }
+                            },
+                            onLongClick = {
+                                if (isMultiSelectMode) {
+                                    onToggleSelect()
+                                } else {
+                                    onEnterMultiSelect()
+                                }
+                            },
+                        ).testTag("vault_thread_msg_bubble_${item.meta.messageMetaId}")
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics {
-                                if (isMultiSelectMode) {
-                                    selected = isSelected
-                                    if (selectionStateLabel != null) {
-                                        stateDescription = selectionStateLabel
-                                    }
-                                }
-                            }.combinedClickable(
-                                role = if (isMultiSelectMode) Role.Checkbox else null,
-                                onClickLabel = if (isMultiSelectMode) toggleActionLabel else null,
-                                onLongClickLabel = if (!isMultiSelectMode) longPressActionLabel else null,
-                                onClick = {
-                                    if (isMultiSelectMode) {
-                                        onToggleSelect()
-                                    } else {
-                                        onUserInteraction()
-                                    }
-                                },
-                                onLongClick = {
-                                    if (isMultiSelectMode) {
-                                        onToggleSelect()
-                                    } else {
-                                        onEnterMultiSelect()
-                                    }
-                                },
-                            ).testTag("vault_thread_msg_bubble_${item.meta.messageMetaId}"),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -1071,16 +1100,35 @@ private fun PrivateVaultConversationBubble(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (!item.subject.isNullOrBlank()) {
+                            val formattedSubject =
+                                stringResource(R.string.private_vault_reader_subject_format, item.subject)
+                            val highlightedSubject =
+                                remember(formattedSubject, item.subject, searchHighlightQuery, searchHighlightColors) {
+                                    buildPrivateVaultHighlightedSubject(
+                                        formattedSubject = formattedSubject,
+                                        rawSubject = item.subject,
+                                        searchQuery = searchHighlightQuery,
+                                        highlightColors = searchHighlightColors,
+                                    )
+                                }
                             Text(
-                                text = stringResource(R.string.private_vault_reader_subject_format, item.subject),
+                                text = highlightedSubject,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = bubbleContentColor,
                             )
                         }
                         if (item.bodyText.isNotBlank()) {
+                            val highlightedBody =
+                                remember(item.bodyText, searchHighlightQuery, searchHighlightColors) {
+                                    buildPrivateVaultSearchHighlightedText(
+                                        text = item.bodyText,
+                                        searchQuery = searchHighlightQuery,
+                                        highlightColors = searchHighlightColors,
+                                    )
+                                }
                             Text(
-                                text = item.bodyText,
+                                text = highlightedBody,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = bubbleContentColor,
                             )
@@ -1142,6 +1190,9 @@ private fun PrivateVaultConversationBubble(
                                 onUserInteraction = onUserInteraction,
                                 onOpenPhotoPreview = onOpenPhotoPreview,
                                 onLoadVaultThumbnail = onLoadVaultThumbnail,
+                                isMultiSelectMode = isMultiSelectMode,
+                                onToggleSelect = onToggleSelect,
+                                onEnterMultiSelect = onEnterMultiSelect,
                             )
                         }
                     }
@@ -1175,7 +1226,7 @@ private fun PrivateVaultConversationBubble(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier =
                                     Modifier
-                                        .semantics {
+                                        .semantics(mergeDescendants = true) {
                                             if (isFailed) {
                                                 liveRegion = LiveRegionMode.Polite
                                             }
@@ -1225,12 +1276,12 @@ private fun PrivateVaultConversationBubble(
                             color = bubbleContentColor,
                             modifier =
                                 Modifier
-                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
                                     .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}"),
                         )
                     }
                     val canRetry = item.mmsFailureState?.canRetry ?: true
-                    if (canRetry) {
+                    if (canRetry && !isMultiSelectMode) {
                         val retryContentDescription =
                             if (isRetrying) {
                                 stringResource(

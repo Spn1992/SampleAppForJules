@@ -37,6 +37,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -297,26 +298,13 @@ class PrivateVaultSendDiagnosticsAndSimRefreshUiTest {
                     defaultSubId = 1,
                 )
             val testLifecycleOwner = TestLifecycleOwner()
-
-            composeRule.setContent {
-                CompositionLocalProvider(LocalLifecycleOwner provides testLifecycleOwner) {
-                    MySmsTheme {
-                        Box(modifier = Modifier.size(width = 411.dp, height = 891.dp)) {
-                            VaultAndRecycleBinStatefulRoute(
-                                stateMachine = stateMachine,
-                                dao = dao,
-                                authSessionManager = authSession,
-                                roleController = DefaultSmsRoleController(context),
-                                biometricAuthenticator = FakeVaultBiometricAuthenticator(),
-                                onNavigateUpFromHub = {},
-                                onLaunchSystemDefaultSmsPicker = { true },
-                                onRequestEncryptedSafBackup = {},
-                                activeSimProvider = mutableSimProvider,
-                            )
-                        }
-                    }
-                }
-            }
+            setVaultRouteContent(
+                stateMachine = stateMachine,
+                dao = dao,
+                authSession = authSession,
+                activeSimProvider = mutableSimProvider,
+                lifecycleOwner = testLifecycleOwner,
+            )
 
             openVaultThreadFromHub(itemTag = "vault_item_301")
             composeRule.waitUntil(5_000) { composeRule.onAllNodesWithTag("vault_sim_chip_2").fetchSemanticsNodes().isNotEmpty() }
@@ -329,13 +317,45 @@ class PrivateVaultSendDiagnosticsAndSimRefreshUiTest {
                 testLifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
                 testLifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
             }
-            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithTag("vault_sim_chip_2").fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodesWithTag("vault_sim_chip_3").fetchSemanticsNodes().isNotEmpty()
+            }
 
             assertTrue(composeRule.onAllNodesWithTag("vault_sim_chip_2").fetchSemanticsNodes().isEmpty())
             composeRule.onNodeWithTag("vault_sim_chip_3").assertIsDisplayed()
         } finally {
             db.close()
             tempDir.deleteRecursively()
+        }
+    }
+
+    private fun setVaultRouteContent(
+        stateMachine: VaultTrashStateMachine,
+        dao: VaultTrashDao,
+        authSession: VaultAuthSessionManager,
+        activeSimProvider: ActiveSimProvider,
+        lifecycleOwner: LifecycleOwner,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                MySmsTheme {
+                    Box(modifier = Modifier.size(width = 411.dp, height = 891.dp)) {
+                        VaultAndRecycleBinStatefulRoute(
+                            stateMachine = stateMachine,
+                            dao = dao,
+                            authSessionManager = authSession,
+                            roleController = DefaultSmsRoleController(context),
+                            biometricAuthenticator = FakeVaultBiometricAuthenticator(),
+                            onNavigateUpFromHub = {},
+                            onLaunchSystemDefaultSmsPicker = { true },
+                            onRequestEncryptedSafBackup = {},
+                            activeSimProvider = activeSimProvider,
+                        )
+                    }
+                }
+            }
         }
     }
 

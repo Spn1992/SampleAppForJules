@@ -416,6 +416,114 @@ class SchedulingPerformanceAndMainSafetyTest {
         }
     }
 
+    @Test
+    fun `idle FOREGROUND_RESUME skips unchanged re-arms for 100 pending triggers while APP_STARTUP forces full re-arm`() =
+        runBlocking {
+            val now = 1_750_000_000_000L
+            val fallbackCalls = AtomicInteger(0)
+            val coordinator = createIdleResumeBenchmarkCoordinator(fallbackCalls)
+            val alarmManager = context.getSystemService(android.app.AlarmManager::class.java)
+            val shadowAlarmManager = shadowOf(alarmManager)
+
+            repeat(50) { i ->
+                coordinator.scheduleReminder(
+                    reminderType = ReminderType.CUSTOM,
+                    title = "Idle Bench Reminder $i",
+                    eventEpochMillis = now + 7_200_000L + i * 60_000L,
+                    triggerEpochMillis = now + 3_600_000L + i * 60_000L,
+                    nowEpochMillis = now,
+                )
+            }
+            val ledgerDao = database.scheduledMessageLedgerDao()
+            repeat(50) { i ->
+                val uuid = UUID.randomUUID().toString()
+                ledgerDao.upsertMessage(
+                    ScheduledMessageEntity(
+                        scheduleUuid = uuid,
+                        conversationId = i.toLong() + 1L,
+                        recipientAddress = "+91980010${i.toString().padStart(4, '0')}",
+                        recipientDisplayName = "Bench $i",
+                        bodyText = "Bench SMS $i",
+                        scheduledForEpochMillis = now + 5_000_000L + i * 60_000L,
+                        exactAlarmGranted = true,
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        attemptCount = 0,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+
+            // Force full re-arm baseline (APP_STARTUP)
+            while (shadowAlarmManager.nextScheduledAlarm != null) {
+                // drain previous alarms
+            }
+            fallbackCalls.set(0)
+            val fullStartNs = System.nanoTime()
+            coordinator.reconcileAll(ReconcileReason.APP_STARTUP, nowEpochMillis = now + 1_000L)
+            val fullElapsedMs = (System.nanoTime() - fullStartNs) / 1_000_000L
+            assertEquals(100, coordinator.armedDirectBootCount.value)
+            assertEquals(100, shadowAlarmManager.scheduledAlarms.size)
+            assertEquals(100, fallbackCalls.get())
+
+            // Idle FOREGROUND_RESUME must skip all 100 unchanged triggers
+            while (shadowAlarmManager.nextScheduledAlarm != null) {
+                // drain previous alarms
+            }
+            fallbackCalls.set(0)
+            val idleStartNs = System.nanoTime()
+            coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now + 2_000L)
+            val idleElapsedMs = (System.nanoTime() - idleStartNs) / 1_000_000L
+            assertEquals(100, coordinator.armedDirectBootCount.value)
+            assertEquals("Idle FOREGROUND_RESUME must execute 0 AlarmManager sets", 0, shadowAlarmManager.scheduledAlarms.size)
+            assertEquals("Idle FOREGROUND_RESUME must execute 0 FallbackWorkScheduler calls", 0, fallbackCalls.get())
+            assertTrue("Expected non-negative durations (full=${fullElapsedMs}ms, idle=${idleElapsedMs}ms)", idleElapsedMs >= 0L)
+        }
+
+    private fun createIdleResumeBenchmarkCoordinator(fallbackCalls: AtomicInteger): DirectBootScheduleCoordinator {
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val indexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        return DirectBootScheduleCoordinator(
+            context = context,
+            directBootIndexStore = indexStore,
+            notificationHelper = ScheduleNotificationHelper(context),
+            exactAlarmCapability =
+                object : ExactAlarmCapability {
+                    override fun canScheduleExactAlarms(): Boolean = true
+
+                    override fun createRequestExactAlarmIntent(): Intent = Intent()
+                },
+            userUnlockedChecker =
+                object : UserUnlockedChecker {
+                    override fun isUserUnlocked(): Boolean = true
+                },
+            fallbackWorkScheduler =
+                object : FallbackWorkScheduler {
+                    override fun scheduleInexactFallbackWork(
+                        uniqueKey: String,
+                        delayMillis: Long,
+                    ) {
+                        fallbackCalls.incrementAndGet()
+                    }
+
+                    override fun cancelInexactFallbackWork(uniqueKey: String) {
+                        fallbackCalls.incrementAndGet()
+                    }
+                },
+            reminderDaoProvider = Provider { database.reminderScheduleDao() },
+            ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+            radioDispatcherProvider = Provider { error("No due messages expected") },
+            ioDispatcher = ioDispatcher,
+        )
+    }
+
     private fun createConcurrencyTestCoordinator(
         multiThreadDispatcher: kotlinx.coroutines.CoroutineDispatcher,
         activeReconciliations: AtomicInteger,

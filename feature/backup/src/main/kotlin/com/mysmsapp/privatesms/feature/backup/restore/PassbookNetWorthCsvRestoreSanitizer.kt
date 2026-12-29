@@ -60,6 +60,18 @@ internal fun sanitizeManualAccountBackupRecord(
     val existing = existingById[accountId]
     if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
     val currencyCode = normalizeCurrencyCode(record.currencyCode)
+    val sanitizedAprBps =
+        if (side == SIDE_LIABILITY) {
+            record.aprBps?.takeIf { it in 0..MAX_LIABILITY_APR_BPS }
+        } else {
+            null
+        }
+    val sanitizedMinPaymentPaise =
+        if (side == SIDE_LIABILITY) {
+            record.minimumMonthlyPaymentPaise?.takeIf { it >= 0L }
+        } else {
+            null
+        }
     return PassbookManualAccountEntity(
         accountId = accountId,
         name = sanitizedName,
@@ -71,8 +83,12 @@ internal fun sanitizeManualAccountBackupRecord(
         isHidden = record.isHidden,
         createdAtEpochMillis = record.createdAtEpochMillis,
         updatedAtEpochMillis = record.updatedAtEpochMillis,
+        aprBps = sanitizedAprBps,
+        minimumMonthlyPaymentPaise = sanitizedMinPaymentPaise,
     )
 }
+
+private const val MAX_LIABILITY_APR_BPS = 10_000
 
 internal fun sanitizeNetWorthSnapshotBackupRecord(record: PassbookNetWorthSnapshotBackupRecord): PassbookNetWorthSnapshotEntity? {
     val snapshotId = record.snapshotId.trim()
