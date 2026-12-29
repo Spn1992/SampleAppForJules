@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.VaultContactValidationError
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactSaveResult
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -141,7 +142,9 @@ fun VaultAndRecycleBinStatefulRoute(
     val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
     val recycleBinRetentionSaveErrorMsg = stringResource(R.string.recycle_bin_retention_save_error)
     val privateContactRemovedStatusMsg = stringResource(R.string.private_vault_contact_removed_status)
+    val privateContactRestoredStatusMsg = stringResource(R.string.private_vault_contact_restored_status)
     val privateContactSaveFailedMsg = stringResource(R.string.private_vault_contact_save_failed)
+    val privateContactRemoveFailedMsg = stringResource(R.string.private_vault_contact_remove_failed)
     val feedback =
         remember(scope, accessibilityManager) {
             VaultRouteFeedbackCoordinator(
@@ -429,7 +432,9 @@ fun VaultAndRecycleBinStatefulRoute(
         onEndExternalPickerHandoff = pickerHandoffGuard::endPickerHandoff,
         directChatControls = directChatControls,
         privateContactRemovedStatusMsg = privateContactRemovedStatusMsg,
+        privateContactRestoredStatusMsg = privateContactRestoredStatusMsg,
         privateContactSaveFailedMsg = privateContactSaveFailedMsg,
+        privateContactRemoveFailedMsg = privateContactRemoveFailedMsg,
         modifier = modifier,
     )
 
@@ -761,7 +766,9 @@ private fun VaultDestinationContent(
     onEndExternalPickerHandoff: () -> Unit = {},
     directChatControls: VaultDirectChatControls = VaultDirectChatControls(),
     privateContactRemovedStatusMsg: String = "",
+    privateContactRestoredStatusMsg: String = "",
     privateContactSaveFailedMsg: String = "",
+    privateContactRemoveFailedMsg: String = "",
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -980,6 +987,40 @@ private fun VaultDestinationContent(
                                     )
                                 }
                             feedback.showTransientFeedback(restoredMessage)
+                        },
+                    )
+                }
+            }
+            val undoRemovePrivateContact: (VaultPreRegisteredContact) -> Unit = { removedContact ->
+                val store = directChatControls.store
+                if (store != null && authSessionManager.isUnlocked.value) {
+                    authSessionManager.onVaultUserInteraction()
+                    launchGuardedVaultMutation(
+                        scope = scope,
+                        feedback = feedback,
+                        errorMessage = privateContactSaveFailedMsg,
+                        retryLabel = strings.retryActionLabel,
+                        precondition = { authSessionManager.isUnlocked.value },
+                        mutation = {
+                            withContext(Dispatchers.IO) {
+                                val result =
+                                    store.registerContact(
+                                        rawAddress =
+                                            removedContact.displayAddress.ifBlank {
+                                                removedContact.normalizedAddress
+                                            },
+                                        displayName = removedContact.displayName,
+                                        nowMillis = clockMillis(),
+                                        createdAtMillis = removedContact.createdAtMillis,
+                                    )
+                                check(result.isSuccess) {
+                                    "Failed to restore private contact rule: ${result.error}"
+                                }
+                                result
+                            }
+                        },
+                        onSuccess = {
+                            feedback.showTransientFeedback(privateContactRestoredStatusMsg)
                         },
                     )
                 }
@@ -1315,23 +1356,42 @@ private fun VaultDestinationContent(
                         { normalizedAddress ->
                             authSessionManager.onVaultUserInteraction()
                             if (authSessionManager.isUnlocked.value) {
+                                val capturedContact =
+                                    directChatControls.preRegisteredContacts.firstOrNull {
+                                        it.normalizedAddress == normalizedAddress
+                                    }
                                 launchGuardedVaultMutation(
                                     scope = scope,
                                     feedback = feedback,
-                                    errorMessage = privateContactSaveFailedMsg,
+                                    errorMessage = privateContactRemoveFailedMsg,
                                     retryLabel = strings.retryActionLabel,
                                     precondition = { authSessionManager.isUnlocked.value },
                                     mutation = {
                                         withContext(Dispatchers.IO) {
-                                            store.removeContact(
-                                                addressOrNormalized = normalizedAddress,
-                                                nowMillis = clockMillis(),
-                                            )
+                                            val contactToRemove =
+                                                capturedContact
+                                                    ?: store.getContacts().firstOrNull {
+                                                        it.normalizedAddress == normalizedAddress
+                                                    }
+                                            val removed =
+                                                store.removeContact(
+                                                    addressOrNormalized = normalizedAddress,
+                                                    nowMillis = clockMillis(),
+                                                )
+                                            removed to contactToRemove
                                         }
                                     },
-                                    onSuccess = { removed ->
+                                    onSuccess = { (removed, removedContact) ->
                                         if (removed) {
-                                            feedback.showTransientFeedback(privateContactRemovedStatusMsg)
+                                            if (removedContact != null) {
+                                                feedback.showActionFeedback(
+                                                    message = privateContactRemovedStatusMsg,
+                                                    actionLabel = strings.undoActionLabel,
+                                                    onAction = { undoRemovePrivateContact(removedContact) },
+                                                )
+                                            } else {
+                                                feedback.showTransientFeedback(privateContactRemovedStatusMsg)
+                                            }
                                         }
                                     },
                                 )

@@ -6080,9 +6080,13 @@ class LiveConversationViewModel(
         if (senderAddress.isBlank()) return
         promoOptOutObserveJob =
             viewModelScope.launch {
-                store.observeOptOut(senderAddress).collect { record ->
-                    if (bindGeneration.get() != generation) return@collect
-                    _uiState.update { it.copy(promoOptOutRecord = record) }
+                runCatching {
+                    store.observeOptOut(senderAddress).collect { record ->
+                        if (bindGeneration.get() != generation) return@collect
+                        _uiState.update { it.copy(promoOptOutRecord = record) }
+                    }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
                 }
             }
     }
