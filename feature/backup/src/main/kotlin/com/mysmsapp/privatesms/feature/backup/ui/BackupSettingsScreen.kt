@@ -206,6 +206,11 @@ private enum class PendingBackupAuthAction(
         promptSubtitleRes = R.string.backup_auth_delete_drive_archive_subtitle,
         actionDescriptionRes = R.string.backup_auth_delete_drive_archive_action,
     ),
+    DELETE_SAF_ARCHIVE(
+        promptTitleRes = R.string.backup_auth_delete_saf_archive_title,
+        promptSubtitleRes = R.string.backup_auth_delete_saf_archive_subtitle,
+        actionDescriptionRes = R.string.backup_auth_delete_saf_archive_action,
+    ),
     DELETE_ALL_DRIVE_BACKUPS(
         promptTitleRes = R.string.backup_auth_delete_all_drive_title,
         promptSubtitleRes = R.string.backup_auth_delete_all_drive_subtitle,
@@ -226,6 +231,7 @@ private enum class PendingBackupAuthAction(
 private fun PendingBackupAuthAction.requiresFinanceLockCheck(): Boolean =
     this == PendingBackupAuthAction.EXPORT_PLAINTEXT ||
         this == PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE ||
+        this == PendingBackupAuthAction.DELETE_SAF_ARCHIVE ||
         this == PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS
 
 @Suppress("CyclomaticComplexMethod", "LongMethod")
@@ -251,6 +257,7 @@ fun BackupSettingsRoute(
 
     var pendingAuthAction by remember { mutableStateOf<PendingBackupAuthAction?>(null) }
     var pendingDeleteDriveArchive by remember { mutableStateOf<DriveRemoteArchive?>(null) }
+    var pendingDeleteSafArchive by remember { mutableStateOf<SafArchiveEntry?>(null) }
     var showRecoveryPinSheet by remember { mutableStateOf(false) }
     var isCreatingPinForRecovery by remember { mutableStateOf(false) }
     var awaitingFinancePinForAction by remember { mutableStateOf(false) }
@@ -332,6 +339,7 @@ fun BackupSettingsRoute(
                     Lifecycle.Event.ON_STOP -> {
                         pendingAuthAction = null
                         pendingDeleteDriveArchive = null
+                        pendingDeleteSafArchive = null
                         showRecoveryPinSheet = false
                         isCreatingPinForRecovery = false
                         awaitingFinancePinForAction = false
@@ -382,6 +390,13 @@ fun BackupSettingsRoute(
                     viewModel.onDeleteDriveArchiveAuthenticated(archive, financeVerified = financeVerified)
                 }
             }
+            PendingBackupAuthAction.DELETE_SAF_ARCHIVE -> {
+                val archive = pendingDeleteSafArchive
+                pendingDeleteSafArchive = null
+                if (archive != null) {
+                    viewModel.onDeleteSafArchiveAuthenticated(archive, financeVerified = financeVerified)
+                }
+            }
             PendingBackupAuthAction.DELETE_ALL_DRIVE_BACKUPS -> {
                 viewModel.onConfirmDeleteAllDriveBackupsAuthenticated(financeVerified = financeVerified)
             }
@@ -405,6 +420,7 @@ fun BackupSettingsRoute(
         if (!allowPinBootstrap) {
             pendingAuthAction = null
             pendingDeleteDriveArchive = null
+            pendingDeleteSafArchive = null
         }
         if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
             viewModel.onSavedDeviceKeyAuthRejected(message)
@@ -443,6 +459,7 @@ fun BackupSettingsRoute(
                 offerPinSetupInBanner = false
                 pendingAuthAction = null
                 pendingDeleteDriveArchive = null
+                pendingDeleteSafArchive = null
                 recoveryAuthError = noPinMessage
                 if (action == PendingBackupAuthAction.UNLOCK_WITH_SAVED_KEY) {
                     viewModel.onSavedDeviceKeyAuthRejected(noPinMessage)
@@ -705,6 +722,10 @@ fun BackupSettingsRoute(
                 pendingDeleteDriveArchive = archive
                 launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
             },
+            onDeleteSafArchive = { archive ->
+                pendingDeleteSafArchive = archive
+                launchBackupAuth(PendingBackupAuthAction.DELETE_SAF_ARCHIVE)
+            },
             onRequestDeleteAllDriveBackups = viewModel::onRequestDeleteAllDriveBackups,
             onDismissDeleteAllDriveBackups = viewModel::onDismissDeleteAllDriveBackups,
             onConfirmDeleteAllDriveBackups = {
@@ -878,6 +899,10 @@ fun BackupSettingsRoute(
                         pendingDeleteDriveArchive = op.archive
                         launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
                     }
+                    is BackupRetryOperation.SafDeleteArchive -> {
+                        pendingDeleteSafArchive = op.archive
+                        launchBackupAuth(PendingBackupAuthAction.DELETE_SAF_ARCHIVE)
+                    }
                     BackupRetryOperation.XmlImport ->
                         launchXmlImportPicker()
                     BackupRetryOperation.RequestDefaultSmsRole ->
@@ -894,6 +919,7 @@ fun BackupSettingsRoute(
             val dismissRecoveryPinSheet = {
                 pendingAuthAction = null
                 pendingDeleteDriveArchive = null
+                pendingDeleteSafArchive = null
                 showRecoveryPinSheet = false
                 isCreatingPinForRecovery = false
                 awaitingFinancePinForAction = false
@@ -1068,6 +1094,7 @@ fun BackupSettingsScreen(
     onUpdateConversationSearchQuery: (String) -> Unit = {},
     onApplySelectedConversations: (Set<Long>) -> Unit = {},
     onDeleteDriveArchive: (DriveRemoteArchive) -> Unit = {},
+    onDeleteSafArchive: (SafArchiveEntry) -> Unit = {},
     onRequestDeleteAllDriveBackups: () -> Unit = {},
     onDismissDeleteAllDriveBackups: () -> Unit = {},
     onConfirmDeleteAllDriveBackups: () -> Unit = {},
@@ -1498,6 +1525,7 @@ fun BackupSettingsScreen(
                 onViewArchive = onViewSafArchive,
                 onRetry = onRetrySafRestorePicker,
                 onChooseAnotherFolder = onChooseAnotherRestoreFolder,
+                onDeleteArchive = onDeleteSafArchive,
             )
         }
 
@@ -1815,18 +1843,33 @@ internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolea
     when (val op = state.failedOperation) {
         BackupRetryOperation.LocalBackup,
         null,
-        -> state.safFolder?.hasPersistedReadWritePermission == true && !state.isBackingUp
-        BackupRetryOperation.VerifyLatestBackup ->
-            state.safFolder?.hasPersistedReadWritePermission == true &&
-                !state.isBackingUp &&
-                !state.isVerifyingBackup
+        BackupRetryOperation.VerifyLatestBackup,
+        is BackupRetryOperation.SafRestore,
+        is BackupRetryOperation.SafDeleteArchive,
+        -> canRetryLocalOrSafBackupOperation(state, op)
         BackupRetryOperation.Restore -> !state.isRestoring
-        is BackupRetryOperation.SafRestore -> !state.isRestoring && !state.isLoadingSafArchives
         BackupRetryOperation.PlaintextExport,
         BackupRetryOperation.XmlImport,
         -> !state.isExportingPlaintext && !state.isImportingXml
         BackupRetryOperation.RequestDefaultSmsRole -> !state.isRestoring && !state.isImportingXml
         else -> canRetryDriveBackupOperation(state, op)
+    }
+
+private fun canRetryLocalOrSafBackupOperation(
+    state: BackupSettingsUiState,
+    operation: BackupRetryOperation?,
+): Boolean =
+    when (operation) {
+        BackupRetryOperation.LocalBackup,
+        null,
+        -> state.safFolder?.hasPersistedReadWritePermission == true && !state.isBackingUp
+        BackupRetryOperation.VerifyLatestBackup ->
+            state.safFolder?.hasPersistedReadWritePermission == true &&
+                !state.isBackingUp &&
+                !state.isVerifyingBackup
+        is BackupRetryOperation.SafRestore -> !state.isRestoring && !state.isLoadingSafArchives
+        is BackupRetryOperation.SafDeleteArchive -> !state.isDeletingSafBackups
+        else -> false
     }
 
 private fun canRetryDriveBackupOperation(
