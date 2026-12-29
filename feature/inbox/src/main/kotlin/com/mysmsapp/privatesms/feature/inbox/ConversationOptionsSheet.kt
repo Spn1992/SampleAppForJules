@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Unarchive
-import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +66,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import java.util.Locale
@@ -84,9 +84,12 @@ internal fun ConversationOptionsSheet(
     onSelectMessages: () -> Unit,
     onOpenDetailsAndPrivacy: () -> Unit,
     onMoveConversationToTrash: () -> Unit,
+    promoOptOutMode: PromoOptOutMode? = (triageActions.onUndoPromoOptOut as? PromoOptOutUndoAction)?.mode,
+    promoOptOutSender: String? = (triageActions.onUndoPromoOptOut as? PromoOptOutUndoAction)?.senderAddress,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    var showReenablePromoDialog by remember { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,6 +127,7 @@ internal fun ConversationOptionsSheet(
                 canSelectMessages = canSelectMessages,
                 triageActions = triageActions,
                 onDismiss = onDismiss,
+                onRequestReenablePromoConfirmation = { showReenablePromoDialog = true },
                 onOpenThreadGallery = onOpenThreadGallery,
                 onRenameGroup = onRenameGroup,
                 onSelectMessages = onSelectMessages,
@@ -146,6 +150,19 @@ internal fun ConversationOptionsSheet(
             )
         }
     }
+
+    if (showReenablePromoDialog && triageActions.isPromoOptedOut) {
+        PromoReenableConfirmationDialog(
+            senderAddress = promoOptOutSender,
+            mode = promoOptOutMode,
+            onConfirm = {
+                showReenablePromoDialog = false
+                onDismiss()
+                triageActions.onUndoPromoOptOut()
+            },
+            onDismiss = { showReenablePromoDialog = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,9 +175,12 @@ internal fun ConversationDetailsAndPrivacySheet(
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
+    promoOptOutMode: PromoOptOutMode? = (triageActions.onUndoPromoOptOut as? PromoOptOutUndoAction)?.mode,
+    promoOptOutSender: String? = (triageActions.onUndoPromoOptOut as? PromoOptOutUndoAction)?.senderAddress,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    var showReenablePromoDialog by remember { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -260,11 +280,25 @@ internal fun ConversationDetailsAndPrivacySheet(
                 isGroupMmsThread = isGroupMmsThread,
                 triageActions = triageActions,
                 onDismiss = onDismiss,
+                onRequestReenablePromoConfirmation = { showReenablePromoDialog = true },
                 onLockConversationToVault = onLockConversationToVault,
                 onBlockSender = onBlockSender,
                 onReportSpam1909 = onReportSpam1909,
             )
         }
+    }
+
+    if (showReenablePromoDialog && triageActions.isPromoOptedOut) {
+        PromoReenableConfirmationDialog(
+            senderAddress = promoOptOutSender,
+            mode = promoOptOutMode,
+            onConfirm = {
+                showReenablePromoDialog = false
+                onDismiss()
+                triageActions.onUndoPromoOptOut()
+            },
+            onDismiss = { showReenablePromoDialog = false },
+        )
     }
 }
 
@@ -275,6 +309,7 @@ private fun ConversationOptionsThreadActionsSection(
     canSelectMessages: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
+    onRequestReenablePromoConfirmation: () -> Unit,
     onOpenThreadGallery: () -> Unit,
     onRenameGroup: () -> Unit,
     onSelectMessages: () -> Unit,
@@ -382,31 +417,14 @@ private fun ConversationOptionsThreadActionsSection(
         )
     }
     if (!isGroupMmsThread && triageActions.showPromoUnsubscribe) {
-        val optedOutLabel =
-            if (triageActions.isPromoOptedOut) {
-                stringResource(R.string.inbox_promo_opted_out_badge)
-            } else {
-                null
-            }
-        ConversationOptionsActionRow(
-            label = stringResource(R.string.inbox_menu_unsubscribe_promotions),
-            trailingLabel = optedOutLabel,
-            contentDescriptionOverride =
-                if (triageActions.isPromoOptedOut) {
-                    stringResource(R.string.inbox_menu_unsubscribe_promotions_opted_out_cd)
-                } else {
-                    null
-                },
-            icon = Icons.Outlined.Unsubscribe,
+        ConversationPromoUnsubscribeActionRow(
+            isPromoOptedOut = triageActions.isPromoOptedOut,
             testTag = "conversation_menu_unsubscribe",
-            onClick = {
+            onRequestPromoUnsubscribe = {
                 onDismiss()
-                if (triageActions.isPromoOptedOut) {
-                    triageActions.onUndoPromoOptOut()
-                } else {
-                    triageActions.onRequestPromoUnsubscribe()
-                }
+                triageActions.onRequestPromoUnsubscribe()
             },
+            onRequestReenableConfirmation = onRequestReenablePromoConfirmation,
         )
     }
     ConversationOptionsActionRow(
@@ -427,6 +445,7 @@ private fun ConversationOptionsPrivacyActionsSection(
     isGroupMmsThread: Boolean,
     triageActions: ConversationTopBarTriageActions,
     onDismiss: () -> Unit,
+    onRequestReenablePromoConfirmation: () -> Unit,
     onLockConversationToVault: () -> Unit,
     onBlockSender: () -> Unit,
     onReportSpam1909: () -> Unit,
@@ -472,31 +491,14 @@ private fun ConversationOptionsPrivacyActionsSection(
     }
     if (!isGroupMmsThread) {
         if (triageActions.showPromoUnsubscribe) {
-            val optedOutLabel =
-                if (triageActions.isPromoOptedOut) {
-                    stringResource(R.string.inbox_promo_opted_out_badge)
-                } else {
-                    null
-                }
-            ConversationOptionsActionRow(
-                label = stringResource(R.string.inbox_menu_unsubscribe_promotions),
-                trailingLabel = optedOutLabel,
-                contentDescriptionOverride =
-                    if (triageActions.isPromoOptedOut) {
-                        stringResource(R.string.inbox_menu_unsubscribe_promotions_opted_out_cd)
-                    } else {
-                        null
-                    },
-                icon = Icons.Outlined.Unsubscribe,
+            ConversationPromoUnsubscribeActionRow(
+                isPromoOptedOut = triageActions.isPromoOptedOut,
                 testTag = "conversation_details_menu_unsubscribe",
-                onClick = {
+                onRequestPromoUnsubscribe = {
                     onDismiss()
-                    if (triageActions.isPromoOptedOut) {
-                        triageActions.onUndoPromoOptOut()
-                    } else {
-                        triageActions.onRequestPromoUnsubscribe()
-                    }
+                    triageActions.onRequestPromoUnsubscribe()
                 },
+                onRequestReenableConfirmation = onRequestReenablePromoConfirmation,
             )
         }
         ConversationOptionsActionRow(
@@ -537,7 +539,7 @@ private fun ConversationOptionsSectionHeader(title: String) {
 
 @Suppress("LongParameterList")
 @Composable
-private fun ConversationOptionsActionRow(
+internal fun ConversationOptionsActionRow(
     label: String,
     icon: ImageVector,
     testTag: String,

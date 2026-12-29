@@ -260,6 +260,7 @@ object SettingsTestTags {
     const val SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS = "settings_drilldown_notification_action_buttons"
     const val SETTINGS_DRILLDOWN_QUIET_HOURS = "settings_drilldown_quiet_hours"
     const val SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS = "settings_drilldown_per_sim_notification_channels"
+    const val SETTINGS_DRILLDOWN_PROMO_OPT_OUTS = "settings_drilldown_promo_opt_outs"
     const val SETTINGS_SUBSCREEN_BACK_BUTTON = "settings_subscreen_back_button"
 
     fun searchResultItem(key: String): String = "settings_search_result_$key"
@@ -861,6 +862,7 @@ fun SettingsRoute(
             onLoadSmsParserTesterData = viewModel::onLoadSmsParserTesterData,
             onDiagnoseSmsOffline = viewModel::diagnoseSmsOffline,
             onSaveCustomSmsRuleFromTester = viewModel::onSaveCustomSmsRuleFromTester,
+            onClearPromoOptOut = viewModel::clearPromoOptOut,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
@@ -1058,6 +1060,7 @@ fun SettingsScreen(
             (com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult) -> Unit,
         ) -> Unit
     )? = null,
+    onClearPromoOptOut: (String) -> Unit = {},
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1612,6 +1615,12 @@ fun SettingsScreen(
                                 from = SettingsSubScreen.NOTIFICATIONS,
                             )
                         },
+                        onOpenPromoOptOuts = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.PROMO_OPT_OUTS,
+                                from = SettingsSubScreen.NOTIFICATIONS,
+                            )
+                        },
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
                     )
@@ -1874,6 +1883,23 @@ fun SettingsScreen(
                                     simChannels = uiState.simNotificationChannels,
                                     onToggleEnabled = onTogglePerSimNotificationChannels,
                                     onOpenChannelSettings = onOpenChannelSettings,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SettingsSubScreen.PROMO_OPT_OUTS -> {
+                    item(
+                        key = "subscreen_promo_opt_outs",
+                        contentType = SettingsListContentType.SUBSCREEN_DETAIL_CARD,
+                    ) {
+                        SettingsCardSurface(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                SettingsPromoOptOutsSection(
+                                    records = uiState.promoOptOutRecords,
+                                    errorMessage = uiState.promoOptOutErrorMessage,
+                                    onReenableSender = onClearPromoOptOut,
                                 )
                             }
                         }

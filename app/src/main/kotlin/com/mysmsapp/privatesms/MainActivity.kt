@@ -3625,7 +3625,11 @@ class MainActivity : FragmentActivity() {
                                         },
                                         onSendStopSms = { senderAddress, sourceSmsId, resolvedSubscriptionId ->
                                             if (!smsRoleController.isSmsRoleHeld()) {
-                                                false
+                                                com.mysmsapp.privatesms.feature.offers.PromoStopSendResult.Failed(
+                                                    reason =
+                                                        com.mysmsapp.privatesms.feature.offers.PromoStopSendFailureReason
+                                                            .DEFAULT_SMS_ROLE_REQUIRED,
+                                                )
                                             } else {
                                                 withContext(Dispatchers.IO) {
                                                     val db = privateSmsDatabase.get()
@@ -3644,7 +3648,7 @@ class MainActivity : FragmentActivity() {
                                                             body = com.mysmsapp.privatesms.core.model.PromoOptOutClassifier.STOP_SMS_TEXT,
                                                             subId = subId,
                                                         )
-                                                    result is com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent
+                                                    mapOutboundSmsResultToPromoStopSendResult(result)
                                                 }
                                             }
                                         },

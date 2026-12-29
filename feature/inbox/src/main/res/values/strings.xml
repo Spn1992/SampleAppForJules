@@ -557,10 +557,20 @@
     <string name="inbox_promo_opted_out_local_mute_message">Opted out · Future promotions from this sender are muted locally.</string>
     <string name="inbox_promo_opt_out_undo_cta">Undo</string>
     <string name="inbox_menu_unsubscribe_promotions">Unsubscribe</string>
-    <string name="inbox_menu_unsubscribe_promotions_opted_out_cd">Unsubscribe, Opted Out</string>
+    <string name="inbox_menu_reenable_promotions">Re-enable promotional alerts</string>
+    <string name="inbox_menu_reenable_promotions_opted_out_cd">Re-enable promotional alerts, Opted Out</string>
+    <string name="inbox_promo_reenable_dialog_title">Re-enable promotional alerts?</string>
+    <string name="inbox_promo_reenable_dialog_body_stop_sent">You previously sent a STOP SMS to %1$s and muted promotional alerts locally. Re-enabling alerts removes the local mute so future promotions can notify you again, though the sender may still honor your STOP request.</string>
+    <string name="inbox_promo_reenable_dialog_body_stop_sent_generic">You previously sent a STOP SMS and muted promotional alerts locally. Re-enabling alerts removes the local mute so future promotions can notify you again, though the sender may still honor your STOP request.</string>
+    <string name="inbox_promo_reenable_dialog_body_local_mute">Promotional alerts from %1$s are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
+    <string name="inbox_promo_reenable_dialog_body_generic">Promotional alerts from this sender are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
+    <string name="inbox_promo_reenable_dialog_confirm_cta">Re-enable alerts</string>
     <string name="inbox_feedback_promo_stop_sent">STOP sent and promotional alerts muted locally.</string>
     <string name="inbox_feedback_promo_muted_locally">Promotional alerts from this sender muted locally.</string>
     <string name="inbox_feedback_promo_opt_out_undone">Promotional opt-out removed.</string>
+    <string name="inbox_error_promo_stop_sent_save_failed">STOP SMS was sent, but saving local mute failed. Tap Retry to save.</string>
+    <string name="inbox_error_promo_mute_save_failed">Couldn\'t save local promotional mute. Tap Retry to try again.</string>
+    <string name="inbox_error_promo_undo_save_failed">Couldn\'t re-enable promotional alerts. Tap Retry to try again.</string>
 
     <!-- Forward to recent chats bottom sheet -->
     <string name="inbox_forward_sheet_title">Forward to</string>

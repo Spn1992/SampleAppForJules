@@ -38,6 +38,7 @@ internal enum class SettingsSubScreen(
     NOTIFICATION_ACTION_BUTTONS(R.string.settings_notification_actions_title),
     QUIET_HOURS(R.string.settings_quiet_hours_title),
     PER_SIM_NOTIFICATION_CHANNELS(R.string.settings_notifications_per_sim_title),
+    PROMO_OPT_OUTS(R.string.settings_promo_opt_outs_title),
 }
 
 internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
@@ -60,6 +61,7 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         SettingsSubScreen.NOTIFICATION_ACTION_BUTTONS,
         SettingsSubScreen.QUIET_HOURS,
         SettingsSubScreen.PER_SIM_NOTIFICATION_CHANNELS,
+        SettingsSubScreen.PROMO_OPT_OUTS,
         -> SettingsSubScreen.NOTIFICATIONS
         SettingsSubScreen.AUTO_DELETE_CLEANUP -> SettingsSubScreen.BACKUP_STORAGE
     }
@@ -279,6 +281,7 @@ internal fun SettingsHubSummaries(
         notificationActionButtons = notificationActionButtonsSummaryText(uiState),
         quietHours = quietHoursSummary,
         perSimNotificationChannels = perSimNotificationChannelsSummaryText(uiState),
+        promoOptOuts = promoOptOutsSummaryText(uiState),
     )
 }
 
@@ -377,4 +380,5 @@ internal data class SettingsHubSummaryTexts(
     val notificationActionButtons: String = "",
     val quietHours: String = "",
     val perSimNotificationChannels: String = "",
+    val promoOptOuts: String = "",
 )

@@ -1518,4 +1518,25 @@
     <string name="settings_sms_parser_tester_reason_missing_amount">No valid transaction amount detected</string>
     <string name="settings_sms_parser_tester_reason_scorer_excluded">Excluded as promotional or spam</string>
     <string name="settings_sms_parser_tester_reason_empty">Empty SMS body</string>
+
+    <!-- Wave N1076: Opted-out promotional senders management -->
+    <string name="settings_promo_opt_outs_title">Opted-out promotional senders</string>
+    <string name="settings_promo_opt_outs_subtitle">Manage senders whose promotional alerts are muted locally. Muted promotional messages still arrive silently in your inbox—use Spam &amp; Blocked for full blocking.</string>
+    <string name="settings_promo_opt_outs_summary_empty">No muted promotional senders</string>
+    <plurals name="settings_promo_opt_outs_summary_count">
+        <item quantity="one">%1$d muted sender</item>
+        <item quantity="other">%1$d muted senders</item>
+    </plurals>
+    <string name="settings_promo_opt_outs_empty_title">No opted-out promotional senders</string>
+    <string name="settings_promo_opt_outs_empty_body">Senders you unsubscribe from or mute locally from a promotional thread or Offers will appear here so you can re-enable alerts anytime.</string>
+    <string name="settings_promo_opt_outs_mode_stop_sent">STOP sent</string>
+    <string name="settings_promo_opt_outs_mode_local_mute">Muted locally</string>
+    <string name="settings_promo_opt_outs_date_format">Opted out %1$s</string>
+    <string name="settings_promo_opt_outs_reenable_cta">Re-enable alerts</string>
+    <string name="settings_promo_opt_outs_reenable_cd">Re-enable promotional alerts for %1$s</string>
+    <string name="settings_promo_opt_outs_undo_cta">Undo</string>
+    <string name="settings_promo_opt_outs_reenabled_snackbar">Re-enabled promotional alerts for %1$s.</string>
+    <string name="settings_promo_opt_outs_restored_snackbar">Restored promotional mute for %1$s.</string>
+    <string name="settings_promo_opt_outs_clear_failed_error">Couldn\'t re-enable promotional alerts for %1$s. Please try again.</string>
+    <string name="settings_promo_opt_outs_restore_failed_error">Couldn\'t restore promotional mute for %1$s. Please try again.</string>
 </resources>

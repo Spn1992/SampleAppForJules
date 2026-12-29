@@ -182,7 +182,7 @@ class WaveN868OfferUnsubscribeUiTest {
                     activeSimLabel = "SIM 1 · Airtel",
                     onSendStopSms = { _, _, _ ->
                         stopSmsSent += 1
-                        true
+                        PromoStopSendResult.Sent
                     },
                     onRecordPromoOptOut = { sender, mode ->
                         val key = PromoOptOutClassifier.normalizeSenderKey(sender)
@@ -271,7 +271,7 @@ class WaveN868OfferUnsubscribeUiTest {
                     activeSimLabel = "SIM 1 · Airtel",
                     onSendStopSms = { target, _, _ ->
                         dispatchedStopTargets.add(target)
-                        true
+                        PromoStopSendResult.Sent
                     },
                     onRecordPromoOptOut = { sender, mode ->
                         viewModel.recordPromoOptOut(sender, mode)
@@ -394,7 +394,7 @@ class WaveN868OfferUnsubscribeUiTest {
                     },
                     onSendStopSms = { sender, sourceSmsId, subscriptionId ->
                         dispatchedRequests.add(Triple(sender, sourceSmsId, subscriptionId))
-                        true
+                        PromoStopSendResult.Sent
                     },
                 )
             }
