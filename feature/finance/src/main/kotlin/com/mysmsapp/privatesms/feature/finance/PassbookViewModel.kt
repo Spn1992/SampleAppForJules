@@ -1404,49 +1404,35 @@ class PassbookDerivedCache {
 
     internal fun filteredSettledActivityCount(state: PassbookUiState): Int = filteredSettledActivityBase(state).size
 
-    internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> {
-        val base = filteredSettledActivityBase(state)
-        val sortOrder = state.activitySortOrder
-        if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
-            return base
-        }
-        val annotations = if (sortOrder.isAmountSort) state.transactionAnnotations else emptyMap()
-        val fxRates = if (sortOrder.isAmountSort) state.offlineFxRates else emptyMap()
-        cachedSortedSettledActivity
-            ?.takeIf { entry ->
-                entry.base === base &&
-                    entry.sortOrder == sortOrder &&
-                    entry.transactionAnnotations == annotations &&
-                    entry.offlineFxRates == fxRates
-            }?.let { return it.sorted }
-        sortedActivityComputeCount.incrementAndGet()
-        val sorted =
-            sortPassbookTransactions(
-                transactions = base,
-                sortOrder = sortOrder,
-                transactionAnnotations = annotations,
-                offlineFxRates = fxRates,
-            )
-        cachedSortedSettledActivity =
-            SortedActivityEntry(
-                base = base,
-                sortOrder = sortOrder,
-                transactionAnnotations = annotations,
-                offlineFxRates = fxRates,
-                sorted = sorted,
-            )
-        return sorted
-    }
+    internal fun filteredSettledActivity(state: PassbookUiState): List<FinancialTransaction> =
+        sortActivityListCached(
+            state = state,
+            base = filteredSettledActivityBase(state),
+            readCache = { cachedSortedSettledActivity },
+            writeCache = { cachedSortedSettledActivity = it },
+        )
 
-    internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> {
-        val base = filteredMandateCapsBase(state)
+    internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> =
+        sortActivityListCached(
+            state = state,
+            base = filteredMandateCapsBase(state),
+            readCache = { cachedSortedMandateCaps },
+            writeCache = { cachedSortedMandateCaps = it },
+        )
+
+    private inline fun sortActivityListCached(
+        state: PassbookUiState,
+        base: List<FinancialTransaction>,
+        readCache: () -> SortedActivityEntry?,
+        writeCache: (SortedActivityEntry) -> Unit,
+    ): List<FinancialTransaction> {
         val sortOrder = state.activitySortOrder
         if (sortOrder == PassbookActivitySortOrder.NEWEST_FIRST || base.size <= 1) {
             return base
         }
         val annotations = if (sortOrder.isAmountSort) state.transactionAnnotations else emptyMap()
         val fxRates = if (sortOrder.isAmountSort) state.offlineFxRates else emptyMap()
-        cachedSortedMandateCaps
+        readCache()
             ?.takeIf { entry ->
                 entry.base === base &&
                     entry.sortOrder == sortOrder &&
@@ -1461,14 +1447,15 @@ class PassbookDerivedCache {
                 transactionAnnotations = annotations,
                 offlineFxRates = fxRates,
             )
-        cachedSortedMandateCaps =
+        writeCache(
             SortedActivityEntry(
                 base = base,
                 sortOrder = sortOrder,
                 transactionAnnotations = annotations,
                 offlineFxRates = fxRates,
                 sorted = sorted,
-            )
+            ),
+        )
         return sorted
     }
 
@@ -2152,54 +2139,7 @@ class PassbookDerivedCache {
         val key = buildForwardCashflowKey(state)
         cachedForwardCashflowSummary?.takeIf { it.key == key }?.let { return it.summary }
         forwardCashflowSummaryComputeCount.incrementAndGet()
-        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
-        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
-        val categoryKey = buildCategoryTotalsKey(state, periodBounds = null)
-        val forecastSettledActivity = state.forecastSettledActivity ?: state.summary.settledActivity
-        val forecastCadenceHistory = state.forecastRecurringCadenceHistory ?: state.recurringCadenceHistory
-        val forecastSummary =
-            if (state.forecastSettledActivity != null) {
-                state.summary.copy(settledActivity = forecastSettledActivity)
-            } else {
-                state.summary
-            }
-        val allRecurringSummary =
-            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
-                summary = forecastSummary,
-                periodBounds = null,
-                selectedAccountId = state.selectedAccountId,
-                categorizer = buildResolvedCategorizer(state, categoryKey),
-                maxItems = Int.MAX_VALUE,
-                annotations = state.transactionAnnotations,
-                refundTotalsByDebitId = refundTotalsByDebitId,
-                financialMonthStartDay = key.financialMonthStartDay,
-                commitmentOverrides = state.recurringCommitmentOverrides,
-                cadenceHistory = forecastCadenceHistory,
-                manualRecurringTemplates = state.manualRecurringTemplates,
-                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
-                referenceTimeMillis = state.referenceTimeMillis,
-                customCategories = state.customCategories,
-                offlineFxRates = state.offlineFxRates,
-            )
-        val computed =
-            PassbookForwardCashflowCalculator.computeForecast(
-                PassbookForwardCashflowInput(
-                    accounts = state.summary.accounts,
-                    hiddenAccountIds = state.hiddenAccountIds,
-                    selectedAccountId = state.selectedAccountId,
-                    openUpcomingMandates = state.summary.openUpcomingMandates,
-                    recurringBills = allRecurringSummary.items,
-                    cardBillDueByAccountId = state.cardBillDueByAccountId,
-                    settledActivity = forecastSettledActivity,
-                    excludedIncomeSmsIds = key.excludedIncomeSmsIds,
-                    linkedRefundTransactionIds = linkedRefundCreditIds,
-                    referenceTimeMillis = state.referenceTimeMillis,
-                    manualRecurringTemplates = state.manualRecurringTemplates,
-                    processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
-                    offlineFxRates = state.offlineFxRates,
-                    transactionAnnotations = state.transactionAnnotations,
-                ),
-            )
+        val computed = computeForwardCashflowForecast(state, key, selectedAccountId = state.selectedAccountId)
         cachedForwardCashflowSummary = ForwardCashflowResult(key = key, summary = computed)
         if (key.selectedAccountId == null && !state.isFinanceLocked) {
             val obligations = Passbook30dObligationsSummary.fromHorizon(computed.billsOnly30d)
@@ -2241,6 +2181,15 @@ class PassbookDerivedCache {
         key: ForwardCashflowKey,
     ): Passbook30dObligationsSummary {
         visibleAccounts30dObligationsComputeCount.incrementAndGet()
+        val horizon = computeForwardCashflowForecast(state, key, selectedAccountId = null).billsOnly30d
+        return Passbook30dObligationsSummary.fromHorizon(horizon)
+    }
+
+    private fun computeForwardCashflowForecast(
+        state: PassbookUiState,
+        key: ForwardCashflowKey,
+        selectedAccountId: String?,
+    ): PassbookForwardCashflowSummary {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val categoryKey = buildCategoryTotalsKey(state, periodBounds = null)
@@ -2256,7 +2205,7 @@ class PassbookDerivedCache {
             PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
                 summary = forecastSummary,
                 periodBounds = null,
-                selectedAccountId = null,
+                selectedAccountId = selectedAccountId,
                 categorizer = buildResolvedCategorizer(state, categoryKey),
                 maxItems = Int.MAX_VALUE,
                 annotations = state.transactionAnnotations,
@@ -2270,27 +2219,24 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
                 offlineFxRates = state.offlineFxRates,
             )
-        val horizon =
-            PassbookForwardCashflowCalculator
-                .computeForecast(
-                    PassbookForwardCashflowInput(
-                        accounts = state.summary.accounts,
-                        hiddenAccountIds = state.hiddenAccountIds,
-                        selectedAccountId = null,
-                        openUpcomingMandates = state.summary.openUpcomingMandates,
-                        recurringBills = allRecurringSummary.items,
-                        cardBillDueByAccountId = state.cardBillDueByAccountId,
-                        settledActivity = forecastSettledActivity,
-                        excludedIncomeSmsIds = key.excludedIncomeSmsIds,
-                        linkedRefundTransactionIds = linkedRefundCreditIds,
-                        referenceTimeMillis = state.referenceTimeMillis,
-                        manualRecurringTemplates = state.manualRecurringTemplates,
-                        processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
-                        offlineFxRates = state.offlineFxRates,
-                        transactionAnnotations = state.transactionAnnotations,
-                    ),
-                ).billsOnly30d
-        return Passbook30dObligationsSummary.fromHorizon(horizon)
+        return PassbookForwardCashflowCalculator.computeForecast(
+            PassbookForwardCashflowInput(
+                accounts = state.summary.accounts,
+                hiddenAccountIds = state.hiddenAccountIds,
+                selectedAccountId = selectedAccountId,
+                openUpcomingMandates = state.summary.openUpcomingMandates,
+                recurringBills = allRecurringSummary.items,
+                cardBillDueByAccountId = state.cardBillDueByAccountId,
+                settledActivity = forecastSettledActivity,
+                excludedIncomeSmsIds = key.excludedIncomeSmsIds,
+                linkedRefundTransactionIds = linkedRefundCreditIds,
+                referenceTimeMillis = state.referenceTimeMillis,
+                manualRecurringTemplates = state.manualRecurringTemplates,
+                processedOccurrenceKeys = state.manualRecurringOccurrences.keys,
+                offlineFxRates = state.offlineFxRates,
+                transactionAnnotations = state.transactionAnnotations,
+            ),
+        )
     }
 
     internal fun liquidBalanceSummary(state: PassbookUiState): PassbookLiquidBalanceSummary {
@@ -2808,7 +2754,7 @@ private fun buildPeriodSpendBuckets(
     autoPayPaise: Long,
     ruPayPaise: Long,
     directPaise: Long,
-    manualCashPaise: Long,
+    manualCashPaise: Long = 0L,
 ): List<SpendBreakdownBucket> {
     if (netSpend <= 0L) return emptyList()
     val total = netSpend.toFloat()
@@ -9042,7 +8988,7 @@ private fun aggregateVisibleMonthTotals(
         }
     }
     val excludedCaps = sumVisibleInrMandateCaps(visibleMandates, monthStart, monthEnd)
-    val buckets = buildVisibleSpendBuckets(netSpend, autoPayPaise, ruPayPaise, directPaise, manualCashPaise)
+    val buckets = buildPeriodSpendBuckets(netSpend, autoPayPaise, ruPayPaise, directPaise, manualCashPaise)
     return VisibleMonthTotals(
         netSpendPaise = netSpend,
         settledExpenseCount = expenseCount,
@@ -9051,31 +8997,6 @@ private fun aggregateVisibleMonthTotals(
         buckets = buckets,
         foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpend),
     )
-}
-
-private fun buildVisibleSpendBuckets(
-    netSpend: Long,
-    autoPayPaise: Long,
-    ruPayPaise: Long,
-    directPaise: Long,
-    manualCashPaise: Long = 0L,
-): List<SpendBreakdownBucket> {
-    if (netSpend <= 0L) return emptyList()
-    val total = netSpend.toFloat()
-    return buildList {
-        if (autoPayPaise > 0L) {
-            add(SpendBreakdownBucket("autopay_settled", "AutoPay Settled", autoPayPaise, autoPayPaise / total))
-        }
-        if (ruPayPaise > 0L) {
-            add(SpendBreakdownBucket("rupay_credit_upi", "RuPay Credit UPI", ruPayPaise, ruPayPaise / total))
-        }
-        if (directPaise > 0L) {
-            add(SpendBreakdownBucket("direct_spend", "Direct Spend", directPaise, directPaise / total))
-        }
-        if (manualCashPaise > 0L) {
-            add(SpendBreakdownBucket("manual_cash", "Cash", manualCashPaise, manualCashPaise / total))
-        }
-    }
 }
 
 internal fun computeCashWalletRunningBalancePaise(
