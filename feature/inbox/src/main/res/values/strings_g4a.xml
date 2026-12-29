@@ -30,8 +30,8 @@
     <string name="inbox_emoji_picker_category_celebration">Celebration</string>
     <string name="inbox_emoji_picker_category_objects">Objects</string>
     <string name="inbox_emoji_picker_category_symbols">Symbols</string>
-    <string name="inbox_emoji_picker_item_cd">React with %1$s, %2$s</string>
-    <string name="inbox_emoji_picker_item_remove_cd">Remove %1$s reaction, %2$s</string>
+    <string name="inbox_emoji_picker_item_cd">React with %1$s</string>
+    <string name="inbox_emoji_picker_item_remove_cd">Remove %1$s reaction</string>
 
     <!-- Feature 2: Unanswered message nudges -->
     <string name="inbox_nudge_reply_title">Time to reply?</string>

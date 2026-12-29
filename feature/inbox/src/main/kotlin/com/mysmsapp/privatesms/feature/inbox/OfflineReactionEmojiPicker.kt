@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
@@ -32,9 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -315,8 +318,9 @@ internal fun OfflineReactionEmojiPickerSheetContent(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp)
+                .imePadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp),
     ) {
@@ -366,73 +370,77 @@ internal fun OfflineReactionEmojiPickerSheetContent(
             }
             Spacer(modifier = Modifier.height(10.dp))
         }
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-        ) {
-            if (searchQuery.isBlank() && recentEmojis.isNotEmpty()) {
+        if (searchQuery.isBlank() && recentEmojis.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.inbox_emoji_picker_recent_title),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .padding(bottom = 8.dp)
+                        .semantics { heading() }
+                        .testTag("emoji_picker_recent_header"),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp)
+                        .testTag("emoji_picker_recent_row"),
+            ) {
+                recentEmojis.forEach { emoji ->
+                    val normalized = normalizeReactionEmoji(emoji)
+                    EmojiPickerCell(
+                        emoji = normalized,
+                        isSelected = normalized in normalizedSelected,
+                        testTag = "emoji_picker_recent_$normalized",
+                        onClick = { onSelectEmoji(normalized) },
+                    )
+                }
+            }
+        }
+        if (filteredEntries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.inbox_emoji_picker_no_results),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .padding(vertical = 24.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("emoji_picker_empty_state"),
+            )
+        } else {
+            if (searchQuery.isBlank()) {
                 Text(
-                    text = stringResource(R.string.inbox_emoji_picker_recent_title),
+                    text = stringResource(selectedCategory.labelRes),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurfaceVariant,
                     modifier =
                         Modifier
                             .padding(bottom = 8.dp)
                             .semantics { heading() }
-                            .testTag("emoji_picker_recent_header"),
+                            .testTag("emoji_picker_category_header"),
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 14.dp)
-                            .testTag("emoji_picker_recent_row"),
-                ) {
-                    recentEmojis.forEach { emoji ->
-                        val normalized = normalizeReactionEmoji(emoji)
-                        EmojiPickerCell(
-                            emoji = normalized,
-                            emojiName = OfflineReactionEmojiCatalog.nameForEmoji(normalized),
-                            isSelected = normalized in normalizedSelected,
-                            testTag = "emoji_picker_recent_$normalized",
-                            onClick = { onSelectEmoji(normalized) },
-                        )
-                    }
-                }
             }
-            if (filteredEntries.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.inbox_emoji_picker_no_results),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .padding(vertical = 24.dp)
-                            .testTag("emoji_picker_empty_state"),
-                )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("emoji_picker_grid"),
-                ) {
-                    filteredEntries.forEach { entry ->
-                        val normalized = normalizeReactionEmoji(entry.emoji)
-                        EmojiPickerCell(
-                            emoji = normalized,
-                            emojiName = entry.name,
-                            isSelected = normalized in normalizedSelected,
-                            testTag = "emoji_picker_item_$normalized",
-                            onClick = { onSelectEmoji(normalized) },
-                        )
-                    }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("emoji_picker_grid"),
+            ) {
+                filteredEntries.forEach { entry ->
+                    val normalized = normalizeReactionEmoji(entry.emoji)
+                    EmojiPickerCell(
+                        emoji = normalized,
+                        isSelected = normalized in normalizedSelected,
+                        testTag = "emoji_picker_item_$normalized",
+                        onClick = { onSelectEmoji(normalized) },
+                    )
                 }
             }
         }
@@ -442,7 +450,6 @@ internal fun OfflineReactionEmojiPickerSheetContent(
 @Composable
 private fun EmojiPickerCell(
     emoji: String,
-    emojiName: String,
     isSelected: Boolean,
     testTag: String,
     onClick: () -> Unit,
@@ -451,9 +458,9 @@ private fun EmojiPickerCell(
     val extended = LocalPrivateSmsExtendedColors.current
     val itemCd =
         if (isSelected) {
-            stringResource(R.string.inbox_emoji_picker_item_remove_cd, emoji, emojiName)
+            stringResource(R.string.inbox_emoji_picker_item_remove_cd, emoji)
         } else {
-            stringResource(R.string.inbox_emoji_picker_item_cd, emoji, emojiName)
+            stringResource(R.string.inbox_emoji_picker_item_cd, emoji)
         }
     Surface(
         color = if (isSelected) colors.primaryContainer else colors.surfaceContainerHigh,
@@ -466,7 +473,7 @@ private fun EmojiPickerCell(
         modifier =
             Modifier
                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                .semantics {
+                .semantics(mergeDescendants = true) {
                     contentDescription = itemCd
                     selected = isSelected
                 }.clickable(
@@ -474,10 +481,14 @@ private fun EmojiPickerCell(
                     onClick = onClick,
                 ).testTag(testTag),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(6.dp),
+        ) {
             Text(
                 text = emoji,
                 fontSize = 22.sp,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
     }

@@ -4,15 +4,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -38,10 +42,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
@@ -446,41 +452,59 @@ internal fun ConversationForwardBottomSheet(
         scrollable = false,
         testTag = ConversationForwardSheetTestTags.SHEET,
     ) {
-        Column(
+        val hasPreview = payload.body.trim().isNotEmpty() || payload.attachmentUris.isNotEmpty()
+        LazyColumn(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .testTag(ConversationForwardSheetTestTags.CHAT_LIST),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.inbox_forward_sheet_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.semantics { heading() },
-            )
-            ForwardPayloadPreviewCard(payload = payload)
-            PrivateSmsSearchField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = stringResource(R.string.inbox_forward_search_label),
-                placeholder = stringResource(R.string.inbox_forward_search_placeholder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ConversationForwardSheetTestTags.SEARCH_FIELD),
-            )
-            ForwardNewMessageActionRow(
-                onClick = { onNewMessage(payload) },
-            )
-            HorizontalDivider()
-            ForwardRecentChatListSection(
+            item(key = "forward_header_title") {
+                Text(
+                    text = stringResource(R.string.inbox_forward_sheet_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
+            if (hasPreview) {
+                item(key = "forward_header_preview") {
+                    ForwardPayloadPreviewCard(payload = payload)
+                }
+            }
+            item(key = "forward_header_search") {
+                PrivateSmsSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = stringResource(R.string.inbox_forward_search_label),
+                    placeholder = stringResource(R.string.inbox_forward_search_placeholder),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(ConversationForwardSheetTestTags.SEARCH_FIELD),
+                )
+            }
+            item(key = "forward_header_new_message") {
+                ForwardNewMessageActionRow(
+                    onClick = { onNewMessage(payload) },
+                )
+            }
+            item(key = "forward_header_divider") {
+                HorizontalDivider()
+            }
+            forwardRecentChatListItems(
                 isLoading = isLoading,
                 searchQuery = searchQuery,
                 displayedChats = displayedChats,
                 onSelectChat = { chat -> onSelectChat(chat, payload) },
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            item(key = "forward_bottom_spacer") {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 }
@@ -507,8 +531,6 @@ private fun ForwardPayloadPreviewCard(payload: PendingForwardPayload) {
                     text = trimmedBody,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (attachmentCount > 0) {
@@ -545,7 +567,7 @@ private fun ForwardNewMessageActionRow(onClick: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 6.dp)
                 .testTag(ConversationForwardSheetTestTags.NEW_MESSAGE_BUTTON),
         verticalAlignment = Alignment.CenterVertically,
@@ -575,78 +597,79 @@ private fun ForwardNewMessageActionRow(onClick: () -> Unit) {
                 text = stringResource(R.string.inbox_forward_new_message_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-@Composable
-private fun ForwardRecentChatListSection(
+private fun LazyListScope.forwardRecentChatListItems(
     isLoading: Boolean,
     searchQuery: String,
     displayedChats: List<ForwardRecentChatItem>,
     onSelectChat: (ForwardRecentChatItem) -> Unit,
 ) {
     if (isLoading) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .height(120.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AccessibleProgressIndicator(
-                contentDescription = stringResource(R.string.inbox_forward_loading_cd),
-            )
+        item(key = "forward_loading") {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.inbox_forward_loading_cd),
+                )
+            }
         }
         return
     }
     if (displayedChats.isEmpty()) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp)
-                    .testTag(ConversationForwardSheetTestTags.EMPTY_STATE),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text =
-                    stringResource(
-                        if (searchQuery.isBlank()) {
-                            R.string.inbox_forward_empty_recent
-                        } else {
-                            R.string.inbox_forward_empty_search
-                        },
-                    ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        item(key = "forward_empty") {
+            ForwardEmptyStateNotice(searchQuery = searchQuery)
         }
         return
     }
-    Text(
-        text = stringResource(R.string.inbox_forward_recent_chats_heading),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.semantics { heading() },
-    )
-    LazyColumn(
+    item(key = "forward_recent_heading") {
+        Text(
+            text = stringResource(R.string.inbox_forward_recent_chats_heading),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+    items(items = displayedChats, key = { it.threadKey }) { chat ->
+        ForwardRecentChatRow(
+            chat = chat,
+            onClick = { onSelectChat(chat) },
+        )
+    }
+}
+
+@Composable
+private fun ForwardEmptyStateNotice(searchQuery: String) {
+    Box(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 320.dp)
-                .testTag(ConversationForwardSheetTestTags.CHAT_LIST),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(vertical = 24.dp)
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag(ConversationForwardSheetTestTags.EMPTY_STATE),
+        contentAlignment = Alignment.Center,
     ) {
-        items(items = displayedChats, key = { it.threadKey }) { chat ->
-            ForwardRecentChatRow(
-                chat = chat,
-                onClick = { onSelectChat(chat) },
-            )
-        }
+        Text(
+            text =
+                stringResource(
+                    if (searchQuery.isBlank()) {
+                        R.string.inbox_forward_empty_recent
+                    } else {
+                        R.string.inbox_forward_empty_search
+                    },
+                ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -670,7 +693,7 @@ private fun ForwardRecentChatRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .clickable(onClick = onClick)
+                .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 8.dp)
                 .testTag(ConversationForwardSheetTestTags.chatRow(chat.threadKey)),
         verticalAlignment = Alignment.CenterVertically,
@@ -712,16 +735,12 @@ private fun ForwardRecentChatRow(
                 text = chat.displayLabel,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (!resolvedSubtitle.isNullOrBlank()) {
                 Text(
                     text = resolvedSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
