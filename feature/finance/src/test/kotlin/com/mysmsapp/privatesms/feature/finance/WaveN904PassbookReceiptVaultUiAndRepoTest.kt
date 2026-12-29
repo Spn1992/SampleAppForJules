@@ -1192,4 +1192,167 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
         )
         composeRule.onNodeWithTag(PassbookReceiptTestTags.chipTag(receipt.attachmentId)).assertIsDisplayed()
     }
+
+    @Test
+    fun `PassbookReceiptViewerDialog retry button re-invokes loadReceiptBytes and recovers on success`() {
+        val receipt =
+            PassbookReceiptAttachment(
+                attachmentId = "rcpt_retry_decrypt",
+                transactionId = "SMS-9060",
+                displayName = "retry_receipt.png",
+                mimeType = PassbookReceiptVaultCrypto.MIME_IMAGE_PNG,
+                relativeFilePath = "passbook_receipts/rcpt_retry_decrypt.enc",
+                plaintextByteSize = tinyPngBytes.size.toLong(),
+                encryptedByteSize = tinyPngBytes.size.toLong() + 30L,
+                sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(tinyPngBytes),
+                imageWidth = 4,
+                imageHeight = 4,
+                pageCount = null,
+                createdAtEpochMillis = 1_798_100_000_000L,
+                updatedAtEpochMillis = 1_798_100_000_000L,
+            )
+        var attempts = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookReceiptViewerDialog(
+                    attachment = receipt,
+                    loadReceiptBytes = {
+                        attempts += 1
+                        if (attempts == 1) {
+                            Result.failure(IllegalStateException("transient decrypt failure"))
+                        } else {
+                            Result.success(tinyPngBytes)
+                        }
+                    },
+                    onDelete = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        assertEquals(1, attempts)
+        composeRule
+            .onNodeWithText(context.getString(R.string.passbook_receipt_viewer_error))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON)
+            .assertIsDisplayed()
+            .performClick()
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, attempts)
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).assertIsDisplayed()
+    }
+
+    @Test
+    fun `OfflineImageReceiptViewer retry button re-runs image decoding and recovers`() {
+        var decodeAttempts = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                OfflineImageReceiptViewer(
+                    imageBytes = tinyPngBytes,
+                    displayName = "retry_decode.png",
+                    decodeBitmap = {
+                        decodeAttempts += 1
+                        if (decodeAttempts == 1) {
+                            null
+                        } else {
+                            Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                        }
+                    },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule
+                .onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(1, decodeAttempts)
+        composeRule.onNodeWithText(context.getString(R.string.passbook_receipt_viewer_error)).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON).performClick()
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(2, decodeAttempts)
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_IMAGE).assertIsDisplayed()
+    }
+
+    @Test
+    fun `OfflinePdfReceiptViewer retry resets stale PdfRendererSessionHolder resources and recovers`() {
+        var openCount = 0
+        var firstHandleClosed = false
+        var firstTempFile: File? = null
+        val sessionHolder =
+            PdfRendererSessionHolder(
+                openDocument = { file ->
+                    openCount += 1
+                    if (openCount == 1) {
+                        firstTempFile = file
+                        object : PdfDocumentHandle {
+                            override val pageCount: Int = 1
+
+                            override fun renderPage(pageIndex: Int): Bitmap = throw IllegalStateException("broken renderer handle")
+
+                            override fun close() {
+                                firstHandleClosed = true
+                            }
+                        }
+                    } else {
+                        object : PdfDocumentHandle {
+                            override val pageCount: Int = 1
+
+                            override fun renderPage(pageIndex: Int): Bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+
+                            override fun close() = Unit
+                        }
+                    }
+                },
+            )
+
+        try {
+            composeRule.setContent {
+                MySmsTheme(darkTheme = false, dynamicColor = false) {
+                    OfflinePdfReceiptViewer(
+                        cacheDir = tempFilesDir,
+                        attachmentId = "rcpt_pdf_retry_1",
+                        pdfBytes = "%PDF-1.4\n%%EOF".encodeToByteArray(),
+                        sessionHolder = sessionHolder,
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule
+                    .onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertEquals(1, openCount)
+            assertTrue("Expected failed renderPage to close stale PdfDocumentHandle", firstHandleClosed)
+            assertFalse("Expected failed renderPage to delete stale temp PDF file", firstTempFile?.exists() == true)
+            composeRule.onNodeWithText(context.getString(R.string.passbook_receipt_viewer_pdf_error)).assertIsDisplayed()
+
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON).performClick()
+
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule
+                    .onAllNodesWithTag(PassbookReceiptTestTags.VIEWER_PDF_PAGE)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            assertEquals(2, openCount)
+            composeRule.onNodeWithTag(PassbookReceiptTestTags.VIEWER_PDF_PAGE).assertIsDisplayed()
+        } finally {
+            sessionHolder.closeAndDeleteTempFile()
+        }
+    }
 }

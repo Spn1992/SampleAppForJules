@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -140,9 +141,10 @@ internal fun PassbookReceiptViewerDialog(
         var isLoading by remember(attachment.attachmentId) { mutableStateOf(true) }
         var decryptedBytes by remember(attachment.attachmentId) { mutableStateOf<ByteArray?>(null) }
         var loadError by remember(attachment.attachmentId) { mutableStateOf(false) }
+        var reloadAttempt by remember(attachment.attachmentId) { mutableIntStateOf(0) }
         var showDeleteConfirm by remember(attachment.attachmentId) { mutableStateOf(false) }
 
-        LaunchedEffect(attachment.attachmentId) {
+        LaunchedEffect(attachment.attachmentId, reloadAttempt) {
             isLoading = true
             loadError = false
             decryptedBytes = null
@@ -240,12 +242,9 @@ internal fun PassbookReceiptViewerDialog(
                                 variant = AccessibleProgressIndicatorVariant.Circular,
                             )
                         loadError || decryptedBytes == null -> {
-                            AccessibleInlineStatusText(
-                                text = stringResource(R.string.passbook_receipt_viewer_error),
-                                style = MaterialTheme.typography.bodyMedium,
-                                tone = AccessibleInlineStatusTone.Error,
-                                liveRegionMode = LiveRegionMode.Assertive,
-                                modifier = Modifier.padding(24.dp),
+                            ReceiptViewerErrorState(
+                                message = stringResource(R.string.passbook_receipt_viewer_error),
+                                onRetry = { reloadAttempt++ },
                             )
                         }
                         attachment.isPdf -> {
@@ -282,6 +281,35 @@ internal fun PassbookReceiptViewerDialog(
     }
 }
 
+@Composable
+private fun ReceiptViewerErrorState(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AccessibleInlineStatusText(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            tone = AccessibleInlineStatusTone.Error,
+            liveRegionMode = LiveRegionMode.Assertive,
+        )
+        PrivateSmsOutlinedButton(
+            onClick = onRetry,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag(PassbookReceiptTestTags.VIEWER_RETRY_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.passbook_retry))
+        }
+    }
+}
+
 private const val MIN_RECEIPT_ZOOM_SCALE = 1f
 private const val MAX_RECEIPT_ZOOM_SCALE = 4f
 
@@ -308,9 +336,11 @@ internal fun OfflineImageReceiptViewer(
     displayName: String,
     onTransformChanged: ((scale: Float, offset: Offset) -> Unit)? = null,
     closeButtonFocusRequester: FocusRequester = remember { FocusRequester() },
+    decodeBitmap: (ByteArray) -> Bitmap? = { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) },
 ) {
     var bitmap by remember(imageBytes) { mutableStateOf<Bitmap?>(null) }
     var decodeFailed by remember(imageBytes) { mutableStateOf(false) }
+    var reloadAttempt by remember(imageBytes) { mutableIntStateOf(0) }
     var scale by remember(imageBytes) { mutableFloatStateOf(MIN_RECEIPT_ZOOM_SCALE) }
     var offset by remember(imageBytes) { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -347,11 +377,13 @@ internal fun OfflineImageReceiptViewer(
     }
     val resetZoom: () -> Unit = { applyZoomScale(MIN_RECEIPT_ZOOM_SCALE) }
 
-    LaunchedEffect(imageBytes) {
+    LaunchedEffect(imageBytes, reloadAttempt) {
+        decodeFailed = false
+        bitmap = null
         val decoded =
             withContext(Dispatchers.Default) {
                 runCatching {
-                    BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+                    decodeBitmap(imageBytes)
                 }.getOrNull()
             }
         bitmap = decoded
@@ -367,12 +399,9 @@ internal fun OfflineImageReceiptViewer(
 
     when {
         decodeFailed -> {
-            AccessibleInlineStatusText(
-                text = stringResource(R.string.passbook_receipt_viewer_error),
-                style = MaterialTheme.typography.bodyMedium,
-                tone = AccessibleInlineStatusTone.Error,
-                liveRegionMode = LiveRegionMode.Assertive,
-                modifier = Modifier.padding(24.dp),
+            ReceiptViewerErrorState(
+                message = stringResource(R.string.passbook_receipt_viewer_error),
+                onRetry = { reloadAttempt++ },
             )
         }
         bitmap != null -> {
@@ -566,6 +595,7 @@ internal fun OfflinePdfReceiptViewer(
     var pageCount by remember(attachmentId) { mutableIntStateOf(0) }
     var renderedBitmap by remember(attachmentId) { mutableStateOf<Bitmap?>(null) }
     var renderError by remember(attachmentId) { mutableStateOf(false) }
+    var reloadAttempt by remember(attachmentId) { mutableIntStateOf(0) }
 
     DisposableEffect(attachmentId) {
         onDispose {
@@ -573,7 +603,8 @@ internal fun OfflinePdfReceiptViewer(
         }
     }
 
-    LaunchedEffect(attachmentId, pageIndex) {
+    LaunchedEffect(attachmentId, pageIndex, reloadAttempt) {
+        renderError = false
         val outcome =
             withContext(Dispatchers.IO) {
                 sessionHolder.renderPage(
@@ -601,12 +632,9 @@ internal fun OfflinePdfReceiptViewer(
     }
 
     if (renderError) {
-        AccessibleInlineStatusText(
-            text = stringResource(R.string.passbook_receipt_viewer_pdf_error),
-            style = MaterialTheme.typography.bodyMedium,
-            tone = AccessibleInlineStatusTone.Error,
-            liveRegionMode = LiveRegionMode.Assertive,
-            modifier = Modifier.padding(24.dp),
+        ReceiptViewerErrorState(
+            message = stringResource(R.string.passbook_receipt_viewer_pdf_error),
+            onRetry = { reloadAttempt++ },
         )
         return
     }
@@ -764,23 +792,24 @@ internal class PdfRendererSessionHolder(
         if (closed.get()) return null
         return synchronized(lock) {
             if (closed.get()) return@synchronized null
-            runCatching {
-                val activeHandle = openOrGetDocumentLocked(cacheDir, pdfBytes) ?: return@runCatching null
-                val totalPages = activeHandle.pageCount
-                if (totalPages <= 0) return@runCatching null
-                val safePage = requestedPage.coerceIn(0, totalPages - 1)
-                val bmp = activeHandle.renderPage(safePage)
-                if (closed.get()) {
-                    runCatching { bmp.recycle() }
-                    releaseResourcesLocked()
-                    return@runCatching null
-                }
-                PdfRenderedPage(bitmap = bmp, pageCount = totalPages)
-            }.onFailure {
-                if (closed.get()) {
-                    releaseResourcesLocked()
-                }
-            }.getOrNull()
+            val rendered =
+                runCatching {
+                    val activeHandle = openOrGetDocumentLocked(cacheDir, pdfBytes) ?: return@runCatching null
+                    val totalPages = activeHandle.pageCount
+                    if (totalPages <= 0) return@runCatching null
+                    val safePage = requestedPage.coerceIn(0, totalPages - 1)
+                    val bmp = activeHandle.renderPage(safePage)
+                    if (closed.get()) {
+                        runCatching { bmp.recycle() }
+                        releaseResourcesLocked()
+                        return@runCatching null
+                    }
+                    PdfRenderedPage(bitmap = bmp, pageCount = totalPages)
+                }.getOrNull()
+            if (rendered == null) {
+                releaseResourcesLocked()
+            }
+            rendered
         }
     }
 

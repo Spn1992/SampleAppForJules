@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -148,13 +149,201 @@ class WaveN712PassbookNetWorthUiTest {
         assertTrue(store.manualAccounts.value.isEmpty())
     }
 
+    @Test
+    fun `unmodified existing manual account closes cleanly in normal and privacy modes without false discard prompt`() {
+        val store = InMemoryPassbookNetWorthStore()
+        val existing =
+            checkNotNull(
+                store.createManualAccount(
+                    name = "SBI FD",
+                    side = PassbookManualAccountSide.ASSET,
+                    category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                    currentBalancePaise = 50_000_000L,
+                    note = "5 year deposit",
+                ),
+            )
+        var manualAccountsState by mutableStateOf(store.manualAccounts.value)
+        var hideBalances by mutableStateOf(true)
+        var dismissedCount = 0
+        setManageAccountsSheetContent(
+            store = store,
+            manualAccounts = { manualAccountsState },
+            hideBalances = { hideBalances },
+            onDismiss = { dismissedCount++ },
+        ) {
+            manualAccountsState = store.manualAccounts.value
+        }
+
+        // Open edit mode under privacy mode: tapping Cancel closes inline editor without discard dialog
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
+        assertEquals(0, dismissedCount)
+
+        // Open edit mode, toggle balance reveal and re-hide without typing: Done closes cleanly without discard dialog
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        scrollAndClick(PassbookManualAccountsTestTags.BALANCE_REVEAL_BUTTON)
+        composeRule.waitForIdle()
+        scrollAndClick(PassbookManualAccountsTestTags.BALANCE_REVEAL_BUTTON)
+        composeRule.waitForIdle()
+        scrollAndClick("passbook_manage_accounts_done_button")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
+
+        // Also verify unmodified edit mode with hideBalances = false
+        hideBalances = false
+        composeRule.waitForIdle()
+        scrollAndClick("passbook_manage_accounts_done_button")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(2, dismissedCount)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `manual account editor guards side, category, name, note, and balance edits with scoped Cancel vs Done discard`() {
+        val store = InMemoryPassbookNetWorthStore()
+        val existing =
+            checkNotNull(
+                store.createManualAccount(
+                    name = "HDFC FD",
+                    side = PassbookManualAccountSide.ASSET,
+                    category = PassbookManualAccountCategory.FIXED_DEPOSIT,
+                    currentBalancePaise = 25_000_000L,
+                    note = "Emergency reserve",
+                ),
+            )
+        var manualAccountsState by mutableStateOf(store.manualAccounts.value)
+        var dismissedCount = 0
+        setManageAccountsSheetContent(
+            store = store,
+            manualAccounts = { manualAccountsState },
+            initialAddManualAccount = true,
+            onDismiss = { dismissedCount++ },
+        ) {
+            manualAccountsState = store.manualAccounts.value
+        }
+
+        // Create mode (initialAddManualAccount = true) unmodified -> Done closes without discard dialog
+        scrollAndClick("passbook_manage_accounts_done_button")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
+
+        // Create mode: changing only side triggers discard dialog on Cancel; Keep Editing preserves editor;
+        // Discard closes only inline editor and keeps sheet open
+        scrollAndClick(PassbookManualAccountsTestTags.SIDE_LIABILITY_CHIP)
+        composeRule.waitForIdle()
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.CANCEL_BUTTON).performScrollTo().assertIsDisplayed()
+
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_SHEET).assertIsDisplayed()
+        assertEquals(1, dismissedCount)
+
+        // Edit mode: changing only category triggers discard dialog on Done; Discard dismisses sheet and resets editor
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        scrollAndClick(PassbookManualAccountsTestTags.categoryChip(PassbookManualAccountCategory.GOLD))
+        composeRule.waitForIdle()
+        scrollAndClick("passbook_manage_accounts_done_button")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, dismissedCount)
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, dismissedCount)
+        assertTrue(
+            composeRule
+                .onAllNodesWithTag(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+
+        // Edit mode: changing only note triggers discard dialog on Cancel; Keep Editing preserves typed note
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.NOTE_INPUT).performScrollTo().performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookManualAccountsTestTags.NOTE_INPUT)
+            .performScrollTo()
+            .performTextInput("Updated reserve")
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.KEEP_EDITING_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookManualAccountsTestTags.NOTE_INPUT)
+            .performScrollTo()
+            .assertTextContains("Updated reserve", substring = true)
+
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
+        assertEquals(2, dismissedCount)
+
+        // Edit mode: changing only name triggers discard dialog on Cancel
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.NAME_INPUT).performScrollTo().performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookManualAccountsTestTags.NAME_INPUT)
+            .performScrollTo()
+            .performTextInput("HDFC FD 2027")
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
+        assertEquals(2, dismissedCount)
+
+        // Edit mode: changing only balance triggers discard dialog on Cancel
+        scrollAndClick(PassbookManualAccountsTestTags.editButton(existing.accountId))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.BALANCE_INPUT).performScrollTo().performTextClearance()
+        composeRule
+            .onNodeWithTag(PassbookManualAccountsTestTags.BALANCE_INPUT)
+            .performScrollTo()
+            .performTextInput("300000")
+        scrollAndClick(PassbookManualAccountsTestTags.CANCEL_BUTTON)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.ADD_BUTTON).performScrollTo().assertIsDisplayed()
+        assertEquals(2, dismissedCount)
+    }
+
     private fun scrollAndClick(tag: String) {
         composeRule.onNodeWithTag(tag).performScrollTo().performClick()
     }
 
+    @Suppress("LongParameterList")
     private fun setManageAccountsSheetContent(
         store: InMemoryPassbookNetWorthStore,
         manualAccounts: () -> List<PassbookManualAccount>,
+        hideBalances: () -> Boolean = { false },
+        initialAddManualAccount: Boolean = false,
+        onDismiss: () -> Unit = {},
         onChanged: () -> Unit,
     ) {
         composeRule.setContent {
@@ -162,13 +351,15 @@ class WaveN712PassbookNetWorthUiTest {
                 PassbookManageAccountsSheet(
                     visibleAccounts = emptyList(),
                     hiddenAccounts = emptyList(),
+                    hideBalances = hideBalances(),
                     onSetAccountHidden = { _, _ -> },
                     onRestoreAllHiddenAccounts = {
                         store.restoreAllHiddenManualAccounts()
                         onChanged()
                     },
-                    onDismiss = {},
+                    onDismiss = onDismiss,
                     manualAccounts = manualAccounts(),
+                    initialAddManualAccount = initialAddManualAccount,
                     onCreateManualAccount = { name, side, category, balancePaise, note ->
                         store.createManualAccount(
                             name = name,

@@ -282,6 +282,8 @@
     <string name="passbook_receipt_error_count_limit">Maximum of %1$d receipts per transaction reached.</string>
     <string name="passbook_receipt_error_transaction_size_limit">Transaction receipt total exceeds the %1$s limit.</string>
     <string name="passbook_receipt_error_save_failed">Could not encrypt and save the selected receipt.</string>
+    <string name="passbook_receipt_error_photo_picker_unavailable">No photo picker app is available on this device.</string>
+    <string name="passbook_receipt_error_pdf_picker_unavailable">No PDF file picker app is available on this device.</string>
     <string name="passbook_receipt_viewer_close_cd">Close receipt viewer</string>
     <string name="passbook_receipt_viewer_meta">Offline encrypted vault • %1$s</string>
     <string name="passbook_receipt_viewer_decrypting_cd">Decrypting receipt %1$s</string>

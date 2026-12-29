@@ -1247,13 +1247,14 @@ internal fun PassbookManageAccountsSheet(
     var cashOpeningBalanceInvalid by remember { mutableStateOf(false) }
     var showCashDatePicker by remember { mutableStateOf(false) }
     var showClearCashConfirm by remember { mutableStateOf(false) }
-    var showDiscardConfirm by remember { mutableStateOf(false) }
+    var pendingDiscardTarget by remember { mutableStateOf<ManageAccountsDiscardTarget?>(null) }
     var pendingClearCardConfigAccount by remember { mutableStateOf<FinancialAccountRef?>(null) }
     var isManualAccountEditorOpen by remember(initialAddManualAccount) {
         mutableStateOf(initialAddManualAccount)
     }
     var manualAccountEditSession by remember { mutableIntStateOf(0) }
     var manualAccountDraft by remember { mutableStateOf(ManualAccountEditorDraft()) }
+    var manualAccountBaseline by remember { mutableStateOf(ManualAccountEditorBaseline()) }
     var pendingDeleteManualAccount by remember { mutableStateOf<PassbookManualAccount?>(null) }
     val manualSectionBringIntoViewRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(initialAddManualAccount) {
@@ -1304,7 +1305,13 @@ internal fun PassbookManageAccountsSheet(
             (cashOpeningBalanceState.isDirty || cashEffectiveDateDraft != defaultCashEffectiveDateMillis)
     val hasUnsavedManualAccountEdit =
         isManualAccountEditorOpen &&
-            (manualAccountDraft.name.isNotBlank() || manualAccountDraft.note.isNotBlank() || manualBalanceState.isDirty)
+            (
+                manualAccountDraft.side != manualAccountBaseline.side ||
+                    manualAccountDraft.category != manualAccountBaseline.category ||
+                    manualAccountDraft.name.trim() != manualAccountBaseline.name.trim() ||
+                    manualAccountDraft.note.trim() != manualAccountBaseline.note.trim() ||
+                    manualBalanceState.isDirty
+            )
 
     val hasUnsavedEdits =
         listOf(
@@ -1313,9 +1320,15 @@ internal fun PassbookManageAccountsSheet(
             hasUnsavedCashConfigEdit,
             hasUnsavedManualAccountEdit,
         ).any { it }
+    val resetManualAccountEditor: () -> Unit = {
+        isManualAccountEditorOpen = false
+        manualAccountDraft = ManualAccountEditorDraft()
+        manualAccountBaseline = ManualAccountEditorBaseline()
+        manualAccountEditSession++
+    }
     val requestDismiss: () -> Unit = {
         if (hasUnsavedEdits) {
-            showDiscardConfirm = true
+            pendingDiscardTarget = ManageAccountsDiscardTarget.DismissSheet
         } else {
             onDismiss()
         }
@@ -1518,6 +1531,7 @@ internal fun PassbookManageAccountsSheet(
                     editingCardConfigAccountId = null
                     isEditingCashOpeningBalance = false
                     manualAccountDraft = ManualAccountEditorDraft()
+                    manualAccountBaseline = ManualAccountEditorBaseline()
                     isManualAccountEditorOpen = true
                     manualAccountEditSession++
                 },
@@ -1533,6 +1547,13 @@ internal fun PassbookManageAccountsSheet(
                             name = account.name,
                             note = account.note.orEmpty(),
                             savedBalancePaise = account.currentBalancePaise,
+                        )
+                    manualAccountBaseline =
+                        ManualAccountEditorBaseline(
+                            side = account.side,
+                            category = account.category,
+                            name = account.name,
+                            note = account.note.orEmpty(),
                         )
                     isManualAccountEditorOpen = true
                     manualAccountEditSession++
@@ -1570,15 +1591,15 @@ internal fun PassbookManageAccountsSheet(
                                 noteOrNull,
                             )
                         }
-                        isManualAccountEditorOpen = false
-                        manualAccountDraft = ManualAccountEditorDraft()
-                        manualAccountEditSession++
+                        resetManualAccountEditor()
                     }
                 },
                 onCancelEditor = {
-                    isManualAccountEditorOpen = false
-                    manualAccountDraft = ManualAccountEditorDraft()
-                    manualAccountEditSession++
+                    if (hasUnsavedManualAccountEdit) {
+                        pendingDiscardTarget = ManageAccountsDiscardTarget.CancelManualAccountEditor
+                    } else {
+                        resetManualAccountEditor()
+                    }
                 },
                 onToggleHidden = onSetManualAccountHidden,
                 onRequestDelete = { pendingDeleteManualAccount = it },
@@ -1721,20 +1742,41 @@ internal fun PassbookManageAccountsSheet(
         )
     }
 
-    if (showDiscardConfirm) {
+    val discardTarget = pendingDiscardTarget
+    if (discardTarget != null) {
         PassbookDiscardChangesDialog(
-            onKeepEditing = { showDiscardConfirm = false },
+            onKeepEditing = { pendingDiscardTarget = null },
             onDiscard = {
-                showDiscardConfirm = false
-                pendingClearCardConfigAccount = null
-                showClearCashConfirm = false
-                editingAccountId = null
-                editingCardConfigAccountId = null
-                isEditingCashOpeningBalance = false
-                onDismiss()
+                pendingDiscardTarget = null
+                when (discardTarget) {
+                    ManageAccountsDiscardTarget.CancelManualAccountEditor -> {
+                        resetManualAccountEditor()
+                    }
+                    ManageAccountsDiscardTarget.DismissSheet -> {
+                        pendingClearCardConfigAccount = null
+                        showClearCashConfirm = false
+                        editingAccountId = null
+                        editingCardConfigAccountId = null
+                        isEditingCashOpeningBalance = false
+                        resetManualAccountEditor()
+                        onDismiss()
+                    }
+                }
             },
         )
     }
+}
+
+private data class ManualAccountEditorBaseline(
+    val side: PassbookManualAccountSide = PassbookManualAccountSide.ASSET,
+    val category: PassbookManualAccountCategory = PassbookManualAccountCategory.FIXED_DEPOSIT,
+    val name: String = "",
+    val note: String = "",
+)
+
+private enum class ManageAccountsDiscardTarget {
+    DismissSheet,
+    CancelManualAccountEditor,
 }
 
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
