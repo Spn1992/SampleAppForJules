@@ -568,12 +568,12 @@ object PassbookBudgetCalculator {
             .filter { it.isBefore(activeYm) && (loadedLookbackMonths == null || it in loadedLookbackMonths) }
             .minOrNull()
 
-    private fun parseYearMonthOrNull(raw: String?): YearMonth? =
+    internal fun parseYearMonthOrNull(raw: String?): YearMonth? =
         raw?.trim()?.takeIf { it.isNotEmpty() }?.let { value ->
             runCatching { YearMonth.parse(value) }.getOrNull()
         }
 
-    private fun resolveEffectiveBudgets(
+    internal fun resolveEffectiveBudgets(
         activeYearMonth: String,
         budgets: List<PassbookBudgetConfig>,
     ): Map<String, PassbookBudgetConfig> {
