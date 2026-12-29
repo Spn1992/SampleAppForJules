@@ -383,6 +383,26 @@ class AospSimulatingTelephonyProvider(
         return InsertedProviderMessage(newId, threadId, uri)
     }
 
+    override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> {
+        if (envelopes.isEmpty()) return emptyList()
+        if (envelopes.size == 1) return listOf(insertSms(envelopes.first()))
+        totalInteractionsCount += 1
+        val threadIdCache = HashMap<String, Long>()
+        val results = ArrayList<InsertedProviderMessage>(envelopes.size)
+        for (envelope in envelopes) {
+            val threadId = threadIdCache.getOrPut(envelope.address) { resolveThread(setOf(envelope.address)) }
+            val newId = nextSmsId.incrementAndGet()
+            smsRows[newId] =
+                envelope.copy(
+                    originalProviderId = newId,
+                    originalThreadId = threadId,
+                )
+            results += InsertedProviderMessage(newId, threadId, "content://sms/$newId")
+        }
+        notifyChange(Uri.parse("content://sms"))
+        return results
+    }
+
     override fun insertMms(
         envelope: MmsEnvelope,
         writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,

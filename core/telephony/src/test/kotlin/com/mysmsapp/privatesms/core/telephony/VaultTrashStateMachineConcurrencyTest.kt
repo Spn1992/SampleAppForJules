@@ -525,6 +525,9 @@ class VaultTrashStateMachineConcurrencyTest {
 
         override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage = synchronized(lock) { delegate.insertSms(envelope) }
 
+        override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> =
+            synchronized(lock) { delegate.insertSmsBatch(envelopes) }
+
         override fun insertMms(
             envelope: MmsEnvelope,
             writeBinaryPart: (part: MmsPartEntry, outputStream: OutputStream) -> Unit,

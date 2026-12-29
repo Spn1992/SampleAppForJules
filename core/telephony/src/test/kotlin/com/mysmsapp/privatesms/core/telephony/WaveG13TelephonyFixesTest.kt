@@ -255,5 +255,7 @@ class WaveG13TelephonyFixesTest {
             val overrideThread = overrideInsertedThreadId ?: return inserted
             return inserted.copy(threadId = overrideThread)
         }
+
+        override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> = super.insertSmsBatch(envelopes)
     }
 }

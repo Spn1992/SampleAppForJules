@@ -1570,6 +1570,26 @@ class VaultTrashStateMachine(
         )
     }
 
+    private data class SmsRematerializationCandidate(
+        val originalIndex: Int,
+        val meta: MessageMetaEntity,
+        val transition: VaultTrashTransition,
+        val envelope: SmsEnvelope,
+    )
+
+    private data class MmsRematerializationCandidate(
+        val originalIndex: Int,
+        val meta: MessageMetaEntity,
+        val transition: VaultTrashTransition,
+        val envelope: MmsEnvelope,
+        val ciphertextPaths: List<String>,
+    )
+
+    private data class ChunkRematerializationCandidates(
+        val sms: List<SmsRematerializationCandidate>,
+        val mms: List<MmsRematerializationCandidate>,
+    )
+
     @Suppress("TooGenericExceptionCaught")
     private suspend fun rematerializeBatchToProvider(
         items: List<Pair<MessageMetaEntity, VaultTrashTransition>>,
@@ -1582,24 +1602,25 @@ class VaultTrashStateMachine(
 
         val now = clockMillis()
         val archived = prefetchArchivedRowsForChunk(items)
-        val prepared = ArrayList<PreparedRematerialization>(items.size)
 
+        if (items.size == 1) {
+            val (meta, transition) = items[0]
+            val prepared = listOf(insertAndVerifySingleProviderRow(meta, transition, now, archived))
+            return commitPreparedRematerializations(prepared, deferredCiphertextPathsToDelete)
+        }
+
+        val preparedByIndex = HashMap<Int, PreparedRematerialization>(items.size)
         try {
-            for ((meta, transition) in items) {
-                prepared +=
-                    insertAndVerifySingleProviderRow(
-                        meta = meta,
-                        transition = transition,
-                        now = now,
-                        archived = archived,
-                    )
-            }
+            val candidates = validateAndCollectRematerializationCandidates(items, archived)
+            rematerializeSmsCandidates(candidates.sms, now, preparedByIndex)
+            rematerializeMmsCandidates(candidates.mms, now, preparedByIndex)
         } catch (t: Throwable) {
             // Finalize any rows already inserted & verified in TelephonyProvider so they are not duplicated
             // or left out of sync with SQLCipher; failed/unattempted rows remain safely archived.
-            if (prepared.isNotEmpty()) {
+            val orderedPrepared = preparedByIndex.entries.sortedBy { it.key }.map { it.value }
+            if (orderedPrepared.isNotEmpty()) {
                 try {
-                    commitPreparedRematerializations(prepared, deferredCiphertextPathsToDelete)
+                    commitPreparedRematerializations(orderedPrepared, deferredCiphertextPathsToDelete)
                 } catch (commitFailure: Throwable) {
                     t.addSuppressed(commitFailure)
                 }
@@ -1607,8 +1628,290 @@ class VaultTrashStateMachine(
             throw t
         }
 
-        return commitPreparedRematerializations(prepared, deferredCiphertextPathsToDelete)
+        val orderedPrepared = preparedByIndex.entries.sortedBy { it.key }.map { it.value }
+        return commitPreparedRematerializations(orderedPrepared, deferredCiphertextPathsToDelete)
     }
+
+    private fun validateAndCollectRematerializationCandidates(
+        items: List<Pair<MessageMetaEntity, VaultTrashTransition>>,
+        archived: PrefetchedArchivedRows,
+    ): ChunkRematerializationCandidates {
+        val smsCandidates = ArrayList<SmsRematerializationCandidate>(items.size)
+        val mmsCandidates = ArrayList<MmsRematerializationCandidate>()
+        for (index in items.indices) {
+            val (meta, transition) = items[index]
+            when (meta.protocol) {
+                MessageProtocol.SMS -> {
+                    val archivedSms =
+                        archived.smsById[meta.messageMetaId]?.toDomainEnvelope()
+                            ?: throw VaultTrashTransitionException(
+                                "Missing archived SMS envelope for message ${meta.messageMetaId}.",
+                            )
+                    smsCandidates +=
+                        SmsRematerializationCandidate(
+                            originalIndex = index,
+                            meta = meta,
+                            transition = transition,
+                            envelope = archivedSms,
+                        )
+                }
+                MessageProtocol.MMS -> {
+                    val pduEntity =
+                        archived.mmsPdusById[meta.messageMetaId]
+                            ?: throw VaultTrashTransitionException(
+                                "Missing archived MMS PDU for message ${meta.messageMetaId}.",
+                            )
+                    val addrEntities = archived.mmsAddrsById[meta.messageMetaId].orEmpty()
+                    val partEntities = archived.mmsPartsById[meta.messageMetaId].orEmpty()
+                    mmsCandidates +=
+                        MmsRematerializationCandidate(
+                            originalIndex = index,
+                            meta = meta,
+                            transition = transition,
+                            envelope = buildMmsDomainEnvelope(pduEntity, addrEntities, partEntities),
+                            ciphertextPaths = partEntities.mapNotNull { it.encryptedFileRelativePath },
+                        )
+                }
+            }
+        }
+        return ChunkRematerializationCandidates(sms = smsCandidates, mms = mmsCandidates)
+    }
+
+    private data class SmsBatchInsertOutcome(
+        val insertedByCandidateIndex: Map<Int, InsertedProviderMessage>,
+        val insertFailure: VaultTrashTransitionException?,
+    )
+
+    private fun rematerializeSmsCandidates(
+        candidates: List<SmsRematerializationCandidate>,
+        now: Long,
+        preparedByIndex: MutableMap<Int, PreparedRematerialization>,
+    ) {
+        if (candidates.isEmpty()) return
+        if (candidates.size == 1) {
+            rematerializeSingleSmsCandidate(candidates[0], now, preparedByIndex)
+            return
+        }
+
+        val outcome = insertSmsCandidatesBatch(candidates)
+        val verificationFailure =
+            verifyInsertedSmsBatch(
+                candidates = candidates,
+                insertedByCandidateIndex = outcome.insertedByCandidateIndex,
+                now = now,
+                preparedByIndex = preparedByIndex,
+            )
+        if (verificationFailure != null) throw verificationFailure
+        if (outcome.insertFailure != null) throw outcome.insertFailure
+    }
+
+    private fun rematerializeSingleSmsCandidate(
+        candidate: SmsRematerializationCandidate,
+        now: Long,
+        preparedByIndex: MutableMap<Int, PreparedRematerialization>,
+    ) {
+        val inserted = insertSingleSmsOrThrow(candidate)
+        if (providerGateway.readSmsEnvelope(inserted.providerId) == null) {
+            throw VaultTrashTransitionException(
+                "Post-restore verification failed: SMS ${inserted.providerId} unreadable from provider.",
+            )
+        }
+        preparedByIndex[candidate.originalIndex] =
+            buildPreparedRematerialization(
+                meta = candidate.meta,
+                inserted = inserted,
+                searchableBody = candidate.envelope.body,
+                now = now,
+                transition = candidate.transition,
+                ciphertextPaths = emptyList(),
+            )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun insertSmsCandidatesBatch(candidates: List<SmsRematerializationCandidate>): SmsBatchInsertOutcome =
+        try {
+            val insertedList = providerGateway.insertSmsBatch(candidates.map { it.envelope })
+            val count = minOf(insertedList.size, candidates.size)
+            val insertedByCandidateIndex = LinkedHashMap<Int, InsertedProviderMessage>(count)
+            for (index in 0 until count) {
+                insertedByCandidateIndex[index] = insertedList[index]
+            }
+            val missingFailure =
+                if (insertedList.size < candidates.size) {
+                    val missingCandidate = candidates[insertedList.size]
+                    VaultTrashTransitionException(
+                        "Failed to re-materialize SMS ${missingCandidate.meta.messageMetaId} into TelephonyProvider.",
+                    )
+                } else {
+                    null
+                }
+            SmsBatchInsertOutcome(insertedByCandidateIndex, missingFailure)
+        } catch (e: PartialSmsBatchInsertException) {
+            val failedMetaId = candidates.getOrNull(e.failedIndex)?.meta?.messageMetaId
+            SmsBatchInsertOutcome(
+                insertedByCandidateIndex = e.insertedByIndex,
+                insertFailure =
+                    VaultTrashTransitionException(
+                        "Failed to re-materialize SMS $failedMetaId into TelephonyProvider.",
+                        e.cause ?: e,
+                    ),
+            )
+        } catch (t: Throwable) {
+            throw VaultTrashTransitionException(
+                "Failed to re-materialize ${candidates.size} SMS rows into TelephonyProvider.",
+                t,
+            )
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun insertSingleSmsOrThrow(candidate: SmsRematerializationCandidate): InsertedProviderMessage =
+        try {
+            providerGateway.insertSms(candidate.envelope)
+        } catch (t: Throwable) {
+            throw VaultTrashTransitionException(
+                "Failed to re-materialize SMS ${candidate.meta.messageMetaId} into TelephonyProvider.",
+                t,
+            )
+        }
+
+    private fun verifyInsertedSmsBatch(
+        candidates: List<SmsRematerializationCandidate>,
+        insertedByCandidateIndex: Map<Int, InsertedProviderMessage>,
+        now: Long,
+        preparedByIndex: MutableMap<Int, PreparedRematerialization>,
+    ): VaultTrashTransitionException? {
+        if (insertedByCandidateIndex.isEmpty()) return null
+        val verifiedProviderIds: Set<Long> =
+            if (insertedByCandidateIndex.size == 1) {
+                val onlyInserted = insertedByCandidateIndex.values.first()
+                if (providerGateway.readSmsEnvelope(onlyInserted.providerId) != null) {
+                    setOf(onlyInserted.providerId)
+                } else {
+                    emptySet()
+                }
+            } else {
+                providerGateway
+                    .readSmsEnvelopesByIds(insertedByCandidateIndex.values.map { it.providerId })
+                    .mapTo(HashSet(insertedByCandidateIndex.size)) { it.originalProviderId }
+            }
+
+        var firstVerificationFailure: VaultTrashTransitionException? = null
+        for ((candidateIndex, inserted) in insertedByCandidateIndex) {
+            val candidate = candidates.getOrNull(candidateIndex) ?: continue
+            if (inserted.providerId !in verifiedProviderIds) {
+                if (firstVerificationFailure == null) {
+                    firstVerificationFailure =
+                        VaultTrashTransitionException(
+                            "Post-restore verification failed: SMS ${inserted.providerId} unreadable from provider.",
+                        )
+                }
+                continue
+            }
+            preparedByIndex[candidate.originalIndex] =
+                buildPreparedRematerialization(
+                    meta = candidate.meta,
+                    inserted = inserted,
+                    searchableBody = candidate.envelope.body,
+                    now = now,
+                    transition = candidate.transition,
+                    ciphertextPaths = emptyList(),
+                )
+        }
+        return firstVerificationFailure
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun rematerializeMmsCandidates(
+        candidates: List<MmsRematerializationCandidate>,
+        now: Long,
+        preparedByIndex: MutableMap<Int, PreparedRematerialization>,
+    ) {
+        if (candidates.isEmpty()) return
+        val insertedMms = ArrayList<Pair<MmsRematerializationCandidate, InsertedProviderMessage>>(candidates.size)
+        var insertFailure: Throwable? = null
+        for (candidate in candidates) {
+            try {
+                val inserted =
+                    providerGateway.insertMms(candidate.envelope) { partEntry, outputStream ->
+                        val encryptedMeta =
+                            partEntry.encryptedAttachment
+                                ?: throw VaultTrashTransitionException(
+                                    "Missing encrypted attachment metadata for binary MMS part.",
+                                )
+                        attachmentCrypto.decryptAndVerifyAttachment(encryptedMeta, outputStream)
+                    }
+                insertedMms += candidate to inserted
+            } catch (e: VaultTrashTransitionException) {
+                insertFailure = e
+                break
+            } catch (t: Throwable) {
+                insertFailure =
+                    VaultTrashTransitionException(
+                        "Failed to re-materialize MMS ${candidate.meta.messageMetaId} into TelephonyProvider.",
+                        t,
+                    )
+                break
+            }
+        }
+
+        val verificationFailure = verifyInsertedMmsBatch(insertedMms, now, preparedByIndex)
+        if (verificationFailure != null) throw verificationFailure
+        if (insertFailure != null) throw insertFailure
+    }
+
+    private fun verifyInsertedMmsBatch(
+        insertedMms: List<Pair<MmsRematerializationCandidate, InsertedProviderMessage>>,
+        now: Long,
+        preparedByIndex: MutableMap<Int, PreparedRematerialization>,
+    ): VaultTrashTransitionException? {
+        if (insertedMms.isEmpty()) return null
+        val verifiedByPduId: Map<Long, ProviderMmsRecord> =
+            if (insertedMms.size == 1) {
+                val onlyId = insertedMms[0].second.providerId
+                providerGateway.readMmsRecord(onlyId)?.let { mapOf(onlyId to it) }.orEmpty()
+            } else {
+                providerGateway
+                    .readMmsRecordsByIds(insertedMms.map { it.second.providerId })
+                    .associateBy { it.pdu.originalPduId }
+            }
+
+        var firstVerificationFailure: VaultTrashTransitionException? = null
+        for ((candidate, inserted) in insertedMms) {
+            val verifiedRecord = verifiedByPduId[inserted.providerId]
+            if (verifiedRecord == null || verifiedRecord.addresses.size != candidate.envelope.addresses.size) {
+                runCatching { providerGateway.deleteMms(inserted.providerId) }
+                if (firstVerificationFailure == null) {
+                    firstVerificationFailure =
+                        VaultTrashTransitionException(
+                            "Post-restore verification failed for MMS ${inserted.providerId}.",
+                        )
+                }
+                continue
+            }
+            val searchableText = buildMmsSearchableText(candidate.envelope, candidate.meta.previewSummary)
+            preparedByIndex[candidate.originalIndex] =
+                buildPreparedRematerialization(
+                    meta = candidate.meta,
+                    inserted = inserted,
+                    searchableBody = searchableText,
+                    now = now,
+                    transition = candidate.transition,
+                    ciphertextPaths = candidate.ciphertextPaths,
+                )
+        }
+        return firstVerificationFailure
+    }
+
+    private fun buildMmsSearchableText(
+        mmsEnvelope: MmsEnvelope,
+        fallbackPreviewSummary: String,
+    ): String =
+        buildString {
+            mmsEnvelope.pdu.subject?.let { append(it).append(' ') }
+            mmsEnvelope.parts
+                .filter { !it.isSmilPart && !it.textContent.isNullOrBlank() }
+                .forEach { append(it.textContent).append(' ') }
+        }.trim().ifEmpty { fallbackPreviewSummary }
 
     private suspend fun commitPreparedRematerializations(
         prepared: List<PreparedRematerialization>,
