@@ -212,7 +212,7 @@ object NumericCandidateScanner {
             }
             i = end
 
-            if (shouldSkipToken(lower, start, end, digitCount)) {
+            if (shouldSkipToken(lower, start, end, digitCount, normalizedCustomTokens)) {
                 continue
             }
 
@@ -243,16 +243,42 @@ object NumericCandidateScanner {
         start: Int,
         end: Int,
         digitCount: Int,
+        normalizedCustomTokens: List<String>,
     ): Boolean {
         if (digitCount == 0 || digitCount >= MIN_RRN_OR_REF_DIGITS) return true
-        val blockedByPrefix = start > 0 && isDisallowedPrefixChar(lower[start - 1])
-        val blockedBySuffix = end < lower.length && isDisallowedSuffixChar(lower[end])
+        val blockedByPrefix = isBlockedByPrefix(lower, start, normalizedCustomTokens)
+        val blockedBySuffix = isBlockedBySuffix(lower, end, normalizedCustomTokens)
         return blockedByPrefix || blockedBySuffix
     }
 
-    private fun isDisallowedPrefixChar(ch: Char): Boolean = ch in "x*·•/-:" || ch in 'a'..'z'
+    private fun isBlockedByPrefix(
+        lower: String,
+        start: Int,
+        normalizedCustomTokens: List<String>,
+    ): Boolean {
+        if (start <= 0) return false
+        val ch = lower[start - 1]
+        return when {
+            ch in "*·•/-" -> true
+            ch == ':' -> start >= 2 && lower[start - 2] in '0'..'9'
+            ch in 'a'..'z' -> matchCurrencyEndingAt(lower, start, normalizedCustomTokens) == null
+            else -> false
+        }
+    }
 
-    private fun isDisallowedSuffixChar(ch: Char): Boolean = ch in "/-:%" || ch in 'a'..'z'
+    private fun isBlockedBySuffix(
+        lower: String,
+        end: Int,
+        normalizedCustomTokens: List<String>,
+    ): Boolean {
+        if (end >= lower.length) return false
+        val ch = lower[end]
+        return when {
+            ch in "/-:%" -> true
+            ch in 'a'..'z' -> matchCurrencyStartingAt(lower, end, normalizedCustomTokens) == null
+            else -> false
+        }
+    }
 
     private fun detectAdjacentCurrency(
         lower: String,

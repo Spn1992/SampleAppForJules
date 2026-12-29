@@ -281,4 +281,113 @@ class WaveN1054CustomSmsParserRulesTest {
         assertEquals(75_000L, after.allTransactions.first().amountPaise)
         assertNull(after.allTransactions.first().rrn)
     }
+
+    @Test
+    fun `numeric scanner extracts currency-attached and colon-prefixed amounts`() {
+        val inrAttached = NumericCandidateScanner.scan("Debited INR500 at Local Mart")
+        assertEquals(1, inrAttached.size)
+        assertEquals("500", inrAttached.first().rawText)
+        assertEquals("inr", inrAttached.first().currencyToken)
+        assertEquals("INR", inrAttached.first().currencyCode)
+        assertEquals(50_000L, inrAttached.first().parsedMinorUnits)
+
+        val rsAttached = NumericCandidateScanner.scan("Paid Rs1200 to Kirana")
+        assertEquals(1, rsAttached.size)
+        assertEquals("1200", rsAttached.first().rawText)
+        assertEquals("rs", rsAttached.first().currencyToken)
+        assertEquals("INR", rsAttached.first().currencyCode)
+        assertEquals(120_000L, rsAttached.first().parsedMinorUnits)
+
+        val usdAttached = NumericCandidateScanner.scan("Charged USD45.50 at CloudHost")
+        assertEquals(1, usdAttached.size)
+        assertEquals("45.50", usdAttached.first().rawText)
+        assertEquals("usd", usdAttached.first().currencyToken)
+        assertEquals("USD", usdAttached.first().currencyCode)
+        assertEquals(4_550L, usdAttached.first().parsedMinorUnits)
+
+        val inrColon = NumericCandidateScanner.scan("Spent INR:500 at Cafe")
+        assertEquals(1, inrColon.size)
+        assertEquals("500", inrColon.first().rawText)
+        assertEquals("inr", inrColon.first().currencyToken)
+        assertEquals("INR", inrColon.first().currencyCode)
+        assertEquals(50_000L, inrColon.first().parsedMinorUnits)
+
+        val amtColon = NumericCandidateScanner.scan("Amt:500 debited from wallet")
+        assertEquals(1, amtColon.size)
+        assertEquals("500", amtColon.first().rawText)
+        assertNull(amtColon.first().currencyToken)
+        assertNull(amtColon.first().currencyCode)
+        assertEquals(50_000L, amtColon.first().parsedMinorUnits)
+
+        val suffixAttached = NumericCandidateScanner.scan("Settled 500INR at Store")
+        assertEquals(1, suffixAttached.size)
+        assertEquals("500", suffixAttached.first().rawText)
+        assertEquals("inr", suffixAttached.first().currencyToken)
+        assertEquals("INR", suffixAttached.first().currencyCode)
+        assertEquals(50_000L, suffixAttached.first().parsedMinorUnits)
+    }
+
+    @Test
+    fun `numeric scanner and custom rules support custom attached currency tokens`() {
+        val prefixCustom = NumericCandidateScanner.scan("Settled PTS500 at Dairy Co-op", listOf("PTS"))
+        assertEquals(1, prefixCustom.size)
+        assertEquals("500", prefixCustom.first().rawText)
+        assertEquals("pts", prefixCustom.first().currencyToken)
+        assertEquals("PTS", prefixCustom.first().currencyCode)
+        assertEquals(50_000L, prefixCustom.first().parsedMinorUnits)
+
+        val suffixCustom = NumericCandidateScanner.scan("Settled 750.50TOK at Metro Pass", listOf("TOK"))
+        assertEquals(1, suffixCustom.size)
+        assertEquals("750.50", suffixCustom.first().rawText)
+        assertEquals("tok", suffixCustom.first().currencyToken)
+        assertEquals("TOK", suffixCustom.first().currencyCode)
+        assertEquals(75_050L, suffixCustom.first().parsedMinorUnits)
+
+        val sms =
+            PassbookSmsRecord(
+                smsId = "sms-attached-custom",
+                senderAddress = "AX-KARNCO-S",
+                body = "A/c XX1234 settled PTS:500 at Dairy Co-op at 14:30",
+                timestampEpochMillis = 1_700_000_500_000L,
+            )
+        val rule =
+            CustomSmsParserRule(
+                ruleId = "rule-karnco-attached",
+                senderPattern = "KARNCO",
+                senderMatchMode = CustomSmsSenderMatchMode.PRINCIPAL_CODE,
+                debitKeywords = listOf("settled"),
+                customCurrencyTokens = listOf("PTS"),
+                accountKind = AccountKind.BANK_ACCOUNT,
+                enabled = true,
+            )
+
+        val diagnostic = engine.diagnoseSms(sms, overrideCustomRules = listOf(rule))
+        assertTrue("Expected custom rule capture: $diagnostic", diagnostic.isCaptured)
+        assertEquals(ExtractionMatchSource.CUSTOM_RULE, diagnostic.matchSource)
+        assertEquals(1, diagnostic.numericCandidates.size)
+        val txn = requireNotNull(diagnostic.transaction)
+        assertEquals(50_000L, txn.amountPaise)
+        assertEquals("PTS", txn.currencyCode)
+        assertEquals(TransactionDirection.DEBIT, txn.direction)
+    }
+
+    @Test
+    fun `numeric scanner still skips timestamps masked accounts and alphanumeric or mixed tokens`() {
+        val rejectedSamples =
+            listOf(
+                "14:30",
+                "09:45:12",
+                "XX1234",
+                "TXN1234",
+                "1234ABC",
+                "Rs 1234ABC",
+                "TXN1234 INR",
+                "INR500ABC",
+                "ORDERS1234",
+            )
+        for (sample in rejectedSamples) {
+            val candidates = NumericCandidateScanner.scan("Alert $sample at Store")
+            assertTrue("Expected no numeric candidates for '$sample', found $candidates", candidates.isEmpty())
+        }
+    }
 }
