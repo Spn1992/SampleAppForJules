@@ -6,11 +6,14 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.ExtractionMatchSource
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
+import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VerifiedAnchorType
 import com.mysmsapp.privatesms.intelligence.rules.CompiledRulePack
@@ -47,6 +50,186 @@ class IndianFinancialSmsExtractor(
         rulePack.compiledPositiveAnchors
             .filter { it.rule.anchorType == VerifiedAnchorType.OTP }
             .map { it.regex }
+
+    internal val activeRulePack: CompiledRulePack
+        get() = rulePack
+
+    internal fun isPureOtpForCustomRule(
+        body: String,
+        lower: String,
+    ): Boolean = isPureOtpMessage(body, lower)
+
+    internal fun extractPrimaryLast4ForCustomRule(
+        lower: String,
+        kind: AccountKind,
+    ): String? = extractPrimaryLast4(lower, kind)
+
+    /**
+     * Structured diagnostic evaluation mode returning either a parsed [FinancialTransaction] or
+     * a typed [SmsExtractionRejectionReason] alongside detected numeric candidates.
+     *
+     * Invoked only by the offline parser tester and uncaptured-sender scan, leaving the hot-path
+     * [extract] call untouched and sub-millisecond.
+     */
+    fun evaluateDiagnostic(sms: PassbookSmsRecord): SmsExtractionDiagnostic {
+        val header = parseTraiHeader(sms.senderAddress)
+        val trimmedBody = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
+        val lowerBody = trimmedBody.lowercase(Locale.ENGLISH)
+        return evaluateDiagnostic(
+            sms = sms,
+            header = header,
+            trimmedBody = trimmedBody,
+            lowerBody = lowerBody,
+        )
+    }
+
+    @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod")
+    internal fun evaluateDiagnostic(
+        sms: PassbookSmsRecord,
+        header: TraiSenderHeader,
+        trimmedBody: String,
+        lowerBody: String,
+        customCurrencyTokens: List<String> = emptyList(),
+    ): SmsExtractionDiagnostic {
+        if (header.isPromotional) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = NumericCandidateScanner.scan(trimmedBody, customCurrencyTokens),
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        if (trimmedBody.isEmpty()) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.EMPTY_BODY,
+                matchSource = ExtractionMatchSource.NONE,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        val numericCandidates = NumericCandidateScanner.scan(trimmedBody, customCurrencyTokens)
+        if (!hasCurrencyToken(lowerBody)) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.MISSING_CURRENCY_TOKEN,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        if (isPureOtpMessage(trimmedBody, lowerBody)) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.OTP_CHALLENGE,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        val hasDebitVerb = hasDebitVerb(lowerBody)
+        if (isPromotionalCopy(lowerBody, hasDebitVerb)) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.PROMOTIONAL_COPY,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        val failedGuardVerdict = FailedTransactionGuardPolicy.evaluateLower(lowerBody, rulePack)
+        if (failedGuardVerdict.shouldBlockAsFailed) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.FAILED_TRANSACTION_GUARD,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        val isCompletedRefundOrReversal =
+            failedGuardVerdict.isReversalAfterFailure ||
+                FailedTransactionGuardPolicy.hasCompletedRefundOrReversalSignal(lowerBody, rulePack)
+        val isMandateRegistration = isMandateRegistrationAlert(lowerBody)
+        val isUpcomingMandate = !isMandateRegistration && isUpcomingMandateAlert(lowerBody)
+        val isCardBillReceipt =
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                isCreditCardBillReceipt(lowerBody)
+        val isCardBillDebit =
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                !isCardBillReceipt &&
+                isCreditCardBillDebit(lowerBody, hasDebitVerb)
+        val isWalletLoad =
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                !isCardBillReceipt &&
+                !isCardBillDebit &&
+                isBankToWalletLoad(lowerBody)
+        val isRuPayCardUpi =
+            !isCompletedRefundOrReversal &&
+                !isMandateRegistration &&
+                !isUpcomingMandate &&
+                !isCardBillReceipt &&
+                !isCardBillDebit &&
+                !isWalletLoad &&
+                isRuPayCreditCardUpiAlert(lowerBody)
+        val isSpecializedState =
+            isMandateRegistration ||
+                isUpcomingMandate ||
+                isCardBillReceipt ||
+                isCardBillDebit ||
+                isWalletLoad ||
+                isRuPayCardUpi
+        val hasCreditOnly =
+            if (!isSpecializedState) isCompletedRefundOrReversal || hasCreditOnlyVerb(lowerBody) else false
+        if (!isSpecializedState && !hasDebitVerb && !hasCreditOnly) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.MISSING_DEBIT_OR_CREDIT_VERB,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+        val extracted =
+            extract(
+                sms = sms,
+                header = header,
+                trimmedBody = trimmedBody,
+                lowerBody = lowerBody,
+            )
+        return if (extracted != null) {
+            SmsExtractionDiagnostic(
+                transaction = extracted,
+                rejectionReason = null,
+                matchSource = ExtractionMatchSource.BUILT_IN,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        } else {
+            SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.MISSING_PRIMARY_AMOUNT,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = numericCandidates,
+                traiPrincipalCode = header.principalCode,
+                traiCategorySuffix = header.categorySuffix,
+            )
+        }
+    }
 
     private data class LabeledMoneyMatch(
         val paise: Long,

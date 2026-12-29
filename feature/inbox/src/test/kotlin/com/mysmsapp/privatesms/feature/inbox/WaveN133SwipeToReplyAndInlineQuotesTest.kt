@@ -71,6 +71,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1000,7 +1001,10 @@ private fun createTestScheduledDispatcher(
             database.scheduledMessageLedgerDao()
         }
     lateinit var coordinator: DirectBootScheduleCoordinator
-    val dispatcherCtor = ScheduledSmsRadioDispatcher::class.java.constructors.first { it.parameterCount == 17 }
+    val dispatcherCtor =
+        ScheduledSmsRadioDispatcher::class.java.constructors.first { ctor ->
+            ctor.parameterCount == 18 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
+        }
     val dispatcher =
         dispatcherCtor.newInstance(
             context,
@@ -1015,6 +1019,7 @@ private fun createTestScheduledDispatcher(
             Dispatchers.Unconfined,
             TelephonyMetadataPreferenceReader.defaultDisabled(),
             EmptyActiveSimProvider,
+            null,
             null,
             null,
             null,
@@ -1053,7 +1058,10 @@ private fun createTestScheduleCoordinator(
     database: PrivateSmsDatabase,
     dispatcher: ScheduledSmsRadioDispatcher,
 ): DirectBootScheduleCoordinator {
-    val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
+    val coordinatorCtor =
+        DirectBootScheduleCoordinator::class.java.constructors.first { ctor ->
+            ctor.parameterCount == 11 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
+        }
     val userUnlockedChecker =
         object : UserUnlockedChecker {
             override fun isUserUnlocked(): Boolean = true

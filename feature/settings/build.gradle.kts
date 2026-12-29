@@ -36,14 +36,14 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:logging"))
     implementation(project(":core:notifications"))
+    implementation(project(":intelligence:extractors"))
+    implementation(project(":intelligence:rules"))
 
     implementation(libs.androidx.activity.compose)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(testFixtures(project(":core:designsystem")))
-    testImplementation(project(":intelligence:extractors"))
-    testImplementation(project(":intelligence:rules"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.robolectric)

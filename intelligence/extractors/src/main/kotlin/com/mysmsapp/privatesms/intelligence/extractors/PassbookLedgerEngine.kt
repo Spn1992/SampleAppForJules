@@ -7,6 +7,8 @@ import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.common.SmsInlineQuoteParser
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
+import com.mysmsapp.privatesms.core.model.ExtractionMatchSource
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -18,10 +20,13 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
+import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -66,6 +71,24 @@ open class PassbookLedgerEngine(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ExtractionCacheKey, CachedExtraction>?): Boolean =
                 size > MAX_EXTRACTION_CACHE_ENTRIES
         }
+
+    @Volatile
+    private var compiledCustomRules: CompiledCustomSmsRuleIndex = CompiledCustomSmsRuleIndex.EMPTY
+
+    fun setCustomSmsRules(rules: List<CustomSmsParserRule>) {
+        compiledCustomRules = CompiledCustomSmsRuleIndex.compile(rules)
+        clearExtractionCache()
+    }
+
+    fun hasActiveCustomSmsRules(): Boolean = !compiledCustomRules.isEmpty
+
+    fun matchesAnyCustomSmsRuleSender(rawSender: String): Boolean {
+        val index = compiledCustomRules
+        if (index.isEmpty) return false
+        val header = extractor.parseTraiHeader(rawSender)
+        if (header.isPromotional) return false
+        return index.matchesAnyRuleSender(rawSender, header.principalCode)
+    }
 
     fun clearExtractionCache() {
         synchronized(extractionCacheLock) {
@@ -158,15 +181,262 @@ open class PassbookLedgerEngine(
                 )
         if (excluded) return null
         onUncachedExtraction(sms)
-        val extracted =
+        val builtIn =
             extractor.extract(
                 sms = sms,
                 header = parsedHeaders.senderHeader,
                 trimmedBody = trimmedBody,
                 lowerBody = lowerBody,
-            ) ?: return null
-        return BankSelfTransferRules.annotateRefundCreditIfNeeded(extracted, lowerBody)
+            )
+        if (builtIn != null) {
+            return BankSelfTransferRules.annotateRefundCreditIfNeeded(builtIn, lowerBody)
+        }
+        val activeCustomRules = compiledCustomRules
+        if (!activeCustomRules.isEmpty && !parsedHeaders.senderHeader.isPromotional) {
+            val customOutcome =
+                CustomSmsParserRuleEngine.extractFallback(
+                    sms = sms,
+                    header = parsedHeaders.senderHeader,
+                    trimmedBody = trimmedBody,
+                    lowerBody = lowerBody,
+                    compiledRules = activeCustomRules,
+                    extractor = extractor,
+                    rulePack = extractor.activeRulePack,
+                )
+            if (customOutcome != null) {
+                return BankSelfTransferRules.annotateRefundCreditIfNeeded(customOutcome.transaction, lowerBody)
+            }
+        }
+        return null
     }
+
+    /**
+     * Runs the full offline diagnostic pipeline (`JointSmsScorer` -> `IndianFinancialSmsExtractor`
+     * -> active or override custom rules) for a single SMS without touching the hot-path cache.
+     */
+    @Suppress("ReturnCount")
+    fun diagnoseSms(
+        sms: PassbookSmsRecord,
+        overrideCustomRules: List<CustomSmsParserRule>? = null,
+    ): SmsExtractionDiagnostic {
+        val headerInfo = TraiHeaderParser.parse(sms.senderAddress)
+        val senderHeader = toTraiSenderHeader(headerInfo)
+        val trimmedBody = SmsInlineQuoteParser.stripInlineQuotePrefix(sms.body).trim()
+        val lowerBody = trimmedBody.lowercase(Locale.ROOT)
+        val activeRules =
+            if (overrideCustomRules != null) {
+                CompiledCustomSmsRuleIndex.compile(overrideCustomRules)
+            } else {
+                compiledCustomRules
+            }
+        val matchingRuleTokens =
+            activeRules
+                .findFirstMatchingRule(sms.senderAddress, senderHeader.principalCode)
+                ?.lowerCustomCurrencyTokens
+                .orEmpty()
+
+        if (trimmedBody.isEmpty()) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.EMPTY_BODY,
+                matchSource = ExtractionMatchSource.NONE,
+                traiPrincipalCode = senderHeader.principalCode,
+                traiCategorySuffix = senderHeader.categorySuffix,
+            )
+        }
+
+        val decision =
+            scorer.classify(
+                sms =
+                    IncomingSms(
+                        messageId = sms.smsId,
+                        sender = sms.senderAddress,
+                        body = trimmedBody,
+                        timestampEpochMs = sms.timestampEpochMillis,
+                    ),
+                includeTemplateHash = false,
+            )
+        val isPhishing = decision.phishingBanner != null
+        val isTraiPromo = senderHeader.isPromotional || headerInfo.suffix == TraiSuffix.P
+        if (isPhishing) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.PHISHING_FLAGGED,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
+                traiPrincipalCode = senderHeader.principalCode,
+                traiCategorySuffix = senderHeader.categorySuffix,
+                isPhishingFlagged = true,
+                scorerCategory = decision.category,
+                scorerWinningRuleId = decision.winningRuleId,
+            )
+        }
+        if (isTraiPromo) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
+                traiPrincipalCode = senderHeader.principalCode,
+                traiCategorySuffix = senderHeader.categorySuffix,
+                scorerCategory = decision.category,
+                scorerWinningRuleId = decision.winningRuleId,
+            )
+        }
+        if (decision.category == SmsCategory.PROMOTIONS || decision.category == SmsCategory.SPAM) {
+            return SmsExtractionDiagnostic(
+                transaction = null,
+                rejectionReason = SmsExtractionRejectionReason.SCORER_EXCLUDED_PROMO_OR_SPAM,
+                matchSource = ExtractionMatchSource.NONE,
+                numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
+                traiPrincipalCode = senderHeader.principalCode,
+                traiCategorySuffix = senderHeader.categorySuffix,
+                scorerCategory = decision.category,
+                scorerWinningRuleId = decision.winningRuleId,
+            )
+        }
+
+        val builtInDiagnostic =
+            extractor.evaluateDiagnostic(
+                sms = sms,
+                header = senderHeader,
+                trimmedBody = trimmedBody,
+                lowerBody = lowerBody,
+                customCurrencyTokens = matchingRuleTokens,
+            )
+        if (builtInDiagnostic.transaction != null) {
+            return builtInDiagnostic.copy(
+                transaction = BankSelfTransferRules.annotateRefundCreditIfNeeded(builtInDiagnostic.transaction!!, lowerBody),
+                scorerCategory = decision.category,
+                scorerWinningRuleId = decision.winningRuleId,
+            )
+        }
+
+        if (!activeRules.isEmpty) {
+            val customOutcome =
+                CustomSmsParserRuleEngine.extractFallback(
+                    sms = sms,
+                    header = senderHeader,
+                    trimmedBody = trimmedBody,
+                    lowerBody = lowerBody,
+                    compiledRules = activeRules,
+                    extractor = extractor,
+                    rulePack = extractor.activeRulePack,
+                )
+            if (customOutcome != null) {
+                return builtInDiagnostic.copy(
+                    transaction = BankSelfTransferRules.annotateRefundCreditIfNeeded(customOutcome.transaction, lowerBody),
+                    rejectionReason = null,
+                    matchSource = ExtractionMatchSource.CUSTOM_RULE,
+                    matchedCustomRuleId = customOutcome.ruleId,
+                    scorerCategory = decision.category,
+                    scorerWinningRuleId = decision.winningRuleId,
+                )
+            }
+        }
+
+        return builtInDiagnostic.copy(
+            scorerCategory = decision.category,
+            scorerWinningRuleId = decision.winningRuleId,
+        )
+    }
+
+    /**
+     * Groups recent unparsed local financial-like SMS senders (excluding OTPs, TRAI `-P`
+     * promotional senders, phishing-flagged messages, and already-captured alerts) for
+     * Passbook's "Senders seen but not captured" review list.
+     */
+    fun findUncapturedSenderGroups(
+        messages: List<PassbookSmsRecord>,
+        limit: Int = DEFAULT_UNCAPTURED_SENDER_LIMIT,
+        maxScanMessages: Int = DEFAULT_UNCAPTURED_SCAN_WINDOW,
+    ): List<UncapturedSenderGroup> {
+        if (messages.isEmpty() || limit <= 0) return emptyList()
+        val recentSlice =
+            messages
+                .sortedByDescending { it.timestampEpochMillis }
+                .take(maxScanMessages.coerceAtLeast(1))
+        val grouped = LinkedHashMap<String, UncapturedSenderAccumulator>()
+
+        for (sms in recentSlice) {
+            val diagnostic = diagnoseSms(sms)
+            if (diagnostic.isCaptured) continue
+            val reason = diagnostic.rejectionReason ?: continue
+            if (!isEligibleForUncapturedReview(reason, diagnostic)) continue
+
+            val senderKey =
+                diagnostic.traiPrincipalCode
+                    .ifBlank { sms.senderAddress.trim().uppercase(Locale.ENGLISH) }
+                    .ifBlank { continue }
+            val existing = grouped[senderKey]
+            if (existing == null) {
+                grouped[senderKey] =
+                    UncapturedSenderAccumulator(
+                        senderKey = senderKey,
+                        displaySender = sms.senderAddress.trim(),
+                        principalCode = diagnostic.traiPrincipalCode.ifBlank { senderKey },
+                        messageCount = 1,
+                        latestTimestampEpochMillis = sms.timestampEpochMillis,
+                        sampleSms = sms,
+                        sampleDiagnostic = diagnostic,
+                    )
+            } else {
+                existing.messageCount++
+                if (sms.timestampEpochMillis > existing.latestTimestampEpochMillis) {
+                    existing.latestTimestampEpochMillis = sms.timestampEpochMillis
+                    existing.displaySender = sms.senderAddress.trim()
+                    existing.sampleSms = sms
+                    existing.sampleDiagnostic = diagnostic
+                }
+            }
+        }
+
+        return grouped.values
+            .sortedWith(
+                compareByDescending<UncapturedSenderAccumulator> { it.messageCount }
+                    .thenByDescending { it.latestTimestampEpochMillis },
+            ).take(limit)
+            .map { acc ->
+                UncapturedSenderGroup(
+                    senderKey = acc.senderKey,
+                    displaySender = acc.displaySender,
+                    principalCode = acc.principalCode,
+                    messageCount = acc.messageCount,
+                    latestTimestampEpochMillis = acc.latestTimestampEpochMillis,
+                    sampleSms = acc.sampleSms,
+                    sampleDiagnostic = acc.sampleDiagnostic,
+                )
+            }
+    }
+
+    private fun isEligibleForUncapturedReview(
+        reason: SmsExtractionRejectionReason,
+        diagnostic: SmsExtractionDiagnostic,
+    ): Boolean =
+        when (reason) {
+            SmsExtractionRejectionReason.MISSING_CURRENCY_TOKEN,
+            SmsExtractionRejectionReason.MISSING_DEBIT_OR_CREDIT_VERB,
+            SmsExtractionRejectionReason.MISSING_PRIMARY_AMOUNT,
+            -> diagnostic.numericCandidates.isNotEmpty()
+            SmsExtractionRejectionReason.EMPTY_BODY,
+            SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX,
+            SmsExtractionRejectionReason.PHISHING_FLAGGED,
+            SmsExtractionRejectionReason.SCORER_EXCLUDED_PROMO_OR_SPAM,
+            SmsExtractionRejectionReason.OTP_CHALLENGE,
+            SmsExtractionRejectionReason.PROMOTIONAL_COPY,
+            SmsExtractionRejectionReason.FAILED_TRANSACTION_GUARD,
+            -> false
+        }
+
+    private class UncapturedSenderAccumulator(
+        val senderKey: String,
+        var displaySender: String,
+        val principalCode: String,
+        var messageCount: Int,
+        var latestTimestampEpochMillis: Long,
+        var sampleSms: PassbookSmsRecord,
+        var sampleDiagnostic: SmsExtractionDiagnostic,
+    )
 
     protected open fun onUncachedExtraction(sms: PassbookSmsRecord) = Unit
 
@@ -1431,6 +1701,8 @@ open class PassbookLedgerEngine(
     companion object {
         const val TWENTY_FOUR_HOURS_MS: Long = 24L * 60L * 60L * 1000L
         const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
+        const val DEFAULT_UNCAPTURED_SENDER_LIMIT: Int = 25
+        const val DEFAULT_UNCAPTURED_SCAN_WINDOW: Int = 500
         private const val EXTRACTION_CACHE_INITIAL_CAP = 64
         private const val MAX_EXTRACTION_CACHE_ENTRIES = 8192
     }

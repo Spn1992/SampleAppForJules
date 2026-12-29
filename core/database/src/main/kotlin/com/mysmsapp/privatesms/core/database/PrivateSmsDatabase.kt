@@ -3735,6 +3735,42 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v66 to v67 adding the encrypted `custom_sms_parser_rules`
+     * table for user-defined custom SMS financial parser rules (Wave N1054).
+     */
+    val MIGRATION_66_67: Migration =
+        object : Migration(66, 67) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_sms_parser_rules` (
+                        `rule_id` TEXT NOT NULL,
+                        `sender_pattern` TEXT NOT NULL,
+                        `sender_match_mode` TEXT NOT NULL,
+                        `debit_keywords_json` TEXT NOT NULL,
+                        `credit_keywords_json` TEXT NOT NULL,
+                        `custom_currency_tokens_json` TEXT NOT NULL,
+                        `amount_token_index` INTEGER,
+                        `account_kind` TEXT,
+                        `enabled` INTEGER NOT NULL DEFAULT 1,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`rule_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_sms_parser_rules_enabled_updated_at_epoch_millis` " +
+                        "ON `custom_sms_parser_rules` (`enabled`, `updated_at_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_sms_parser_rules_sender_match_mode_sender_pattern` " +
+                        "ON `custom_sms_parser_rules` (`sender_match_mode`, `sender_pattern`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3802,6 +3838,7 @@ object DatabaseMigrations {
             MIGRATION_63_64,
             MIGRATION_64_65,
             MIGRATION_65_66,
+            MIGRATION_66_67,
         )
 }
 
@@ -3858,8 +3895,9 @@ object DatabaseMigrations {
         PinnedMessageEntity::class,
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
+        CustomSmsParserRuleEntity::class,
     ],
-    version = 66,
+    version = 67,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -3962,6 +4000,8 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     internal abstract fun roomTrai1909ReportDao(): RoomTrai1909ReportDao
 
     open fun trai1909ReportDao(): Trai1909ReportDao = roomTrai1909ReportDao()
+
+    abstract fun customSmsParserRuleDao(): CustomSmsParserRuleDao
 
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
@@ -4244,6 +4284,9 @@ object DatabaseModule {
 
     @Provides
     fun provideTrai1909ReportDao(database: PrivateSmsDatabase): Trai1909ReportDao = database.trai1909ReportDao()
+
+    @Provides
+    fun provideCustomSmsParserRuleDao(database: PrivateSmsDatabase): CustomSmsParserRuleDao = database.customSmsParserRuleDao()
 
     @Provides
     @Singleton

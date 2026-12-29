@@ -11,8 +11,11 @@ import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
 import com.mysmsapp.privatesms.core.database.KeywordRematerializationSpec
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -29,6 +32,7 @@ import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.model.BackupHealthSnapshot
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -39,9 +43,11 @@ import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
@@ -71,6 +77,7 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.feature.settings.KeywordSortingRulesStore.Companion.toRematerializationSpec
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -226,6 +233,8 @@ data class SettingsUiState(
     val awayModeReplyLog: List<AwayModeReplyLogEntry> = emptyList(),
     val awayModeMultiNumberChoices: List<ContactSummary> = emptyList(),
     val awayModePickedExclusionEvent: AwayModePickedExclusionEvent? = null,
+    val isFinanceLockedForParserTester: Boolean = false,
+    val recentLocalSmsForParserTester: List<PassbookSmsRecord> = emptyList(),
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -321,6 +330,9 @@ class SettingsViewModel private constructor(
         NotificationChannelStatusReader::readChannels,
     private val simNotificationChannelReader: (Context, List<ActiveSimSlot>) -> List<NotificationChannelStatus> =
         NotificationChannelStatusReader::readSimSlotChannels,
+    private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
+    private val passbookRepository: OfflinePassbookRepository? = null,
+    private val passbookLedgerEngine: PassbookLedgerEngine? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -362,6 +374,9 @@ class SettingsViewModel private constructor(
         quietHoursPreferencesStore: QuietHoursPreferencesStore,
         exactAlarmCapability: ExactAlarmCapability,
         backupHealthProvider: BackupHealthProvider,
+        customSmsParserRuleRepository: CustomSmsParserRuleRepository,
+        passbookRepository: OfflinePassbookRepository,
+        passbookLedgerEngine: PassbookLedgerEngine,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -402,6 +417,9 @@ class SettingsViewModel private constructor(
         quietHoursPreferencesStore = quietHoursPreferencesStore,
         exactAlarmCapability = exactAlarmCapability,
         backupHealthProvider = backupHealthProvider,
+        customSmsParserRuleRepository = customSmsParserRuleRepository,
+        passbookRepository = passbookRepository,
+        passbookLedgerEngine = passbookLedgerEngine,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -4181,7 +4199,91 @@ class SettingsViewModel private constructor(
             backupHealthProvider?.readBackupHealth()
         }.getOrNull() ?: BackupHealthSnapshot()
 
+    private fun isFinanceLockedForParserTester(): Boolean {
+        val manager = financeAuthSessionManager ?: return false
+        val lockEnabled = manager.isFinanceLockEnabled.value || manager.hasPinStorageReadError.value
+        return !manager.isAuthStateHydrated.value || (lockEnabled && !manager.isFinanceUnlocked.value)
+    }
+
+    fun onLoadSmsParserTesterData() {
+        val locked = isFinanceLockedForParserTester()
+        if (locked) {
+            _uiState.update {
+                it.copy(
+                    isFinanceLockedForParserTester = true,
+                    recentLocalSmsForParserTester = emptyList(),
+                )
+            }
+            return
+        }
+        viewModelScope.launch(ioDispatcher) {
+            customSmsParserRuleRepository?.syncRulesIntoEngine()
+            val recentSms =
+                passbookRepository
+                    ?.getAllMessagesSnapshot()
+                    .orEmpty()
+                    .sortedByDescending { it.timestampEpochMillis }
+                    .take(MAX_PARSER_TESTER_RECENT_SMS)
+            _uiState.update {
+                it.copy(
+                    isFinanceLockedForParserTester = false,
+                    recentLocalSmsForParserTester = recentSms,
+                )
+            }
+        }
+    }
+
+    fun diagnoseSmsOffline(
+        sender: String,
+        body: String,
+    ): SmsExtractionDiagnostic {
+        val engine = passbookLedgerEngine ?: PassbookLedgerEngine()
+        val now = System.currentTimeMillis()
+        if (isFinanceLockedForParserTester()) {
+            return engine.diagnoseSms(
+                sms = PassbookSmsRecord(smsId = "settings_tester_locked", senderAddress = "", body = "", timestampEpochMillis = now),
+                overrideCustomRules = emptyList(),
+            )
+        }
+        return engine.diagnoseSms(
+            sms =
+                PassbookSmsRecord(
+                    smsId = "settings_tester",
+                    senderAddress = sender,
+                    body = body,
+                    timestampEpochMillis = now,
+                ),
+        )
+    }
+
+    fun onSaveCustomSmsRuleFromTester(
+        rule: CustomSmsParserRule,
+        onResult: (CustomSmsParserRuleSaveResult) -> Unit,
+    ) {
+        if (isFinanceLockedForParserTester()) return
+        val ruleRepo = customSmsParserRuleRepository
+        if (ruleRepo == null) {
+            val sanitized = rule.sanitized()
+            val error = sanitized.validate()
+            if (error != null) {
+                onResult(CustomSmsParserRuleSaveResult.Invalid(error))
+            } else {
+                passbookLedgerEngine?.setCustomSmsRules(listOf(sanitized))
+                onResult(CustomSmsParserRuleSaveResult.Saved(sanitized))
+            }
+            return
+        }
+        viewModelScope.launch(ioDispatcher) {
+            val result = ruleRepo.saveRule(rule)
+            withContext(Dispatchers.Main.immediate) {
+                onResult(result)
+            }
+        }
+    }
+
     private companion object {
+        private const val MAX_PARSER_TESTER_RECENT_SMS: Int = 25
+
         fun defaultInstallSource(): InstallSourceClassification =
             if (Build.VERSION.SDK_INT >= PackageSourceKind.ANDROID_13_API_LEVEL) {
                 InstallSourceClassification.fromApi33InstallSource(

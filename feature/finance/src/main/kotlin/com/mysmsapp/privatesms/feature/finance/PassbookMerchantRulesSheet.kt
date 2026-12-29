@@ -193,6 +193,7 @@ internal fun PassbookMerchantRulesSheet(
             actions: PassbookMerchantRuleActions,
         ) -> Int
     )? = null,
+    onOpenCustomSmsParserRules: (() -> Unit)? = null,
 ) {
     val resources = LocalResources.current
     val customCategoriesById = remember(customCategories) { customCategories.associateBy { it.id } }
@@ -309,6 +310,35 @@ internal fun PassbookMerchantRulesSheet(
                         isEditorOpen = true
                     },
                 )
+            }
+
+            if (onOpenCustomSmsParserRules != null) {
+                item(key = "custom_sms_parser_rules_entry", contentType = "custom_sms_rules_entry") {
+                    OutlinedButton(
+                        onClick = onOpenCustomSmsParserRules,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookCustomSmsRulesTestTags.OPEN_FROM_MERCHANT_RULES_BUTTON),
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.passbook_custom_sms_rules_open_button),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = stringResource(R.string.passbook_custom_sms_rules_open_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
 
             appliedFeedbackCount?.let { clearedCount ->
