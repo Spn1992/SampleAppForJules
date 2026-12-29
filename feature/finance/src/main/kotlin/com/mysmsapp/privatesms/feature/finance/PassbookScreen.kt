@@ -2717,7 +2717,19 @@ fun PassbookScreen(
                 onPickCsvFile = {
                     if (!state.isFinanceLocked) {
                         openCsvImportDocumentLauncher.launch(
-                            arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"),
+                            arrayOf(
+                                "text/csv",
+                                "text/comma-separated-values",
+                                "text/plain",
+                                "application/x-ofx",
+                                "application/vnd.intu.qfx",
+                                "application/qif",
+                                "application/x-qif",
+                                "application/xml",
+                                "text/xml",
+                                "application/octet-stream",
+                                "*/*",
+                            ),
                         )
                     }
                 },
