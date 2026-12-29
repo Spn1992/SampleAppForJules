@@ -61,6 +61,8 @@ import java.util.Locale
 
 object BackupWaveU2TestTags {
     const val SCHEDULE_CHARGING_ONLY_SWITCH = "schedule_charging_only_switch"
+    const val SCHEDULE_BATTERY_NOT_LOW_SWITCH = "schedule_battery_not_low_switch"
+    const val SCHEDULE_DEVICE_IDLE_SWITCH = "schedule_device_idle_switch"
     const val CONTENT_SELECTION_CARD = "backup_content_selection_card"
     const val CONTENT_MMS_ATTACHMENTS_SWITCH = "backup_content_mms_attachments_switch"
     const val CONTENT_RULES_SWITCH = "backup_content_rules_switch"

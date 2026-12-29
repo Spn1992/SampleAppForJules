@@ -55,6 +55,10 @@
     <string name="backup_schedule_dialog_title">Backup schedule</string>
     <string name="backup_schedule_charging_only_title">Only while charging</string>
     <string name="backup_schedule_charging_only_subtitle">Wait until the device is plugged in before running scheduled backups</string>
+    <string name="backup_schedule_battery_not_low_title">Only when battery is not low</string>
+    <string name="backup_schedule_battery_not_low_subtitle">Wait until battery level is healthy before running scheduled backups</string>
+    <string name="backup_schedule_device_idle_title">Only while device is idle</string>
+    <string name="backup_schedule_device_idle_subtitle">Wait until the device is unused and screen is off before running scheduled backups</string>
     <string name="backup_schedule_wifi_only_title">Wi-Fi only for Drive sync</string>
     <string name="backup_schedule_wifi_only_subtitle">Wait for Wi-Fi before uploading cloud backups</string>
     <string name="backup_retention_dialog_title">Backup retention</string>
@@ -251,6 +255,8 @@
     <string name="backup_schedule_summary_manual">Manual backups only</string>
     <string name="backup_schedule_summary_scheduled">%1$s at %2$s</string>
     <string name="backup_schedule_summary_charging_only">Charging only</string>
+    <string name="backup_schedule_summary_battery_not_low">Battery not low</string>
+    <string name="backup_schedule_summary_device_idle">Device idle</string>
     <string name="backup_schedule_summary_wifi_only">Wi-Fi only</string>
     <string name="backup_schedule_time_label">Backup time</string>
     <string name="backup_schedule_time_picker_title">Choose backup time</string>

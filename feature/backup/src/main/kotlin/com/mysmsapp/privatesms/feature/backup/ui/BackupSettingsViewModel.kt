@@ -627,6 +627,29 @@ class BackupSettingsViewModel
         }
 
         @Suppress("LongParameterList")
+        private fun applyScheduleUpdate(
+            base: BackupScheduleConfig,
+            frequency: ScheduleFrequency,
+            wifiOnlyForDriveMirror: Boolean,
+            chargingOnly: Boolean?,
+            hourOfDay: Int?,
+            minute: Int?,
+            skipScheduledIfUnchanged: Boolean?,
+            requiresBatteryNotLow: Boolean?,
+            requiresDeviceIdle: Boolean?,
+        ): BackupScheduleConfig =
+            base.copy(
+                frequency = frequency,
+                wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
+                chargingOnly = chargingOnly ?: base.chargingOnly,
+                hourOfDay = hourOfDay ?: base.hourOfDay,
+                minute = minute ?: base.minute,
+                skipScheduledIfUnchanged = skipScheduledIfUnchanged ?: base.skipScheduledIfUnchanged,
+                requiresBatteryNotLow = requiresBatteryNotLow ?: base.requiresBatteryNotLow,
+                requiresDeviceIdle = requiresDeviceIdle ?: base.requiresDeviceIdle,
+            )
+
+        @Suppress("LongParameterList")
         fun onUpdateSchedule(
             frequency: ScheduleFrequency,
             wifiOnlyForDriveMirror: Boolean,
@@ -634,6 +657,8 @@ class BackupSettingsViewModel
             hourOfDay: Int? = null,
             minute: Int? = null,
             skipScheduledIfUnchanged: Boolean? = null,
+            requiresBatteryNotLow: Boolean? = null,
+            requiresDeviceIdle: Boolean? = null,
         ) {
             if (hourOfDay != null) {
                 require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
@@ -645,30 +670,33 @@ class BackupSettingsViewModel
                 it.copy(
                     showScheduleDialog = false,
                     scheduleConfig =
-                        it.scheduleConfig.copy(
+                        applyScheduleUpdate(
+                            base = it.scheduleConfig,
                             frequency = frequency,
                             wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
-                            chargingOnly = chargingOnly ?: it.scheduleConfig.chargingOnly,
-                            hourOfDay = hourOfDay ?: it.scheduleConfig.hourOfDay,
-                            minute = minute ?: it.scheduleConfig.minute,
-                            skipScheduledIfUnchanged =
-                                skipScheduledIfUnchanged ?: it.scheduleConfig.skipScheduledIfUnchanged,
+                            chargingOnly = chargingOnly,
+                            hourOfDay = hourOfDay,
+                            minute = minute,
+                            skipScheduledIfUnchanged = skipScheduledIfUnchanged,
+                            requiresBatteryNotLow = requiresBatteryNotLow,
+                            requiresDeviceIdle = requiresDeviceIdle,
                         ),
                 )
             }
             viewModelScope.launch {
                 scheduleMutationMutex.withLock {
                     withContext(effectiveIoDispatcher) {
-                        val current = configRepository.getScheduleConfig()
                         val updated =
-                            current.copy(
+                            applyScheduleUpdate(
+                                base = configRepository.getScheduleConfig(),
                                 frequency = frequency,
                                 wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
-                                chargingOnly = chargingOnly ?: current.chargingOnly,
-                                hourOfDay = hourOfDay ?: current.hourOfDay,
-                                minute = minute ?: current.minute,
-                                skipScheduledIfUnchanged =
-                                    skipScheduledIfUnchanged ?: current.skipScheduledIfUnchanged,
+                                chargingOnly = chargingOnly,
+                                hourOfDay = hourOfDay,
+                                minute = minute,
+                                skipScheduledIfUnchanged = skipScheduledIfUnchanged,
+                                requiresBatteryNotLow = requiresBatteryNotLow,
+                                requiresDeviceIdle = requiresDeviceIdle,
                             )
                         configRepository.updateScheduleConfig(updated)
                         onScheduleUpdated(updated)

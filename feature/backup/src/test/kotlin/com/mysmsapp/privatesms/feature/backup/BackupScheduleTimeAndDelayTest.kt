@@ -1,8 +1,12 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,9 +16,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
+import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClientFactory
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
@@ -29,6 +35,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleSummary
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleTime
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
+import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -37,15 +44,18 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
@@ -175,6 +185,27 @@ class BackupScheduleTimeAndDelayTest {
         )
         assertEquals(NetworkType.NOT_REQUIRED, spec.constraints.requiredNetworkType)
         assertEquals(true, spec.constraints.requiresCharging())
+        assertFalse(spec.constraints.requiresBatteryNotLow())
+        assertFalse(spec.constraints.requiresDeviceIdle())
+
+        val constrainedRequest =
+            BackupScheduler.buildPeriodicRequest(
+                BackupScheduleConfig(
+                    frequency = ScheduleFrequency.WEEKLY,
+                    hourOfDay = 3,
+                    minute = 30,
+                    chargingOnly = false,
+                    requiresBatteryNotLow = true,
+                    requiresDeviceIdle = true,
+                ),
+                now = now,
+            )
+        assertNotNull(constrainedRequest)
+        val constrainedSpec = constrainedRequest!!.workSpec
+        assertEquals(NetworkType.NOT_REQUIRED, constrainedSpec.constraints.requiredNetworkType)
+        assertFalse(constrainedSpec.constraints.requiresCharging())
+        assertTrue(constrainedSpec.constraints.requiresBatteryNotLow())
+        assertTrue(constrainedSpec.constraints.requiresDeviceIdle())
     }
 
     @Test
@@ -409,5 +440,168 @@ class BackupScheduleTimeAndDelayTest {
         assertEquals(ScheduleFrequency.MANUAL, savedFrequency)
         assertEquals(true, savedChargingOnly)
         assertEquals(true, savedWifiOnly)
+    }
+
+    @Test
+    fun viewModelOnUpdateSchedule_persistsBatteryNotLowAndDeviceIdleConstraints() =
+        runTest(testDispatcher) {
+            val configRepository = FakeBackupConfigRepository()
+            var appliedConfig: BackupScheduleConfig? = null
+            val viewModel =
+                createScheduleTestViewModel(
+                    configRepository = configRepository,
+                    onScheduleUpdated = { appliedConfig = it },
+                )
+            advanceUntilIdle()
+
+            viewModel.onUpdateSchedule(
+                frequency = ScheduleFrequency.DAILY,
+                wifiOnlyForDriveMirror = true,
+                chargingOnly = true,
+                hourOfDay = 3,
+                minute = 15,
+                requiresBatteryNotLow = true,
+                requiresDeviceIdle = true,
+            )
+            advanceUntilIdle()
+
+            val persisted = configRepository.getScheduleConfig()
+            assertTrue(persisted.requiresBatteryNotLow)
+            assertTrue(persisted.requiresDeviceIdle)
+            assertEquals(persisted, appliedConfig)
+            assertTrue(viewModel.uiState.value.scheduleConfig.requiresBatteryNotLow)
+            assertTrue(viewModel.uiState.value.scheduleConfig.requiresDeviceIdle)
+        }
+
+    @Test
+    fun formatBackupScheduleSummary_listsBatteryNotLowAndDeviceIdleOnlyWhenScheduled() {
+        val resources = ApplicationProvider.getApplicationContext<Application>().resources
+        val scheduledConfig =
+            BackupScheduleConfig(
+                frequency = ScheduleFrequency.DAILY,
+                hourOfDay = 21,
+                minute = 15,
+                chargingOnly = true,
+                requiresBatteryNotLow = true,
+                requiresDeviceIdle = true,
+                wifiOnlyForDriveMirror = true,
+            )
+        assertEquals(
+            "Daily at 21:15 · Charging only · Battery not low · Device idle · Wi-Fi only",
+            formatBackupScheduleSummary(
+                config = scheduledConfig,
+                isDriveSupportedInFlavor = true,
+                isDriveSyncEnabled = true,
+                is24Hour = true,
+                locale = Locale.US,
+                resources = resources,
+            ),
+        )
+        assertEquals(
+            "Manual backups only",
+            formatBackupScheduleSummary(
+                config = scheduledConfig.copy(frequency = ScheduleFrequency.MANUAL),
+                isDriveSupportedInFlavor = false,
+                isDriveSyncEnabled = false,
+                is24Hour = true,
+                locale = Locale.US,
+                resources = resources,
+            ),
+        )
+    }
+
+    @Test
+    fun backupScheduleDialog_togglesAndSavesBatteryNotLowAndDeviceIdleConstraints() {
+        var savedDraft: BackupScheduleConfig? = null
+        val batteryTag = BackupWaveU2TestTags.SCHEDULE_BATTERY_NOT_LOW_SWITCH
+        val idleTag = BackupWaveU2TestTags.SCHEDULE_DEVICE_IDLE_SWITCH
+
+        composeRule.setContent {
+            MaterialTheme {
+                BackupScheduleDialog(
+                    scheduleConfig =
+                        BackupScheduleConfig(
+                            frequency = ScheduleFrequency.DAILY,
+                            hourOfDay = 2,
+                            minute = 0,
+                            chargingOnly = false,
+                            requiresBatteryNotLow = false,
+                            requiresDeviceIdle = false,
+                        ),
+                    isDriveSupportedInFlavor = false,
+                    isDriveSyncEnabled = false,
+                    is24Hour = true,
+                    onDismiss = {},
+                    onSaveSchedule = { _, _, _, _, _ -> },
+                    onSaveScheduleDraft = { savedDraft = it },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(batteryTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOff()
+            .performClick()
+        composeRule
+            .onNodeWithTag(idleTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOff()
+            .performClick()
+        composeRule.onNodeWithTag(batteryTag).assertIsOn()
+        composeRule.onNodeWithTag(idleTag).assertIsOn()
+
+        // Switching to Manual hides constraint toggles, switching back preserves draft values
+        composeRule.onNodeWithTag("schedule_freq_manual").performScrollTo().performClick()
+        composeRule.onNodeWithTag(batteryTag).assertDoesNotExist()
+        composeRule.onNodeWithTag(idleTag).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("schedule_freq_weekly").performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(batteryTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
+        composeRule
+            .onNodeWithTag(idleTag)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsOn()
+
+        composeRule.onNodeWithTag("schedule_save_btn").performClick()
+        assertNotNull(savedDraft)
+        assertEquals(ScheduleFrequency.WEEKLY, savedDraft!!.frequency)
+        assertTrue(savedDraft!!.requiresBatteryNotLow)
+        assertTrue(savedDraft!!.requiresDeviceIdle)
+    }
+
+    @Test
+    fun postScheduledBackupFailureNotification_attachesBackupSettingsDestinationExtra() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        Shadows.shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notificationManager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotificationManager = Shadows.shadowOf(notificationManager)
+
+        val posted =
+            ScheduledBackupWorker.postScheduledBackupFailureNotification(
+                context = app,
+                message = "Backup folder access lost",
+            )
+        assertTrue(posted)
+        val notification =
+            shadowNotificationManager.getNotification(
+                ScheduledBackupWorker.NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
+            )
+        assertNotNull(notification)
+        assertNotNull(notification.contentIntent)
+        val savedIntent = Shadows.shadowOf(notification.contentIntent!!).savedIntent
+        assertEquals(app.packageName, savedIntent.component?.packageName)
+        assertEquals(AppLaunchIntentContract.MAIN_ACTIVITY_CLASS_NAME, savedIntent.component?.className)
+        assertEquals(
+            NotificationActionContract.DESTINATION_BACKUP_SETTINGS,
+            savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+        )
     }
 }

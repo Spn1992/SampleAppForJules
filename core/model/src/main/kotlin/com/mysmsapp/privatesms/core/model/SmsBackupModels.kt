@@ -434,6 +434,8 @@ data class BackupScheduleConfig(
     val retentionMode: BackupRetentionMode = BackupRetentionMode.COUNT,
     val maxAgeDays: Int = BackupRetentionPolicy.DEFAULT_MAX_AGE_DAYS,
     val skipScheduledIfUnchanged: Boolean = false,
+    val requiresBatteryNotLow: Boolean = false,
+    val requiresDeviceIdle: Boolean = false,
 ) {
     fun toRetentionPolicy(): BackupRetentionPolicy =
         BackupRetentionPolicy(

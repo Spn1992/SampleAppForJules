@@ -55,6 +55,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.Key
+import java.security.KeyStoreSpi
+import java.security.Provider
+import java.security.Security
+import java.security.cert.Certificate
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -435,6 +447,132 @@ class NotificationDeepLinkNavigationTest {
         }
     }
 
+    @Test
+    fun `cold-start backup settings notification routes to Backup screen and clears extra to prevent replay`() =
+        withRobolectricAndroidKeyStore {
+            prepareStartupState(onboardingCompleted = true)
+            val coldIntent =
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(
+                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                        NotificationActionContract.DESTINATION_BACKUP_SETTINGS,
+                    )
+                }
+
+            ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
+                waitForText("Backup & restore")
+                composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
+
+                scenario.onActivity { activity ->
+                    assertFalse(
+                        "Backup destination extra must be cleared after consumption",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    assertFalse(
+                        "Cleared backup destination extra must stay absent after recreate",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `cold-start backup settings notification waits on onboarding then opens Backup screen and clears extra`() =
+        withRobolectricAndroidKeyStore {
+            val onboardingStore = prepareStartupState(onboardingCompleted = false)
+            val coldIntent =
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(
+                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                        NotificationActionContract.DESTINATION_BACKUP_SETTINGS,
+                    )
+                }
+
+            ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
+                waitForTag(OnboardingTestTags.NOTIFICATIONS_PRIMARY_BUTTON)
+                assertEquals(0, composeRule.onAllNodesWithText("Backup & restore").fetchSemanticsNodes().size)
+                scenario.onActivity { activity ->
+                    assertTrue(
+                        "Backup destination extra must remain intact until onboarding completes",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+
+                runBlocking { onboardingStore.markOnboardingCompleted() }
+                waitForText("Backup & restore")
+                composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
+
+                scenario.onActivity { activity ->
+                    assertFalse(
+                        "Backup destination extra must be cleared after onboarding completes",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun `warm-start backup settings notification waits behind AppLockGateOverlay then opens Backup screen on unlock`() =
+        withRobolectricAndroidKeyStore {
+            prepareStartupState(onboardingCompleted = true)
+            val auth = enableAndLockWholeApp()
+            val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+
+            try {
+                waitForTag(AppLockTestTags.GATE_OVERLAY)
+
+                val warmIntent =
+                    Intent(context, MainActivity::class.java).apply {
+                        putExtra(
+                            NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                            NotificationActionContract.DESTINATION_BACKUP_SETTINGS,
+                        )
+                    }
+                controller.newIntent(warmIntent)
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.waitForIdle()
+
+                composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+                assertEquals(0, composeRule.onAllNodesWithText("Backup & restore").fetchSemanticsNodes().size)
+                assertTrue(
+                    "Warm locked backup destination extra must remain until consumed after unlock",
+                    controller.get().intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                )
+
+                auth.unlockAppWithBiometricSuccess()
+                waitForText("Backup & restore")
+                composeRule.onNodeWithText("Backup & restore").assertIsDisplayed()
+                assertFalse(
+                    "Warm backup destination extra must be cleared once consumed",
+                    controller.get().intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                )
+            } finally {
+                controller.pause().stop().destroy()
+                auth.unlockAppWithBiometricSuccess()
+                auth.setAppLockEnabled(false)
+                runBlocking { auth.flushPendingPersistence() }
+            }
+        }
+
+    private fun withRobolectricAndroidKeyStore(block: () -> Unit) {
+        val providerName = "AndroidKeyStore"
+        val existing = Security.getProvider(providerName)
+        if (existing == null) {
+            Security.addProvider(InMemoryAndroidKeyStoreProvider())
+        }
+        try {
+            block()
+        } finally {
+            if (existing == null) {
+                Security.removeProvider(providerName)
+            }
+        }
+    }
+
     private fun vaultAuthSessionManager(): VaultAuthSessionManager =
         EntryPointAccessors
             .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)
@@ -650,4 +788,80 @@ class DeepLinkFakeSmsProvider : ContentProvider() {
     ): Int = 0
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/sms"
+}
+
+private class InMemoryAndroidKeyStoreProvider : Provider("AndroidKeyStore", 1.0, "In-memory Robolectric KeyStore") {
+    init {
+        put("KeyStore.AndroidKeyStore", InMemoryAndroidKeyStoreSpi::class.java.name)
+    }
+}
+
+class InMemoryAndroidKeyStoreSpi : KeyStoreSpi() {
+    override fun engineGetKey(
+        alias: String,
+        password: CharArray?,
+    ): Key =
+        keys.computeIfAbsent(alias) {
+            KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        }
+
+    override fun engineGetCertificateChain(alias: String?): Array<Certificate>? = null
+
+    override fun engineGetCertificate(alias: String?): Certificate? = null
+
+    override fun engineGetCreationDate(alias: String?): Date = Date(0L)
+
+    override fun engineSetKeyEntry(
+        alias: String,
+        key: Key,
+        password: CharArray?,
+        chain: Array<out Certificate>?,
+    ) {
+        if (key is SecretKey) {
+            keys[alias] = key
+        }
+    }
+
+    override fun engineSetKeyEntry(
+        alias: String?,
+        key: ByteArray?,
+        chain: Array<out Certificate>?,
+    ) = Unit
+
+    override fun engineSetCertificateEntry(
+        alias: String?,
+        cert: Certificate?,
+    ) = Unit
+
+    override fun engineDeleteEntry(alias: String?) {
+        if (alias != null) {
+            keys.remove(alias)
+        }
+    }
+
+    override fun engineAliases(): Enumeration<String> = Collections.enumeration(keys.keys)
+
+    override fun engineContainsAlias(alias: String?): Boolean = alias != null && keys.containsKey(alias)
+
+    override fun engineSize(): Int = keys.size
+
+    override fun engineIsKeyEntry(alias: String?): Boolean = engineContainsAlias(alias)
+
+    override fun engineIsCertificateEntry(alias: String?): Boolean = false
+
+    override fun engineGetCertificateAlias(cert: Certificate?): String? = null
+
+    override fun engineStore(
+        stream: OutputStream?,
+        password: CharArray?,
+    ) = Unit
+
+    override fun engineLoad(
+        stream: InputStream?,
+        password: CharArray?,
+    ) = Unit
+
+    private companion object {
+        val keys = java.util.concurrent.ConcurrentHashMap<String, SecretKey>()
+    }
 }

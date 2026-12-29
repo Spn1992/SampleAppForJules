@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.backup.worker
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -19,9 +18,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
-import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationLaunchIntentSupport
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
@@ -127,14 +127,10 @@ class ScheduledBackupWorker(
             val title = context.getString(R.string.backup_notification_failure_title)
 
             val contentIntent =
-                PendingIntent.getActivity(
-                    context,
-                    NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
-                    AppLaunchIntentContract.buildMainActivityIntent(
-                        context = context,
-                        flags = AppLaunchIntentContract.STANDARD_LAUNCH_ACTIVITY_FLAGS,
-                    ),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                NotificationLaunchIntentSupport.buildDestinationLaunchPendingIntent(
+                    context = context,
+                    requestCode = NOTIFICATION_ID_SCHEDULED_BACKUP_FAILED,
+                    destination = NotificationActionContract.DESTINATION_BACKUP_SETTINGS,
                 )
 
             val notification =
@@ -239,6 +235,8 @@ object BackupScheduler {
                 .Builder()
                 .setRequiredNetworkType(NetworkType.NOT_REQUIRED)
                 .setRequiresCharging(config.chargingOnly)
+                .setRequiresBatteryNotLow(config.requiresBatteryNotLow)
+                .setRequiresDeviceIdle(config.requiresDeviceIdle)
                 .build()
 
         val initialDelayMs = computeInitialDelayMs(config.hourOfDay, config.minute, now)
