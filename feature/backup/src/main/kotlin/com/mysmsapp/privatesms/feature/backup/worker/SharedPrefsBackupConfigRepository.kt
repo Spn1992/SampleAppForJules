@@ -7,8 +7,6 @@ import android.net.NetworkCapabilities
 import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
-import com.mysmsapp.privatesms.core.model.BackupRetentionMode
-import com.mysmsapp.privatesms.core.model.BackupRetentionPolicy
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
@@ -423,57 +421,6 @@ class SharedPrefsBackupConfigRepository(
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"
         const val KEY_OAUTH_ACCESS_TOKEN = "drive_oauth_token"
-
-        private val schedulePrefsJson =
-            Json {
-                ignoreUnknownKeys = true
-                encodeDefaults = true
-            }
-
-        internal fun persistRetentionPolicy(
-            context: Context,
-            mode: BackupRetentionMode,
-            value: Int,
-        ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val current =
-                prefs
-                    .getString(KEY_SCHEDULE_CONFIG, null)
-                    ?.let { raw -> runCatching { schedulePrefsJson.decodeFromString<BackupScheduleConfig>(raw) }.getOrNull() }
-                    ?: BackupScheduleConfig()
-            val updated =
-                when (mode) {
-                    BackupRetentionMode.COUNT ->
-                        current.copy(
-                            retentionMode = BackupRetentionMode.COUNT,
-                            keepLastN = value.coerceAtLeast(BackupRetentionPolicy.MIN_RETAINED_ARCHIVES),
-                        )
-                    BackupRetentionMode.DAYS ->
-                        current.copy(
-                            retentionMode = BackupRetentionMode.DAYS,
-                            maxAgeDays = value.coerceAtLeast(1),
-                        )
-                }
-            prefs.edit(commit = true) {
-                putString(KEY_SCHEDULE_CONFIG, schedulePrefsJson.encodeToString(updated))
-            }
-        }
-
-        internal fun persistSkipScheduledIfUnchanged(
-            context: Context,
-            skipUnchanged: Boolean,
-        ) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val current =
-                prefs
-                    .getString(KEY_SCHEDULE_CONFIG, null)
-                    ?.let { raw -> runCatching { schedulePrefsJson.decodeFromString<BackupScheduleConfig>(raw) }.getOrNull() }
-                    ?: BackupScheduleConfig()
-            val updated = current.copy(skipScheduledIfUnchanged = skipUnchanged)
-            prefs.edit(commit = true) {
-                putString(KEY_SCHEDULE_CONFIG, schedulePrefsJson.encodeToString(updated))
-            }
-        }
     }
 }
 
