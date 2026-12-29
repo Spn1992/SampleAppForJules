@@ -33,6 +33,7 @@ data class PassbookManualCashExpenseWireRecord(
     val accountKind: String = AccountKind.WALLET.name,
     val last4: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4,
     val counterpartyAccountId: String? = null,
+    val adjustsManualNetWorthBalance: Boolean = false,
 )
 
 @Serializable
@@ -181,6 +182,9 @@ object PassbookLocalMetadataJsonCodec {
             }
             if (normalizedCounterpartyId != null) {
                 put("counterpartyAccountId", normalizedCounterpartyId)
+            }
+            if (item.adjustsManualNetWorthBalance) {
+                put("adjustsManualNetWorthBalance", true)
             }
         }
 
@@ -616,6 +620,7 @@ object PassbookLocalMetadataJsonCodec {
                 rawCounterpartyId = obj.optTrimmedString("counterpartyAccountId"),
                 sourceAccountId = accountId,
             )
+        val adjustsManualNetWorthBalance = obj.optBoolean("adjustsManualNetWorthBalance", fallback = false)
         return PassbookManualCashExpenseWireRecord(
             id = id,
             merchantName = merchant,
@@ -632,6 +637,7 @@ object PassbookLocalMetadataJsonCodec {
             accountKind = accountKind.name,
             last4 = last4,
             counterpartyAccountId = counterpartyAccountId,
+            adjustsManualNetWorthBalance = adjustsManualNetWorthBalance,
         )
     }
 

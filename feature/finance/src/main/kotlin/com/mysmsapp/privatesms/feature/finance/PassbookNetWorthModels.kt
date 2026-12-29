@@ -139,6 +139,44 @@ fun applyManualEntryBalanceAdjustments(
     }
 }
 
+/**
+ * Computes the net signed balance delta (`newDelta - oldDelta`, in paise) per affected manual
+ * Net Worth account when transitioning from [previousEntry] to [nextEntry].
+ *
+ * Entries that are `null` or have [ManualCashExpense.adjustsManualNetWorthBalance] set to `false`
+ * contribute a zero delta, so:
+ * - Creating an adjusted entry yields `+newDelta`.
+ * - Editing an entry yields `newDelta - oldDelta` across both previous and new accounts.
+ * - Toggling adjustment off or deleting an adjusted entry yields `-oldDelta`.
+ */
+fun computeManualEntryNetWorthReconciliationDeltasPaise(
+    manualAccounts: List<PassbookManualAccount>,
+    previousEntry: ManualCashExpense?,
+    nextEntry: ManualCashExpense?,
+): Map<String, Long> {
+    if (manualAccounts.isEmpty()) return emptyMap()
+    val deltas = LinkedHashMap<String, Long>()
+    for (account in manualAccounts) {
+        val oldDelta =
+            if (previousEntry != null && previousEntry.adjustsManualNetWorthBalance) {
+                computeManualAccountBalanceDeltaPaise(account, previousEntry)
+            } else {
+                0L
+            }
+        val newDelta =
+            if (nextEntry != null && nextEntry.adjustsManualNetWorthBalance) {
+                computeManualAccountBalanceDeltaPaise(account, nextEntry)
+            } else {
+                0L
+            }
+        val netDelta = newDelta - oldDelta
+        if (netDelta != 0L) {
+            deltas[account.accountId] = netDelta
+        }
+    }
+    return deltas
+}
+
 data class PassbookNetWorthSnapshot(
     val snapshotId: String,
     val monthKey: String,

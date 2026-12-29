@@ -342,6 +342,7 @@ interface StreamingBackupDataSource : AutoCloseable {
                         rawCounterpartyId = wire.counterpartyAccountId,
                         sourceAccountId = normalizedAccountId,
                     ),
+                adjustsManualNetWorthBalance = wire.adjustsManualNetWorthBalance,
             )
         }
 
@@ -390,6 +391,7 @@ interface StreamingBackupDataSource : AutoCloseable {
                 accountKind = PassbookLocalMetadataJsonCodec.normalizeAccountKind(record.accountKind).name,
                 last4 = PassbookLocalMetadataJsonCodec.normalizeMaskedLast4(record.last4),
                 counterpartyAccountId = rawCounterparty,
+                adjustsManualNetWorthBalance = record.adjustsManualNetWorthBalance,
             )
         }
     }

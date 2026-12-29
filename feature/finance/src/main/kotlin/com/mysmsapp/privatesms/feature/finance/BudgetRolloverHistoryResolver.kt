@@ -287,13 +287,11 @@ object BudgetRolloverHistoryResolver {
                     add(txn)
                 }
             }
-            if (MANUAL_CASH_ACCOUNT_ID !in hiddenAccountIds) {
-                for (expense in manualCashExpenses) {
-                    if (seenIds.add(expense.id)) {
-                        val txn = expense.toFinancialTransaction()
-                        if (txn.accountId !in hiddenAccountIds) {
-                            add(txn)
-                        }
+            for (expense in manualCashExpenses) {
+                if (seenIds.add(expense.id)) {
+                    val txn = expense.toFinancialTransaction()
+                    if (txn.accountId !in hiddenAccountIds) {
+                        add(txn)
                     }
                 }
             }

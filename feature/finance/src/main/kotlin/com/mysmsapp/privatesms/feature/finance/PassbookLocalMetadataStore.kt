@@ -63,6 +63,7 @@ data class ManualCashExpense(
     val accountKind: AccountKind = AccountKind.WALLET,
     val last4: String = MANUAL_CASH_LAST4,
     val counterpartyAccountId: String? = null,
+    val adjustsManualNetWorthBalance: Boolean = false,
 ) {
     val isTransfer: Boolean
         get() = state == FinancialTransactionState.INTERNAL_TRANSFER && direction == TransactionDirection.NEUTRAL

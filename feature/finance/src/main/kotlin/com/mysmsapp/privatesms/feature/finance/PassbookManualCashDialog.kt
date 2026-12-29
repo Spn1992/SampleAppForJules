@@ -222,7 +222,6 @@ internal fun PassbookManualCashEditorSheet(
     availableAccounts: List<FinancialAccountRef> = emptyList(),
     manualAccounts: List<PassbookManualAccount> = emptyList(),
     accountNicknames: Map<String, String> = emptyMap(),
-    onAdjustManualAccountBalance: ((accountId: String, deltaPaise: Long) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
 
@@ -264,7 +263,8 @@ internal fun PassbookManualCashEditorSheet(
     var selectedDestinationAccountId by remember(stateKey) {
         mutableStateOf(initialDestinationAccountId)
     }
-    var adjustNetWorthBalance by remember(stateKey) { mutableStateOf(true) }
+    val initialAdjustNetWorthBalance = existingExpense?.adjustsManualNetWorthBalance ?: true
+    var adjustNetWorthBalance by remember(stateKey) { mutableStateOf(initialAdjustNetWorthBalance) }
     var showSameAccountError by remember(stateKey) { mutableStateOf(false) }
     var activePickerTarget by remember { mutableStateOf<ManualEntryAccountPickerTarget?>(null) }
 
@@ -308,10 +308,18 @@ internal fun PassbookManualCashEditorSheet(
             optionsById = accountOptionsById,
             existingExpense = existingExpense,
         )
+    val manualAccountIds = remember(manualAccounts) { manualAccounts.mapTo(HashSet()) { it.accountId } }
     val selectedDestinationOption = selectedDestinationAccountId?.let(accountOptionsById::get)
     val involvesManualNetWorthAccount =
         selectedSourceOption.source == ManualEntryAccountSource.MANUAL_NET_WORTH ||
-            (isTransfer && selectedDestinationOption?.source == ManualEntryAccountSource.MANUAL_NET_WORTH)
+            selectedAccountId in manualAccountIds ||
+            (
+                isTransfer &&
+                    (
+                        selectedDestinationOption?.source == ManualEntryAccountSource.MANUAL_NET_WORTH ||
+                            selectedDestinationAccountId in manualAccountIds
+                    )
+            )
 
     val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
@@ -319,6 +327,7 @@ internal fun PassbookManualCashEditorSheet(
             selectedDirection != initialDirection ||
             selectedAccountId != initialAccountId ||
             selectedDestinationAccountId != initialDestinationAccountId ||
+            (involvesManualNetWorthAccount && adjustNetWorthBalance != initialAdjustNetWorthBalance) ||
             merchantText.trim() != initialMerchantText.trim() ||
             selectedCategoryKey != initialCategoryKey ||
             selectedEpochMillis != initialEpochMillis ||
@@ -407,15 +416,8 @@ internal fun PassbookManualCashEditorSheet(
                             direction = selectedDirection,
                             sourceOption = selectedSourceOption,
                             counterpartyAccountId = if (isTransfer) selectedDestinationAccountId else null,
+                            adjustsManualNetWorthBalance = involvesManualNetWorthAccount && adjustNetWorthBalance,
                         )
-                    if (involvesManualNetWorthAccount && adjustNetWorthBalance && onAdjustManualAccountBalance != null) {
-                        manualAccounts.forEach { manualAccount ->
-                            val delta = computeManualAccountBalanceDeltaPaise(manualAccount, updated)
-                            if (delta != 0L) {
-                                onAdjustManualAccountBalance(manualAccount.accountId, delta)
-                            }
-                        }
-                    }
                     if (onSaveWithCategoryKey != null) {
                         onSaveWithCategoryKey(updated, resolvedCategoryKey)
                     } else {
@@ -856,6 +858,7 @@ private fun buildSavedManualEntry(
     direction: TransactionDirection,
     sourceOption: ManualEntryAccountOption,
     counterpartyAccountId: String?,
+    adjustsManualNetWorthBalance: Boolean,
 ): ManualCashExpense =
     if (existingExpense != null) {
         existingExpense.copy(
@@ -872,6 +875,7 @@ private fun buildSavedManualEntry(
             accountKind = sourceOption.accountKind,
             last4 = sourceOption.last4,
             counterpartyAccountId = counterpartyAccountId,
+            adjustsManualNetWorthBalance = adjustsManualNetWorthBalance,
         )
     } else {
         ManualCashExpense(
@@ -888,6 +892,7 @@ private fun buildSavedManualEntry(
             accountKind = sourceOption.accountKind,
             last4 = sourceOption.last4,
             counterpartyAccountId = counterpartyAccountId,
+            adjustsManualNetWorthBalance = adjustsManualNetWorthBalance,
         )
     }
 

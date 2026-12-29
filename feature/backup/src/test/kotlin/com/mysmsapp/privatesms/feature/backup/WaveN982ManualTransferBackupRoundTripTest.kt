@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -18,12 +19,16 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
+import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +97,7 @@ class WaveN982ManualTransferBackupRoundTripTest {
                 accountKind = AccountKind.BANK_ACCOUNT.name,
                 last4 = "4111111111114321",
                 counterpartyAccountId = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_ACCOUNT_ID,
+                adjustsManualNetWorthBalance = true,
             )
 
         val backupRecord = StreamingBackupDataSource.manualCashExpenseToBackupRecord(transferWire)
@@ -104,6 +110,7 @@ class WaveN982ManualTransferBackupRoundTripTest {
             PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_ACCOUNT_ID,
             backupRecord.counterpartyAccountId,
         )
+        assertTrue(backupRecord.adjustsManualNetWorthBalance)
 
         val out = ByteArrayOutputStream()
         val writer = BackupArchiveNdjsonCodec.openWriter(out)
@@ -169,6 +176,7 @@ class WaveN982ManualTransferBackupRoundTripTest {
                         accountKind = AccountKind.BANK_ACCOUNT.name,
                         last4 = "4321",
                         counterpartyAccountId = "manual_fd_1",
+                        adjustsManualNetWorthBalance = true,
                     ),
                 )
 
@@ -235,6 +243,7 @@ class WaveN982ManualTransferBackupRoundTripTest {
             assertEquals("4321", restoredTransfer.last4)
             assertEquals("manual_fd_1", restoredTransfer.counterpartyAccountId)
             assertNull(restoredTransfer.category)
+            assertTrue(restoredTransfer.adjustsManualNetWorthBalance)
 
             val restoredLegacy = persisted.first { it.id == "cash_legacy_restore" }
             assertEquals(PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_ACCOUNT_ID, restoredLegacy.accountId)
@@ -243,5 +252,53 @@ class WaveN982ManualTransferBackupRoundTripTest {
             assertEquals(PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4, restoredLegacy.last4)
             assertNull(restoredLegacy.counterpartyAccountId)
             assertEquals(TransactionDirection.DEBIT.name, restoredLegacy.direction)
+            assertFalse(restoredLegacy.adjustsManualNetWorthBalance)
+        }
+
+    @Test
+    fun streamingDeviceBackupDataSource_exportsAccountTransferAndNetWorthAdjustmentFields() =
+        runBlocking {
+            val now = 1_765_700_000_000L
+            val transferWire =
+                PassbookManualCashExpenseWireRecord(
+                    id = "cash_device_export_1",
+                    merchantName = "Bank to FD",
+                    amountPaise = 750_000L,
+                    category = null,
+                    occurredAtEpochMillis = now,
+                    note = "Auto FD",
+                    tags = listOf("fd"),
+                    updatedAtEpochMillis = now,
+                    state = FinancialTransactionState.INTERNAL_TRANSFER.name,
+                    direction = TransactionDirection.NEUTRAL.name,
+                    accountId = "bank_hdfc_4321",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT.name,
+                    last4 = "4321",
+                    counterpartyAccountId = "manual_fd_1",
+                    adjustsManualNetWorthBalance = true,
+                )
+            targetDb.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(listOf(transferWire)),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            val deviceSource = StreamingDeviceBackupDataSource(application, targetDb, null, null, createdAtEpochMs = now)
+            val exported = deviceSource.passbookManualCashExpenses().toList()
+            assertEquals(1, exported.size)
+            assertEquals(
+                StreamingBackupDataSource.manualCashExpenseToBackupRecord(transferWire),
+                exported.single(),
+            )
+            assertEquals("bank_hdfc_4321", exported.single().accountId)
+            assertEquals("HDFC Bank", exported.single().institution)
+            assertEquals(AccountKind.BANK_ACCOUNT.name, exported.single().accountKind)
+            assertEquals("4321", exported.single().last4)
+            assertEquals("manual_fd_1", exported.single().counterpartyAccountId)
+            assertTrue(exported.single().adjustsManualNetWorthBalance)
         }
 }
