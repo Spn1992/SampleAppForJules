@@ -27,6 +27,17 @@ data class PruneTelephonyResult(
     val reachedEnd: Boolean = true,
 )
 
+data class PassbookDeltaCandidateMessage(
+    val record: PassbookSmsRecord,
+    val isBuiltInEligible: Boolean,
+)
+
+data class PassbookRebuildInputs(
+    val messages: List<PassbookSmsRecord>,
+    val alreadyGated: Boolean,
+    val alreadyGatedSmsIds: Set<String>,
+)
+
 /**
  * Offline repository persisting derived multi-state Passbook rows, source SMS links,
  * Smart Reminders, and local user overrides in the SQLCipher-backed Room database.
@@ -267,6 +278,101 @@ class OfflinePassbookRepository {
         return filterVaultedEntities(entities, vaultSnapshot)
             .sortedByDescending { it.timestampEpochMillis }
             .map { it.toDomain() }
+    }
+
+    suspend fun getPassbookDeltaCandidateMessagesByIds(smsIds: Collection<String>): List<PassbookDeltaCandidateMessage> {
+        val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        val projections =
+            distinctIds
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getPassbookDeltaCandidateMessagesByIds(chunk) }
+        val filtered =
+            if (vaultSnapshot.isEmpty || projections.isEmpty()) {
+                projections
+            } else {
+                projections.filterNot { projection ->
+                    vaultSnapshot.isVaulted(threadId = null, address = projection.message.senderAddress)
+                }
+            }
+        return filtered
+            .sortedByDescending { it.message.timestampEpochMillis }
+            .map { projection ->
+                PassbookDeltaCandidateMessage(
+                    record = projection.message.toDomain(),
+                    isBuiltInEligible = projection.passbookEligible != 0,
+                )
+            }
+    }
+
+    suspend fun loadPassbookRebuildInputs(
+        hasActiveCustomSmsRules: Boolean,
+        matchesCustomSmsRuleSender: (String) -> Boolean,
+    ): PassbookRebuildInputs {
+        val vaultSnapshot =
+            loadVaultSnapshotOrFailClosed()
+                ?: return PassbookRebuildInputs(
+                    messages = emptyList(),
+                    alreadyGated = true,
+                    alreadyGatedSmsIds = emptySet(),
+                )
+        val financialMessages =
+            filterVaultedEntities(dao.getFinancialEligibleMessagesSnapshot(), vaultSnapshot)
+                .map { it.toDomain() }
+        if (!hasActiveCustomSmsRules) {
+            return PassbookRebuildInputs(
+                messages = financialMessages,
+                alreadyGated = true,
+                alreadyGatedSmsIds = emptySet(),
+            )
+        }
+        val byId = LinkedHashMap<String, PassbookSmsRecord>(financialMessages.size)
+        val gatedIds = HashSet<String>(financialMessages.size)
+        for (msg in financialMessages) {
+            byId[msg.smsId] = msg
+            gatedIds.add(msg.smsId)
+        }
+        appendCustomRuleRebuildCandidates(
+            byId = byId,
+            vaultSnapshot = vaultSnapshot,
+            matchesCustomSmsRuleSender = matchesCustomSmsRuleSender,
+        )
+        return PassbookRebuildInputs(
+            messages = byId.values.toList(),
+            alreadyGated = false,
+            alreadyGatedSmsIds = gatedIds,
+        )
+    }
+
+    private suspend fun appendCustomRuleRebuildCandidates(
+        byId: LinkedHashMap<String, PassbookSmsRecord>,
+        vaultSnapshot: VaultMembershipSnapshot,
+        matchesCustomSmsRuleSender: (String) -> Boolean,
+    ) {
+        val matchedSenders =
+            dao
+                .getDistinctSenderAddresses()
+                .filter { sender ->
+                    (vaultSnapshot.isEmpty || !vaultSnapshot.isVaulted(threadId = null, address = sender)) &&
+                        matchesCustomSmsRuleSender(sender)
+                }
+        if (matchedSenders.isEmpty()) return
+        val entities =
+            if (matchedSenders.size <= DEFAULT_QUERY_CHUNK_SIZE) {
+                dao.getMessagesBySenders(matchedSenders)
+            } else {
+                matchedSenders
+                    .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                    .flatMap { chunk -> dao.getMessagesBySenders(chunk) }
+                    .sortedByDescending { it.timestampEpochMillis }
+            }
+        for (entity in filterVaultedEntities(entities, vaultSnapshot)) {
+            val msg = entity.toDomain()
+            if (msg.smsId !in byId && matchesCustomSmsRuleSender(msg.senderAddress)) {
+                byId[msg.smsId] = msg
+            }
+        }
     }
 
     suspend fun findPreviouslyFinancialSmsIds(

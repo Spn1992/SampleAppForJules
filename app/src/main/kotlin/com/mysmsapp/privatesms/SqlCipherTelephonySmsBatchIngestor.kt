@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PassbookIncrementalDeltaCoordinator
@@ -71,6 +72,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val maxPrunePagesPerPass: Int = DEFAULT_MAX_PRUNE_PAGES_PER_PASS,
     private val deletionCleanupCoordinator: MessageDeletionCleanupCoordinator? = null,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -84,6 +86,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         budgetAlertEvaluator: PassbookBudgetAlertEvaluator,
         passbookDao: PassbookDao,
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
+        customSmsParserRuleRepository: CustomSmsParserRuleRepository,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -99,6 +102,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         passbookDao = passbookDao,
         deletionCleanupCoordinator = deletionCleanupCoordinator,
         zoneIdProvider = ZoneId::systemDefault,
+        customSmsParserRuleRepository = customSmsParserRuleRepository,
     )
 
     private val passbookDeltaCoordinator =
@@ -141,6 +145,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                 pruneHiddenSuppressed = false,
             )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
+        hydrateCustomSmsRules()
         recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
         autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
         extractSmartCards(evaluated, nowMs)
@@ -189,7 +194,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             if (item.decision.phishingBanner != null) {
                 hasPhishing = true
             }
-            if (isPassbookEligibleDecision(item.decision)) {
+            if (isPassbookEligibleDecision(item.decision) || isCustomRulePassbookCandidate(item)) {
                 batchFinancialIds.add(item.sms.messageId)
             } else if (item.sms.messageId in previouslyFinancialSmsIds) {
                 demotedIds.add(item.sms.messageId)
@@ -402,6 +407,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         if (!wasDirty && !forceFullRebuild) {
             return
         }
+        hydrateCustomSmsRules()
         val needsFullRebuild = fullRebuildRequired.getAndSet(false) || forceFullRebuild
         val drainedDirtyIds =
             synchronized(dirtyFinancialSmsIdsLock) {
@@ -433,18 +439,33 @@ class SqlCipherTelephonySmsBatchIngestor(
     }
 
     private suspend fun runFullPassbookRebuild(nowMs: Long): List<FinancialTransaction> {
-        val financialMessages = offlinePassbookRepository.getFinancialEligibleMessagesSnapshot()
+        val inputs =
+            offlinePassbookRepository.loadPassbookRebuildInputs(
+                hasActiveCustomSmsRules = ledgerEngine.hasActiveCustomSmsRules(),
+                matchesCustomSmsRuleSender = ledgerEngine::matchesAnyCustomSmsRuleSender,
+            )
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val persistedAccounts = offlinePassbookRepository.getAccountsSnapshot()
-        val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
+        val referenceTime = inputs.messages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
         val summary =
-            ledgerEngine.processCorpus(
-                messages = financialMessages,
-                userOverrides = overrides,
-                referenceTimeEpochMillis = referenceTime,
-                alreadyGated = true,
-                persistedAccounts = persistedAccounts,
-            )
+            if (inputs.alreadyGatedSmsIds.isEmpty()) {
+                ledgerEngine.processCorpus(
+                    messages = inputs.messages,
+                    userOverrides = overrides,
+                    referenceTimeEpochMillis = referenceTime,
+                    alreadyGated = inputs.alreadyGated,
+                    persistedAccounts = persistedAccounts,
+                )
+            } else {
+                ledgerEngine.processCorpus(
+                    messages = inputs.messages,
+                    userOverrides = overrides,
+                    referenceTimeEpochMillis = referenceTime,
+                    alreadyGated = inputs.alreadyGated,
+                    persistedAccounts = persistedAccounts,
+                    alreadyGatedSmsIds = inputs.alreadyGatedSmsIds,
+                )
+            }
         offlinePassbookRepository.persistDerivedLedgerOnly(
             summary = summary,
             nowMillis = nowMs,
@@ -607,8 +628,16 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     override suspend fun getRulesRevisionToken(): String = scopedInboxRepository.getRulesRevisionToken()
 
+    private suspend fun hydrateCustomSmsRules() {
+        customSmsParserRuleRepository?.syncRulesIntoEngine()
+    }
+
     private fun isPassbookEligibleDecision(decision: ClassificationDecision): Boolean =
         decision.passbookEligible && decision.phishingBanner == null
+
+    private fun isCustomRulePassbookCandidate(item: com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage): Boolean =
+        item.decision.phishingBanner == null &&
+            ledgerEngine.matchesAnyCustomSmsRuleSender(item.sms.sender)
 
     companion object {
         const val DEFAULT_PRUNE_RECONCILE_INTERVAL_MS: Long = 5L * 60L * 1000L

@@ -100,10 +100,16 @@ class PassbookIncrementalDeltaCoordinator(
         nowMs: Long,
     ): PassbookIncrementalDeltaResult {
         if (addedSmsIds.isEmpty()) return PassbookIncrementalDeltaResult.NoOp
-        val newMessages = passbookRepository.getFinancialEligibleMessagesByIds(addedSmsIds)
+        val deltaInputs = loadDeltaExtractionInputs(addedSmsIds)
+        val newMessages = deltaInputs.messages
         if (newMessages.isEmpty()) return PassbookIncrementalDeltaResult.NoOp
 
-        val extraction = ledgerEngine.extractDeltaCandidates(newMessages = newMessages, alreadyGated = true)
+        val extraction =
+            ledgerEngine.extractDeltaCandidates(
+                newMessages = newMessages,
+                alreadyGated = deltaInputs.alreadyGated,
+                alreadyGatedSmsIds = deltaInputs.alreadyGatedSmsIds,
+            )
         if (extraction.extractedTransactions.isEmpty()) return PassbookIncrementalDeltaResult.NoOp
 
         val maxExistingAccountTs = existingAccounts.maxOfOrNull { it.lastSmsTimestampMillis } ?: 0L
@@ -145,6 +151,39 @@ class PassbookIncrementalDeltaCoordinator(
             pruneHiddenSuppressed = false,
         )
         return PassbookIncrementalDeltaResult.Applied(delta)
+    }
+
+    private suspend fun loadDeltaExtractionInputs(addedSmsIds: List<String>): DeltaExtractionInputs {
+        if (!ledgerEngine.hasActiveCustomSmsRules()) {
+            return DeltaExtractionInputs(
+                messages = passbookRepository.getFinancialEligibleMessagesByIds(addedSmsIds),
+                alreadyGated = true,
+                alreadyGatedSmsIds = emptySet(),
+            )
+        }
+        val candidates = passbookRepository.getPassbookDeltaCandidateMessagesByIds(addedSmsIds)
+        if (candidates.isEmpty()) {
+            return DeltaExtractionInputs(
+                messages = emptyList(),
+                alreadyGated = false,
+                alreadyGatedSmsIds = emptySet(),
+            )
+        }
+        val messages = ArrayList<PassbookSmsRecord>(candidates.size)
+        val alreadyGatedSmsIds = HashSet<String>(candidates.size)
+        for (candidate in candidates) {
+            if (candidate.isBuiltInEligible) {
+                messages.add(candidate.record)
+                alreadyGatedSmsIds.add(candidate.record.smsId)
+            } else if (ledgerEngine.matchesAnyCustomSmsRuleSender(candidate.record.senderAddress)) {
+                messages.add(candidate.record)
+            }
+        }
+        return DeltaExtractionInputs(
+            messages = messages,
+            alreadyGated = false,
+            alreadyGatedSmsIds = alreadyGatedSmsIds,
+        )
     }
 
     @Suppress("LongParameterList")
@@ -438,6 +477,12 @@ class PassbookIncrementalDeltaCoordinator(
         }
     }
 }
+
+private data class DeltaExtractionInputs(
+    val messages: List<PassbookSmsRecord>,
+    val alreadyGated: Boolean,
+    val alreadyGatedSmsIds: Set<String>,
+)
 
 private data class PairedTransferConflictKey(
     val amountPaise: Long,

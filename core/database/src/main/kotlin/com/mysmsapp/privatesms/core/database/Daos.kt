@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.database
 
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -215,6 +216,12 @@ data class RecurringCadenceDebitProjection(
     val occurredAtEpochMillis: Long,
 )
 
+data class PassbookDeltaCandidateMessageProjection(
+    @Embedded
+    val message: SmsMessageMetaEntity,
+    val passbookEligible: Int,
+)
+
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface PassbookDao {
@@ -360,6 +367,19 @@ interface PassbookDao {
         """,
     )
     suspend fun getFinancialEligibleMessagesByIds(smsIds: List<String>): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT m.*, COALESCE(a.passbookEligible, 0) AS passbookEligible
+        FROM sms_message_meta AS m
+        LEFT JOIN classification_audit_records AS a
+            ON a.messageId = m.smsId
+        WHERE m.smsId IN (:smsIds)
+          AND COALESCE(a.phishingFlagged, 0) = 0
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        """,
+    )
+    suspend fun getPassbookDeltaCandidateMessagesByIds(smsIds: List<String>): List<PassbookDeltaCandidateMessageProjection>
 
     @Query("SELECT * FROM financial_transactions WHERE rrn IN (:rrns)")
     suspend fun getTransactionsByRrns(rrns: List<String>): List<FinancialTransactionEntity>
