@@ -512,6 +512,8 @@ object InboxTestTags {
 
     fun muteIndicator(threadKey: String): String = "inbox_mute_indicator_$threadKey"
 
+    fun snoozeIndicator(threadKey: String): String = "inbox_snooze_indicator_$threadKey"
+
     fun moveToCategoryOption(category: SmsCategory): String = "inbox_move_to_category_${category.name.lowercase()}"
 
     fun moveToCustomFolderOption(folderName: String): String = "inbox_move_to_custom_folder_${folderName.trim().lowercase()}"
@@ -5089,7 +5091,7 @@ fun InboxHomeScreen(
                     InboxSwipeAction.ARCHIVE -> onToggleArchiveThreads(listOf(thread), !thread.isArchived)
                     InboxSwipeAction.MOVE_TO -> moveToSheetThreads = listOf(thread)
                     InboxSwipeAction.STAR -> onToggleStarThreads(listOf(thread), !thread.isStarred)
-                    InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isMuted)
+                    InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMuted)
                     InboxSwipeAction.SNOOZE -> snoozeSheetThreads = listOf(thread)
                     InboxSwipeAction.MOVE_TO_TRASH -> {
                         if (isSmsRoleHeld) {
@@ -5113,7 +5115,7 @@ fun InboxHomeScreen(
                 val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
                 val allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned }
                 val allStarred = selectedThreads.isNotEmpty() && selectedThreads.all { it.isStarred }
-                val allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isMuted }
+                val allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isEffectivelyMuted }
                 val allArchived = selectedThreads.isNotEmpty() && selectedThreads.all { it.isArchived }
                 val anyUnread = selectedThreads.any { it.isUnread }
                 val blockableSelection =
@@ -5920,7 +5922,7 @@ fun InboxHomeScreen(
                                             onToggleStar = { onToggleStarThreads(listOf(thread), !thread.isStarred) },
                                             onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
                                             onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
-                                            onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isMuted) },
+                                            onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMuted) },
                                             onSnooze = { snoozeSheetThreads = listOf(thread) },
                                             onMoveTo = { moveToSheetThreads = listOf(thread) },
                                             onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
@@ -6028,7 +6030,7 @@ fun InboxHomeScreen(
 
     if (snoozeSheetThreads.isNotEmpty()) {
         ChatSnoozeBottomSheet(
-            isCurrentlySnoozed = snoozeSheetThreads.any { it.isMuted },
+            isCurrentlySnoozed = snoozeSheetThreads.any { it.isSnoozed },
             onSelectPreset = { preset ->
                 val targets = snoozeSheetThreads
                 snoozeSheetThreads = emptyList()
@@ -6917,7 +6919,17 @@ internal fun InboxThreadRow(
                                     .testTag(InboxTestTags.starIndicator(thread.threadKey)),
                         )
                     }
-                    if (thread.isMuted) {
+                    if (thread.isSnoozed) {
+                        Icon(
+                            imageVector = Icons.Outlined.Snooze,
+                            contentDescription = stringResource(R.string.inbox_indicator_snoozed),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier
+                                    .size(15.dp)
+                                    .testTag(InboxTestTags.snoozeIndicator(thread.threadKey)),
+                        )
+                    } else if (thread.isEffectivelyMuted) {
                         Icon(
                             imageVector = Icons.Outlined.NotificationsOff,
                             contentDescription = stringResource(R.string.inbox_indicator_muted),

@@ -70,7 +70,11 @@ class WaveN976InboxSnoozePersistenceTest {
     @Suppress("LongMethod")
     fun `InboxHomeScreen wires MUTE and SNOOZE swipes, row overflow snooze, and selection bar snooze without marking read`() {
         val unreadThread = sampleThread(threadId = 401L, sender = "+919820144120").copy(isMuted = false)
-        val mutedThread = sampleThread(threadId = 402L, sender = "+919811122233").copy(isMuted = true)
+        val snoozedThread =
+            sampleThread(threadId = 402L, sender = "+919811122233").copy(
+                isMuted = true,
+                snoozedUntilEpochMillis = System.currentTimeMillis() + 3_600_000L,
+            )
         val muteCalls = mutableListOf<Pair<List<String>, Boolean>>()
         val snoozeCalls = mutableListOf<Pair<List<String>, ChatSnoozePreset>>()
         val clearSnoozeCalls = mutableListOf<List<String>>()
@@ -82,7 +86,7 @@ class WaveN976InboxSnoozePersistenceTest {
                     appName = "PrivateSMS",
                     isSmsRoleHeld = false,
                     sortingState = InboxSortingState.UpToDate(2),
-                    threads = listOf(unreadThread, mutedThread),
+                    threads = listOf(unreadThread, snoozedThread),
                     onOpenSettingsClick = {},
                     leftSwipeAction = InboxSwipeAction.MUTE,
                     rightSwipeAction = InboxSwipeAction.SNOOZE,

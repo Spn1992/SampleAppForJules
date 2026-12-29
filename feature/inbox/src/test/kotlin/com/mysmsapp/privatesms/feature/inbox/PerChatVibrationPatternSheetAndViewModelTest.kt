@@ -393,6 +393,8 @@ class PerChatVibrationPatternSheetAndViewModelTest {
 
             val failingDao =
                 object : ConversationNotificationPreferenceDao {
+                    override suspend fun getAll(): List<ConversationNotificationPreferenceEntity> = emptyList()
+
                     override suspend fun getByThreadKey(threadKey: String): ConversationNotificationPreferenceEntity? = null
 
                     override suspend fun getByThreadKeysChunk(threadKeys: List<String>): List<ConversationNotificationPreferenceEntity> =

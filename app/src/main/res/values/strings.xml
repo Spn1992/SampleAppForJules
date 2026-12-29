@@ -107,6 +107,7 @@
     <string name="inbox_indicator_pinned">Pinned</string>
     <string name="inbox_indicator_starred">Starred</string>
     <string name="inbox_indicator_muted">Muted</string>
+    <string name="inbox_indicator_snoozed">Snoozed</string>
     <string name="inbox_indicator_mms">MMS attachment</string>
     <string name="inbox_starred_section_messages">Starred messages</string>
     <string name="inbox_starred_section_conversations">Starred conversations</string>

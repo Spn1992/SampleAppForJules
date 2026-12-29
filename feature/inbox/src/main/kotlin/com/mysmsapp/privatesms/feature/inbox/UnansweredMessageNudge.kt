@@ -254,7 +254,7 @@ object UnansweredNudgeEvaluator {
                     threadKey = summary.threadKey,
                     category = summary.category,
                     isArchived = summary.isArchived,
-                    isMuted = summary.isMuted,
+                    isMuted = summary.isEffectivelyMutedAt(nowMillis),
                     isOtp = summary.isOtp,
                     hasAutoPayNotice = summary.hasAutoPayNotice,
                     hasDraft = summary.hasDraft,

@@ -8,6 +8,8 @@ import android.provider.Telephony
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
@@ -26,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.UnknownSenderQuarantineMode
@@ -383,6 +386,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private val unknownSenderQuarantineRemediatorLazy: Lazy<UnknownSenderQuarantineRemediator?> = Lazy { null },
     private val vaultTrashDaoLazy: Lazy<VaultTrashDao?> = Lazy { null },
     private val vaultMembershipResolverLazy: Lazy<VaultMembershipResolver?> = Lazy { null },
+    private val conversationNotificationPreferenceDaoLazy: Lazy<ConversationNotificationPreferenceDao?> = Lazy { null },
 ) : TelephonyInboxThreadLoader {
     constructor(
         context: Context,
@@ -403,6 +407,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         unknownSenderQuarantineRemediator: UnknownSenderQuarantineRemediator? = null,
         vaultTrashDao: VaultTrashDao? = null,
         vaultMembershipResolver: VaultMembershipResolver? = null,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -422,6 +427,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator },
         vaultTrashDaoLazy = Lazy { vaultTrashDao },
         vaultMembershipResolverLazy = Lazy { vaultMembershipResolver },
+        conversationNotificationPreferenceDaoLazy = Lazy { conversationNotificationPreferenceDao },
     )
 
     constructor(
@@ -467,6 +473,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         unknownSenderQuarantineRemediator: Lazy<UnknownSenderQuarantineRemediator>,
         vaultTrashDao: Lazy<VaultTrashDao>,
         vaultMembershipResolver: Lazy<VaultMembershipResolver>,
+        conversationNotificationPreferenceDao: Lazy<ConversationNotificationPreferenceDao>,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -486,6 +493,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         unknownSenderQuarantineRemediatorLazy = Lazy { unknownSenderQuarantineRemediator.get() },
         vaultTrashDaoLazy = Lazy { vaultTrashDao.get() },
         vaultMembershipResolverLazy = Lazy { vaultMembershipResolver.get() },
+        conversationNotificationPreferenceDaoLazy = Lazy { conversationNotificationPreferenceDao.get() },
     )
 
     private val threadCacheLock = Any()
@@ -565,6 +573,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private var cachedTriageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap()
 
     @Volatile
+    private var cachedNotificationPreferencesByThreadKey: Map<String, ConversationNotificationPreferenceEntity> = emptyMap()
+
+    @Volatile
     private var cachedQuarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF
 
     @Volatile
@@ -623,6 +634,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         return snapshotSortedThreads(
             nowMs = nowMs,
             triageByThreadKey = cachedTriageByThreadKey,
+            notificationPreferencesByThreadKey = cachedNotificationPreferencesByThreadKey,
             quarantineUnknownSendersMode = cachedQuarantineUnknownSendersMode,
             restoredOverrideMessageIds = cachedRestoredOverrideMessageIds,
             trustedSenders = cachedTrustedSenders,
@@ -960,6 +972,16 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 }.getOrDefault(emptyMap())
             cachedTriageByThreadKey = triageByThreadKey
 
+            val notificationPreferencesByThreadKey =
+                runCatching {
+                    conversationNotificationPreferenceDaoLazy
+                        .get()
+                        ?.getAll()
+                        ?.associateBy { it.threadKey }
+                        .orEmpty()
+                }.getOrDefault(emptyMap())
+            cachedNotificationPreferencesByThreadKey = notificationPreferencesByThreadKey
+
             val quarantineUnknownSendersMode =
                 runCatching { preferenceReader.getQuarantineUnknownSendersModeSuspend() }
                     .getOrDefault(UnknownSenderQuarantineMode.OFF)
@@ -996,6 +1018,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             snapshotSortedThreads(
                 nowMs = nowMs,
                 triageByThreadKey = triageByThreadKey,
+                notificationPreferencesByThreadKey = notificationPreferencesByThreadKey,
                 passResolvedContacts = passResolvedContacts,
                 dirtyThreadKeys = dirtyThreadKeys,
                 forceFullRebuild = hydrationState.wasFullScan || didFullRebuildForDeletion || rulesReconciled,
@@ -2490,6 +2513,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val contactCacheGeneration: Long?,
         val activeSims: List<ActiveSimSlot>,
         val triageByThreadKey: Map<String, ThreadTriageStateEntity>,
+        val notificationPreferencesByThreadKey: Map<String, ConversationNotificationPreferenceEntity> = emptyMap(),
         val quarantineUnknownSendersMode: UnknownSenderQuarantineMode = UnknownSenderQuarantineMode.OFF,
         val restoredOverrideMessageIds: Set<String> = emptySet(),
         val trustedSenders: Set<String> = emptySet(),
@@ -2508,6 +2532,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun snapshotSortedThreads(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity> = emptyMap(),
+        notificationPreferencesByThreadKey: Map<String, ConversationNotificationPreferenceEntity> = emptyMap(),
         passResolvedContacts: Map<String, ContactSummary?> = emptyMap(),
         dirtyThreadKeys: Set<String>? = null,
         forceFullRebuild: Boolean = true,
@@ -2520,6 +2545,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             buildCurrentSnapshotMeta(
                 nowMs = nowMs,
                 triageByThreadKey = triageByThreadKey,
+                notificationPreferencesByThreadKey = notificationPreferencesByThreadKey,
                 quarantineUnknownSendersMode = quarantineUnknownSendersMode,
                 restoredOverrideMessageIds = restoredOverrideMessageIds,
                 trustedSenders = trustedSenders,
@@ -2538,6 +2564,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     private fun buildCurrentSnapshotMeta(
         nowMs: Long,
         triageByThreadKey: Map<String, ThreadTriageStateEntity>,
+        notificationPreferencesByThreadKey: Map<String, ConversationNotificationPreferenceEntity>,
         quarantineUnknownSendersMode: UnknownSenderQuarantineMode,
         restoredOverrideMessageIds: Set<String>,
         trustedSenders: Set<String>,
@@ -2559,6 +2586,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             contactCacheGeneration = cacheGenerationBefore,
             activeSims = activeSims,
             triageByThreadKey = triageByThreadKey,
+            notificationPreferencesByThreadKey = notificationPreferencesByThreadKey,
             quarantineUnknownSendersMode = quarantineUnknownSendersMode,
             restoredOverrideMessageIds = restoredOverrideMessageIds,
             trustedSenders = trustedSenders,
@@ -2758,10 +2786,75 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (previousMeta.triageByThreadKey != currentMeta.triageByThreadKey) {
             addTriageDiffKeys(previousMeta.triageByThreadKey, currentMeta.triageByThreadKey, effective)
         }
+        if (previousMeta.notificationPreferencesByThreadKey != currentMeta.notificationPreferencesByThreadKey) {
+            addNotificationPreferenceDiffKeys(
+                previousPrefs = previousMeta.notificationPreferencesByThreadKey,
+                currentPrefs = currentMeta.notificationPreferencesByThreadKey,
+                previousSorted = previousSorted,
+                target = effective,
+            )
+        }
+        addExpiredSnoozeDirtyKeys(
+            previousSorted = previousSorted,
+            currentNowMs = currentMeta.timeBucket.nowMs,
+            target = effective,
+        )
         if (previousMeta.timeBucket.epochMinute != currentMeta.timeBucket.epochMinute) {
             addMinuteRolloverDirtyKeys(previousSorted, previousMeta.timeBucket.nowMs, effective)
         }
         return effective
+    }
+
+    private fun addNotificationPreferenceDiffKeys(
+        previousPrefs: Map<String, ConversationNotificationPreferenceEntity>,
+        currentPrefs: Map<String, ConversationNotificationPreferenceEntity>,
+        previousSorted: List<InboxThreadSummary>,
+        target: MutableSet<String>,
+    ) {
+        val changedKeys = HashSet<String>()
+        for ((key, prev) in previousPrefs) {
+            if (currentPrefs[key] != prev) {
+                changedKeys += key
+            }
+        }
+        for ((key, curr) in currentPrefs) {
+            if (previousPrefs[key] != curr) {
+                changedKeys += key
+            }
+        }
+        if (changedKeys.isEmpty()) return
+        var hasNonDirectKey = false
+        for (key in changedKeys) {
+            target += key
+            if (!key.startsWith("thread:")) {
+                hasNonDirectKey = true
+            }
+        }
+        if (hasNonDirectKey) {
+            for (summary in previousSorted) {
+                val candidates =
+                    PerThreadNotificationChannelManager.candidateThreadKeys(
+                        threadId = summary.threadId.takeIf { it > 0L },
+                        sender = summary.senderAddress,
+                    )
+                if (candidates.any { it in changedKeys }) {
+                    target += summary.threadKey
+                }
+            }
+        }
+    }
+
+    private fun addExpiredSnoozeDirtyKeys(
+        previousSorted: List<InboxThreadSummary>,
+        currentNowMs: Long,
+        target: MutableSet<String>,
+    ) {
+        for (summary in previousSorted) {
+            val snoozedUntil = summary.snoozedUntilEpochMillis
+            if (snoozedUntil != null && snoozedUntil <= currentNowMs) {
+                target += summary.threadKey
+            }
+        }
     }
 
     private fun addTriageDiffKeys(
@@ -2846,12 +2939,36 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 input.hasValidCachedContact -> input.cachedContact
                 else -> resolvedBySender[input.rawSender]
             }
+        val notificationPreference =
+            resolveNotificationPreference(
+                threadKey = input.threadKey,
+                threadId = input.threadId,
+                rawSender = input.rawSender,
+                preferencesByThreadKey = currentMeta.notificationPreferencesByThreadKey,
+            )
         return buildThreadSummary(
             input = input,
             nowMs = currentMeta.timeBucket.nowMs,
             resolvedContact = resolvedContact,
             activeSims = currentMeta.activeSims,
+            notificationPreference = notificationPreference,
         )
+    }
+
+    private fun resolveNotificationPreference(
+        threadKey: String,
+        threadId: Long,
+        rawSender: String,
+        preferencesByThreadKey: Map<String, ConversationNotificationPreferenceEntity>,
+    ): ConversationNotificationPreferenceEntity? {
+        if (preferencesByThreadKey.isEmpty()) return null
+        val candidates =
+            PerThreadNotificationChannelManager.candidateThreadKeys(
+                threadId = threadId.takeIf { it > 0L },
+                sender = rawSender,
+            )
+        return candidates.firstNotNullOfOrNull { key -> preferencesByThreadKey[key] }
+            ?: preferencesByThreadKey[threadKey]
     }
 
     private fun mergeSortedSummaries(
@@ -3014,12 +3131,19 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         nowMs: Long,
         resolvedContact: ContactSummary?,
         activeSims: List<ActiveSimSlot>,
+        notificationPreference: ConversationNotificationPreferenceEntity? = null,
     ): InboxThreadSummary {
         summaryBuildCounter.incrementAndGet()
         val resolvedDisplayTitle =
             resolvedContact?.displayName?.takeIf { it.isNotBlank() } ?: input.rawSender
         val resolvedSimBadge =
             SubscriptionIdExtractor.resolveActiveSimBadgeLabel(input.subId, activeSims)
+        val (resolvedIsMuted, resolvedSnoozedUntil) =
+            resolveMuteAndSnoozeState(
+                triage = input.triage,
+                notificationPreference = notificationPreference,
+                nowMs = nowMs,
+            )
         return InboxThreadSummary(
             threadKey = input.threadKey,
             threadId = input.threadId,
@@ -3041,10 +3165,37 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             isPinned = input.triage?.isPinned == true,
             pinnedAtMillis = if (input.triage?.isPinned == true) input.triage.pinnedAtMillis else 0L,
             isArchived = input.triage?.isArchived == true,
+            isMuted = resolvedIsMuted,
+            snoozedUntilEpochMillis = resolvedSnoozedUntil,
             latestMessageId = input.latestMessageId.takeIf { it.isNotBlank() && !it.endsWith(":0") },
             isLatestMessageOutbound = input.isLatestMessageOutbound,
             failedMessageCount = input.failedMessageCount,
         )
+    }
+
+    private fun resolveMuteAndSnoozeState(
+        triage: ThreadTriageStateEntity?,
+        notificationPreference: ConversationNotificationPreferenceEntity?,
+        nowMs: Long,
+    ): Pair<Boolean, Long?> {
+        if (notificationPreference != null) {
+            if (notificationPreference.isTimedMuteExpired(nowMs)) {
+                val expiredAt = notificationPreference.mutedUntilEpochMillis ?: 0L
+                val reMutedAfterExpiry =
+                    triage != null &&
+                        triage.isMuted &&
+                        triage.updatedAtMillis > notificationPreference.updatedAtEpochMillis &&
+                        triage.updatedAtMillis >= expiredAt
+                return reMutedAfterExpiry to null
+            }
+            val mutedUntil = notificationPreference.mutedUntilEpochMillis
+            if (mutedUntil != null) {
+                return true to mutedUntil
+            }
+            val isMuted = notificationPreference.isEffectivelyMutedAt(nowMs) || triage?.isMuted == true
+            return isMuted to null
+        }
+        return (triage?.isMuted == true) to null
     }
 
     private suspend fun streamCursorPages(
