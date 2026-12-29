@@ -18,9 +18,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performImeAction
 import androidx.test.core.app.ApplicationProvider
@@ -64,6 +67,7 @@ class PrivateSmsThreadSearchTopBarTest {
         activeMatchIndex: Int,
         onQueryChange: (String) -> Unit,
         onNextMatchClick: () -> Unit,
+        isSearching: Boolean = false,
     ) {
         PrivateSmsThreadSearchTopBar(
             query = query,
@@ -85,6 +89,7 @@ class PrivateSmsThreadSearchTopBarTest {
             counterTestTag = "test_search_counter",
             previousTestTag = "test_search_prev",
             nextTestTag = "test_search_next",
+            isSearching = isSearching,
             extraTrailingActions = {
                 Button(
                     onClick = {},
@@ -153,6 +158,47 @@ class PrivateSmsThreadSearchTopBarTest {
             .assertTextEquals("0 / 0")
             .assertContentDescriptionEquals("No matches")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule.onNodeWithTag("test_search_input").performImeAction()
+        composeRule.waitForIdle()
+        assertEquals(1, nextClicks)
+    }
+
+    @Test
+    fun `isSearching hides stale counter shows loading indicator and disables match navigation`() {
+        var isSearching by mutableStateOf(true)
+        var nextClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                SampleThreadSearchTopBar(
+                    query = "invoice",
+                    matchCount = 3,
+                    activeMatchIndex = 1,
+                    onQueryChange = {},
+                    onNextMatchClick = { nextClicks += 1 },
+                    isSearching = isSearching,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("test_search_counter").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Searching").assertIsDisplayed()
+        composeRule.onNodeWithTag("test_search_prev").assertIsNotEnabled()
+        composeRule.onNodeWithTag("test_search_next").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("test_search_input").performImeAction()
+        composeRule.waitForIdle()
+        assertEquals(0, nextClicks)
+
+        isSearching = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("Searching").assertDoesNotExist()
+        composeRule.onNodeWithTag("test_search_counter").assertIsDisplayed().assertTextEquals("2 / 3")
+        composeRule.onNodeWithTag("test_search_prev").assertIsEnabled()
+        composeRule.onNodeWithTag("test_search_next").assertIsEnabled()
 
         composeRule.onNodeWithTag("test_search_input").performImeAction()
         composeRule.waitForIdle()

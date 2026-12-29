@@ -117,97 +117,101 @@ internal fun PrivateVaultConversationMultiSelectTopBar(
                             .testTag("vault_multiselect_count_label"),
                 )
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
+                IconButton(
+                    onClick = callbacks.onToggleSelectAll,
+                    enabled = totalCount > 0,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("vault_multiselect_select_all_btn"),
                 ) {
-                    IconButton(
-                        onClick = callbacks.onToggleSelectAll,
-                        enabled = totalCount > 0,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("vault_multiselect_select_all_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.SelectAll,
-                            contentDescription =
-                                stringResource(
-                                    if (allSelected) {
-                                        R.string.private_vault_multiselect_deselect_all_cd
-                                    } else {
-                                        R.string.private_vault_multiselect_select_all_cd
-                                    },
-                                ),
-                            tint = if (allSelected) colors.primary else colors.onSurface,
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.SelectAll,
+                        contentDescription =
+                            stringResource(
+                                if (allSelected) {
+                                    R.string.private_vault_multiselect_deselect_all_cd
+                                } else {
+                                    R.string.private_vault_multiselect_select_all_cd
+                                },
+                            ),
+                        tint = if (allSelected) colors.primary else colors.onSurface,
+                    )
+                }
+            }
 
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = callbacks.onCopySelected,
+                    enabled = hasSelection,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("vault_multiselect_copy_btn"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = stringResource(R.string.private_vault_multiselect_copy_cd),
+                        tint = if (hasSelection) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                    )
+                }
+
+                callbacks.onExportSelected?.let { onExport ->
                     IconButton(
-                        onClick = callbacks.onCopySelected,
+                        onClick = onExport,
                         enabled = hasSelection,
                         modifier =
                             Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("vault_multiselect_copy_btn"),
+                                .testTag("vault_multiselect_export_btn"),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = stringResource(R.string.private_vault_multiselect_copy_cd),
+                            imageVector = Icons.Outlined.Download,
+                            contentDescription = stringResource(R.string.private_vault_multiselect_export_cd),
                             tint = if (hasSelection) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
                         )
                     }
+                }
 
-                    callbacks.onExportSelected?.let { onExport ->
-                        IconButton(
-                            onClick = onExport,
-                            enabled = hasSelection,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("vault_multiselect_export_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = stringResource(R.string.private_vault_multiselect_export_cd),
-                                tint = if (hasSelection) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-                            )
-                        }
+                callbacks.onUnvaultSelected?.let { onUnvault ->
+                    IconButton(
+                        onClick = onUnvault,
+                        enabled = hasSelection,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("vault_multiselect_unvault_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Restore,
+                            contentDescription = stringResource(R.string.private_vault_multiselect_unvault_cd),
+                            tint = if (hasSelection) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
+                        )
                     }
+                }
 
-                    callbacks.onUnvaultSelected?.let { onUnvault ->
-                        IconButton(
-                            onClick = onUnvault,
-                            enabled = hasSelection,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("vault_multiselect_unvault_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Restore,
-                                contentDescription = stringResource(R.string.private_vault_multiselect_unvault_cd),
-                                tint = if (hasSelection) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
-                            )
-                        }
-                    }
-
-                    callbacks.onMoveSelectedToTrash?.let { onTrash ->
-                        IconButton(
-                            onClick = onTrash,
-                            enabled = hasSelection,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("vault_multiselect_trash_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = stringResource(R.string.private_vault_multiselect_trash_cd),
-                                tint = if (hasSelection) colors.error else colors.onSurface.copy(alpha = 0.38f),
-                            )
-                        }
+                callbacks.onMoveSelectedToTrash?.let { onTrash ->
+                    IconButton(
+                        onClick = onTrash,
+                        enabled = hasSelection,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("vault_multiselect_trash_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Delete,
+                            contentDescription = stringResource(R.string.private_vault_multiselect_trash_cd),
+                            tint = if (hasSelection) colors.error else colors.onSurface.copy(alpha = 0.38f),
+                        )
                     }
                 }
             }
