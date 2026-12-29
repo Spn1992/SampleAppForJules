@@ -1,0 +1,708 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.VaultedThreadLookupDao
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+object ConversationForwardSheetTestTags {
+    const val SHEET = "conversation_forward_bottom_sheet"
+    const val PREVIEW_CARD = "conversation_forward_preview_card"
+    const val SEARCH_FIELD = "conversation_forward_search_field"
+    const val NEW_MESSAGE_BUTTON = "conversation_forward_new_message_button"
+    const val CHAT_LIST = "conversation_forward_chat_list"
+    const val EMPTY_STATE = "conversation_forward_empty_state"
+
+    fun chatRow(threadKey: String): String = "conversation_forward_chat_row_$threadKey"
+}
+
+@Immutable
+data class ForwardRecentChatItem(
+    val threadKey: String,
+    val threadId: Long,
+    val recipientAddresses: List<String>,
+    val displayLabel: String,
+    val subtitle: String? = null,
+    val isGroup: Boolean = false,
+    val timestampEpochMs: Long = 0L,
+) {
+    val recipientsArg: String
+        get() = recipientAddresses.joinToString(", ")
+}
+
+@Immutable
+data class ConversationForwardCallbacks(
+    val onLoadRecentChats: suspend () -> List<ForwardRecentChatItem>,
+    val onSearchContacts: (suspend (String, List<ForwardRecentChatItem>) -> List<ForwardRecentChatItem>)? = null,
+    val onForwardToRecipients: (recipients: String, body: String, attachmentUris: List<String>) -> Unit,
+)
+
+@Immutable
+data class PendingForwardPayload(
+    val body: String,
+    val attachmentUris: List<String> = emptyList(),
+)
+
+@Composable
+fun ConversationForwardSheetOverlay(
+    payload: PendingForwardPayload?,
+    callbacks: ConversationForwardCallbacks?,
+    onDismiss: () -> Unit,
+) {
+    if (payload == null || callbacks == null) return
+    ConversationForwardBottomSheet(
+        payload = payload,
+        onLoadRecentChats = callbacks.onLoadRecentChats,
+        onSearchContacts = callbacks.onSearchContacts,
+        onSelectChat = { chat, targetPayload ->
+            onDismiss()
+            callbacks.onForwardToRecipients(chat.recipientsArg, targetPayload.body, targetPayload.attachmentUris)
+        },
+        onNewMessage = { targetPayload ->
+            onDismiss()
+            callbacks.onForwardToRecipients("", targetPayload.body, targetPayload.attachmentUris)
+        },
+        onDismiss = onDismiss,
+    )
+}
+
+private data class ResolvedCandidateThread(
+    val summary: InboxThreadSummaryEntity,
+    val recipientAddresses: List<String>,
+)
+
+object RecentForwardChatsResolver {
+    const val MAX_RECENT_THREADS_TO_INSPECT = 40
+    const val MAX_RECENT_CHATS_TO_DISPLAY = 25
+    private const val CONTACT_SEARCH_LIMIT = 10
+
+    @Suppress("LongParameterList")
+    suspend fun loadRecentChats(
+        boundedMessageQueryDao: BoundedMessageQueryDao? = null,
+        inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+        vaultedThreadLookupDao: VaultedThreadLookupDao? = null,
+        isPrivateVaultLocked: Boolean = true,
+        telephonyThreadRepository: TelephonyThreadRepository,
+        activeSimProvider: ActiveSimProvider,
+        contactsResolver: ContactsResolver,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): List<ForwardRecentChatItem> =
+        withContext(ioDispatcher) {
+            val rawSummaries = fetchRecentThreadSummaries(boundedMessageQueryDao, inboxThreadSummaryDao)
+            if (rawSummaries.isEmpty()) return@withContext emptyList()
+
+            val vaultedFilter = loadVaultedThreadFilter(vaultedThreadLookupDao, isPrivateVaultLocked)
+            val selfNumbers = loadSelfNumbers(activeSimProvider)
+            val candidates =
+                resolveCandidateThreads(
+                    summaries = rawSummaries,
+                    vaultedFilter = vaultedFilter,
+                    selfNumbers = selfNumbers,
+                    telephonyThreadRepository = telephonyThreadRepository,
+                )
+            if (candidates.isEmpty()) return@withContext emptyList()
+
+            val allAddresses =
+                candidates
+                    .asSequence()
+                    .flatMap { it.recipientAddresses.asSequence() }
+                    .distinct()
+                    .toList()
+            val contactMap =
+                runCatching { contactsResolver.lookupBatchByPhoneNumbers(allAddresses) }
+                    .getOrDefault(emptyMap())
+            buildForwardChatItems(candidates, contactMap)
+        }
+
+    suspend fun searchAdditionalContacts(
+        query: String,
+        existingChats: List<ForwardRecentChatItem>,
+        contactsResolver: ContactsResolver,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): List<ForwardRecentChatItem> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return withContext(ioDispatcher) {
+            val contacts =
+                runCatching { contactsResolver.searchContacts(trimmed, limit = CONTACT_SEARCH_LIMIT) }
+                    .getOrDefault(emptyList())
+            if (contacts.isEmpty()) return@withContext emptyList()
+            val existingSingleKeys =
+                existingChats
+                    .asSequence()
+                    .filter { !it.isGroup && it.recipientAddresses.size == 1 }
+                    .map { normalizeRecipientKey(it.recipientAddresses.first()) }
+                    .filter { it.isNotEmpty() }
+                    .toHashSet()
+            val results = ArrayList<ForwardRecentChatItem>(contacts.size)
+            for (contact in contacts) {
+                val number = contact.phoneNumber.trim()
+                val key = normalizeRecipientKey(number)
+                if (number.isEmpty() || (key.isNotEmpty() && !existingSingleKeys.add(key))) continue
+                val label = contact.displayName.trim().ifEmpty { number }
+                results +=
+                    ForwardRecentChatItem(
+                        threadKey = "contact:$key",
+                        threadId = -1L,
+                        recipientAddresses = listOf(number),
+                        displayLabel = label,
+                        subtitle = number.takeIf { label != number },
+                        isGroup = false,
+                        timestampEpochMs = 0L,
+                    )
+            }
+            results
+        }
+    }
+
+    fun filterRecentChats(
+        chats: List<ForwardRecentChatItem>,
+        query: String,
+    ): List<ForwardRecentChatItem> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return chats
+        return chats.filter { chat ->
+            chat.displayLabel.contains(trimmed, ignoreCase = true) ||
+                chat.subtitle?.contains(trimmed, ignoreCase = true) == true ||
+                chat.recipientAddresses.any { address -> address.contains(trimmed, ignoreCase = true) }
+        }
+    }
+
+    private suspend fun fetchRecentThreadSummaries(
+        boundedMessageQueryDao: BoundedMessageQueryDao?,
+        inboxThreadSummaryDao: InboxThreadSummaryDao?,
+    ): List<InboxThreadSummaryEntity> {
+        val fromBounded =
+            runCatching {
+                boundedMessageQueryDao?.getInboxThreadSummariesPage(limit = MAX_RECENT_THREADS_TO_INSPECT)
+            }.getOrNull()
+        if (!fromBounded.isNullOrEmpty()) {
+            return fromBounded.sortedByDescending { it.timestampEpochMs }
+        }
+        return runCatching {
+            inboxThreadSummaryDao
+                ?.getAll()
+                .orEmpty()
+                .sortedByDescending { it.timestampEpochMs }
+                .take(MAX_RECENT_THREADS_TO_INSPECT)
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun loadVaultedThreadFilter(
+        vaultedThreadLookupDao: VaultedThreadLookupDao?,
+        isPrivateVaultLocked: Boolean,
+    ): VaultedThreadFilter {
+        if (!isPrivateVaultLocked || vaultedThreadLookupDao == null) {
+            return VaultedThreadFilter.EMPTY
+        }
+        val vaulted = runCatching { vaultedThreadLookupDao.getAllVaultedThreads() }.getOrDefault(emptyList())
+        if (vaulted.isEmpty()) return VaultedThreadFilter.EMPTY
+        val threadIds = HashSet<Long>(vaulted.size)
+        val normalizedAddresses = HashSet<String>(vaulted.size)
+        for (entry in vaulted) {
+            if (entry.threadId > 0L) {
+                threadIds += entry.threadId
+            }
+            val key = entry.normalizedAddressKey.trim()
+            if (key.isNotEmpty()) {
+                normalizedAddresses += key
+            }
+        }
+        return VaultedThreadFilter(threadIds = threadIds, normalizedAddresses = normalizedAddresses)
+    }
+
+    private fun loadSelfNumbers(activeSimProvider: ActiveSimProvider): List<String> =
+        runCatching {
+            activeSimProvider
+                .getActiveSims()
+                .mapNotNull { sim -> sim.phoneNumber?.trim()?.takeIf(String::isNotEmpty) }
+        }.getOrDefault(emptyList())
+
+    private suspend fun resolveCandidateThreads(
+        summaries: List<InboxThreadSummaryEntity>,
+        vaultedFilter: VaultedThreadFilter,
+        selfNumbers: List<String>,
+        telephonyThreadRepository: TelephonyThreadRepository,
+    ): List<ResolvedCandidateThread> {
+        val resolved = ArrayList<ResolvedCandidateThread>(minOf(summaries.size, MAX_RECENT_CHATS_TO_DISPLAY))
+        val seenKeys = HashSet<String>()
+        for (summary in summaries) {
+            if (resolved.size >= MAX_RECENT_CHATS_TO_DISPLAY) break
+            if (summary.isOtp || vaultedFilter.matches(summary)) continue
+            val recipients = resolveThreadRecipients(summary, selfNumbers, telephonyThreadRepository)
+            if (recipients.isEmpty()) continue
+            val dedupKey = recipients.map(::normalizeRecipientKey).sorted().joinToString("|")
+            if (dedupKey.isNotEmpty() && !seenKeys.add(dedupKey)) continue
+            resolved += ResolvedCandidateThread(summary = summary, recipientAddresses = recipients)
+        }
+        return resolved
+    }
+
+    private suspend fun resolveThreadRecipients(
+        summary: InboxThreadSummaryEntity,
+        selfNumbers: List<String>,
+        telephonyThreadRepository: TelephonyThreadRepository,
+    ): List<String> {
+        val trimmedSender = summary.senderAddress.trim()
+        val needsParticipantLookup =
+            summary.threadId > 0L &&
+                (summary.latestMessageIsMms || !AndroidContactsResolver.isPhoneLookupCandidate(trimmedSender))
+        if (needsParticipantLookup) {
+            val rawParticipants =
+                runCatching { telephonyThreadRepository.loadThreadParticipants(summary.threadId) }
+                    .getOrDefault(emptyList())
+            val nonSelf = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
+            if (nonSelf.isNotEmpty()) {
+                return nonSelf
+            }
+        }
+        if (trimmedSender.isEmpty() || trimmedSender.equals("Group MMS", ignoreCase = true)) {
+            return emptyList()
+        }
+        val filteredSingle = ActiveSimProvider.filterOutSelfNumbers(listOf(trimmedSender), selfNumbers)
+        return filteredSingle.ifEmpty { listOf(trimmedSender) }
+    }
+
+    private fun buildForwardChatItems(
+        candidates: List<ResolvedCandidateThread>,
+        contactMap: Map<String, ContactSummary?>,
+    ): List<ForwardRecentChatItem> =
+        candidates.map { candidate ->
+            val recipients = candidate.recipientAddresses
+            val isGroup = recipients.size > 1
+            if (isGroup) {
+                val label =
+                    recipients.joinToString(", ") { address ->
+                        resolveContactName(address, contactMap) ?: address
+                    }
+                ForwardRecentChatItem(
+                    threadKey = candidate.summary.threadKey,
+                    threadId = candidate.summary.threadId,
+                    recipientAddresses = recipients,
+                    displayLabel = label,
+                    subtitle = null,
+                    isGroup = true,
+                    timestampEpochMs = candidate.summary.timestampEpochMs,
+                )
+            } else {
+                val address = recipients.first()
+                val contactName = resolveContactName(address, contactMap)
+                ForwardRecentChatItem(
+                    threadKey = candidate.summary.threadKey,
+                    threadId = candidate.summary.threadId,
+                    recipientAddresses = recipients,
+                    displayLabel = contactName ?: address,
+                    subtitle = address.takeIf { contactName != null && contactName != address },
+                    isGroup = false,
+                    timestampEpochMs = candidate.summary.timestampEpochMs,
+                )
+            }
+        }
+
+    private data class VaultedThreadFilter(
+        val threadIds: Set<Long>,
+        val normalizedAddresses: Set<String>,
+    ) {
+        fun matches(summary: InboxThreadSummaryEntity): Boolean {
+            if (summary.threadId > 0L && summary.threadId in threadIds) return true
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(summary.senderAddress)
+            return normalized.isNotEmpty() && normalized in normalizedAddresses
+        }
+
+        companion object {
+            val EMPTY = VaultedThreadFilter(emptySet(), emptySet())
+        }
+    }
+}
+
+private fun resolveContactName(
+    address: String,
+    contactMap: Map<String, ContactSummary?>,
+): String? {
+    val direct = contactMap[address]?.displayName?.trim()?.takeIf(String::isNotEmpty)
+    if (direct != null) return direct
+    val normalized = ActiveSimProvider.normalizePhoneKey(address)
+    return contactMap[normalized]?.displayName?.trim()?.takeIf(String::isNotEmpty)
+}
+
+private fun normalizeRecipientKey(address: String): String =
+    ActiveSimProvider.normalizePhoneKey(address).ifEmpty { address.trim().lowercase() }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ConversationForwardBottomSheet(
+    payload: PendingForwardPayload,
+    onLoadRecentChats: suspend () -> List<ForwardRecentChatItem>,
+    onSearchContacts: (suspend (String, List<ForwardRecentChatItem>) -> List<ForwardRecentChatItem>)? = null,
+    onSelectChat: (ForwardRecentChatItem, PendingForwardPayload) -> Unit,
+    onNewMessage: (PendingForwardPayload) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var recentChats by remember { mutableStateOf<List<ForwardRecentChatItem>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var searchQuery by remember { mutableStateOf("") }
+    var contactSearchMatches by remember { mutableStateOf<List<ForwardRecentChatItem>>(emptyList()) }
+
+    LaunchedEffect(payload) {
+        isLoading = true
+        recentChats = runCatching { onLoadRecentChats() }.getOrDefault(emptyList())
+        isLoading = false
+    }
+
+    LaunchedEffect(searchQuery, recentChats) {
+        val query = searchQuery.trim()
+        contactSearchMatches =
+            if (query.isNotEmpty() && onSearchContacts != null) {
+                runCatching { onSearchContacts(query, recentChats) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+    }
+
+    val displayedChats =
+        remember(recentChats, searchQuery, contactSearchMatches) {
+            val filtered = RecentForwardChatsResolver.filterRecentChats(recentChats, searchQuery)
+            if (contactSearchMatches.isEmpty()) filtered else filtered + contactSearchMatches
+        }
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        scrollable = false,
+        testTag = ConversationForwardSheetTestTags.SHEET,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.inbox_forward_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+            ForwardPayloadPreviewCard(payload = payload)
+            PrivateSmsSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = stringResource(R.string.inbox_forward_search_label),
+                placeholder = stringResource(R.string.inbox_forward_search_placeholder),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ConversationForwardSheetTestTags.SEARCH_FIELD),
+            )
+            ForwardNewMessageActionRow(
+                onClick = { onNewMessage(payload) },
+            )
+            HorizontalDivider()
+            ForwardRecentChatListSection(
+                isLoading = isLoading,
+                searchQuery = searchQuery,
+                displayedChats = displayedChats,
+                onSelectChat = { chat -> onSelectChat(chat, payload) },
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun ForwardPayloadPreviewCard(payload: PendingForwardPayload) {
+    val trimmedBody = payload.body.trim()
+    val attachmentCount = payload.attachmentUris.size
+    if (trimmedBody.isEmpty() && attachmentCount == 0) return
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ConversationForwardSheetTestTags.PREVIEW_CARD),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (trimmedBody.isNotEmpty()) {
+                Text(
+                    text = trimmedBody,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (attachmentCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text =
+                            pluralStringResource(
+                                R.plurals.inbox_forward_attachment_count,
+                                attachmentCount,
+                                attachmentCount,
+                            ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForwardNewMessageActionRow(onClick: () -> Unit) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(onClick = onClick)
+                .padding(vertical = 6.dp)
+                .testTag(ConversationForwardSheetTestTags.NEW_MESSAGE_BUTTON),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.inbox_forward_new_message),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = stringResource(R.string.inbox_forward_new_message_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ForwardRecentChatListSection(
+    isLoading: Boolean,
+    searchQuery: String,
+    displayedChats: List<ForwardRecentChatItem>,
+    onSelectChat: (ForwardRecentChatItem) -> Unit,
+) {
+    if (isLoading) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(120.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AccessibleProgressIndicator(
+                contentDescription = stringResource(R.string.inbox_forward_loading_cd),
+            )
+        }
+        return
+    }
+    if (displayedChats.isEmpty()) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp)
+                    .testTag(ConversationForwardSheetTestTags.EMPTY_STATE),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (searchQuery.isBlank()) {
+                            R.string.inbox_forward_empty_recent
+                        } else {
+                            R.string.inbox_forward_empty_search
+                        },
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    Text(
+        text = stringResource(R.string.inbox_forward_recent_chats_heading),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { heading() },
+    )
+    LazyColumn(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .testTag(ConversationForwardSheetTestTags.CHAT_LIST),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        items(items = displayedChats, key = { it.threadKey }) { chat ->
+            ForwardRecentChatRow(
+                chat = chat,
+                onClick = { onSelectChat(chat) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ForwardRecentChatRow(
+    chat: ForwardRecentChatItem,
+    onClick: () -> Unit,
+) {
+    val resolvedSubtitle =
+        if (chat.isGroup) {
+            pluralStringResource(
+                R.plurals.inbox_forward_group_participants,
+                chat.recipientAddresses.size,
+                chat.recipientAddresses.size,
+            )
+        } else {
+            chat.subtitle
+        }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onClick)
+                .padding(vertical = 8.dp)
+                .testTag(ConversationForwardSheetTestTags.chatRow(chat.threadKey)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color =
+                if (chat.isGroup) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+            modifier = Modifier.size(40.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (chat.isGroup) Icons.Outlined.Groups else Icons.Outlined.Person,
+                    contentDescription =
+                        stringResource(
+                            if (chat.isGroup) {
+                                R.string.inbox_forward_group_badge_cd
+                            } else {
+                                R.string.inbox_forward_individual_badge_cd
+                            },
+                        ),
+                    tint =
+                        if (chat.isGroup) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = chat.displayLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!resolvedSubtitle.isNullOrBlank()) {
+                Text(
+                    text = resolvedSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}

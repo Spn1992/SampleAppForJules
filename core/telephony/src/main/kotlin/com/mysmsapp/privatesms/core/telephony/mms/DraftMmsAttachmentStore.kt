@@ -224,6 +224,12 @@ class DraftMmsAttachmentStore internal constructor(
             nowEpochMs = nowEpochMs,
         )
 
+    fun hasStagedFiles(): Boolean {
+        val dir = File(appFilesDir, DRAFT_MMS_ATTACHMENTS_DIR_NAME)
+        if (!dir.exists() || !dir.isDirectory) return false
+        return dir.listFiles()?.any { child -> child.isFile } == true
+    }
+
     fun totalStagedBytes(): Long {
         val dir = File(appFilesDir, DRAFT_MMS_ATTACHMENTS_DIR_NAME)
         if (!dir.exists() || !dir.isDirectory) return 0L

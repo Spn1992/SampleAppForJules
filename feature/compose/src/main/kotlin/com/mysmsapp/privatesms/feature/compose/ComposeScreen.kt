@@ -2790,37 +2790,52 @@ class ComposeViewModel(
         if (uris.isEmpty() || _uiState.value.isEditingScheduledSms || _uiState.value.isSendCountdownActive) return
         val subId = _uiState.value.selectedSubscriptionId
         viewModelScope.launch {
-            val (validAttachments, errors) =
+            val inspected =
                 withContext(ioDispatcher) {
                     inspectAndValidateSharedAttachments(uris, subId, preExistingError)
                 }
             var shouldRecalculate = false
+            var retainedUris = emptySet<String>()
             _uiState.update { current ->
-                val (nextState, recalculate) =
-                    applyValidatedSharedAttachments(current, validAttachments, errors)
-                shouldRecalculate = recalculate
-                nextState
+                val transition =
+                    applyValidatedSharedAttachments(current, inspected.validAttachments, inspected.errors)
+                shouldRecalculate = transition.shouldRecalculate
+                retainedUris = transition.nextState.pendingAttachments.mapTo(HashSet()) { it.uri }
+                transition.nextState
+            }
+            val orphanedStaged = inspected.newlyStagedAttachments.filter { it.uri !in retainedUris }
+            if (orphanedStaged.isNotEmpty()) {
+                withContext(ioDispatcher) {
+                    draftMmsAttachmentStore?.deleteStagedAttachments(orphanedStaged)
+                }
             }
             if (shouldRecalculate) {
                 recalculateMmsBudget()
             }
-            if (validAttachments.isNotEmpty()) {
+            if (inspected.validAttachments.isNotEmpty()) {
                 scheduleDraftPersist()
             }
         }
     }
 
+    private data class InspectedSharedAttachments(
+        val validAttachments: List<DraftMmsAttachment>,
+        val newlyStagedAttachments: List<DraftMmsAttachment>,
+        val errors: List<ComposeUiText>,
+    )
+
     private fun inspectAndValidateSharedAttachments(
         uris: List<Uri>,
         subId: Int,
         preExistingError: ComposeUiText?,
-    ): Pair<List<DraftMmsAttachment>, List<ComposeUiText>> {
+    ): InspectedSharedAttachments {
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val maxBytes =
             runCatching {
                 mmsCarrierConfigResolver?.resolveForSubscription(effectiveSubId)?.maxMessageSizeBytes
             }.getOrNull() ?: MmsCarrierConfig.DEFAULT_MAX_MESSAGE_SIZE_BYTES
         val accepted = ArrayList<DraftMmsAttachment>(uris.size)
+        val newlyStaged = ArrayList<DraftMmsAttachment>()
         val rejectedErrors = ArrayList<ComposeUiText>()
         if (preExistingError != null) {
             rejectedErrors += preExistingError
@@ -2828,11 +2843,22 @@ class ComposeViewModel(
         for (uri in uris) {
             val attachment = inspectDraftAttachmentWithFallback(uri, mmsAttachmentUriLoader)
             when (val validation = ComposeAttachmentValidator.validate(attachment, maxBytes)) {
-                AttachmentValidationResult.Valid -> accepted += stageValidatedAttachment(uri, attachment)
+                AttachmentValidationResult.Valid -> {
+                    val wasAlreadyStaged = MmsDraftAttachmentCodec.isStagedDraftTokenUri(attachment.uri)
+                    val staged = stageValidatedAttachment(uri, attachment)
+                    accepted += staged
+                    if (!wasAlreadyStaged && MmsDraftAttachmentCodec.isStagedDraftTokenUri(staged.uri)) {
+                        newlyStaged += staged
+                    }
+                }
                 is AttachmentValidationResult.Invalid -> rejectedErrors += validation.errorText
             }
         }
-        return accepted to rejectedErrors
+        return InspectedSharedAttachments(
+            validAttachments = accepted,
+            newlyStagedAttachments = newlyStaged,
+            errors = rejectedErrors,
+        )
     }
 
     private fun stageValidatedAttachment(
@@ -2849,11 +2875,19 @@ class ComposeViewModel(
 
     fun openStagedAttachmentInputStream(rawUri: String): InputStream? = draftMmsAttachmentStore?.openInputStream(rawUri)
 
+    private data class ValidatedSharedAttachmentTransition(
+        val nextState: ComposeUiState,
+        val shouldRecalculate: Boolean,
+    )
+
     private fun applyValidatedSharedAttachments(
         current: ComposeUiState,
         validAttachments: List<DraftMmsAttachment>,
         errors: List<ComposeUiText>,
-    ): Pair<ComposeUiState, Boolean> {
+    ): ValidatedSharedAttachmentTransition {
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) {
+            return ValidatedSharedAttachmentTransition(nextState = current, shouldRecalculate = false)
+        }
         var nextAttachments = current.pendingAttachments
         var changed = false
         var shouldRecalculate = false
@@ -2880,7 +2914,10 @@ class ComposeViewModel(
                 statusMessage = if (changed) null else current.statusMessage,
                 statusText = if (changed) null else current.statusText,
             )
-        return updated to shouldRecalculate
+        return ValidatedSharedAttachmentTransition(
+            nextState = updated,
+            shouldRecalculate = shouldRecalculate,
+        )
     }
 
     fun onRemoveAttachment(uriString: String) {

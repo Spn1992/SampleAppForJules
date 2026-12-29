@@ -10,6 +10,8 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import dagger.Lazy
 import kotlinx.coroutines.Deferred
 import java.util.Locale
@@ -32,6 +34,7 @@ internal class ConversationVaultTrashCoordinator(
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val smsNotificationDispatcher: Lazy<SmsNotificationDispatcher>? = null,
     private val telephonyThreadRepository: Lazy<TelephonyThreadRepository>? = null,
+    private val draftMmsAttachmentStore: Lazy<DraftMmsAttachmentStore>? = null,
 ) {
     suspend fun transitionThreadsInVaultTrash(
         threads: List<InboxThreadSummary>,
@@ -201,6 +204,8 @@ internal class ConversationVaultTrashCoordinator(
         clearPersistedDraftsForConversations(
             privateSmsDatabase = privateSmsDatabase,
             telephonyThreadRepository = telephonyThreadRepository,
+            draftMmsAttachmentStore = draftMmsAttachmentStore,
+            appPackageName = context.packageName,
             conversations = conversationsToCancel,
         )
         clearPinnedMessagesForThreads(threadIds)
@@ -227,6 +232,8 @@ internal class ConversationVaultTrashCoordinator(
         clearPersistedDraftsForConversations(
             privateSmsDatabase = privateSmsDatabase,
             telephonyThreadRepository = telephonyThreadRepository,
+            draftMmsAttachmentStore = draftMmsAttachmentStore,
+            appPackageName = context.packageName,
             conversations = listOf(threadId to senderAddress),
         )
         clearPinnedMessagesForThreads(listOfNotNull(threadId))
@@ -267,9 +274,12 @@ private suspend fun clearThreadAutoDeleteTimers(
     }
 }
 
+@Suppress("LongParameterList")
 private suspend fun clearPersistedDraftsForConversations(
     privateSmsDatabase: Lazy<PrivateSmsDatabase>,
     telephonyThreadRepository: Lazy<TelephonyThreadRepository>?,
+    draftMmsAttachmentStore: Lazy<DraftMmsAttachmentStore>?,
+    appPackageName: String?,
     conversations: Collection<Pair<Long?, String?>>,
 ) {
     if (conversations.isEmpty()) return
@@ -292,8 +302,56 @@ private suspend fun clearPersistedDraftsForConversations(
     }
     val metadataDraftKeys = buildReplyDraftMetadataKeys(conversations)
     if (metadataDraftKeys.isNotEmpty()) {
+        deleteStagedDraftFilesForMetadataKeys(
+            privateSmsDatabase = privateSmsDatabase,
+            draftMmsAttachmentStore = draftMmsAttachmentStore,
+            appPackageName = appPackageName,
+            metadataDraftKeys = metadataDraftKeys,
+        )
         runSuspendCatching {
-            privateSmsDatabase.get().appMetadataDao().deleteByKeys(metadataDraftKeys)
+            val appMetadataDao = privateSmsDatabase.get().appMetadataDao()
+            for (chunk in metadataDraftKeys.chunked(DRAFT_METADATA_KEY_CHUNK_SIZE)) {
+                appMetadataDao.deleteByKeys(chunk)
+            }
+        }
+    }
+}
+
+private const val DRAFT_METADATA_KEY_CHUNK_SIZE = 200
+private const val REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX = "reply_draft_attachments:"
+
+private suspend fun deleteStagedDraftFilesForMetadataKeys(
+    privateSmsDatabase: Lazy<PrivateSmsDatabase>,
+    draftMmsAttachmentStore: Lazy<DraftMmsAttachmentStore>?,
+    appPackageName: String?,
+    metadataDraftKeys: List<String>,
+) {
+    val attachmentStore =
+        draftMmsAttachmentStore?.let { lazyStore ->
+            runSuspendCatching { lazyStore.get() }.getOrNull()
+        } ?: return
+    val attachmentKeys = metadataDraftKeys.filter { it.startsWith(REPLY_DRAFT_ATTACHMENTS_KEY_PREFIX) }
+    if (attachmentKeys.isEmpty()) return
+    runSuspendCatching {
+        val appMetadataDao = privateSmsDatabase.get().appMetadataDao()
+        val seenUris = HashSet<String>()
+        val uniqueAttachments = ArrayList<com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment>()
+        for (chunk in attachmentKeys.chunked(DRAFT_METADATA_KEY_CHUNK_SIZE)) {
+            for (entity in appMetadataDao.getByKeys(chunk)) {
+                val decoded =
+                    MmsDraftAttachmentCodec.decodeAttachments(
+                        serialized = entity.metadataValue,
+                        appPackageName = appPackageName,
+                    )
+                for (attachment in decoded) {
+                    if (seenUris.add(attachment.uri)) {
+                        uniqueAttachments += attachment
+                    }
+                }
+            }
+        }
+        if (uniqueAttachments.isNotEmpty()) {
+            attachmentStore.deleteStagedAttachments(uniqueAttachments)
         }
     }
 }
@@ -342,6 +400,7 @@ internal fun Context.lazyConversationVaultTrashCoordinator(
     backgroundInboxSorter: () -> BackgroundInboxSorter,
     smsNotificationDispatcher: () -> Lazy<SmsNotificationDispatcher>?,
     telephonyThreadRepository: () -> Lazy<TelephonyThreadRepository>? = { null },
+    draftMmsAttachmentStore: () -> Lazy<DraftMmsAttachmentStore>? = { null },
 ): kotlin.Lazy<ConversationVaultTrashCoordinator> =
     lazy {
         val resolvedDispatcher =
@@ -356,6 +415,12 @@ internal fun Context.lazyConversationVaultTrashCoordinator(
             } catch (_: UninitializedPropertyAccessException) {
                 null
             }
+        val resolvedDraftAttachmentStore =
+            try {
+                draftMmsAttachmentStore()
+            } catch (_: UninitializedPropertyAccessException) {
+                null
+            }
         ConversationVaultTrashCoordinator(
             context = this,
             privateSmsDatabase = privateSmsDatabase(),
@@ -364,5 +429,6 @@ internal fun Context.lazyConversationVaultTrashCoordinator(
             backgroundInboxSorter = backgroundInboxSorter(),
             smsNotificationDispatcher = resolvedDispatcher,
             telephonyThreadRepository = resolvedThreadRepository,
+            draftMmsAttachmentStore = resolvedDraftAttachmentStore,
         )
     }

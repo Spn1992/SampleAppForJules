@@ -144,7 +144,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -596,6 +596,11 @@ data class InboxBlockedSenderFilter(
         return messages.filterNot { isBlockedSingleSender(it.address) }
     }
 
+    fun filterVisibleStarredMessages(messages: List<InboxStarredMessageItem>): List<InboxStarredMessageItem> {
+        if (!hasEnabledSenderRules || messages.isEmpty()) return messages
+        return messages.filterNot { isBlockedSingleSender(it.senderAddress) }
+    }
+
     companion object {
         val EMPTY = InboxBlockedSenderFilter()
 
@@ -957,6 +962,7 @@ class MainActivity : FragmentActivity() {
         backgroundInboxSorter = { backgroundInboxSorter },
         smsNotificationDispatcher = { smsNotificationDispatcher },
         telephonyThreadRepository = { telephonyThreadRepository },
+        draftMmsAttachmentStore = { draftMmsAttachmentStore },
     )
 
     private data class ConversationDeepLinkPayload(
@@ -3133,6 +3139,7 @@ class MainActivity : FragmentActivity() {
                                                     )
                                                 },
                                                 isVaultPinConfigured = { vaultAuthSessionManager.get().isPinConfigured.value },
+                                                isPrivateVaultLocked = { !vaultAuthSessionManager.get().isUnlocked.value },
                                                 onSetupVaultPinForConversation = {
                                                     preLockPinError = null
                                                     pendingVaultLockAction =
@@ -3145,6 +3152,17 @@ class MainActivity : FragmentActivity() {
                                                 onForwardMessage = { body, attachmentUris ->
                                                     val route =
                                                         AppRoutes.composeRouteWithAttachments(
+                                                            body = body,
+                                                            attachmentUris = attachmentUris,
+                                                        )
+                                                    navController.navigate(route) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
+                                                onForwardToRecipients = { recipients, body, attachmentUris ->
+                                                    val route =
+                                                        AppRoutes.composeRouteWithAttachments(
+                                                            recipients = recipients,
                                                             body = body,
                                                             attachmentUris = attachmentUris,
                                                         )
@@ -5093,7 +5111,11 @@ fun InboxHomeScreen(
             starredNowEpochMs = nowEpochMsProvider()
         }
     }
-    val hasStarredMessages = starredMessages.isNotEmpty()
+    val unblockedStarredMessages =
+        remember(starredMessages, blockedSenderFilter) {
+            blockedSenderFilter.filterVisibleStarredMessages(starredMessages)
+        }
+    val hasStarredMessages = unblockedStarredMessages.isNotEmpty()
     val starredThreadLookup =
         remember(isStarredTabActive, hasStarredMessages, unblockedThreads) {
             if (!isStarredTabActive || !hasStarredMessages) {
@@ -5105,19 +5127,20 @@ fun InboxHomeScreen(
     val visibleStarredMessages =
         remember(
             isStarredTabActive,
-            starredMessages,
+            unblockedStarredMessages,
             starredThreadLookup,
             activeSimFilterId,
             availableSims,
             unreadOnly,
             draftsOnly,
             effectivePendingUnstarredMessageIds,
+            blockedSenderFilter,
         ) {
             if (!isStarredTabActive) {
                 emptyList()
             } else {
                 filterVisibleStarredMessages(
-                    starredMessages = starredMessages,
+                    starredMessages = unblockedStarredMessages,
                     threadLookup = starredThreadLookup,
                     criteria =
                         StarredMessageFilterCriteria(
@@ -5126,18 +5149,19 @@ fun InboxHomeScreen(
                             unreadOnly = unreadOnly,
                             draftsOnly = draftsOnly,
                             pendingUnstarredMessageIds = effectivePendingUnstarredMessageIds,
+                            blockedSenderFilter = blockedSenderFilter,
                         ),
                 )
             }
         }
     val fallbackStarredThreads =
-        remember(isStarredTabActive, visibleThreads, starredMessages, visibleStarredMessages) {
+        remember(isStarredTabActive, visibleThreads, unblockedStarredMessages, visibleStarredMessages) {
             if (!isStarredTabActive) {
                 emptyList()
             } else {
                 selectFallbackStarredThreads(
                     visibleThreads = visibleThreads,
-                    allStarredMessages = starredMessages,
+                    allStarredMessages = unblockedStarredMessages,
                     visibleStarredMessages = visibleStarredMessages,
                 )
             }

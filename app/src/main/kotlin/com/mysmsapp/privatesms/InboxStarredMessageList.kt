@@ -62,6 +62,7 @@ internal data class StarredMessageFilterCriteria(
     val unreadOnly: Boolean = false,
     val draftsOnly: Boolean = false,
     val pendingUnstarredMessageIds: Set<String> = emptySet(),
+    val blockedSenderFilter: InboxBlockedSenderFilter = InboxBlockedSenderFilter.EMPTY,
 )
 
 /**
@@ -307,6 +308,7 @@ internal fun filterVisibleStarredMessages(
     return starredMessages
         .asSequence()
         .filter { item -> item.messageId !in criteria.pendingUnstarredMessageIds }
+        .filterNot { item -> criteria.blockedSenderFilter.isBlockedSingleSender(item.senderAddress) }
         .filter { item ->
             val parentThread =
                 findParentThreadForStarredMessage(
