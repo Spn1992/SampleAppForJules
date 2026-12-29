@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.math.BigInteger
 import java.util.Locale
@@ -94,6 +95,108 @@ internal fun resolveEffectiveTransactionOverlay(
         annotation = annotation,
         ruleActions = compiledRuleIndex?.resolveActions(transaction),
     )
+
+/**
+ * Pure read-time projection of settled transactions for merchant-keyed budget, rollover, and
+ * background alert aggregation.
+ *
+ * - [projectedTransactions] applies `renameMerchantTo` to both [FinancialTransaction.merchantDisplayName]
+ *   and [FinancialTransaction.merchantNormalized] (canonicalized with
+ *   [PassbookMonthlyBudgetEntity.normalizeMerchantKey]) while keeping [FinancialTransaction.merchantRaw]
+ *   intact.
+ * - [effectiveAnnotations] reflects rule-based `excludeFromSpend` (respecting manual
+ *   [TransactionAnnotation.excludeFromSpendOverride] opt-outs) and optional rule tags.
+ */
+internal data class EffectiveMerchantBudgetProjection(
+    val projectedTransactions: List<FinancialTransaction>,
+    val effectiveAnnotations: Map<String, TransactionAnnotation>,
+)
+
+/**
+ * Projects [transaction] with [renameMerchantTo] applied to both [FinancialTransaction.merchantDisplayName]
+ * and [FinancialTransaction.merchantNormalized] so [PassbookAnalyticsCalculator.resolveTransactionMerchantKey]
+ * and [PassbookAnalyticsCalculator.resolveTransactionMerchantDisplay] aggregate under the renamed merchant
+ * while preserving [FinancialTransaction.merchantRaw].
+ *
+ * Callers must run merchant rule matching and categorization against the original unprojected
+ * [FinancialTransaction] before applying this projection.
+ */
+internal fun projectTransactionForMerchantRename(
+    transaction: FinancialTransaction,
+    renameMerchantTo: String?,
+): FinancialTransaction {
+    val rename = renameMerchantTo?.trim()?.takeIf { it.isNotEmpty() } ?: return transaction
+    val normalizedRename = PassbookMonthlyBudgetEntity.normalizeMerchantKey(rename)
+    return if (transaction.merchantDisplayName == rename && transaction.merchantNormalized == normalizedRename) {
+        transaction
+    } else {
+        transaction.copy(
+            merchantDisplayName = rename,
+            merchantNormalized = normalizedRename,
+        )
+    }
+}
+
+/**
+ * Projects raw [transactions] and [manualAnnotations] through [compiledRuleIndex] for merchant-keyed
+ * budget, rollover, and background alert aggregation.
+ */
+internal fun effectiveMerchantBudgetTransactions(
+    transactions: List<FinancialTransaction>,
+    manualAnnotations: Map<String, TransactionAnnotation>,
+    compiledRuleIndex: CompiledMerchantRuleIndex,
+    includeRuleTags: Boolean = false,
+): EffectiveMerchantBudgetProjection {
+    if (transactions.isEmpty() || compiledRuleIndex.isEmpty()) {
+        return EffectiveMerchantBudgetProjection(
+            projectedTransactions = transactions,
+            effectiveAnnotations = manualAnnotations,
+        )
+    }
+    var updatedAnnotations: MutableMap<String, TransactionAnnotation>? = null
+    var renamedTransactions: ArrayList<FinancialTransaction>? = null
+    transactions.forEachIndexed { index, txn ->
+        val actions = compiledRuleIndex.resolveActions(txn)
+        val effectiveAnnotation =
+            resolveBudgetOverlayAnnotation(
+                txn = txn,
+                manual = manualAnnotations[txn.id],
+                actions = actions,
+                includeRuleTags = includeRuleTags,
+            )
+        if (effectiveAnnotation != null) {
+            val target = updatedAnnotations ?: LinkedHashMap(manualAnnotations).also { updatedAnnotations = it }
+            target[txn.id] = effectiveAnnotation
+        }
+        val projected = projectTransactionForMerchantRename(txn, actions?.normalizedRenameMerchantTo)
+        if (projected !== txn && renamedTransactions == null) {
+            renamedTransactions =
+                ArrayList<FinancialTransaction>(transactions.size).apply {
+                    for (i in 0 until index) {
+                        add(transactions[i])
+                    }
+                }
+        }
+        renamedTransactions?.add(projected)
+    }
+    return EffectiveMerchantBudgetProjection(
+        projectedTransactions = renamedTransactions ?: transactions,
+        effectiveAnnotations = updatedAnnotations ?: manualAnnotations,
+    )
+}
+
+private fun resolveBudgetOverlayAnnotation(
+    txn: FinancialTransaction,
+    manual: TransactionAnnotation?,
+    actions: PassbookMerchantRuleActions?,
+    includeRuleTags: Boolean,
+): TransactionAnnotation? {
+    if (actions == null) return null
+    val overlay = resolveEffectiveTransactionOverlay(txn, manual, actions)
+    val shouldUpdate = overlay.isExcludedByRule || (includeRuleTags && overlay.ruleTagsAdded.isNotEmpty())
+    if (!shouldUpdate) return null
+    return overlay.toEffectiveAnnotation(txn.id, manual)?.takeIf { it != manual }
+}
 
 internal fun mergeTransactionTagsCaseInsensitive(
     manualTags: List<String>,

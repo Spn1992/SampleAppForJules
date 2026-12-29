@@ -33,10 +33,12 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +56,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -417,7 +420,7 @@ class PassbookDerivedCache {
         val manualCashExpenses: List<ManualCashExpense>,
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
-        val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+        val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions>,
         val customCategories: List<PassbookCustomCategory>,
         val transactionAnnotations: Map<String, TransactionAnnotation>,
         val refundLinks: List<RefundLink>,
@@ -1786,8 +1789,9 @@ class PassbookDerivedCache {
             }
         }
         if (renamedSettledActivity != null) {
-            val rename = actions?.renameMerchantTo
-            renamedSettledActivity.add(if (rename != null) txn.copy(merchantDisplayName = rename) else txn)
+            renamedSettledActivity.add(
+                projectTransactionForMerchantRename(txn, actions?.normalizedRenameMerchantTo),
+            )
         }
     }
 
@@ -2068,6 +2072,7 @@ class PassbookDerivedCache {
                 manualCashExpenses = state.manualCashExpenses,
                 merchantCategoryRules = state.merchantCategoryRules,
                 merchantPatternRules = state.merchantPatternRules,
+                exactMerchantRuleActions = state.exactMerchantRuleActions,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
                 refundLinks = state.refundLinks,
@@ -2094,6 +2099,7 @@ class PassbookDerivedCache {
                     categoryKeyOverrides = effectiveKeyOverrides,
                     merchantCategoryRules = state.merchantCategoryRules,
                     merchantPatternRules = state.merchantPatternRules,
+                    exactMerchantRuleActions = state.exactMerchantRuleActions,
                     customCategories = state.customCategories,
                     transactionAnnotations = state.transactionAnnotations,
                     refundLinks = state.refundLinks,
@@ -3704,7 +3710,25 @@ class PassbookViewModel(
     @Volatile
     private var hasManualHideBalancesToggle: Boolean = false
 
+    private data class FullSettledExportCacheKey(
+        val ledgerRevision: Long,
+        val baseGeneration: Long,
+        val csvBatches: List<CsvImportBatchSummary>,
+        val manualCashExpenses: List<ManualCashExpense>,
+        val hiddenAccountIds: Set<String>,
+    )
+
+    private data class FullSettledExportSnapshotEntry(
+        val key: FullSettledExportCacheKey,
+        val createdAtNanos: Long,
+        val deferred: Deferred<List<FinancialTransaction>>,
+    )
+
     private val baseSummaryGeneration = AtomicLong(0L)
+    private val exportLedgerRevision = AtomicLong(0L)
+    private val fullSettledExportCacheLock = Any()
+    private var pendingFullSettledExportSnapshot: FullSettledExportSnapshotEntry? = null
+    internal var exportSnapshotClockNanos: () -> Long = System::nanoTime
     private val bulkFeedbackSequence = AtomicLong(0L)
     private val initialEmptyBaseSummary = PassbookUiState.empty().summary
     private val initialEffectiveRefTime = initialReferenceTimeMillis ?: System.currentTimeMillis()
@@ -3940,6 +3964,7 @@ class PassbookViewModel(
         sourceSmsLookupJob?.cancel()
         fullSettledExportCountJob?.cancel()
         fullSettledExportCountJob = null
+        clearPendingFullSettledExportSnapshot(cancel = true)
         customSmsDiagnosticsJob?.cancel()
         customSmsDiagnosticsJob = null
         clearCsvImportSession()
@@ -4902,6 +4927,7 @@ class PassbookViewModel(
         baseState: BaseLedgerState,
     ) {
         if (startedGeneration != baseSummaryGeneration.get()) return
+        invalidatePendingFullSettledExportSnapshot()
         val currentBase = baseSummaryFlow.value
         val isEquivalent =
             currentBase.isHydrated &&
@@ -5076,18 +5102,30 @@ class PassbookViewModel(
         local: LocalSummaryAdjustments,
     ): List<FinancialTransaction>? {
         if (baseForecastSettledActivity == null) return null
+        return applyLocalAdjustmentsToSettledActivity(
+            baseSettledActivity = baseForecastSettledActivity,
+            manualExpenses = local.manualExpenses,
+            hiddenAccountIds = local.hiddenAccountIds,
+        )
+    }
+
+    private fun applyLocalAdjustmentsToSettledActivity(
+        baseSettledActivity: List<FinancialTransaction>,
+        manualExpenses: List<ManualCashExpense>,
+        hiddenAccountIds: Set<String>,
+    ): List<FinancialTransaction> {
         val merged =
-            if (local.manualExpenses.isEmpty()) {
-                baseForecastSettledActivity
+            if (manualExpenses.isEmpty()) {
+                baseSettledActivity
             } else {
                 val sortedManualTxns =
-                    ensureDescendingByTimestamp(local.manualExpenses.map { it.toFinancialTransaction() })
-                mergeDescendingByTimestamp(baseForecastSettledActivity, sortedManualTxns)
+                    ensureDescendingByTimestamp(manualExpenses.map { it.toFinancialTransaction() })
+                mergeDescendingByTimestamp(baseSettledActivity, sortedManualTxns)
             }
-        return if (local.hiddenAccountIds.isEmpty()) {
+        return if (hiddenAccountIds.isEmpty()) {
             merged
         } else {
-            merged.filterNot { it.accountId in local.hiddenAccountIds }
+            merged.filterNot { it.accountId in hiddenAccountIds }
         }
     }
 
@@ -7839,10 +7877,11 @@ class PassbookViewModel(
         }
         if (repository != null) {
             val snapshot = _uiState.value
+            val entry = getOrStartPendingFullSettledExportSnapshot(snapshot)
             fullSettledExportCountJob =
                 viewModelScope.launch(ioDispatcher) {
                     try {
-                        val fullSettled = loadFullSettledTransactionsForExport(snapshot)
+                        val fullSettled = entry.deferred.await()
                         _uiState.update { current ->
                             if (current.isFinanceLocked || isFinanceCurrentlyLocked() || !current.showExportCsvDialog) {
                                 current
@@ -7853,6 +7892,7 @@ class PassbookViewModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
+                        clearPendingFullSettledExportSnapshotIfMatches(entry, cancel = false)
                         // Keep fallback count from summary.settledActivity.size if snapshot loading fails.
                     }
                 }
@@ -7874,6 +7914,121 @@ class PassbookViewModel(
         _uiState.update { it.copy(csvExportFeedbackMessage = null, csvExportFeedback = null) }
     }
 
+    private fun currentFullSettledExportCacheKey(): FullSettledExportCacheKey =
+        FullSettledExportCacheKey(
+            ledgerRevision = exportLedgerRevision.get(),
+            baseGeneration = baseSummaryFlow.value.generation,
+            csvBatches = csvImportStore.recentBatches.value,
+            manualCashExpenses = localMetadataStore.manualCashExpenses.value,
+            hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+        )
+
+    private fun isExportSnapshotEntryFresh(
+        entry: FullSettledExportSnapshotEntry,
+        expectedKey: FullSettledExportCacheKey,
+        nowNanos: Long,
+    ): Boolean =
+        entry.key == expectedKey &&
+            !entry.deferred.isCancelled &&
+            (nowNanos - entry.createdAtNanos) in 0L..FULL_SETTLED_EXPORT_CACHE_TTL_NANOS
+
+    private fun getOrStartPendingFullSettledExportSnapshot(snapshot: PassbookUiState): FullSettledExportSnapshotEntry {
+        val key = currentFullSettledExportCacheKey()
+        val nowNanos = exportSnapshotClockNanos()
+        var staleToCancel: Deferred<List<FinancialTransaction>>? = null
+        val entry =
+            synchronized(fullSettledExportCacheLock) {
+                val existing = pendingFullSettledExportSnapshot
+                if (existing != null && isExportSnapshotEntryFresh(existing, key, nowNanos)) {
+                    return existing
+                }
+                staleToCancel = existing?.deferred
+                val deferred =
+                    viewModelScope.async(ioDispatcher) {
+                        loadFullSettledTransactionsForExport(snapshot)
+                    }
+                FullSettledExportSnapshotEntry(
+                    key = key,
+                    createdAtNanos = nowNanos,
+                    deferred = deferred,
+                ).also { created ->
+                    pendingFullSettledExportSnapshot = created
+                }
+            }
+        staleToCancel?.cancel()
+        entry.deferred.invokeOnCompletion { cause ->
+            if (cause != null) {
+                clearPendingFullSettledExportSnapshotIfMatches(entry, cancel = false)
+            }
+        }
+        return entry
+    }
+
+    private fun invalidatePendingFullSettledExportSnapshot() {
+        exportLedgerRevision.incrementAndGet()
+        clearPendingFullSettledExportSnapshot(cancel = true)
+    }
+
+    private fun clearPendingFullSettledExportSnapshot(cancel: Boolean) {
+        val previous =
+            synchronized(fullSettledExportCacheLock) {
+                val existing = pendingFullSettledExportSnapshot
+                pendingFullSettledExportSnapshot = null
+                existing
+            }
+        if (cancel) {
+            previous?.deferred?.cancel()
+        }
+    }
+
+    private fun clearPendingFullSettledExportSnapshotIfMatches(
+        entry: FullSettledExportSnapshotEntry,
+        cancel: Boolean,
+    ) {
+        val removed =
+            synchronized(fullSettledExportCacheLock) {
+                if (pendingFullSettledExportSnapshot === entry) {
+                    pendingFullSettledExportSnapshot = null
+                    true
+                } else {
+                    false
+                }
+            }
+        if (removed && cancel) {
+            entry.deferred.cancel()
+        }
+    }
+
+    private suspend fun resolveFullSettledTransactionsForExport(snapshot: PassbookUiState): List<FinancialTransaction>? {
+        if (repository == null) return snapshot.summary.settledActivity
+        val expectedKey = currentFullSettledExportCacheKey()
+        val nowNanos = exportSnapshotClockNanos()
+        val reusableEntry =
+            synchronized(fullSettledExportCacheLock) {
+                val existing = pendingFullSettledExportSnapshot
+                if (existing != null && isExportSnapshotEntryFresh(existing, expectedKey, nowNanos)) {
+                    existing
+                } else {
+                    pendingFullSettledExportSnapshot = null
+                    existing?.deferred?.cancel()
+                    null
+                }
+            }
+        if (reusableEntry != null) {
+            try {
+                return reusableEntry.deferred.await()
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                if (isFinanceCurrentlyLocked()) {
+                    return null
+                }
+            } finally {
+                clearPendingFullSettledExportSnapshotIfMatches(reusableEntry, cancel = false)
+            }
+        }
+        return loadFullSettledTransactionsForExport(snapshot)
+    }
+
     private suspend fun loadFullSettledTransactionsForExport(snapshot: PassbookUiState): List<FinancialTransaction> {
         val repo = repository ?: return snapshot.summary.settledActivity
         return withContext(ioDispatcher) {
@@ -7882,22 +8037,16 @@ class PassbookViewModel(
             val allTransactions =
                 mergeDescendingByTimestamp(smsTransactions, ensureDescendingByTimestamp(importedTransactions))
             val allOverrides = repo.getUserOverridesSnapshot()
-            val baseSummary =
-                engine.buildSummaryFromPersistedRows(
+            val baseSettled =
+                engine.buildSettledActivityFromPersistedRows(
                     transactions = allTransactions,
                     userOverrides = allOverrides,
-                    referenceTimeEpochMillis = snapshot.referenceTimeMillis,
                 )
-            val (adjustedSummary, _) =
-                applyLocalAdjustmentsToSummary(
-                    baseSummary = baseSummary,
-                    manualExpenses = localMetadataStore.manualCashExpenses.value,
-                    hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
-                    referenceTimeMillis = snapshot.referenceTimeMillis,
-                    monthLabelOverride = null,
-                    financialMonthStartDay = localMetadataStore.financialMonthStartDay.value,
-                )
-            adjustedSummary.settledActivity
+            applyLocalAdjustmentsToSettledActivity(
+                baseSettledActivity = baseSettled,
+                manualExpenses = localMetadataStore.manualCashExpenses.value,
+                hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+            )
         }
     }
 
@@ -8496,8 +8645,13 @@ class PassbookViewModel(
                     withContext(ioDispatcher) {
                         val transactions =
                             when (scope) {
-                                PassbookCsvExportScope.ACTIVE_FILTERED -> snapshot.filteredSettledActivity
-                                PassbookCsvExportScope.FULL_SETTLED -> loadFullSettledTransactionsForExport(snapshot)
+                                PassbookCsvExportScope.ACTIVE_FILTERED -> {
+                                    clearPendingFullSettledExportSnapshot(cancel = true)
+                                    snapshot.filteredSettledActivity
+                                }
+                                PassbookCsvExportScope.FULL_SETTLED ->
+                                    resolveFullSettledTransactionsForExport(snapshot)
+                                        ?: return@withContext EXPORT_ABORTED_LOCKED
                             }
                         if (isFinanceCurrentlyLocked()) {
                             return@withContext EXPORT_ABORTED_LOCKED
@@ -8930,6 +9084,7 @@ class PassbookViewModel(
         internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
         internal const val CREDIT_CARD_CYCLE_LOOKBACK_MONTHS: Long = 2L
         private const val EXPORT_ABORTED_LOCKED: Int = -1
+        internal const val FULL_SETTLED_EXPORT_CACHE_TTL_NANOS: Long = 120_000_000_000L
     }
 }
 

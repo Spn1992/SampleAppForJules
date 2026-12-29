@@ -222,25 +222,27 @@ object BudgetRolloverHistoryResolver {
             )
         }
 
-        val manualCategories =
-            input.manualCashExpenses
-                .mapNotNull { exp -> exp.category?.let { exp.id to it } }
-                .toMap()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(input.refundLinks)
         val compiledRuleIndex = compileMerchantRuleIndex(input)
-        val effectiveAnnotations =
-            resolveEffectiveAnnotationsForRollover(
+        val projection =
+            effectiveMerchantBudgetTransactions(
                 transactions = eligibleTransactions,
                 manualAnnotations = input.transactionAnnotations,
                 compiledRuleIndex = compiledRuleIndex,
             )
+        val categorizer =
+            wrapCategorizerForRawTransactions(
+                eligibleTransactions = eligibleTransactions,
+                projectedTransactions = projection.projectedTransactions,
+                baseCategorizer = buildAllAccountsCategorizer(input, compiledRuleIndex),
+            )
         val snapshots =
             PassbookAnalyticsCalculator.computeHistoricalMonthlySpend(
-                settledActivity = eligibleTransactions,
+                settledActivity = projection.projectedTransactions,
                 lookbackMonths = input.lookbackMonths.filter { it in loadedLookbackMonths },
                 selectedAccountId = null,
-                categorizer = buildAllAccountsCategorizer(input, manualCategories, compiledRuleIndex),
-                annotations = effectiveAnnotations,
+                categorizer = categorizer,
+                annotations = projection.effectiveAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 customCategories = input.customCategories,
                 financialMonthStartDay = normalizedStartDay,
@@ -262,36 +264,24 @@ object BudgetRolloverHistoryResolver {
             exactRuleActions = input.exactMerchantRuleActions,
         )
 
-    private fun resolveEffectiveAnnotationsForRollover(
-        transactions: List<FinancialTransaction>,
-        manualAnnotations: Map<String, TransactionAnnotation>,
-        compiledRuleIndex: CompiledMerchantRuleIndex,
-    ): Map<String, TransactionAnnotation> {
-        if (compiledRuleIndex.isEmpty()) return manualAnnotations
-        var updated: MutableMap<String, TransactionAnnotation>? = null
-        for (txn in transactions) {
-            val ruleActions = compiledRuleIndex.resolveActions(txn) ?: continue
-            if (!ruleActions.excludeFromSpend) continue
-            val manual = manualAnnotations[txn.id]
-            val effective =
-                resolveEffectiveTransactionOverlay(
-                    transaction = txn,
-                    annotation = manual,
-                    ruleActions = ruleActions,
-                ).toEffectiveAnnotation(txn.id, manual)
-            if (effective != null && effective != manual) {
-                val target = updated ?: LinkedHashMap(manualAnnotations).also { updated = it }
-                target[txn.id] = effective
-            }
-        }
-        return updated ?: manualAnnotations
+    private fun wrapCategorizerForRawTransactions(
+        eligibleTransactions: List<FinancialTransaction>,
+        projectedTransactions: List<FinancialTransaction>,
+        baseCategorizer: (FinancialTransaction) -> PassbookResolvedCategory,
+    ): (FinancialTransaction) -> PassbookResolvedCategory {
+        if (projectedTransactions === eligibleTransactions) return baseCategorizer
+        val rawById = eligibleTransactions.associateBy { it.id }
+        return { txn -> baseCategorizer(rawById[txn.id] ?: txn) }
     }
 
     private fun buildAllAccountsCategorizer(
         input: RolloverHistoryResolutionInput,
-        manualCategories: Map<String, PassbookExpenseCategory>,
         compiledRuleIndex: CompiledMerchantRuleIndex,
     ): (FinancialTransaction) -> PassbookResolvedCategory {
+        val manualCategories =
+            input.manualCashExpenses
+                .mapNotNull { exp -> exp.category?.let { exp.id to it } }
+                .toMap()
         val customCategoriesById =
             if (input.customCategories.isEmpty()) emptyMap() else input.customCategories.associateBy { it.id }
         val validCustomIds = customCategoriesById.keys

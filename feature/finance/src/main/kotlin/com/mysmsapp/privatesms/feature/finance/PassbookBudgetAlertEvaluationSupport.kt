@@ -305,23 +305,31 @@ object PassbookBudgetAlertEvaluationSupport {
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks)
         val customCategoriesById = customMeta.customCategories.associateBy { it.id }
         val compiledRuleIndex = compileAlertRuleIndex(customMeta)
+        val projection =
+            effectiveMerchantBudgetTransactions(
+                transactions = eligibleTransactions,
+                manualAnnotations = localMeta.annotations,
+                compiledRuleIndex = compiledRuleIndex,
+            )
         var netSpendPaise = 0L
         val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
         val merchantTotalsByKeyPaise = LinkedHashMap<String, Long>()
         val merchantDisplayNamesByKey = LinkedHashMap<String, String>()
-        for (txn in eligibleTransactions) {
-            val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
+        for (index in eligibleTransactions.indices) {
+            val rawTxn = eligibleTransactions[index]
+            val projectedTxn = projection.projectedTransactions[index]
+            val overrideKey =
+                categoryKeyOverrides[rawTxn.id] ?: manualCategories[rawTxn.id]?.let(PassbookCategoryKey::of)
             val resolvedKey =
-                PassbookExpenseCategorizer.categorizeKey(txn, overrideKey, compiledRuleIndex, validCustomIds)
+                PassbookExpenseCategorizer.categorizeKey(rawTxn, overrideKey, compiledRuleIndex, validCustomIds)
             val allocations =
                 resolveCategoryAllocationsInrPaise(
-                    transaction = txn,
-                    annotation = localMeta.annotations[txn.id],
+                    transaction = rawTxn,
+                    annotation = projection.effectiveAnnotations[rawTxn.id],
                     fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById),
                     customCategoriesById = customCategoriesById,
-                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                    linkedRefundPaise = refundTotalsByDebitId[rawTxn.id] ?: 0L,
                     offlineFxRates = localMeta.offlineFxRates,
-                    ruleExcludedFromSpend = compiledRuleIndex.resolveActions(txn)?.excludeFromSpend == true,
                 )
             var txnEffectiveSpend = 0L
             for (allocation in allocations) {
@@ -331,7 +339,7 @@ object PassbookBudgetAlertEvaluationSupport {
                     (categoryTotalsByKeyPaise[allocation.categoryKey] ?: 0L) + allocation.amountPaise
             }
             if (txnEffectiveSpend > 0L) {
-                recordMerchantSpend(txn, txnEffectiveSpend, merchantTotalsByKeyPaise, merchantDisplayNamesByKey)
+                recordMerchantSpend(projectedTxn, txnEffectiveSpend, merchantTotalsByKeyPaise, merchantDisplayNamesByKey)
             }
         }
         return AggregatedMonthlySpend(
