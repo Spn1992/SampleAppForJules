@@ -8,10 +8,12 @@ import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ReminderEntity
+import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.ReminderPaymentRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderScheduleRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
@@ -247,7 +249,10 @@ internal fun KeywordSortingRuleEntity.toKeywordSortingRuleBackupRecord(): Keywor
         updatedAtEpochMs = updatedAtEpochMs,
     )
 
-internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEntity> = emptyList()): ReminderRecord =
+internal fun ReminderEntity.toReminderRecord(
+    schedules: List<ReminderScheduleEntity> = emptyList(),
+    payments: List<ReminderPaymentEntity> = emptyList(),
+): ReminderRecord =
     ReminderRecord(
         id = reminderId,
         title = title,
@@ -267,13 +272,30 @@ internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEnt
                     snoozedUntilMillis = sched.snoozedUntilMillis,
                 )
             },
+        payments =
+            payments.map { payment ->
+                ReminderPaymentRecord(
+                    paymentId = payment.paymentId,
+                    amountPaise = payment.amountPaise,
+                    paidAtEpochMillis = payment.paidAtEpochMillis,
+                    sourceType = payment.sourceType,
+                    note = payment.note,
+                    linkedTransactionId = payment.linkedTransactionId,
+                    cycleEventEpochMillis = payment.cycleEventEpochMillis,
+                    createdAtEpochMillis = payment.createdAtEpochMillis,
+                )
+            },
         lastReconciledPaymentEpochMillis = lastReconciledPaymentEpochMillis,
         lastReconciledTransactionId = lastReconciledTransactionId,
         matchedTransactionId = matchedTransactionId,
         deliveryStage = deliveryStage,
     )
 
-internal fun ReminderWithSchedules.toReminderRecord(): ReminderRecord = reminder.toReminderRecord(schedules)
+internal fun ReminderWithSchedules.toReminderRecord(): ReminderRecord =
+    reminder.toReminderRecord(
+        schedules = schedules,
+        payments = payments,
+    )
 
 internal fun FinancialTransactionEntity.toFinanceTransactionRecord(account: FinancialAccountEntity? = null): FinanceTransactionRecord =
     FinanceTransactionRecord(

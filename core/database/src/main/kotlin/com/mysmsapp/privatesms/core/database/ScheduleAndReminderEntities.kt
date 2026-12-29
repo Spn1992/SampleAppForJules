@@ -540,6 +540,23 @@ interface ReminderScheduleDao {
         }
     }
 
+    @Transaction
+    suspend fun upsertRemindersWithSchedulesAndPaymentsBatch(
+        reminders: List<ReminderEntity>,
+        schedules: List<ReminderScheduleEntity>,
+        payments: List<ReminderPaymentEntity>,
+    ) {
+        if (reminders.isNotEmpty()) {
+            upsertReminders(reminders)
+        }
+        if (schedules.isNotEmpty()) {
+            upsertSchedules(schedules)
+        }
+        if (payments.isNotEmpty()) {
+            insertReminderPaymentsIgnoreConflict(payments)
+        }
+    }
+
     @Query("SELECT * FROM reminder_schedules WHERE reminder_id IN (:reminderIds)")
     suspend fun getSchedulesByReminderIds(reminderIds: List<String>): List<ReminderScheduleEntity>
 
