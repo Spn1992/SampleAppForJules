@@ -5963,6 +5963,18 @@ class PassbookViewModel(
         syncManualRecurringStateAndProcessDue()
     }
 
+    fun undoSkipDueManualRecurringOccurrence(dueOccurrence: DueManualRecurringOccurrence) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val unskipped =
+            manualRecurringStore.unskipOccurrence(
+                templateId = dueOccurrence.template.id,
+                dueDate = dueOccurrence.dueDate,
+            )
+        if (unskipped) {
+            syncManualRecurringStateAndProcessDue()
+        }
+    }
+
     fun refreshDueManualRecurringOccurrences(referenceTimeMillisOverride: Long? = null) {
         processDueManualRecurringOccurrences(referenceTimeMillisOverride = referenceTimeMillisOverride)
     }

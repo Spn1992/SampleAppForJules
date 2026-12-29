@@ -12,16 +12,23 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -30,6 +37,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -38,6 +47,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.LocalDate
@@ -59,6 +69,7 @@ object PassbookManualRecurringTestTags {
     const val END_DATE_BUTTON = "passbook_manual_recurring_end_date_btn"
     const val END_DATE_VALUE = "passbook_manual_recurring_end_date_val"
     const val END_DATE_CLEAR_BUTTON = "passbook_manual_recurring_end_date_clear_btn"
+    const val END_DATE_ERROR = "passbook_manual_recurring_end_date_error"
     const val DATE_PICKER_CONFIRM = "passbook_manual_recurring_date_picker_confirm"
     const val DATE_PICKER_CANCEL = "passbook_manual_recurring_date_picker_cancel"
     const val REMAINING_COUNT_INPUT = "passbook_manual_recurring_remaining_input"
@@ -95,6 +106,68 @@ object PassbookManualRecurringTestTags {
 }
 
 private const val MAX_REMAINING_OCCURRENCES = 600
+
+internal data class PendingManualRecurringSkipFeedback(
+    val id: Long,
+    val occurrence: DueManualRecurringOccurrence,
+)
+
+@Composable
+internal fun rememberPassbookManualRecurringSkipHandler(
+    isFinanceLocked: Boolean,
+    snackbarHostState: SnackbarHostState,
+    onSkipOccurrence: (DueManualRecurringOccurrence) -> Unit,
+    onUndoSkipOccurrence: (DueManualRecurringOccurrence) -> Unit,
+): (DueManualRecurringOccurrence) -> Unit {
+    val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
+    var nextFeedbackId by remember { mutableLongStateOf(0L) }
+    var pendingFeedback by remember { mutableStateOf<PendingManualRecurringSkipFeedback?>(null) }
+    val latestIsFinanceLocked by rememberUpdatedState(isFinanceLocked)
+    val latestOnSkip by rememberUpdatedState(onSkipOccurrence)
+    val latestOnUndo by rememberUpdatedState(onUndoSkipOccurrence)
+
+    LaunchedEffect(pendingFeedback?.id) {
+        val feedback = pendingFeedback ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val message =
+            resources.getString(
+                R.string.passbook_manual_recurring_skipped_snackbar,
+                feedback.occurrence.template.merchantName,
+            )
+        val undoLabel = resources.getString(R.string.passbook_bulk_undo_action)
+        val result =
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
+                message = message,
+                actionLabel = undoLabel,
+            )
+        if (result == SnackbarResult.ActionPerformed && !latestIsFinanceLocked) {
+            latestOnUndo(feedback.occurrence)
+        }
+        if (pendingFeedback?.id == feedback.id) {
+            pendingFeedback = null
+        }
+    }
+
+    LaunchedEffect(isFinanceLocked) {
+        if (isFinanceLocked) {
+            pendingFeedback = null
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    return remember {
+        { due ->
+            if (!latestIsFinanceLocked) {
+                latestOnSkip(due)
+                nextFeedbackId += 1L
+                pendingFeedback = PendingManualRecurringSkipFeedback(id = nextFeedbackId, occurrence = due)
+            }
+        }
+    }
+}
 
 internal fun parseOptionalRemainingCount(rawText: String): Pair<Boolean, Int?> {
     val trimmed = rawText.trim()
@@ -275,6 +348,7 @@ internal fun ManualRecurringScheduleFields(
     remainingCountText: String,
     onRemainingCountChange: (String) -> Unit,
     showRemainingError: Boolean,
+    showEndDateError: Boolean = false,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -299,6 +373,14 @@ internal fun ManualRecurringScheduleFields(
             valueTextTestTag = PassbookManualRecurringTestTags.END_DATE_VALUE,
             zoneId = PassbookManualRecurringScheduleEngine.INDIA_ZONE,
         )
+        if (showEndDateError) {
+            AccessibleInlineStatusText(
+                text = stringResource(R.string.passbook_manual_recurring_end_date_error),
+                style = MaterialTheme.typography.bodySmall,
+                tone = AccessibleInlineStatusTone.Error,
+                modifier = Modifier.testTag(PassbookManualRecurringTestTags.END_DATE_ERROR),
+            )
+        }
         if (endDate != null) {
             TextButton(
                 onClick = onClearEndDate,
@@ -500,6 +582,7 @@ internal fun PassbookManualRecurringTemplateSheet(
     var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
     var showRemainingError by remember(stateKey) { mutableStateOf(false) }
+    val showEndDateError = endDate?.isBefore(startDate) == true
 
     val hasUnsavedChanges =
         amountState.isDirty ||
@@ -541,8 +624,8 @@ internal fun PassbookManualRecurringTemplateSheet(
             showAmountError = paise == null
             showMerchantError = trimmedMerchant.isEmpty()
             showRemainingError = !remainingValid
-            if (paise != null && trimmedMerchant.isNotEmpty() && remainingValid) {
-                val effectiveEndDate = endDate?.takeIf { !it.isBefore(startDate) }
+            val scheduleValid = remainingValid && !showEndDateError
+            if (paise != null && trimmedMerchant.isNotEmpty() && scheduleValid) {
                 val template =
                     if (existingTemplate != null) {
                         existingTemplate.copy(
@@ -554,7 +637,7 @@ internal fun PassbookManualRecurringTemplateSheet(
                             tags = parseTransactionTags(tagsText),
                             cadence = selectedCadence,
                             startDate = startDate,
-                            endDate = effectiveEndDate,
+                            endDate = endDate,
                             remainingCount = parsedRemaining,
                             postingMode = selectedPostingMode,
                             lifecycleState = selectedLifecycle,
@@ -653,6 +736,7 @@ internal fun PassbookManualRecurringTemplateSheet(
                 showRemainingError = false
             },
             showRemainingError = showRemainingError,
+            showEndDateError = showEndDateError,
         )
 
         if (isEditing) {

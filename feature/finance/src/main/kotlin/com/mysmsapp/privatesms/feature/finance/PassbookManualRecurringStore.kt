@@ -51,6 +51,11 @@ interface PassbookManualRecurringStore {
     }
 
     fun recordOccurrencesProcessedBatch(entries: List<ProcessedManualRecurringEntry>)
+
+    fun unskipOccurrence(
+        templateId: String,
+        dueDate: LocalDate,
+    ): Boolean = false
 }
 
 class InMemoryPassbookManualRecurringStore(
@@ -137,6 +142,35 @@ class InMemoryPassbookManualRecurringStore(
                 }
             }
         }
+    }
+
+    override fun unskipOccurrence(
+        templateId: String,
+        dueDate: LocalDate,
+    ): Boolean {
+        val normalizedId = templateId.trim()
+        if (normalizedId.isEmpty()) return false
+        val key = PassbookManualRecurringScheduleEngine.occurrenceKey(normalizedId, dueDate)
+        val existing = _occurrences.value[key] ?: return false
+        if (existing.status != PassbookManualRecurringOccurrenceStatus.SKIPPED) return false
+        val now = clockMillis()
+        val updatedOccurrences = LinkedHashMap(_occurrences.value).apply { remove(key) }
+        _occurrences.value = updatedOccurrences
+        _templates.update { current ->
+            current.map { template ->
+                if (template.id == normalizedId) {
+                    revertTemplateAfterUnskippedOccurrence(
+                        template = template,
+                        unskippedDueDate = dueDate,
+                        processedKeys = updatedOccurrences.keys,
+                        nowMillis = now,
+                    )
+                } else {
+                    template
+                }
+            }
+        }
+        return true
     }
 
     fun clearAllInMemory() {
@@ -287,6 +321,47 @@ class RoomPassbookManualRecurringStore(
             }
         }
     }
+
+    override fun unskipOccurrence(
+        templateId: String,
+        dueDate: LocalDate,
+    ): Boolean {
+        val normalizedId = templateId.trim()
+        if (normalizedId.isEmpty()) return false
+        return coordinator.withLock {
+            val key = PassbookManualRecurringScheduleEngine.occurrenceKey(normalizedId, dueDate)
+            val existing = _occurrences.value[key] ?: return@withLock false
+            if (existing.status != PassbookManualRecurringOccurrenceStatus.SKIPPED) return@withLock false
+            val now = clockMillis()
+            val updatedOccurrences = LinkedHashMap(_occurrences.value).apply { remove(key) }
+            _occurrences.value = updatedOccurrences
+            var updatedTemplateEntity: PassbookManualRecurringTemplateEntity? = null
+            _templates.value =
+                _templates.value.map { template ->
+                    if (template.id == normalizedId) {
+                        val next =
+                            revertTemplateAfterUnskippedOccurrence(
+                                template = template,
+                                unskippedDueDate = dueDate,
+                                processedKeys = updatedOccurrences.keys,
+                                nowMillis = now,
+                            )
+                        updatedTemplateEntity = next.toEntity()
+                        next
+                    } else {
+                        template
+                    }
+                }
+            val entityToPersist = updatedTemplateEntity
+            coordinator.enqueuePersistLocked {
+                dao.unskipOccurrenceAtomically(
+                    occurrenceKey = key,
+                    updatedTemplate = entityToPersist,
+                )
+            }
+            true
+        }
+    }
 }
 
 private fun sanitizeManualRecurringTemplate(
@@ -359,6 +434,32 @@ private fun advanceTemplateAfterProcessedOccurrences(
             processedKeys = processedKeys,
         )
     val nextRemaining = template.remainingCount?.let { (it - applied.size).coerceAtLeast(0) }
+    return template.copy(
+        lastProcessedDueDate = nextLastProcessed,
+        remainingCount = nextRemaining,
+        updatedAtEpochMillis = nowMillis,
+    )
+}
+
+private fun revertTemplateAfterUnskippedOccurrence(
+    template: ManualRecurringTemplate,
+    unskippedDueDate: LocalDate,
+    processedKeys: Set<String>,
+    nowMillis: Long,
+): ManualRecurringTemplate {
+    val recomputedLastProcessed =
+        PassbookManualRecurringScheduleEngine.computeContiguousLastProcessedDueDate(
+            template = template.copy(lastProcessedDueDate = null),
+            processedKeys = processedKeys,
+        )
+    val existingWatermark = template.lastProcessedDueDate
+    val preserveEarlierLegacyWatermark =
+        existingWatermark != null &&
+            existingWatermark.isBefore(unskippedDueDate) &&
+            PassbookManualRecurringScheduleEngine.occurrenceKey(template.id, existingWatermark) !in processedKeys &&
+            (recomputedLastProcessed == null || recomputedLastProcessed.isBefore(existingWatermark))
+    val nextLastProcessed = if (preserveEarlierLegacyWatermark) existingWatermark else recomputedLastProcessed
+    val nextRemaining = template.remainingCount?.let { (it + 1).coerceAtMost(MAX_REMAINING_INSTALLMENTS) }
     return template.copy(
         lastProcessedDueDate = nextLastProcessed,
         remainingCount = nextRemaining,

@@ -325,6 +325,7 @@ fun PassbookScreen(
         (DueManualRecurringOccurrence, ManualCashExpense, PassbookCategoryKey?) -> Unit
     )? = null,
     onSkipDueManualRecurringOccurrence: ((DueManualRecurringOccurrence) -> Unit)? = null,
+    onUndoSkipDueManualRecurringOccurrence: ((DueManualRecurringOccurrence) -> Unit)? = null,
     onSaveOfflineFxRate: ((String, Long) -> Unit)? = null,
     onRemoveOfflineFxRate: ((String) -> Unit)? = null,
     onSaveTransactionBilledInrOverride: ((String, Long?) -> Unit)? = null,
@@ -650,6 +651,15 @@ fun PassbookScreen(
                     postedExpenseId = null,
                 ),
             )
+        }
+    val effectiveOnUndoSkipDueManualRecurringOccurrence: (DueManualRecurringOccurrence) -> Unit =
+        onUndoSkipDueManualRecurringOccurrence ?: { due ->
+            if (!state.isFinanceLocked) {
+                PassbookManualRecurringStoreRegistry.getOrCreate(context).unskipOccurrence(
+                    templateId = due.template.id,
+                    dueDate = due.dueDate,
+                )
+            }
         }
     val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
         onSaveManualCashExpense ?: { expense ->
@@ -1386,6 +1396,13 @@ fun PassbookScreen(
             localBulkFeedback = null
         }
     }
+    val handleSkipDueManualRecurringOccurrence =
+        rememberPassbookManualRecurringSkipHandler(
+            isFinanceLocked = state.isFinanceLocked,
+            snackbarHostState = snackbarHostState,
+            onSkipOccurrence = effectiveOnSkipDueManualRecurringOccurrence,
+            onUndoSkipOccurrence = effectiveOnUndoSkipDueManualRecurringOccurrence,
+        )
     LaunchedEffect(state.isFinanceLocked) {
         if (state.isFinanceLocked) {
             showBulkCategorySheet = false
@@ -2388,7 +2405,7 @@ fun PassbookScreen(
                                                         hideBalances = hideBalances,
                                                         onConfirm = effectiveOnConfirmDueManualRecurringOccurrence,
                                                         onEditAndLog = { due -> editingDueManualOccurrence = due },
-                                                        onSkip = effectiveOnSkipDueManualRecurringOccurrence,
+                                                        onSkip = handleSkipDueManualRecurringOccurrence,
                                                         modifier =
                                                             Modifier
                                                                 .padding(horizontal = 16.dp)

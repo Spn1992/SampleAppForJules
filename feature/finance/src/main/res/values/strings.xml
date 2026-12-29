@@ -1235,6 +1235,7 @@
     <string name="passbook_manual_recurring_end_date_label">End date (optional)</string>
     <string name="passbook_manual_recurring_end_date_none">No end date</string>
     <string name="passbook_manual_recurring_end_date_clear">Clear end date</string>
+    <string name="passbook_manual_recurring_end_date_error">End date must be on or after the start date</string>
     <string name="passbook_manual_recurring_remaining_label">Remaining occurrences (optional)</string>
     <string name="passbook_manual_recurring_remaining_placeholder">Leave blank for ongoing</string>
     <string name="passbook_manual_recurring_remaining_error">Enter a number between 0 and 600</string>
@@ -1249,6 +1250,7 @@
     <string name="passbook_manual_recurring_due_confirm">Confirm</string>
     <string name="passbook_manual_recurring_due_edit_log">Edit &amp; log</string>
     <string name="passbook_manual_recurring_due_skip">Skip</string>
+    <string name="passbook_manual_recurring_skipped_snackbar">Skipped %1$s</string>
     <string name="passbook_manual_recurring_due_row_cd">%1$s, %2$s, due %3$s</string>
     <string name="passbook_manual_recurring_income_section_title">Scheduled recurring income (%1$d)</string>
     <string name="passbook_manual_recurring_income_row_detail">%1$s · %2$s</string>
