@@ -499,6 +499,7 @@
     <string name="settings_group_sim_mms">SIM &amp; MMS</string>
     <string name="settings_group_compose_replies">Compose &amp; Replies</string>
     <string name="settings_group_alerts_channels">Alerts &amp; Channels</string>
+    <string name="settings_group_promotional_controls">Promotional Controls</string>
     <string name="settings_group_delivery_reliability">Delivery Reliability</string>
     <string name="settings_group_vault_spam_access">Vault, Spam &amp; Access</string>
     <string name="settings_group_device_hardening">Device Hardening</string>

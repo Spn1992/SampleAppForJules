@@ -182,6 +182,15 @@ internal object ComposeRecipientChipHelpers {
         val selectedKeys = selectedRecipients.mapTo(HashSet(selectedRecipients.size)) { normalizeKey(it.phoneNumber) }
         return suggestions.filterNot { suggestion -> normalizeKey(suggestion.phoneNumber) in selectedKeys }
     }
+
+    fun mergeSelectedChips(chips: List<SelectedRecipientChip>): List<SelectedRecipientChip> {
+        if (chips.isEmpty()) return emptyList()
+        var merged = emptyList<SelectedRecipientChip>()
+        for (chip in chips) {
+            merged = addChipIfAbsent(merged, chip)
+        }
+        return merged
+    }
 }
 
 @Composable

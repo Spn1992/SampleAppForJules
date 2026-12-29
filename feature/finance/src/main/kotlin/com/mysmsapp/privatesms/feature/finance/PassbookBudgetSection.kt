@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 
 object PassbookBudgetTestTags {
@@ -82,6 +84,9 @@ object PassbookBudgetTestTags {
     const val MONTHLY_BUDGET_SUMMARY_CARD = "passbook_monthly_budget_summary_card"
     const val MONTHLY_BUDGET_SCOPE_NOTE = "passbook_monthly_budget_scope_note"
     const val MONTHLY_BUDGET_EMPTY_PROMPT = "passbook_monthly_budget_empty_prompt"
+    const val LEFT_TO_BUDGET_STRIP = "passbook_budget_left_to_budget_strip"
+    const val LEFT_TO_BUDGET_NO_INCOME = "passbook_budget_left_to_budget_no_income"
+    const val LEFT_TO_BUDGET_OVER_ALLOCATED_BADGE = "passbook_budget_left_to_budget_over_allocated_badge"
     const val NON_MONTHLY_BUDGET_SCOPE_NOTICE = "passbook_non_monthly_budget_scope_notice"
     const val SWITCH_TO_MONTH_BUTTON = "passbook_switch_to_month_button"
     const val CATEGORY_BUDGETS_CARD = "passbook_category_budgets_card"
@@ -98,6 +103,9 @@ object PassbookBudgetTestTags {
     const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
     const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
     const val BUDGET_AMOUNT_PRIVACY_HINT = "passbook_budget_amount_privacy_hint"
+    const val BUDGET_AUTOFILL_ROW = "passbook_budget_autofill_row"
+    const val BUDGET_AUTOFILL_LAST_MONTH_CHIP = "passbook_budget_autofill_last_month_chip"
+    const val BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP = "passbook_budget_autofill_three_month_avg_chip"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
     const val BUDGET_ROLLOVER_PREVIEW = "passbook_budget_rollover_preview"
     const val BUDGET_ALERT_NOTIFICATIONS_TOGGLE = "passbook_budget_alert_notifications_toggle"
@@ -129,6 +137,8 @@ object PassbookBudgetTestTags {
         if (categoryKey == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${categoryKey.rawKey}"
 
     fun rolloverPolicyChip(policy: BudgetRolloverPolicy): String = "passbook_budget_rollover_${policy.name}"
+
+    fun warningThresholdChip(percent: Int): String = "passbook_budget_warning_threshold_$percent"
 
     fun categoryRolloverBreakdown(scopeKey: String): String = "passbook_budget_category_rollover_$scopeKey"
 
@@ -223,6 +233,10 @@ internal fun PassbookMonthlyBudgetSummaryCard(
     onSwitchToMonth: () -> Unit,
     modifier: Modifier = Modifier,
     selectedAccountDisplayName: String? = null,
+    monthlyIncomePaise: Long = 0L,
+    totalCategoryBudgetedPaise: Long = 0L,
+    leftToBudgetPaise: Long = 0L,
+    isOverAllocated: Boolean = false,
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     Surface(
@@ -277,6 +291,14 @@ internal fun PassbookMonthlyBudgetSummaryCard(
                         modifier = Modifier.testTag(PassbookBudgetTestTags.MONTHLY_BUDGET_SCOPE_NOTE),
                     )
                 }
+
+                PassbookLeftToBudgetStrip(
+                    monthlyIncomePaise = monthlyIncomePaise,
+                    totalCategoryBudgetedPaise = totalCategoryBudgetedPaise,
+                    leftToBudgetPaise = leftToBudgetPaise,
+                    isOverAllocated = isOverAllocated,
+                    hideBalances = hideBalances,
+                )
 
                 if (overallProgress != null) {
                     OverallBudgetProgressContent(
@@ -893,6 +915,8 @@ internal fun PassbookBudgetEditorDialog(
     knownMerchants: List<PassbookBudgetMerchantOption> = emptyList(),
     onSaveForScope: ((String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     onClearForScope: ((String, Boolean) -> Unit)? = null,
+    warningThresholdsByScope: Map<String, Int> = emptyMap(),
+    onSetWarningThreshold: ((String, Int?) -> Unit)? = null,
 ) {
     val activeAccountLabel = selectedAccountDisplayName?.trim()?.takeIf { it.isNotEmpty() }
     val normalizedInitialMerchantKey =
@@ -1022,6 +1046,42 @@ internal fun PassbookBudgetEditorDialog(
     var selectedRolloverPolicy by remember(editorFormScopeKey, monthOnly, initialRolloverPolicy) {
         mutableStateOf(initialRolloverPolicy)
     }
+    val canonicalSelectedScopeKey =
+        remember(selectedScopeKey) {
+            if (selectedScopeKey.isBlank()) "" else PassbookMonthlyBudgetEntity.canonicalizeScopeKey(selectedScopeKey)
+        }
+    val initialWarningThresholdPercent =
+        remember(canonicalSelectedScopeKey, warningThresholdsByScope, effectiveFormSavedConfig) {
+            val configured =
+                if (canonicalSelectedScopeKey.isBlank()) {
+                    null
+                } else {
+                    warningThresholdsByScope[canonicalSelectedScopeKey]
+                }
+            PassbookBudgetCalculator.normalizeWarningThresholdPercent(
+                configured ?: effectiveFormSavedConfig?.warningThresholdPercent,
+            )
+        }
+    var selectedWarningThresholdPercent by remember(editorFormScopeKey, initialWarningThresholdPercent) {
+        mutableIntStateOf(initialWarningThresholdPercent)
+    }
+    val effectiveSnapshots = rolloverHistory?.snapshotsByYearMonth ?: historicalSpendByYearMonth
+    val effectiveLoadedLookbackMonths =
+        remember(rolloverHistory, historicalSpendByYearMonth) {
+            rolloverHistory?.loadedLookbackMonths
+                ?: historicalSpendByYearMonth.keys
+                    .mapNotNull { raw -> runCatching { java.time.YearMonth.parse(raw) }.getOrNull() }
+                    .toSet()
+        }
+    val autoFillSuggestions =
+        remember(selectedScopeKey, activeYearMonth, effectiveSnapshots, effectiveLoadedLookbackMonths) {
+            BudgetRolloverHistoryResolver.resolveAutoFillSuggestions(
+                scopeKey = selectedScopeKey,
+                activeYearMonth = activeYearMonth,
+                historicalSpendByYearMonth = effectiveSnapshots,
+                loadedLookbackMonths = effectiveLoadedLookbackMonths.takeIf { it.isNotEmpty() },
+            )
+        }
     val resolvedRolloverStartYearMonth =
         if (selectedRolloverPolicy.isEnabled) {
             effectiveSavedConfig?.rolloverStartYearMonth?.trim()?.takeIf { it.isNotEmpty() }
@@ -1059,6 +1119,7 @@ internal fun PassbookBudgetEditorDialog(
     val hasUnsavedChanges =
         monthOnly != initialMonthOnly ||
             selectedRolloverPolicy != initialRolloverPolicy ||
+            selectedWarningThresholdPercent != initialWarningThresholdPercent ||
             amountState.isDirty
 
     val requestDismiss: () -> Unit = {
@@ -1220,6 +1281,18 @@ internal fun PassbookBudgetEditorDialog(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            if (autoFillSuggestions.hasAnySuggestion) {
+                PassbookBudgetAutoFillRow(
+                    suggestions = autoFillSuggestions,
+                    hideBalances = hideBalances,
+                    onApplyPaise = { paise ->
+                        lockMerchantBaselineIfNeeded()
+                        amountState.onValueChange(PassbookBudgetCalculator.formatPaiseForInput(paise))
+                        showAmountError = false
+                    },
+                )
+            }
+
             if (monthLabel.isNotBlank() && activeYearMonth.isNotBlank()) {
                 Row(
                     modifier =
@@ -1262,17 +1335,17 @@ internal fun PassbookBudgetEditorDialog(
                 },
             )
 
+            PassbookBudgetWarningThresholdSelector(
+                selectedThresholdPercent = selectedWarningThresholdPercent,
+                onSelectThresholdPercent = {
+                    lockMerchantBaselineIfNeeded()
+                    selectedWarningThresholdPercent = it
+                },
+            )
+
             if (selectedRolloverPolicy.isEnabled && selectedScopeKey.isNotBlank()) {
                 val previewBaseLimitPaise = amountState.resolveRequiredPaise() ?: effectiveSavedConfig?.limitPaise
                 if (previewBaseLimitPaise != null && previewBaseLimitPaise > 0L) {
-                    val effectiveSnapshots = rolloverHistory?.snapshotsByYearMonth ?: historicalSpendByYearMonth
-                    val effectiveLoadedLookbackMonths =
-                        remember(rolloverHistory, historicalSpendByYearMonth) {
-                            rolloverHistory?.loadedLookbackMonths
-                                ?: historicalSpendByYearMonth.keys
-                                    .mapNotNull { raw -> runCatching { java.time.YearMonth.parse(raw) }.getOrNull() }
-                                    .toSet()
-                        }
                     val previewCarryoverPaise =
                         remember(
                             selectedScopeKey,
@@ -1401,6 +1474,14 @@ internal fun PassbookBudgetEditorDialog(
                             )
                         } else {
                             onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
+                        }
+                        if (selectedScopeKey.isNotBlank()) {
+                            onSetWarningThreshold?.invoke(
+                                selectedScopeKey,
+                                selectedWarningThresholdPercent.takeIf {
+                                    it != PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT
+                                },
+                            )
                         }
                         onDismiss()
                     }
@@ -1828,3 +1909,353 @@ private fun budgetProgressIndicatorColor(level: BudgetAlertLevel): Color =
         BudgetAlertLevel.WARNING_80 -> MaterialTheme.colorScheme.tertiary
         BudgetAlertLevel.EXCEEDED_100 -> MaterialTheme.colorScheme.error
     }
+
+@Composable
+private fun PassbookLeftToBudgetStrip(
+    monthlyIncomePaise: Long,
+    totalCategoryBudgetedPaise: Long,
+    leftToBudgetPaise: Long,
+    isOverAllocated: Boolean,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (monthlyIncomePaise <= 0L) {
+        PassbookLeftToBudgetNoIncomeStrip(
+            totalCategoryBudgetedPaise = totalCategoryBudgetedPaise,
+            hideBalances = hideBalances,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val effectiveOverAllocated = isOverAllocated && leftToBudgetPaise < 0L
+    val incomeDisplay = passbookMaskedAmountDisplay(monthlyIncomePaise, hideBalances)
+    val allocatedDisplay = passbookMaskedAmountDisplay(totalCategoryBudgetedPaise, hideBalances)
+    val remainingDisplay = passbookMaskedAmountDisplay(abs(leftToBudgetPaise), hideBalances)
+    val stripCd =
+        stringResource(
+            if (effectiveOverAllocated) {
+                R.string.passbook_budget_left_to_budget_over_cd
+            } else {
+                R.string.passbook_budget_left_to_budget_cd
+            },
+            incomeDisplay.spokenText,
+            allocatedDisplay.spokenText,
+            remainingDisplay.spokenText,
+        )
+    val remainingValueColor =
+        passbookPrivacyStatusColor(
+            hideBalances = hideBalances,
+            visibleColor =
+                if (effectiveOverAllocated) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+        )
+    val borderColor =
+        if (effectiveOverAllocated && !hideBalances) {
+            MaterialTheme.colorScheme.error
+        } else {
+            LocalPrivateSmsExtendedColors.current.controlBorder
+        }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, borderColor),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.LEFT_TO_BUDGET_STRIP),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .passbookMaskedContainerSemantics(contentDescription = stripCd),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LeftToBudgetMetricColumn(
+                    label = stringResource(R.string.passbook_budget_left_to_budget_income_label),
+                    value = incomeDisplay.visualText,
+                    valueColor = MaterialTheme.colorScheme.onSurface,
+                )
+                LeftToBudgetMetricColumn(
+                    label = stringResource(R.string.passbook_budget_left_to_budget_allocated_label),
+                    value = allocatedDisplay.visualText,
+                    valueColor = MaterialTheme.colorScheme.onSurface,
+                )
+                LeftToBudgetMetricColumn(
+                    label =
+                        stringResource(
+                            if (effectiveOverAllocated) {
+                                R.string.passbook_budget_left_to_budget_over_allocated_label
+                            } else {
+                                R.string.passbook_budget_left_to_budget_remaining_label
+                            },
+                        ),
+                    value = remainingDisplay.visualText,
+                    valueColor = remainingValueColor,
+                )
+            }
+
+            if (effectiveOverAllocated) {
+                PassbookLeftToBudgetOverAllocatedBadge(
+                    remainingVisualText = remainingDisplay.visualText,
+                    remainingSpokenText = remainingDisplay.spokenText,
+                    hideBalances = hideBalances,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookLeftToBudgetNoIncomeStrip(
+    totalCategoryBudgetedPaise: Long,
+    hideBalances: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val allocatedDisplay =
+        if (totalCategoryBudgetedPaise > 0L) {
+            passbookMaskedAmountDisplay(totalCategoryBudgetedPaise, hideBalances)
+        } else {
+            null
+        }
+    val visualText =
+        if (allocatedDisplay != null) {
+            stringResource(R.string.passbook_budget_left_to_budget_no_income_allocated, allocatedDisplay.visualText)
+        } else {
+            stringResource(R.string.passbook_budget_left_to_budget_no_income)
+        }
+    val spokenText =
+        if (allocatedDisplay != null) {
+            stringResource(R.string.passbook_budget_left_to_budget_no_income_allocated_cd, allocatedDisplay.spokenText)
+        } else {
+            stringResource(R.string.passbook_budget_left_to_budget_no_income_cd)
+        }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.LEFT_TO_BUDGET_NO_INCOME)
+                .passbookMaskedContainerSemantics(contentDescription = spokenText),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = visualText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PassbookLeftToBudgetOverAllocatedBadge(
+    remainingVisualText: String,
+    remainingSpokenText: String,
+    hideBalances: Boolean,
+) {
+    val badgeBg =
+        passbookPrivacyStatusColor(
+            hideBalances = hideBalances,
+            visibleColor = MaterialTheme.colorScheme.errorContainer,
+            maskedColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+    val badgeFg =
+        passbookPrivacyStatusColor(
+            hideBalances = hideBalances,
+            visibleColor = MaterialTheme.colorScheme.onErrorContainer,
+            maskedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    val badgeVisualText =
+        if (hideBalances) {
+            stringResource(R.string.passbook_budget_left_to_budget_over_allocated_masked_badge)
+        } else {
+            stringResource(
+                R.string.passbook_budget_left_to_budget_over_allocated_badge,
+                remainingVisualText,
+            )
+        }
+    val badgeSpokenText =
+        if (hideBalances) {
+            stringResource(R.string.passbook_budget_left_to_budget_over_allocated_masked_cd)
+        } else {
+            stringResource(
+                R.string.passbook_budget_left_to_budget_over_allocated_cd,
+                remainingSpokenText,
+            )
+        }
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = badgeBg,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.LEFT_TO_BUDGET_OVER_ALLOCATED_BADGE)
+                .clearAndSetSemantics {
+                    contentDescription = badgeSpokenText
+                    liveRegion = LiveRegionMode.Polite
+                },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = if (hideBalances) Icons.Outlined.Info else Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = badgeFg,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = badgeVisualText,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = badgeFg,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeftToBudgetMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor,
+        )
+    }
+}
+
+@Composable
+private fun PassbookBudgetAutoFillRow(
+    suggestions: BudgetAutoFillSuggestions,
+    hideBalances: Boolean,
+    onApplyPaise: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_ROW),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_budget_autofill_section_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            suggestions.lastMonthSpendPaise?.let { lastMonthPaise ->
+                val display = passbookMaskedAmountDisplay(lastMonthPaise, hideBalances)
+                val chipVisualLabel = stringResource(R.string.passbook_budget_autofill_last_month, display.visualText)
+                val chipSpokenLabel = stringResource(R.string.passbook_budget_autofill_last_month_cd, display.spokenText)
+                AssistChip(
+                    onClick = { onApplyPaise(lastMonthPaise) },
+                    label = { Text(text = chipVisualLabel, style = MaterialTheme.typography.labelMedium) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = chipSpokenLabel }
+                            .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP),
+                )
+            }
+            suggestions.threeMonthAverageSpendPaise?.let { avgPaise ->
+                val display = passbookMaskedAmountDisplay(avgPaise, hideBalances)
+                val chipVisualLabel = stringResource(R.string.passbook_budget_autofill_three_month_avg, display.visualText)
+                val chipSpokenLabel =
+                    stringResource(R.string.passbook_budget_autofill_three_month_avg_cd, display.spokenText)
+                AssistChip(
+                    onClick = { onApplyPaise(avgPaise) },
+                    label = { Text(text = chipVisualLabel, style = MaterialTheme.typography.labelMedium) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = chipSpokenLabel }
+                            .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookBudgetWarningThresholdSelector(
+    selectedThresholdPercent: Int,
+    onSelectThresholdPercent: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_warning_threshold_section_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 6.dp,
+        ) {
+            PassbookBudgetCalculator.PRESET_WARNING_THRESHOLD_PERCENTS.forEach { percent ->
+                val chipLabel =
+                    if (percent == PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT) {
+                        stringResource(R.string.passbook_budget_warning_threshold_chip_default, percent)
+                    } else {
+                        stringResource(R.string.passbook_budget_warning_threshold_chip, percent)
+                    }
+                RadioChip(
+                    selected = selectedThresholdPercent == percent,
+                    onClick = { onSelectThresholdPercent(percent) },
+                    label = { Text(chipLabel) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.warningThresholdChip(percent)),
+                )
+            }
+        }
+        Text(
+            text = stringResource(R.string.passbook_budget_warning_threshold_desc, selectedThresholdPercent),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
