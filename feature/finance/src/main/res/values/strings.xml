@@ -1432,9 +1432,12 @@
     <string name="passbook_savings_goal_links_custom_tag_label">Custom tag rule</string>
     <string name="passbook_savings_goal_links_custom_tag_placeholder">e.g. emergency-fund</string>
     <string name="passbook_savings_goal_links_add_tag_cta">Add tag</string>
-    <string name="passbook_savings_goal_links_cap_label">Allocation cap (%1$s, optional)</string>
+    <string name="passbook_savings_goal_links_cap_label">%1$s allocation cap (%2$s, optional)</string>
     <string name="passbook_savings_goal_links_cap_placeholder">e.g. 50000</string>
-    <string name="passbook_savings_goal_links_percent_label">Allocation %% (1–100, optional)</string>
+    <string name="passbook_savings_goal_links_cap_privacy_hint">Hidden while privacy mode is on.</string>
+    <string name="passbook_savings_goal_links_cap_reveal_cd">Reveal allocation cap for %1$s</string>
+    <string name="passbook_savings_goal_links_cap_hide_cd">Hide allocation cap for %1$s</string>
+    <string name="passbook_savings_goal_links_percent_label">%1$s allocation %% (1–100, optional)</string>
     <string name="passbook_savings_goal_links_percent_placeholder">e.g. 50</string>
     <string name="passbook_savings_goal_links_percent_error">Enter a whole percentage between 1 and 100.</string>
     <string name="passbook_savings_goal_links_cap_error">Enter a valid positive cap amount.</string>
@@ -1473,6 +1476,7 @@
     <string name="passbook_debt_planner_card_apr_label">Simulated card APR %%</string>
     <string name="passbook_debt_planner_card_apr_placeholder">e.g. 36</string>
     <string name="passbook_debt_planner_summary_heading">Projection summary</string>
+    <string name="passbook_debt_planner_projection_announcement">Debt-free in %1$s. Total interest %2$s. Interest saved %3$s.</string>
     <string name="passbook_debt_planner_debt_free_label">Debt-free in</string>
     <string name="passbook_debt_planner_debt_free_months">%1$d mo (%2$s)</string>
     <string name="passbook_debt_planner_debt_free_capped">600+ mo (capped)</string>

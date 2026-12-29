@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -17,29 +16,34 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import java.time.Instant
 import java.time.YearMonth
@@ -55,7 +59,9 @@ object PassbookDebtPayoffPlannerTestTags {
     const val EXTRA_PAYMENT_REVEAL = "passbook_debt_planner_extra_payment_reveal"
     const val INCLUDE_CARDS_SWITCH = "passbook_debt_planner_include_cards_switch"
     const val CARD_APR_INPUT = "passbook_debt_planner_card_apr_input"
+    const val CARD_APR_ERROR = "passbook_debt_planner_card_apr_error"
     const val SUMMARY_CARD = "passbook_debt_planner_summary_card"
+    const val PROJECTION_STATUS_ANNOUNCEMENT = "passbook_debt_planner_projection_status_announcement"
     const val DEBT_FREE_VALUE = "passbook_debt_planner_debt_free_value"
     const val TOTAL_INTEREST_VALUE = "passbook_debt_planner_total_interest_value"
     const val INTEREST_SAVED_VALUE = "passbook_debt_planner_interest_saved_value"
@@ -99,8 +105,10 @@ internal fun PassbookDebtPayoffPlannerSheet(
             ?.paise
             ?.coerceAtLeast(0L)
             ?: 0L
+    val cardAprParseResult = remember(cardAprInput) { parseOptionalAprPercentToBps(cardAprInput) }
+    val cardAprHasError = cardAprParseResult is OptionalAprParseResult.Invalid
     val cardAprBps =
-        (parseOptionalAprPercentToBps(cardAprInput) as? OptionalAprParseResult.Valid)
+        (cardAprParseResult as? OptionalAprParseResult.Valid)
             ?.aprBps
             ?: PassbookDebtPayoffEngine.DEFAULT_CARD_BILL_APR_BPS
     val startMonth =
@@ -165,6 +173,7 @@ internal fun PassbookDebtPayoffPlannerSheet(
                 includeCardDues = includeCardDues,
                 onIncludeCardDuesChange = { includeCardDues = it },
                 cardAprInput = cardAprInput,
+                cardAprHasError = cardAprHasError,
                 onCardAprInputChange = { cardAprInput = it },
             )
 
@@ -233,6 +242,7 @@ private fun DebtPlannerControlsSection(
     includeCardDues: Boolean,
     onIncludeCardDuesChange: (Boolean) -> Unit,
     cardAprInput: String,
+    cardAprHasError: Boolean,
     onCardAprInputChange: (String) -> Unit,
 ) {
     Text(
@@ -272,38 +282,26 @@ private fun DebtPlannerControlsSection(
     )
 
     if (activeCardDuesCount > 0) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_debt_planner_include_cards_label),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = stringResource(R.string.passbook_debt_planner_include_cards_subtitle, activeCardDuesCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = includeCardDues,
-                onCheckedChange = onIncludeCardDuesChange,
-                modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH),
-            )
-        }
+        PrivateSmsToggleRow(
+            title = stringResource(R.string.passbook_debt_planner_include_cards_label),
+            subtitle = stringResource(R.string.passbook_debt_planner_include_cards_subtitle, activeCardDuesCount),
+            checked = includeCardDues,
+            onCheckedChange = onIncludeCardDuesChange,
+            modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH),
+        )
         if (includeCardDues) {
             PrivateSmsLabeledTextField(
                 value = cardAprInput,
                 onValueChange = onCardAprInputChange,
                 label = stringResource(R.string.passbook_debt_planner_card_apr_label),
                 placeholder = stringResource(R.string.passbook_debt_planner_card_apr_placeholder),
+                errorMessage =
+                    if (cardAprHasError) {
+                        stringResource(R.string.passbook_manual_accounts_apr_error)
+                    } else {
+                        null
+                    },
+                errorTestTag = PassbookDebtPayoffPlannerTestTags.CARD_APR_ERROR,
                 singleLine = true,
                 modifier =
                     Modifier
@@ -321,6 +319,37 @@ private fun DebtPlannerProjectionSummaryCard(
     comparison: DebtPayoffComparison,
     hideBalances: Boolean,
 ) {
+    val formattedMonth =
+        schedule.debtFreeMonthKey?.let { key ->
+            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
+        }
+    val debtFreeText =
+        if (schedule.hitMaxMonthsCap || schedule.monthsToDebtFree == null || formattedMonth == null) {
+            stringResource(R.string.passbook_debt_planner_debt_free_capped)
+        } else {
+            stringResource(
+                R.string.passbook_debt_planner_debt_free_months,
+                schedule.monthsToDebtFree,
+                formattedMonth,
+            )
+        }
+    val totalInterestDisplay = passbookMaskedAmountDisplay(schedule.totalInterestPaidPaise, hideBalances)
+    val interestSavedDisplay = passbookMaskedAmountDisplay(schedule.interestSavedVsMinimumPaise, hideBalances)
+    val liveProjectionSummary =
+        stringResource(
+            R.string.passbook_debt_planner_projection_announcement,
+            debtFreeText,
+            totalInterestDisplay.spokenText,
+            interestSavedDisplay.spokenText,
+        )
+    val initialProjectionSummary = remember { liveProjectionSummary }
+    var announcedProjectionSummary by remember { mutableStateOf("") }
+    LaunchedEffect(liveProjectionSummary) {
+        if (liveProjectionSummary != initialProjectionSummary || announcedProjectionSummary.isNotEmpty()) {
+            announcedProjectionSummary = liveProjectionSummary
+        }
+    }
+
     Surface(
         modifier =
             Modifier
@@ -334,6 +363,10 @@ private fun DebtPlannerProjectionSummaryCard(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            PoliteStatusAnnouncement(
+                announcement = announcedProjectionSummary,
+                modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT),
+            )
             Text(
                 text = stringResource(R.string.passbook_debt_planner_summary_heading),
                 style = MaterialTheme.typography.titleSmall,
@@ -354,10 +387,12 @@ private fun DebtPlannerProjectionSummaryCard(
                             .fillMaxWidth()
                             .testTag(PassbookDebtPayoffPlannerTestTags.NEGATIVE_AMORTIZATION_WARNING),
                 ) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.passbook_debt_planner_negative_amortization_warning, affectedNames),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
+                        tone = AccessibleInlineStatusTone.Error,
+                        liveRegionMode = LiveRegionMode.Polite,
                         modifier = Modifier.padding(10.dp),
                     )
                 }
@@ -377,20 +412,6 @@ private fun DebtPlannerProjectionSummaryCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val formattedMonth =
-                        schedule.debtFreeMonthKey?.let { key ->
-                            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
-                        }
-                    val debtFreeText =
-                        if (schedule.hitMaxMonthsCap || schedule.monthsToDebtFree == null || formattedMonth == null) {
-                            stringResource(R.string.passbook_debt_planner_debt_free_capped)
-                        } else {
-                            stringResource(
-                                R.string.passbook_debt_planner_debt_free_months,
-                                schedule.monthsToDebtFree,
-                                formattedMonth,
-                            )
-                        }
                     Text(
                         text = debtFreeText,
                         style = MaterialTheme.typography.titleSmall,
@@ -617,14 +638,18 @@ private fun DebtPlannerIncompleteLiabilitiesSection(
                 }
             },
             valueContent = {
+                val editLabel = stringResource(R.string.passbook_debt_planner_incomplete_edit_cta)
                 TextButton(
                     onClick = { onEditLiabilityClick(account) },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookDebtPayoffPlannerTestTags.incompleteEditButton(account.accountId)),
+                            .accessibleLabelWithContext(
+                                visibleLabel = editLabel,
+                                supplementalContext = account.name,
+                            ).testTag(PassbookDebtPayoffPlannerTestTags.incompleteEditButton(account.accountId)),
                 ) {
-                    Text(text = stringResource(R.string.passbook_debt_planner_incomplete_edit_cta))
+                    Text(text = editLabel)
                 }
             },
         )
