@@ -30,9 +30,14 @@ class WaveK10VaultExitCleanupTest {
             try {
                 val baseDao = db.vaultTrashDao()
                 val spyDao = CountingVaultTrashDao(baseDao)
+                val preRegisteredStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
                 seedMixedActiveAndOrphanedRules(baseDao)
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao)
+                val cleaned =
+                    cleanupOrphanedVaultedThreadRules(
+                        vaultTrashDao = spyDao,
+                        preRegisteredContactsStore = preRegisteredStore,
+                    )
                 assertEquals(3, cleaned)
                 assertEquals(0, spyDao.getByStateCalls.get())
                 assertEquals(1, spyDao.getAllVaultedThreadsCalls.get())
@@ -53,6 +58,7 @@ class WaveK10VaultExitCleanupTest {
             try {
                 val baseDao = db.vaultTrashDao()
                 val spyDao = CountingVaultTrashDao(baseDao)
+                val preRegisteredStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
 
                 baseDao.upsertVaultedThread(
                     VaultedThreadEntity(
@@ -69,7 +75,11 @@ class WaveK10VaultExitCleanupTest {
                     ),
                 )
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = spyDao)
+                val cleaned =
+                    cleanupOrphanedVaultedThreadRules(
+                        vaultTrashDao = spyDao,
+                        preRegisteredContactsStore = preRegisteredStore,
+                    )
                 assertEquals(0, cleaned)
                 assertEquals(0, spyDao.getDistinctVaultedAddressesCalls.get())
                 assertEquals(0, spyDao.batchDeleteCalls.get())

@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
@@ -313,6 +314,7 @@ import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesSto
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -837,6 +839,9 @@ class MainActivity : FragmentActivity() {
     lateinit var privateSmsDatabase: Lazy<PrivateSmsDatabase>
 
     @Inject
+    lateinit var vaultPreRegisteredContactsStore: Lazy<VaultPreRegisteredContactsStore>
+
+    @Inject
     lateinit var vaultTrashStateMachine: Lazy<VaultTrashStateMachine>
 
     @Inject
@@ -867,7 +872,8 @@ class MainActivity : FragmentActivity() {
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
     @Volatile
-    private var isVaultRouteActive: Boolean = false
+    internal var isVaultRouteActive: Boolean = false
+        private set
 
     @Inject
     lateinit var scopedInboxRepository: Lazy<ScopedInboxRepository>
@@ -3276,22 +3282,10 @@ class MainActivity : FragmentActivity() {
                                 composable<AppRoutes.VaultAndRecycleBin> {
                                     FlagSecureScreenEffect(enabled = true)
                                     val authSessionManager = remember { vaultAuthSessionManager.get() }
-                                    DisposableEffect(authSessionManager) {
-                                        isVaultRouteActive = true
-                                        authSessionManager.lockVaultSession()
-                                        onDispose {
-                                            isVaultRouteActive = false
-                                            authSessionManager.lockVaultSession()
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                runCatchingNonCancellation {
-                                                    cleanupOrphanedVaultedThreadRules(
-                                                        vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                                                    )
-                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                                }
-                                            }
-                                        }
-                                    }
+                                    VaultRouteLifecycleEffect(
+                                        authSessionManager = authSessionManager,
+                                        cleanupScope = preLockScope,
+                                    )
                                     val aliasManager = remember { launcherAliasManager.get() }
                                     val selectedLauncherIconPreset by
                                         aliasManager.selectedPreset.collectAsStateWithLifecycle()
@@ -3945,6 +3939,31 @@ class MainActivity : FragmentActivity() {
             blockRuleMatcherProvider = { blockRuleMatcher.get() },
             lastSyncedSignature = lastSyncedShortcutSignature,
         )
+    }
+
+    @Composable
+    internal fun VaultRouteLifecycleEffect(
+        authSessionManager: VaultAuthSessionManager,
+        cleanupScope: CoroutineScope,
+        cleanupDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) {
+        DisposableEffect(authSessionManager) {
+            isVaultRouteActive = true
+            authSessionManager.lockVaultSession()
+            onDispose {
+                isVaultRouteActive = false
+                authSessionManager.lockVaultSession()
+                cleanupScope.launch(cleanupDispatcher) {
+                    runCatchingNonCancellation {
+                        cleanupOrphanedVaultedThreadRules(
+                            vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                            preRegisteredContactsStore = vaultPreRegisteredContactsStore.get(),
+                        )
+                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                    }
+                }
+            }
+        }
     }
 }
 
