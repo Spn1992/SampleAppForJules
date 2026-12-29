@@ -1,13 +1,17 @@
 import org.gradle.api.DefaultTask
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.Directory
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.testing.Test
+import org.gradle.process.CommandLineArgumentProvider
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.time.Duration
 
@@ -66,19 +70,22 @@ val conventionPerTestTimeoutSeconds =
         ?.takeIf { it > 0L }
         ?: 120L
 
+class ConventionWatchdogReportDirArgumentProvider(
+    @get:Internal
+    val reportDir: Provider<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-Dprivatesms.unitTest.watchdogReportDir=${reportDir.get().asFile.absolutePath}")
+}
+
 val conventionBuildDirectory = layout.buildDirectory
 
 tasks.withType<Test>().configureEach {
-    val reportDir =
-        conventionBuildDirectory
-            .dir("test-results/$name")
-            .get()
-            .asFile.absolutePath
+    val reportDir = conventionBuildDirectory.dir("test-results/$name")
     useJUnitPlatform()
     timeout.set(Duration.ofMinutes(conventionTaskTimeoutMinutes))
     systemProperty("junit.jupiter.execution.timeout.default", "${conventionPerTestTimeoutSeconds}s")
     systemProperty("privatesms.unitTest.perTestTimeoutSeconds", conventionPerTestTimeoutSeconds.toString())
-    systemProperty("privatesms.unitTest.watchdogReportDir", reportDir)
+    jvmArgumentProviders.add(ConventionWatchdogReportDirArgumentProvider(reportDir))
 }
 
 abstract class ResolveVerificationDependenciesTask : DefaultTask() {

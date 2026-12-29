@@ -543,6 +543,10 @@ class CiVerificationAndSbomGuardrailsTest {
             agentsDoc.contains("backup-and-security"),
             "AGENTS.md must not reference removed unit-test shard 'backup-and-security'",
         )
+        assertFalse(
+            agentsDoc.contains("app-and-core"),
+            "AGENTS.md must not reference removed unit-test shard 'app-and-core'",
+        )
 
         val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
         val releaseQuickJob =
@@ -856,21 +860,48 @@ class CiVerificationAndSbomGuardrailsTest {
 
     private fun assertAppShardPrReleaseTestConfig(script: String) {
         val resolveShardBody = extractShellFunctionBody(script, "resolve_shard_unit_test_tasks")
-        val appShardPrBranch =
-            Regex("""(?ms)^\s*:app\)\s*(.*?);;""")
+        val appBranch =
+            Regex("""(?ms)if\s+\[\[\s+"\${'$'}module"\s*==\s*":app"\s*\]\];\s*then(.*?)\bcontinue\b""")
                 .find(resolveShardBody)
                 ?.groupValues
                 ?.get(1)
-                ?: error("Unable to locate :app case in resolve_shard_unit_test_tasks()")
+                ?: error("Unable to locate :app flavor split in resolve_shard_unit_test_tasks()")
+
+        val standardBranch =
+            Regex("""(?ms)^\s*app-standard\)(.*?);;""")
+                .find(appBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate app-standard case in :app flavor split")
         assertTrue(
-            appShardPrBranch.contains("\${module}:testStandardDebugUnitTest") &&
-                appShardPrBranch.contains("\${module}:testOfflineDebugUnitTest") &&
-                appShardPrBranch.contains("\${module}:testStandardReleaseUnitTest"),
-            "resolve_shard_unit_test_tasks() :app PR branch must run standardDebug, offlineDebug, and standardRelease unit tests",
+            standardBranch.contains(":app:testStandardDebugUnitTest") &&
+                standardBranch.contains(":app:testStandardReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() app-standard branch must run standardDebug and standardRelease unit tests",
         )
         assertFalse(
-            appShardPrBranch.contains("testOfflineReleaseUnitTest"),
-            "resolve_shard_unit_test_tasks() :app PR branch must keep :app:testOfflineReleaseUnitTest scoped to --full mode",
+            standardBranch.contains("testOfflineReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() app-standard branch must not run offlineRelease unit tests",
+        )
+
+        val offlineBranch =
+            Regex("""(?ms)^\s*app-offline-and-features\)(.*?);;""")
+                .find(appBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate app-offline-and-features case in :app flavor split")
+        val offlinePrBranch = offlineBranch.substringAfter("if [[ \"\$PR_MODE\" == \"true\" ]]; then").substringBefore("else")
+        val offlineFullBranch = offlineBranch.substringAfter("else")
+        assertTrue(
+            offlinePrBranch.contains(":app:testOfflineDebugUnitTest"),
+            "resolve_shard_unit_test_tasks() app-offline-and-features PR branch must run :app:testOfflineDebugUnitTest",
+        )
+        assertFalse(
+            offlinePrBranch.contains("testOfflineReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() app-offline-and-features PR branch must keep :app:testOfflineReleaseUnitTest scoped to --full mode",
+        )
+        assertTrue(
+            offlineFullBranch.contains(":app:testOfflineReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() app-offline-and-features --full branch must run :app:testOfflineReleaseUnitTest",
         )
     }
 
@@ -968,7 +999,7 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `verify_gradle_gates unit-test shards partition all 25 active modules with split backup flavors`() {
+    fun `verify_gradle_gates unit-test shards partition all 25 active modules with split app and backup flavors`() {
         val activeModules = parseActiveModules()
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
@@ -976,7 +1007,8 @@ class CiVerificationAndSbomGuardrailsTest {
         val shardNames = parseShellArrayItems(script, "UNIT_TEST_SHARD_NAMES")
         assertEquals(
             listOf(
-                "app-and-core",
+                "app-standard",
+                "app-offline-and-features",
                 "backup-standard",
                 "backup-offline-and-security",
                 "settings-and-features",
@@ -984,7 +1016,7 @@ class CiVerificationAndSbomGuardrailsTest {
                 "telephony-and-messaging",
             ),
             shardNames,
-            "UNIT_TEST_SHARD_NAMES must define the 6 balanced unit-test shards",
+            "UNIT_TEST_SHARD_NAMES must define the 7 balanced unit-test shards",
         )
 
         val modulesByShard =
@@ -996,6 +1028,7 @@ class CiVerificationAndSbomGuardrailsTest {
             }
 
         assertShardPartitionCoverage(activeModules, modulesByShard)
+        assertAppFlavorShardSplit(script)
         assertBackupFlavorShardSplit(script)
 
         val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
@@ -1294,6 +1327,7 @@ class CiVerificationAndSbomGuardrailsTest {
     ) {
         val flavorSplitModules =
             mapOf(
+                ":app" to setOf("app-standard", "app-offline-and-features"),
                 ":feature:backup" to setOf("backup-standard", "backup-offline-and-security"),
             )
 
@@ -1351,7 +1385,8 @@ class CiVerificationAndSbomGuardrailsTest {
         val globalMaxModulesPerShard = 9
         val perShardMaxModules =
             mapOf(
-                "app-and-core" to 7,
+                "app-standard" to 5,
+                "app-offline-and-features" to 3,
                 "backup-standard" to 3,
                 "backup-offline-and-security" to 7,
                 "settings-and-features" to 3,
@@ -1372,6 +1407,49 @@ class CiVerificationAndSbomGuardrailsTest {
                     "(got ${modules.size}: $modules)",
             )
         }
+    }
+
+    private fun assertAppFlavorShardSplit(script: String) {
+        val resolveShardBody = extractShellFunctionBody(script, "resolve_shard_unit_test_tasks")
+        val appBranch =
+            Regex("""(?ms)if\s+\[\[\s+"\${'$'}module"\s*==\s*":app"\s*\]\];\s*then(.*?)\bcontinue\b""")
+                .find(resolveShardBody)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate :app flavor split in resolve_shard_unit_test_tasks()")
+
+        val standardBranch =
+            Regex("""(?ms)^\s*app-standard\)(.*?);;""")
+                .find(appBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate app-standard case in :app flavor split")
+        val offlineBranch =
+            Regex("""(?ms)^\s*app-offline-and-features\)(.*?);;""")
+                .find(appBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate app-offline-and-features case in :app flavor split")
+
+        assertTrue(
+            standardBranch.contains(":app:testStandardDebugUnitTest") &&
+                standardBranch.contains(":app:testStandardReleaseUnitTest"),
+            "app-standard must map :app to standardDebug + standardRelease",
+        )
+        assertFalse(
+            standardBranch.contains("Offline"),
+            "app-standard must not execute offline :app unit tests",
+        )
+
+        assertTrue(
+            offlineBranch.contains(":app:testOfflineDebugUnitTest") &&
+                offlineBranch.contains(":app:testOfflineReleaseUnitTest"),
+            "app-offline-and-features must map :app to offlineDebug (PR) and offlineDebug + offlineRelease (full)",
+        )
+        assertFalse(
+            offlineBranch.contains("Standard"),
+            "app-offline-and-features must not execute standard :app unit tests",
+        )
     }
 
     private fun assertBackupFlavorShardSplit(script: String) {
