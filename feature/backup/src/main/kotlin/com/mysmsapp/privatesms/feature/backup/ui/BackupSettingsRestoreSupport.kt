@@ -244,7 +244,7 @@ internal suspend fun executePendingStreamingRestore(
         clearPendingRestoreResources(pending.restoreSession ?: activeSession, pending.credential)
     }
 
-private fun resolveRestoreBlobSource(
+internal fun resolveRestoreBlobSource(
     resolvedSource: RestoreArchiveSource,
     driveSyncClient: DriveSyncClient,
     driveAccessToken: String?,

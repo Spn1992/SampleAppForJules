@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewCache
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.BackupArchiveViewerIndexer
 import com.mysmsapp.privatesms.feature.backup.viewer.IndexedArchiveViewerResult
@@ -52,9 +53,15 @@ internal class ActiveArchiveViewerSession(
     val indexed: IndexedArchiveViewerResult,
     val handoffPreviewTemplate: PendingRestorePreview?,
     val displayName: String,
+    ioDispatcher: CoroutineDispatcher = kotlinx.coroutines.Dispatchers.IO,
 ) {
     private val closed = AtomicBoolean(false)
     private val resourcesClosed = AtomicBoolean(false)
+    val previewCache: ArchiveMediaPreviewCache =
+        ArchiveMediaPreviewCache(
+            store = indexed.store,
+            ioDispatcher = ioDispatcher,
+        )
 
     val isClosed: Boolean
         get() = closed.get()
@@ -62,6 +69,7 @@ internal class ActiveArchiveViewerSession(
     fun invalidate(preserveHandoff: Boolean) {
         if (!closed.compareAndSet(false, true)) return
         indexed.store.markClosed()
+        previewCache.clear()
         if (!preserveHandoff) {
             zeroizeBackupCredential(handoffPreviewTemplate?.credential)
         }
@@ -71,6 +79,7 @@ internal class ActiveArchiveViewerSession(
         invalidate(preserveHandoff = preserveHandoff)
         if (!resourcesClosed.compareAndSet(false, true)) return
         try {
+            previewCache.clear()
             indexed.close()
         } finally {
             if (!preserveHandoff) {
@@ -232,6 +241,7 @@ internal suspend fun indexArchiveForViewerFromUnlock(
         indexed = indexed,
         handoffPreviewTemplate = handoffTemplate,
         displayName = pendingUnlock.displayName,
+        ioDispatcher = ioDispatcher,
     )
 }
 
@@ -255,13 +265,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
     val indexed =
         when {
             pendingPreview.archiveSource is RestoreArchiveSource.XmlStream ->
-                indexXmlPreviewForViewer(
-                    environment = environment,
-                    indexer = indexer,
-                    xmlSource = pendingPreview.archiveSource,
-                    ioDispatcher = ioDispatcher,
-                    resources = resources,
-                )
+                indexXmlPreviewForViewer(environment, indexer, pendingPreview.archiveSource, ioDispatcher, resources)
 
             pendingPreview.restoreSession != null ->
                 indexPreparedSessionForViewer(
@@ -269,6 +273,13 @@ internal suspend fun indexArchiveForViewerFromPreview(
                     indexer = indexer,
                     pendingPreview = pendingPreview,
                     ioDispatcher = ioDispatcher,
+                    safStorage = safStorage,
+                    configuredSafTreeUri = configuredSafTreeUri,
+                    driveSyncClient = driveSyncClient,
+                    driveOAuthClient = driveOAuthClient,
+                    configRepository = configRepository,
+                    clockEpochMs = clockEpochMs,
+                    resources = resources,
                     includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                 )
 
@@ -302,6 +313,7 @@ internal suspend fun indexArchiveForViewerFromPreview(
         indexed = indexed,
         handoffPreviewTemplate = pendingPreview,
         displayName = pendingPreview.displayName,
+        ioDispatcher = ioDispatcher,
     )
 }
 
@@ -328,14 +340,51 @@ private suspend fun indexXmlPreviewForViewer(
         }
     }
 
+@Suppress("LongParameterList")
 private suspend fun indexPreparedSessionForViewer(
     environment: ArchiveViewerEnvironment,
     indexer: BackupArchiveViewerIndexer,
     pendingPreview: PendingRestorePreview,
     ioDispatcher: CoroutineDispatcher,
+    safStorage: SafBackupStorage?,
+    configuredSafTreeUri: String?,
+    driveSyncClient: DriveSyncClient,
+    driveOAuthClient: DriveOAuthClient,
+    configRepository: BackupConfigRepository?,
+    clockEpochMs: () -> Long,
+    resources: Resources?,
     includeProtectedVaultInPreview: Boolean,
 ): IndexedArchiveViewerResult =
     withContext(ioDispatcher) {
+        val driveAccessToken =
+            (pendingPreview.archiveSource as? RestoreArchiveSource.DriveFile)?.let {
+                runCatching {
+                    resolveDriveAccessTokenForRestore(
+                        configRepository = configRepository,
+                        driveOAuthClient = driveOAuthClient,
+                        scopeMode = it.scopeMode,
+                        clockEpochMs = clockEpochMs,
+                        ioDispatcher = ioDispatcher,
+                        resources = resources,
+                    )
+                }.getOrNull()
+            }
+        val resolvedBlobTreeUri =
+            resolveEffectiveBlobTreeUri(
+                explicitTreeUri = pendingPreview.blobTreeUri,
+                archiveSource = pendingPreview.archiveSource,
+                safStorage = safStorage,
+                configuredSafTreeUri = configuredSafTreeUri,
+                ioDispatcher = ioDispatcher,
+            )
+        val blobSource =
+            resolveRestoreBlobSource(
+                resolvedSource = pendingPreview.archiveSource,
+                driveSyncClient = driveSyncClient,
+                driveAccessToken = driveAccessToken,
+                safStorage = safStorage,
+                resolvedBlobTreeUri = resolvedBlobTreeUri,
+            )
         val activeSession = checkNotNull(pendingPreview.restoreSession)
         activeSession.preparedRestore.executePass2Suspend(SuspendRestoreTransactionRunner.NO_OP) { ndjsonStream, _ ->
             indexer.indexNdjsonStream(
@@ -347,6 +396,7 @@ private suspend fun indexPreparedSessionForViewer(
                         includeProtected = includeProtectedVaultInPreview,
                     ),
                 verifiedPayloadSha256 = pendingPreview.verifiedPayloadSha256,
+                blobSource = blobSource,
             )
         }
     }
@@ -399,11 +449,8 @@ private suspend fun indexPsmsbakArchiveForViewer(
             resources = resources,
         )
     val storageKind =
-        if (archiveSource is RestoreArchiveSource.DriveFile) {
-            BackupStorageKind.GOOGLE_DRIVE_APPDATA
-        } else {
-            BackupStorageKind.LOCAL_SAF
-        }
+        if (archiveSource is RestoreArchiveSource.DriveFile) BackupStorageKind.GOOGLE_DRIVE_APPDATA else BackupStorageKind.LOCAL_SAF
+    val blobSource = resolveRestoreBlobSource(archiveSource, driveSyncClient, driveAccessToken, safStorage, resolvedBlobTreeUri)
     val indexer = BackupArchiveViewerIndexer(factoryProvider = environment.factoryProvider)
     val indexed =
         withContext(ioDispatcher) {
@@ -415,6 +462,7 @@ private suspend fun indexPsmsbakArchiveForViewer(
                 storageKind = storageKind,
                 stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                 includeProtectedVaultInPreview = includeProtectedVaultInPreview,
+                blobSource = blobSource,
             )
         }
     return indexed to resolvedBlobTreeUri

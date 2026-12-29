@@ -10,6 +10,7 @@ import android.util.Xml
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
@@ -36,6 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNorm
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
 import com.mysmsapp.privatesms.feature.backup.restore.RestorePreviewMessageTracker
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreSnippetFormatter
+import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
@@ -47,6 +49,7 @@ import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
@@ -80,6 +83,7 @@ data class IndexedArchiveViewerResult(
 class BackupArchiveViewerIndexer(
     private val streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     private val factoryProvider: ArchiveViewerOpenHelperFactoryProvider = SqlCipherArchiveViewerFactoryProvider,
+    private val previewBudget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
 ) {
     @Suppress("LongParameterList")
     suspend fun indexPsmsbakArchive(
@@ -90,6 +94,7 @@ class BackupArchiveViewerIndexer(
         storageKind: BackupStorageKind = BackupStorageKind.LOCAL_SAF,
         stagingDirectory: File? = null,
         includeProtectedVaultInPreview: Boolean = false,
+        blobSource: SidecarBlobSource? = null,
     ): IndexedArchiveViewerResult {
         val rawFirstStream = openArchiveStream()
         val initialStream = PushbackInputStream(rawFirstStream, MAGIC_HEADER_LENGTH)
@@ -120,6 +125,7 @@ class BackupArchiveViewerIndexer(
                         storageKind = storageKind,
                         stagingDirectory = stagingDirectory,
                         includeProtectedVaultInPreview = includeProtectedVaultInPreview,
+                        blobSource = blobSource,
                     )
 
                 PsmsbakArchiveCodec.hasLegacyMagic(magic) ->
@@ -137,12 +143,14 @@ class BackupArchiveViewerIndexer(
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun indexNdjsonStream(
         context: Context,
         cacheRoot: File,
         ndjsonInputStream: InputStream,
         existingPreview: RestoreArchivePreview? = null,
         verifiedPayloadSha256: String = "",
+        blobSource: SidecarBlobSource? = null,
     ): IndexedArchiveViewerResult {
         val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
         var completed = false
@@ -152,6 +160,7 @@ class BackupArchiveViewerIndexer(
                     store = store,
                     inputStream = ndjsonInputStream,
                     includeProtectedVaultInPreview = false,
+                    blobSource = blobSource,
                 )
             return IndexedArchiveViewerResult(
                 store = store,
@@ -205,7 +214,7 @@ class BackupArchiveViewerIndexer(
         val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
         var completed = false
         try {
-            val preview = populateStoreFromXml(store, xmlInputStream)
+            val preview = XmlArchiveViewerIndexer.populateStoreFromXml(store, xmlInputStream, previewBudget)
             return IndexedArchiveViewerResult(
                 store = store,
                 preview = preview,
@@ -226,6 +235,7 @@ class BackupArchiveViewerIndexer(
         storageKind: BackupStorageKind,
         stagingDirectory: File?,
         includeProtectedVaultInPreview: Boolean,
+        blobSource: SidecarBlobSource?,
     ): IndexedArchiveViewerResult {
         val createdTempDir = stagingDirectory == null
         val effectiveStagingDir =
@@ -242,7 +252,12 @@ class BackupArchiveViewerIndexer(
                     credential = streamingCred,
                     stagingDirectory = effectiveStagingDir,
                 ) { decryptedStream, _ ->
-                    populateStoreFromNdjson(store, decryptedStream, includeProtectedVaultInPreview)
+                    populateStoreFromNdjson(
+                        store = store,
+                        inputStream = decryptedStream,
+                        includeProtectedVaultInPreview = includeProtectedVaultInPreview,
+                        blobSource = blobSource,
+                    )
                 }
             return IndexedArchiveViewerResult(
                 store = store,
@@ -293,11 +308,16 @@ class BackupArchiveViewerIndexer(
         store: EphemeralArchiveViewerStore,
         inputStream: InputStream,
         includeProtectedVaultInPreview: Boolean = false,
+        blobSource: SidecarBlobSource? = null,
     ): RestoreArchivePreview {
-        val state = NdjsonIndexingState(includeProtectedVaultInPreview = includeProtectedVaultInPreview)
+        val state =
+            NdjsonIndexingState(
+                includeProtectedVaultInPreview = includeProtectedVaultInPreview,
+                previewBudget = previewBudget,
+            )
         BackupArchiveNdjsonCodec.forEachRecordSuspend(inputStream) { record ->
             currentCoroutineContext().ensureActive()
-            processNdjsonRecord(record, state, store)
+            processNdjsonRecord(record, state, store, blobSource)
         }
         if (state.batch.isNotEmpty()) {
             store.insertMessageBatch(state.batch)
@@ -306,6 +326,15 @@ class BackupArchiveViewerIndexer(
         if (state.vaultedThreadKeys.isNotEmpty()) {
             store.markConversationsAsVault(state.vaultedThreadKeys)
         }
+        if (blobSource != null && state.pendingBlobImages.isNotEmpty()) {
+            cachePendingSidecarImagePreviewsForViewer(
+                store = store,
+                pendingBlobImages = state.pendingBlobImages,
+                blobTable = state.blobTable,
+                blobSource = blobSource,
+                budget = state.mediaBudget,
+            )
+        }
         return state.buildPreview()
     }
 
@@ -313,6 +342,7 @@ class BackupArchiveViewerIndexer(
         record: NdjsonArchiveRecord,
         state: NdjsonIndexingState,
         store: EphemeralArchiveViewerStore,
+        blobSource: SidecarBlobSource?,
     ) {
         when (record) {
             is NdjsonArchiveRecord.Header -> {
@@ -324,13 +354,30 @@ class BackupArchiveViewerIndexer(
                 state.simLabelsBySlot = buildSimLabelsBySlot(record.simSubscriptions)
             }
 
+            is NdjsonArchiveRecord.BlobRef -> {
+                val normalizedSha =
+                    record.record.sha256Hex
+                        .trim()
+                        .lowercase(Locale.ROOT)
+                if (normalizedSha.isNotEmpty()) {
+                    state.blobTable[normalizedSha] = record.record.copy(sha256Hex = normalizedSha)
+                }
+            }
+
             is NdjsonArchiveRecord.Sms -> {
                 val row = mapSmsRecord(record.record, state.simLabelsBySlot)
                 state.recordPublicMessage(row, RestoreSnippetFormatter.smsSnippet(record.record), isMms = false, store = store)
             }
 
             is NdjsonArchiveRecord.Mms -> {
-                val row = mapMmsRecord(record.record, state.simLabelsBySlot)
+                val row =
+                    mapMmsRecord(
+                        record = record.record,
+                        simLabelsBySlot = state.simLabelsBySlot,
+                        resolvePreviewKey = { contentType, blobSha256 ->
+                            resolveNdjsonPreviewMediaKey(contentType, blobSha256, state, blobSource)
+                        },
+                    )
                 state.attachmentCount += row.attachments.size
                 state.recordPublicMessage(row, RestoreSnippetFormatter.mmsSnippet(record.record), isMms = true, store = store)
             }
@@ -339,7 +386,7 @@ class BackupArchiveViewerIndexer(
                 recordNdjsonVaultTrashSms(record.record, state, store)
 
             is NdjsonArchiveRecord.VaultTrashMms ->
-                recordNdjsonVaultTrashMms(record.record, state, store)
+                recordNdjsonVaultTrashMms(record.record, state, store, blobSource)
 
             is NdjsonArchiveRecord.VaultedThread -> {
                 val key = RestoreConversationKeyNormalizer.vaultedThreadKey(record.record)
@@ -349,6 +396,22 @@ class BackupArchiveViewerIndexer(
 
             else -> recordClassifiedCount(record, state)
         }
+    }
+
+    private fun resolveNdjsonPreviewMediaKey(
+        contentType: String,
+        blobSha256: String?,
+        state: NdjsonIndexingState,
+        blobSource: SidecarBlobSource?,
+    ): String? {
+        if (blobSource == null || blobSha256.isNullOrBlank()) return null
+        if (!ArchiveMediaPreviewTranscoder.isSupportedPreviewImageMimeType(contentType)) return null
+        val normalizedSha = blobSha256.trim().lowercase(Locale.ROOT)
+        if (normalizedSha.isEmpty()) return null
+        if (state.mediaBudget.isCached(normalizedSha)) return normalizedSha
+        if (state.mediaBudget.isFailed(normalizedSha)) return null
+        state.pendingBlobImages.putIfAbsent(normalizedSha, contentType)
+        return normalizedSha
     }
 
     private fun recordClassifiedCount(
@@ -387,8 +450,16 @@ class BackupArchiveViewerIndexer(
         record: VaultTrashMmsRecord,
         state: NdjsonIndexingState,
         store: EphemeralArchiveViewerStore,
+        blobSource: SidecarBlobSource?,
     ) {
-        val row = mapVaultTrashMmsRecord(record, state.simLabelsBySlot)
+        val row =
+            mapVaultTrashMmsRecord(
+                record = record,
+                simLabelsBySlot = state.simLabelsBySlot,
+                resolvePreviewKey = { contentType, blobSha256 ->
+                    resolveNdjsonPreviewMediaKey(contentType, blobSha256, state, blobSource)
+                },
+            )
         val isProtected =
             state.messageTracker.recordVaultTrash(
                 conversationKey = row.conversationKey,
@@ -444,16 +515,19 @@ class BackupArchiveViewerIndexer(
         }
         return state.buildPreview()
     }
+}
 
-    private suspend fun populateStoreFromXml(
+private object XmlArchiveViewerIndexer {
+    suspend fun populateStoreFromXml(
         store: EphemeralArchiveViewerStore,
         inputStream: InputStream,
+        previewBudget: ArchiveMediaPreviewBudget,
     ): RestoreArchivePreview {
         val parser = Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(inputStream, Charsets.UTF_8.name())
 
-        val state = XmlIndexingState()
+        val state = XmlIndexingState(previewBudget = previewBudget)
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT) {
             currentCoroutineContext().ensureActive()
@@ -540,7 +614,7 @@ class BackupArchiveViewerIndexer(
         val simSlot = parser.optionalPositiveIntAttr("sim_slot")
         val mmsAddressAttr = parser.getAttributeValue(null, "address")?.trim().orEmpty()
 
-        val mmsState = readXmlMmsChildren(parser)
+        val mmsState = readXmlMmsChildren(parser, state, store)
         populateXmlMmsFallbackAddresses(mmsState, mmsAddressAttr, messageBox)
         if (timestampMs <= 0L || (mmsState.addresses.isEmpty() && !mmsState.hasAnyPart)) return
 
@@ -575,14 +649,18 @@ class BackupArchiveViewerIndexer(
         )
     }
 
-    private fun readXmlMmsChildren(parser: XmlPullParser): XmlMmsParseState {
+    private fun readXmlMmsChildren(
+        parser: XmlPullParser,
+        state: XmlIndexingState,
+        store: EphemeralArchiveViewerStore,
+    ): XmlMmsParseState {
         val mmsState = XmlMmsParseState()
         var depth = 1
         while (depth > 0) {
             when (parser.next()) {
                 XmlPullParser.START_TAG -> {
                     depth++
-                    parseXmlMmsChild(parser, mmsState)
+                    parseXmlMmsChild(parser, mmsState, state, store)
                 }
 
                 XmlPullParser.END_TAG -> depth--
@@ -610,10 +688,12 @@ class BackupArchiveViewerIndexer(
     private fun parseXmlMmsChild(
         parser: XmlPullParser,
         mmsState: XmlMmsParseState,
+        state: XmlIndexingState,
+        store: EphemeralArchiveViewerStore,
     ) {
         when (parser.name.lowercase()) {
             "addr" -> parseXmlMmsAddr(parser, mmsState)
-            "part" -> parseXmlMmsPart(parser, mmsState)
+            "part" -> parseXmlMmsPart(parser, mmsState, state, store)
         }
     }
 
@@ -631,6 +711,8 @@ class BackupArchiveViewerIndexer(
     private fun parseXmlMmsPart(
         parser: XmlPullParser,
         mmsState: XmlMmsParseState,
+        state: XmlIndexingState,
+        store: EphemeralArchiveViewerStore,
     ) {
         val ct = parser.getAttributeValue(null, "ct")?.trim().orEmpty()
         if (ct.isEmpty() || ct.equals("application/smil", ignoreCase = true)) return
@@ -639,11 +721,20 @@ class BackupArchiveViewerIndexer(
         if (rawData != null) {
             val fileName = parser.optionalNonBlankAttr("name") ?: parser.optionalNonBlankAttr("cl").orEmpty()
             val estimatedBytes = (rawData.length.toLong() * BASE64_BYTES_NUMERATOR) / BASE64_BYTES_DENOMINATOR
+            val previewMediaKey =
+                cacheXmlImagePreviewForViewer(
+                    contentType = ct,
+                    rawBase64 = rawData,
+                    mediaKey = "xml-${state.nextMediaIndex++}",
+                    budget = state.mediaBudget,
+                    store = store,
+                )
             mmsState.attachments +=
                 ArchiveAttachmentMetadata(
                     contentType = ct,
                     fileName = fileName,
                     byteSize = estimatedBytes,
+                    previewMediaKey = previewMediaKey,
                 )
         } else if (ct.startsWith("text/plain", ignoreCase = true)) {
             parser.optionalNonBlankAttr("text")?.let { mmsState.textParts += it }
@@ -654,288 +745,190 @@ class BackupArchiveViewerIndexer(
         getAttributeValue(null, name)?.takeIf { it.isNotBlank() && it != "null" }
 
     private fun XmlPullParser.optionalPositiveIntAttr(name: String): Int? = getAttributeValue(null, name)?.toIntOrNull()?.takeIf { it > 0 }
-
-    private class NdjsonIndexingState(
-        val includeProtectedVaultInPreview: Boolean = false,
-    ) {
-        var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
-        var attachmentCount: Int = 0
-        var rulesCount: Int = 0
-        var remindersCount: Int = 0
-        var financeCount: Int = 0
-        var settingsCount: Int = 0
-        var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
-        var simLabelsBySlot: Map<Int, String> = emptyMap()
-        val vaultedThreadKeys = LinkedHashSet<String>()
-        val messageTracker = RestorePreviewMessageTracker(includeProtectedVaultInPreview)
-        val batch = ArrayList<ArchiveMessageInsertRow>(INDEX_BATCH_SIZE)
-
-        fun recordPublicMessage(
-            row: ArchiveMessageInsertRow,
-            rawSnippet: String,
-            isMms: Boolean,
-            store: EphemeralArchiveViewerStore,
-        ) {
-            if (isMms) {
-                messageTracker.recordMms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
-            } else {
-                messageTracker.recordSms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
-            }
-            appendRow(row, store)
-        }
-
-        fun appendRow(
-            row: ArchiveMessageInsertRow,
-            store: EphemeralArchiveViewerStore,
-        ) {
-            batch += row
-            if (batch.size >= INDEX_BATCH_SIZE) {
-                store.insertMessageBatch(batch)
-                batch.clear()
-            }
-        }
-
-        fun buildPreview(): RestoreArchivePreview {
-            val snapshot = messageTracker.buildSnapshot()
-            return RestoreArchivePreview(
-                smsCount = snapshot.smsCount,
-                mmsCount = snapshot.mmsCount,
-                attachmentCount = attachmentCount,
-                rulesCount = rulesCount,
-                remindersCount = remindersCount,
-                financeCount = financeCount,
-                settingsCount = settingsCount,
-                vaultAndTrashCount = snapshot.vaultAndTrashCount,
-                protectedVaultCount = snapshot.protectedVaultCount,
-                includesProtectedVault = snapshot.includesProtectedVault,
-                schemaVersion = schemaVersion,
-                simSubscriptions = simSubscriptions,
-                conversations = snapshot.conversations,
-                earliestTimestampEpochMs = snapshot.earliestTimestampEpochMs,
-                latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
-            )
-        }
-    }
-
-    private class XmlIndexingState {
-        var smsCount: Int = 0
-        var mmsCount: Int = 0
-        var attachmentCount: Int = 0
-        val accumulator = RestoreConversationSummaryAccumulator()
-        val batch = ArrayList<ArchiveMessageInsertRow>(INDEX_BATCH_SIZE)
-
-        fun appendRow(
-            row: ArchiveMessageInsertRow,
-            store: EphemeralArchiveViewerStore,
-        ) {
-            batch += row
-            if (batch.size >= INDEX_BATCH_SIZE) {
-                store.insertMessageBatch(batch)
-                batch.clear()
-            }
-        }
-    }
-
-    private class XmlMmsParseState {
-        val addresses = mutableListOf<Pair<Int, String>>()
-        val textParts = mutableListOf<String>()
-        val attachments = mutableListOf<ArchiveAttachmentMetadata>()
-        var hasAnyPart: Boolean = false
-    }
-
-    private class ReadOnlyStreamArtifactStore(
-        override val storageKind: BackupStorageKind,
-        private val openStream: suspend () -> InputStream,
-    ) : BackupArtifactStore {
-        override fun openOutputStream(): OutputStream = throw UnsupportedOperationException("Archive viewer is strictly read-only")
-
-        override fun openInputStream(): InputStream = throw UnsupportedOperationException("Use openInputStreamSuspend")
-
-        override suspend fun openInputStreamSuspend(): InputStream = openStream()
-    }
-
-    companion object {
-        private const val MAGIC_HEADER_LENGTH = 8
-        private const val INDEX_BATCH_SIZE = 500
-        private const val BASE64_BYTES_NUMERATOR = 3L
-        private const val BASE64_BYTES_DENOMINATOR = 4L
-        private const val MAX_MMS_SECONDS_TIMESTAMP = 99_999_999_999L
-        private const val MILLIS_PER_SECOND = 1_000L
-
-        private fun normalizeMmsTimestamp(rawDate: Long): Long =
-            if (rawDate in 1L..MAX_MMS_SECONDS_TIMESTAMP) rawDate * MILLIS_PER_SECOND else rawDate
-
-        private fun buildSimLabelsBySlot(subs: List<SimSubscriptionBackupRecord>): Map<Int, String> {
-            val map = LinkedHashMap<Int, String>()
-            for (sub in subs) {
-                val slot1Based = if (sub.simSlotIndex >= 0) sub.simSlotIndex + 1 else continue
-                val label =
-                    sub.displayName.takeIf { it.isNotBlank() }
-                        ?: sub.carrierName.takeIf { it.isNotBlank() }
-                        ?: "SIM $slot1Based"
-                map[slot1Based] = "SIM $slot1Based · $label".takeIf { label != "SIM $slot1Based" } ?: label
-            }
-            return map
-        }
-
-        private fun resolveSimLabel(
-            simSlot: Int?,
-            simLabelsBySlot: Map<Int, String>,
-        ): String? {
-            if (simSlot == null || simSlot <= 0) return null
-            return simLabelsBySlot[simSlot] ?: "SIM $simSlot"
-        }
-
-        private fun resolveVaultTrashScope(storageState: String): ArchiveMessageScope =
-            if (storageState.equals("TRASH_OWNED", ignoreCase = true)) {
-                ArchiveMessageScope.TRASH
-            } else {
-                ArchiveMessageScope.VAULT
-            }
-
-        private fun mapSmsRecord(
-            record: SmsMessageRecord,
-            simLabelsBySlot: Map<Int, String>,
-        ): ArchiveMessageInsertRow {
-            val convKey = RestoreConversationKeyNormalizer.smsKey(record.address)
-            val label = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address)
-            val simSlot = record.simSlot.takeIf { it > 0 }
-            val isIncoming =
-                record.smsType?.let { it == Telephony.Sms.MESSAGE_TYPE_INBOX } ?: record.isIncoming
-            return ArchiveMessageInsertRow(
-                conversationKey = convKey,
-                senderLabel = label,
-                senderAddress = record.address,
-                timestampEpochMs = record.timestampEpochMs,
-                isIncoming = isIncoming,
-                protocol = ArchiveMessageProtocol.SMS,
-                body = record.body,
-                simSlot = simSlot,
-                simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
-                storageScope = ArchiveMessageScope.INBOX,
-            )
-        }
-
-        private fun mapMmsRecord(
-            record: MmsMessageRecord,
-            simLabelsBySlot: Map<Int, String>,
-        ): ArchiveMessageInsertRow {
-            val convKey = RestoreConversationKeyNormalizer.mmsKey(record)
-            val label = RestoreConversationKeyNormalizer.mmsDisplayLabel(record)
-            val senderAddress = record.addresses.firstOrNull()?.address ?: convKey
-            val textBody =
-                record.parts
-                    .filter { it.contentType.startsWith("text/plain", ignoreCase = true) && !it.inlineText.isNullOrBlank() }
-                    .joinToString("\n") { it.inlineText.orEmpty() }
-                    .ifBlank { record.subject.orEmpty() }
-            val attachments =
-                record.parts
-                    .filter { part ->
-                        !part.contentType.equals("application/smil", ignoreCase = true) &&
-                            (!part.contentType.startsWith("text/plain", ignoreCase = true) || !part.blobSha256.isNullOrBlank())
-                    }.map { part ->
-                        ArchiveAttachmentMetadata(
-                            contentType = part.contentType,
-                            fileName = part.fileName,
-                            byteSize = part.byteSize,
-                        )
-                    }
-            val simSlot = record.simSlot.takeIf { it > 0 }
-            return ArchiveMessageInsertRow(
-                conversationKey = convKey,
-                senderLabel = label,
-                senderAddress = senderAddress,
-                timestampEpochMs = record.timestampEpochMs,
-                isIncoming = record.messageBox == Telephony.Mms.MESSAGE_BOX_INBOX,
-                protocol = ArchiveMessageProtocol.MMS,
-                body = textBody,
-                subject = record.subject,
-                simSlot = simSlot,
-                simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
-                storageScope = ArchiveMessageScope.INBOX,
-                attachments = attachments,
-            )
-        }
-
-        private fun mapVaultTrashSmsRecord(
-            record: VaultTrashSmsRecord,
-            simLabelsBySlot: Map<Int, String>,
-        ): ArchiveMessageInsertRow {
-            val convKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record)
-            val label = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle)
-            val simSlot = record.simSlot?.takeIf { it > 0 }
-            return ArchiveMessageInsertRow(
-                conversationKey = convKey,
-                senderLabel = label,
-                senderAddress = record.address,
-                timestampEpochMs = record.timestampMillis,
-                isIncoming = record.smsType == Telephony.Sms.MESSAGE_TYPE_INBOX,
-                protocol = ArchiveMessageProtocol.SMS,
-                body = record.body.ifBlank { record.previewSummary },
-                subject = record.subject,
-                simSlot = simSlot,
-                simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
-                storageScope = resolveVaultTrashScope(record.storageState),
-            )
-        }
-
-        private fun mapVaultTrashMmsRecord(
-            record: VaultTrashMmsRecord,
-            simLabelsBySlot: Map<Int, String>,
-        ): ArchiveMessageInsertRow {
-            val convKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record)
-            val label =
-                RestoreConversationKeyNormalizer.mmsDisplayLabel(
-                    messageBox = record.pdu.msgBox,
-                    addresses = record.addresses.map { it.addrType to it.address },
-                    contactName = record.displayTitle,
-                    fallbackAddress = record.address,
-                )
-            val senderAddress = record.addresses.firstOrNull()?.address ?: record.address
-            val textBody =
-                record.parts
-                    .filter { it.contentType.startsWith("text/plain", ignoreCase = true) && !it.textContent.isNullOrBlank() }
-                    .joinToString("\n") { it.textContent.orEmpty() }
-                    .ifBlank { record.previewSummary.ifBlank { record.pdu.subject.orEmpty() } }
-            val attachments =
-                record.parts
-                    .filter { part ->
-                        !part.contentType.equals("application/smil", ignoreCase = true) &&
-                            (!part.contentType.startsWith("text/plain", ignoreCase = true) || !part.blobSha256.isNullOrBlank())
-                    }.map { part ->
-                        ArchiveAttachmentMetadata(
-                            contentType = part.contentType,
-                            fileName = part.fileName ?: part.name.orEmpty(),
-                            byteSize = part.plaintextByteSize ?: 0L,
-                        )
-                    }
-            val simSlot = record.simSlot?.takeIf { it > 0 }
-            return ArchiveMessageInsertRow(
-                conversationKey = convKey,
-                senderLabel = label,
-                senderAddress = senderAddress,
-                timestampEpochMs = record.timestampMillis,
-                isIncoming = record.pdu.msgBox == Telephony.Mms.MESSAGE_BOX_INBOX,
-                protocol = ArchiveMessageProtocol.MMS,
-                body = textBody,
-                subject = record.pdu.subject,
-                simSlot = simSlot,
-                simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
-                storageScope = resolveVaultTrashScope(record.storageState),
-                attachments = attachments,
-            )
-        }
-
-        private fun toStreamingCredential(credential: CoreBackupUnlockCredential): StreamingUnlockCredential =
-            when (credential) {
-                is CoreBackupUnlockCredential.Passphrase ->
-                    StreamingUnlockCredential.Passphrase(credential.value.copyOf())
-
-                is CoreBackupUnlockCredential.RecoveryKey ->
-                    StreamingUnlockCredential.PrintableRecoveryKey(credential.formattedKey)
-            }
-    }
 }
+
+private const val MAGIC_HEADER_LENGTH = 8
+private const val BASE64_BYTES_NUMERATOR = 3L
+private const val BASE64_BYTES_DENOMINATOR = 4L
+private const val MAX_MMS_SECONDS_TIMESTAMP = 99_999_999_999L
+private const val MILLIS_PER_SECOND = 1_000L
+
+private fun normalizeMmsTimestamp(rawDate: Long): Long =
+    if (rawDate in 1L..MAX_MMS_SECONDS_TIMESTAMP) rawDate * MILLIS_PER_SECOND else rawDate
+
+private fun buildSimLabelsBySlot(subs: List<SimSubscriptionBackupRecord>): Map<Int, String> {
+    val map = LinkedHashMap<Int, String>()
+    for (sub in subs) {
+        val slot1Based = if (sub.simSlotIndex >= 0) sub.simSlotIndex + 1 else continue
+        val label =
+            sub.displayName.takeIf { it.isNotBlank() }
+                ?: sub.carrierName.takeIf { it.isNotBlank() }
+                ?: "SIM $slot1Based"
+        map[slot1Based] = "SIM $slot1Based · $label".takeIf { label != "SIM $slot1Based" } ?: label
+    }
+    return map
+}
+
+private fun resolveSimLabel(
+    simSlot: Int?,
+    simLabelsBySlot: Map<Int, String>,
+): String? {
+    if (simSlot == null || simSlot <= 0) return null
+    return simLabelsBySlot[simSlot] ?: "SIM $simSlot"
+}
+
+private fun resolveVaultTrashScope(storageState: String): ArchiveMessageScope =
+    if (storageState.equals("TRASH_OWNED", ignoreCase = true)) {
+        ArchiveMessageScope.TRASH
+    } else {
+        ArchiveMessageScope.VAULT
+    }
+
+private fun mapSmsRecord(
+    record: SmsMessageRecord,
+    simLabelsBySlot: Map<Int, String>,
+): ArchiveMessageInsertRow {
+    val convKey = RestoreConversationKeyNormalizer.smsKey(record.address)
+    val label = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address)
+    val simSlot = record.simSlot.takeIf { it > 0 }
+    val isIncoming =
+        record.smsType?.let { it == Telephony.Sms.MESSAGE_TYPE_INBOX } ?: record.isIncoming
+    return ArchiveMessageInsertRow(
+        conversationKey = convKey,
+        senderLabel = label,
+        senderAddress = record.address,
+        timestampEpochMs = record.timestampEpochMs,
+        isIncoming = isIncoming,
+        protocol = ArchiveMessageProtocol.SMS,
+        body = record.body,
+        simSlot = simSlot,
+        simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
+        storageScope = ArchiveMessageScope.INBOX,
+    )
+}
+
+private fun mapMmsRecord(
+    record: MmsMessageRecord,
+    simLabelsBySlot: Map<Int, String>,
+    resolvePreviewKey: (contentType: String, blobSha256: String?) -> String? = { _, _ -> null },
+): ArchiveMessageInsertRow {
+    val convKey = RestoreConversationKeyNormalizer.mmsKey(record)
+    val label = RestoreConversationKeyNormalizer.mmsDisplayLabel(record)
+    val senderAddress = record.addresses.firstOrNull()?.address ?: convKey
+    val textBody =
+        record.parts
+            .filter { it.contentType.startsWith("text/plain", ignoreCase = true) && !it.inlineText.isNullOrBlank() }
+            .joinToString("\n") { it.inlineText.orEmpty() }
+            .ifBlank { record.subject.orEmpty() }
+    val attachments =
+        record.parts
+            .filter { part ->
+                !part.contentType.equals("application/smil", ignoreCase = true) &&
+                    (!part.contentType.startsWith("text/plain", ignoreCase = true) || !part.blobSha256.isNullOrBlank())
+            }.map { part ->
+                ArchiveAttachmentMetadata(
+                    contentType = part.contentType,
+                    fileName = part.fileName,
+                    byteSize = part.byteSize,
+                    previewMediaKey = resolvePreviewKey(part.contentType, part.blobSha256),
+                )
+            }
+    val simSlot = record.simSlot.takeIf { it > 0 }
+    return ArchiveMessageInsertRow(
+        conversationKey = convKey,
+        senderLabel = label,
+        senderAddress = senderAddress,
+        timestampEpochMs = record.timestampEpochMs,
+        isIncoming = record.messageBox == Telephony.Mms.MESSAGE_BOX_INBOX,
+        protocol = ArchiveMessageProtocol.MMS,
+        body = textBody,
+        subject = record.subject,
+        simSlot = simSlot,
+        simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
+        storageScope = ArchiveMessageScope.INBOX,
+        attachments = attachments,
+    )
+}
+
+private fun mapVaultTrashSmsRecord(
+    record: VaultTrashSmsRecord,
+    simLabelsBySlot: Map<Int, String>,
+): ArchiveMessageInsertRow {
+    val convKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record)
+    val label = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle)
+    val simSlot = record.simSlot?.takeIf { it > 0 }
+    return ArchiveMessageInsertRow(
+        conversationKey = convKey,
+        senderLabel = label,
+        senderAddress = record.address,
+        timestampEpochMs = record.timestampMillis,
+        isIncoming = record.smsType == Telephony.Sms.MESSAGE_TYPE_INBOX,
+        protocol = ArchiveMessageProtocol.SMS,
+        body = record.body.ifBlank { record.previewSummary },
+        subject = record.subject,
+        simSlot = simSlot,
+        simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
+        storageScope = resolveVaultTrashScope(record.storageState),
+    )
+}
+
+private fun mapVaultTrashMmsRecord(
+    record: VaultTrashMmsRecord,
+    simLabelsBySlot: Map<Int, String>,
+    resolvePreviewKey: (contentType: String, blobSha256: String?) -> String? = { _, _ -> null },
+): ArchiveMessageInsertRow {
+    val convKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record)
+    val label =
+        RestoreConversationKeyNormalizer.mmsDisplayLabel(
+            messageBox = record.pdu.msgBox,
+            addresses = record.addresses.map { it.addrType to it.address },
+            contactName = record.displayTitle,
+            fallbackAddress = record.address,
+        )
+    val senderAddress = record.addresses.firstOrNull()?.address ?: record.address
+    val textBody =
+        record.parts
+            .filter { it.contentType.startsWith("text/plain", ignoreCase = true) && !it.textContent.isNullOrBlank() }
+            .joinToString("\n") { it.textContent.orEmpty() }
+            .ifBlank { record.previewSummary.ifBlank { record.pdu.subject.orEmpty() } }
+    val attachments =
+        record.parts
+            .filter { part ->
+                !part.contentType.equals("application/smil", ignoreCase = true) &&
+                    (!part.contentType.startsWith("text/plain", ignoreCase = true) || !part.blobSha256.isNullOrBlank())
+            }.map { part ->
+                ArchiveAttachmentMetadata(
+                    contentType = part.contentType,
+                    fileName = part.fileName ?: part.name.orEmpty(),
+                    byteSize = part.plaintextByteSize ?: 0L,
+                    previewMediaKey = resolvePreviewKey(part.contentType, part.blobSha256),
+                )
+            }
+    val simSlot = record.simSlot?.takeIf { it > 0 }
+    return ArchiveMessageInsertRow(
+        conversationKey = convKey,
+        senderLabel = label,
+        senderAddress = senderAddress,
+        timestampEpochMs = record.timestampMillis,
+        isIncoming = record.pdu.msgBox == Telephony.Mms.MESSAGE_BOX_INBOX,
+        protocol = ArchiveMessageProtocol.MMS,
+        body = textBody,
+        subject = record.pdu.subject,
+        simSlot = simSlot,
+        simLabel = resolveSimLabel(simSlot, simLabelsBySlot),
+        storageScope = resolveVaultTrashScope(record.storageState),
+        attachments = attachments,
+    )
+}
+
+private fun toStreamingCredential(credential: CoreBackupUnlockCredential): StreamingUnlockCredential =
+    when (credential) {
+        is CoreBackupUnlockCredential.Passphrase ->
+            StreamingUnlockCredential.Passphrase(credential.value.copyOf())
+
+        is CoreBackupUnlockCredential.RecoveryKey ->
+            StreamingUnlockCredential.PrintableRecoveryKey(credential.formattedKey)
+    }
 
 private object JsonArchiveViewerIndexer {
     private const val INDEX_BATCH_SIZE = 500
@@ -1324,4 +1317,113 @@ private object JsonArchiveViewerIndexer {
 
     private fun normalizeMmsTimestamp(rawDate: Long): Long =
         if (rawDate in 1L..MAX_MMS_SECONDS_TIMESTAMP) rawDate * MILLIS_PER_SECOND else rawDate
+}
+
+private const val ARCHIVE_INDEX_BATCH_SIZE = 500
+
+private class NdjsonIndexingState(
+    val includeProtectedVaultInPreview: Boolean = false,
+    previewBudget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
+) {
+    var schemaVersion: Int = BackupPayload.CURRENT_SCHEMA_VERSION
+    var attachmentCount: Int = 0
+    var rulesCount: Int = 0
+    var remindersCount: Int = 0
+    var financeCount: Int = 0
+    var settingsCount: Int = 0
+    var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
+    var simLabelsBySlot: Map<Int, String> = emptyMap()
+    val vaultedThreadKeys = LinkedHashSet<String>()
+    val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+    val pendingBlobImages = LinkedHashMap<String, String>()
+    val mediaBudget = ArchiveMediaPreviewSessionBudget(previewBudget)
+    val messageTracker = RestorePreviewMessageTracker(includeProtectedVaultInPreview)
+    val batch = ArrayList<ArchiveMessageInsertRow>(ARCHIVE_INDEX_BATCH_SIZE)
+
+    fun recordPublicMessage(
+        row: ArchiveMessageInsertRow,
+        rawSnippet: String,
+        isMms: Boolean,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        if (isMms) {
+            messageTracker.recordMms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
+        } else {
+            messageTracker.recordSms(row.conversationKey, row.senderLabel, row.timestampEpochMs, rawSnippet)
+        }
+        appendRow(row, store)
+    }
+
+    fun appendRow(
+        row: ArchiveMessageInsertRow,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        batch += row
+        if (batch.size >= ARCHIVE_INDEX_BATCH_SIZE) {
+            store.insertMessageBatch(batch)
+            batch.clear()
+        }
+    }
+
+    fun buildPreview(): RestoreArchivePreview {
+        val snapshot = messageTracker.buildSnapshot()
+        return RestoreArchivePreview(
+            smsCount = snapshot.smsCount,
+            mmsCount = snapshot.mmsCount,
+            attachmentCount = attachmentCount,
+            rulesCount = rulesCount,
+            remindersCount = remindersCount,
+            financeCount = financeCount,
+            settingsCount = settingsCount,
+            vaultAndTrashCount = snapshot.vaultAndTrashCount,
+            protectedVaultCount = snapshot.protectedVaultCount,
+            includesProtectedVault = snapshot.includesProtectedVault,
+            schemaVersion = schemaVersion,
+            simSubscriptions = simSubscriptions,
+            conversations = snapshot.conversations,
+            earliestTimestampEpochMs = snapshot.earliestTimestampEpochMs,
+            latestTimestampEpochMs = snapshot.latestTimestampEpochMs,
+        )
+    }
+}
+
+private class XmlIndexingState(
+    previewBudget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
+) {
+    var smsCount: Int = 0
+    var mmsCount: Int = 0
+    var attachmentCount: Int = 0
+    var nextMediaIndex: Int = 0
+    val mediaBudget = ArchiveMediaPreviewSessionBudget(previewBudget)
+    val accumulator = RestoreConversationSummaryAccumulator()
+    val batch = ArrayList<ArchiveMessageInsertRow>(ARCHIVE_INDEX_BATCH_SIZE)
+
+    fun appendRow(
+        row: ArchiveMessageInsertRow,
+        store: EphemeralArchiveViewerStore,
+    ) {
+        batch += row
+        if (batch.size >= ARCHIVE_INDEX_BATCH_SIZE) {
+            store.insertMessageBatch(batch)
+            batch.clear()
+        }
+    }
+}
+
+private class XmlMmsParseState {
+    val addresses = mutableListOf<Pair<Int, String>>()
+    val textParts = mutableListOf<String>()
+    val attachments = mutableListOf<ArchiveAttachmentMetadata>()
+    var hasAnyPart: Boolean = false
+}
+
+private class ReadOnlyStreamArtifactStore(
+    override val storageKind: BackupStorageKind,
+    private val openStream: suspend () -> InputStream,
+) : BackupArtifactStore {
+    override fun openOutputStream(): OutputStream = throw UnsupportedOperationException("Archive viewer is strictly read-only")
+
+    override fun openInputStream(): InputStream = throw UnsupportedOperationException("Use openInputStreamSuspend")
+
+    override suspend fun openInputStreamSuspend(): InputStream = openStream()
 }

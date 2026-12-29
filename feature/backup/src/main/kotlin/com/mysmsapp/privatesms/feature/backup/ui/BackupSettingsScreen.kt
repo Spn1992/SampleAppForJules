@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.format.DateFormat
@@ -863,6 +864,7 @@ fun BackupSettingsRoute(
             onArchiveViewerRestoreConversation = viewModel::onArchiveViewerRestoreConversation,
             onRetryArchiveViewer = viewModel::onRetryArchiveViewer,
             onCloseArchiveViewer = viewModel::onCloseArchiveViewer,
+            onLoadArchiveViewerAttachmentPreview = viewModel::loadArchiveViewerPreviewBitmap,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
                     BackupRetryOperation.LocalBackup,
@@ -1155,6 +1157,7 @@ fun BackupSettingsScreen(
     onArchiveViewerRestoreConversation: (String) -> Unit = {},
     onRetryArchiveViewer: () -> Unit = {},
     onCloseArchiveViewer: () -> Unit = {},
+    onLoadArchiveViewerAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
 ) {
     var currentSubScreen by rememberSaveable { mutableStateOf(BackupSubScreen.HUB) }
     val scrollState = rememberScrollState()
@@ -1249,6 +1252,7 @@ fun BackupSettingsScreen(
                         onCloseArchiveViewer()
                         currentSubScreen = BackupSubScreen.HUB
                     },
+                    onLoadAttachmentPreview = onLoadArchiveViewerAttachmentPreview,
                     modifier =
                         Modifier
                             .fillMaxSize()
