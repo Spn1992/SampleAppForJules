@@ -107,6 +107,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuardState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PromoReenableConfirmationDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeConfirmationDialog
 import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBanner
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
@@ -308,8 +309,8 @@ fun OffersScreen(
     activeSimLabel: String? = null,
     resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)? = null,
     onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> PromoStopSendResult)? = null,
-    onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)? = null,
-    onUndoPromoOptOut: ((senderAddress: String) -> Unit)? = null,
+    onRecordPromoOptOut: (suspend (senderAddress: String, mode: PromoOptOutMode) -> Boolean)? = null,
+    onUndoPromoOptOut: (suspend (senderAddress: String) -> Boolean)? = null,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val context = LocalContext.current
@@ -750,6 +751,13 @@ private fun OffersBodyContent(
     }
 }
 
+private enum class OfferUnsubscribeRetryAction {
+    SEND_STOP_SMS,
+    PERSIST_STOP_SENT,
+    PERSIST_LOCAL_MUTE,
+    CLEAR_OPT_OUT,
+}
+
 @Composable
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 private fun OfferDetailSheetHost(
@@ -770,8 +778,8 @@ private fun OfferDetailSheetHost(
     activeSimLabel: String?,
     resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)?,
     onSendStopSms: (suspend (senderAddress: String, sourceSmsId: String, subscriptionId: Int?) -> PromoStopSendResult)?,
-    onRecordPromoOptOut: ((senderAddress: String, mode: PromoOptOutMode) -> Unit)?,
-    onUndoPromoOptOut: ((senderAddress: String) -> Unit)?,
+    onRecordPromoOptOut: (suspend (senderAddress: String, mode: PromoOptOutMode) -> Boolean)?,
+    onUndoPromoOptOut: (suspend (senderAddress: String) -> Boolean)?,
     onShowSnackbar: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -784,8 +792,10 @@ private fun OfferDetailSheetHost(
     var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
     var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
     var showUnsubscribeConfirmDialog by remember { mutableStateOf(false) }
+    var pendingReenableOptOutRecord by remember { mutableStateOf<PromoOptOutRecord?>(null) }
     var isUnsubscribing by remember { mutableStateOf(false) }
     var unsubscribeErrorMessage by remember { mutableStateOf<String?>(null) }
+    var unsubscribeRetryAction by remember { mutableStateOf<OfferUnsubscribeRetryAction?>(null) }
     var localOptOutOverrides by remember { mutableStateOf<Map<String, PromoOptOutRecord?>>(emptyMap()) }
     val currentResolveOfferStopSim by rememberUpdatedState(resolveOfferStopSim)
     var resolvedStopSimTarget by
@@ -811,8 +821,10 @@ private fun OfferDetailSheetHost(
         pendingDealUrlAssessment = null
         dealLinkErrorMessage = null
         showUnsubscribeConfirmDialog = false
+        pendingReenableOptOutRecord = null
         isUnsubscribing = false
         unsubscribeErrorMessage = null
+        unsubscribeRetryAction = null
     }
     val senderKey = PromoOptOutClassifier.normalizeSenderKey(selectedOffer.senderAddress)
     val effectiveOptOutRecord =
@@ -848,9 +860,13 @@ private fun OfferDetailSheetHost(
                 offer = selectedOffer,
                 nowEpochMillis = nowEpochMillisProvider(),
             )
-    val recordOptOutLocallyOrPersist: (String, PromoOptOutMode) -> Unit = { sender, mode ->
+    val recordOptOutLocallyOrPersist: suspend (String, PromoOptOutMode) -> Boolean = { sender, mode ->
         if (onRecordPromoOptOut != null) {
-            onRecordPromoOptOut(sender, mode)
+            runCatching { onRecordPromoOptOut(sender, mode) }
+                .getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    false
+                }
         } else {
             localOptOutOverrides =
                 localOptOutOverrides +
@@ -863,46 +879,136 @@ private fun OfferDetailSheetHost(
                             optedOutAtEpochMillis = nowEpochMillisProvider(),
                         )
                 )
+            true
+        }
+    }
+
+    val clearOptOutLocallyOrPersist: suspend (String) -> Boolean = { sender ->
+        if (onUndoPromoOptOut != null) {
+            runCatching { onUndoPromoOptOut(sender) }
+                .getOrElse { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    false
+                }
+        } else {
+            localOptOutOverrides = localOptOutOverrides + (senderKey to null)
+            true
+        }
+    }
+
+    val performPersistStopSentOptOut: () -> Unit = {
+        if (!isUnsubscribing) {
+            unsubscribeErrorMessage = null
+            unsubscribeRetryAction = null
+            val sender = selectedOffer.senderAddress
+            isUnsubscribing = true
+            scope.launch {
+                try {
+                    val persisted = recordOptOutLocallyOrPersist(sender, PromoOptOutMode.STOP_SMS_SENT)
+                    if (persisted) {
+                        onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
+                    } else {
+                        unsubscribeErrorMessage =
+                            resources.getString(R.string.offers_unsubscribe_stop_sent_storage_error)
+                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT
+                    }
+                } finally {
+                    isUnsubscribing = false
+                }
+            }
         }
     }
 
     val performSendStopSms: () -> Unit = {
-        showUnsubscribeConfirmDialog = false
-        unsubscribeErrorMessage = null
-        val sender = selectedOffer.senderAddress
-        val sourceSmsId = selectedOffer.sourceSmsId
-        val resolvedSubscriptionId = resolvedStopSimTarget?.subscriptionId
-        if (onSendStopSms != null) {
+        if (!isUnsubscribing) {
+            showUnsubscribeConfirmDialog = false
+            unsubscribeErrorMessage = null
+            unsubscribeRetryAction = null
+            val sender = selectedOffer.senderAddress
+            val sourceSmsId = selectedOffer.sourceSmsId
+            val resolvedSubscriptionId = resolvedStopSimTarget?.subscriptionId
             isUnsubscribing = true
             scope.launch {
-                val result =
-                    runCatching { onSendStopSms(sender, sourceSmsId, resolvedSubscriptionId) }
-                        .getOrElse { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                            PromoStopSendResult.Failed(PromoStopSendFailureReason.UNKNOWN)
+                try {
+                    val result =
+                        if (onSendStopSms != null) {
+                            runCatching { onSendStopSms(sender, sourceSmsId, resolvedSubscriptionId) }
+                                .getOrElse { throwable ->
+                                    if (throwable is CancellationException) throw throwable
+                                    PromoStopSendResult.Failed(PromoStopSendFailureReason.UNKNOWN)
+                                }
+                        } else {
+                            PromoStopSendResult.Sent
                         }
-                isUnsubscribing = false
-                when (result) {
-                    PromoStopSendResult.Sent -> {
-                        recordOptOutLocallyOrPersist(sender, PromoOptOutMode.STOP_SMS_SENT)
-                        onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
+                    when (result) {
+                        PromoStopSendResult.Sent -> {
+                            val persisted = recordOptOutLocallyOrPersist(sender, PromoOptOutMode.STOP_SMS_SENT)
+                            if (persisted) {
+                                onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
+                            } else {
+                                unsubscribeErrorMessage =
+                                    resources.getString(R.string.offers_unsubscribe_stop_sent_storage_error)
+                                unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_STOP_SENT
+                            }
+                        }
+                        is PromoStopSendResult.Failed -> {
+                            unsubscribeErrorMessage = result.resolveUserMessage(resources)
+                            unsubscribeRetryAction = OfferUnsubscribeRetryAction.SEND_STOP_SMS
+                        }
                     }
-                    is PromoStopSendResult.Failed -> {
-                        unsubscribeErrorMessage = result.resolveUserMessage(resources)
-                    }
+                } finally {
+                    isUnsubscribing = false
                 }
             }
-        } else {
-            recordOptOutLocallyOrPersist(sender, PromoOptOutMode.STOP_SMS_SENT)
-            onShowSnackbar(resources.getString(R.string.offers_unsubscribe_stop_sent_snackbar))
         }
     }
 
     val performLocalPromoMute: () -> Unit = {
-        showUnsubscribeConfirmDialog = false
-        unsubscribeErrorMessage = null
-        recordOptOutLocallyOrPersist(selectedOffer.senderAddress, PromoOptOutMode.LOCAL_PROMO_MUTE)
-        onShowSnackbar(resources.getString(R.string.offers_unsubscribe_local_mute_snackbar))
+        if (!isUnsubscribing) {
+            showUnsubscribeConfirmDialog = false
+            unsubscribeErrorMessage = null
+            unsubscribeRetryAction = null
+            val sender = selectedOffer.senderAddress
+            isUnsubscribing = true
+            scope.launch {
+                try {
+                    val persisted = recordOptOutLocallyOrPersist(sender, PromoOptOutMode.LOCAL_PROMO_MUTE)
+                    if (persisted) {
+                        onShowSnackbar(resources.getString(R.string.offers_unsubscribe_local_mute_snackbar))
+                    } else {
+                        unsubscribeErrorMessage =
+                            resources.getString(R.string.offers_unsubscribe_local_mute_storage_error)
+                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.PERSIST_LOCAL_MUTE
+                    }
+                } finally {
+                    isUnsubscribing = false
+                }
+            }
+        }
+    }
+
+    val performReenableAlerts: () -> Unit = {
+        if (!isUnsubscribing) {
+            pendingReenableOptOutRecord = null
+            unsubscribeErrorMessage = null
+            unsubscribeRetryAction = null
+            val sender = selectedOffer.senderAddress
+            isUnsubscribing = true
+            scope.launch {
+                try {
+                    val cleared = clearOptOutLocallyOrPersist(sender)
+                    if (cleared) {
+                        onShowSnackbar(resources.getString(R.string.offers_unsubscribe_undo_snackbar))
+                    } else {
+                        unsubscribeErrorMessage =
+                            resources.getString(R.string.offers_unsubscribe_undo_storage_error)
+                        unsubscribeRetryAction = OfferUnsubscribeRetryAction.CLEAR_OPT_OUT
+                    }
+                } finally {
+                    isUnsubscribing = false
+                }
+            }
+        }
     }
 
     OfferDetailSheet(
@@ -990,19 +1096,28 @@ private fun OfferDetailSheetHost(
         isUnsubscribing = isUnsubscribing,
         onRequestUnsubscribe = {
             unsubscribeErrorMessage = null
+            unsubscribeRetryAction = null
             showUnsubscribeConfirmDialog = true
         },
         onUndoUnsubscribe = {
             unsubscribeErrorMessage = null
-            if (onUndoPromoOptOut != null) {
-                onUndoPromoOptOut(selectedOffer.senderAddress)
-            } else {
-                localOptOutOverrides = localOptOutOverrides + (senderKey to null)
+            unsubscribeRetryAction = null
+            effectiveOptOutRecord?.let { record ->
+                pendingReenableOptOutRecord = record
             }
-            onShowSnackbar(resources.getString(R.string.offers_unsubscribe_undo_snackbar))
         },
-        onRetryUnsubscribe = performSendStopSms,
+        onRetryUnsubscribe = {
+            when (unsubscribeRetryAction) {
+                OfferUnsubscribeRetryAction.PERSIST_STOP_SENT -> performPersistStopSentOptOut()
+                OfferUnsubscribeRetryAction.PERSIST_LOCAL_MUTE -> performLocalPromoMute()
+                OfferUnsubscribeRetryAction.CLEAR_OPT_OUT -> performReenableAlerts()
+                OfferUnsubscribeRetryAction.SEND_STOP_SMS, null -> performSendStopSms()
+            }
+        },
         onMuteLocallyInstead = performLocalPromoMute,
+        showMuteLocallyFallback =
+            unsubscribeRetryAction == null ||
+                unsubscribeRetryAction == OfferUnsubscribeRetryAction.SEND_STOP_SMS,
     )
 
     if (showUnsubscribeConfirmDialog) {
@@ -1016,6 +1131,17 @@ private fun OfferDetailSheetHost(
             onConfirmSendStop = performSendStopSms,
             onConfirmLocalMute = performLocalPromoMute,
             onDismiss = { showUnsubscribeConfirmDialog = false },
+        )
+    }
+
+    val reenableRecord = pendingReenableOptOutRecord
+    if (reenableRecord != null && effectiveOptOutRecord != null) {
+        PromoReenableConfirmationDialog(
+            senderAddress = selectedOffer.senderAddress,
+            mode = reenableRecord.mode,
+            isBusy = isUnsubscribing,
+            onConfirm = performReenableAlerts,
+            onDismiss = { pendingReenableOptOutRecord = null },
         )
     }
 

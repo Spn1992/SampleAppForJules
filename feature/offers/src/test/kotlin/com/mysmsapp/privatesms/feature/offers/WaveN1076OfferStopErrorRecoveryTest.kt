@@ -8,10 +8,12 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PromoReenableDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
@@ -58,7 +60,8 @@ class WaveN1076OfferStopErrorRecoveryTest {
         offer: OfferCardItem,
         optedOutMapProvider: () -> Map<String, PromoOptOutRecord>,
         onSendStopSms: suspend (String, String, Int?) -> PromoStopSendResult,
-        onRecordPromoOptOut: (String, PromoOptOutMode) -> Unit,
+        onRecordPromoOptOut: suspend (String, PromoOptOutMode) -> Boolean,
+        onUndoPromoOptOut: (suspend (String) -> Boolean)? = null,
     ) {
         composeRule.setContent {
             MySmsTheme {
@@ -88,6 +91,7 @@ class WaveN1076OfferStopErrorRecoveryTest {
                     activeSimLabel = "SIM 1 · Airtel",
                     onSendStopSms = onSendStopSms,
                     onRecordPromoOptOut = onRecordPromoOptOut,
+                    onUndoPromoOptOut = onUndoPromoOptOut,
                 )
             }
         }
@@ -121,7 +125,10 @@ class WaveN1076OfferStopErrorRecoveryTest {
                     PromoStopSendResult.Sent
                 }
             },
-            onRecordPromoOptOut = { sender, mode -> optedOutMap = recordOptOutEntry(optedOutMap, sender, mode) },
+            onRecordPromoOptOut = { sender, mode ->
+                optedOutMap = recordOptOutEntry(optedOutMap, sender, mode)
+                true
+            },
         )
 
         composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
@@ -166,7 +173,10 @@ class WaveN1076OfferStopErrorRecoveryTest {
                 sendAttempts += 1
                 PromoStopSendResult.Failed(PromoStopSendFailureReason.SHORT_CODE_RESTRICTED)
             },
-            onRecordPromoOptOut = { sender, mode -> optedOutMap = recordOptOutEntry(optedOutMap, sender, mode) },
+            onRecordPromoOptOut = { sender, mode ->
+                optedOutMap = recordOptOutEntry(optedOutMap, sender, mode)
+                true
+            },
         )
 
         composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
@@ -187,5 +197,138 @@ class WaveN1076OfferStopErrorRecoveryTest {
             PromoOptOutMode.LOCAL_PROMO_MUTE,
             optedOutMap[PromoOptOutClassifier.normalizeSenderKey("56161")]?.mode,
         )
+    }
+
+    @Test
+    fun stopSmsSent_storageWriteFailure_showsErrorWithoutSnackbar_andRetryDoesNotResendStopSms() {
+        val offer = sampleOffer()
+        var sendAttempts = 0
+        var recordAttempts = 0
+        var optedOutMap by mutableStateOf<Map<String, PromoOptOutRecord>>(emptyMap())
+
+        renderOffersScreen(
+            offer = offer,
+            optedOutMapProvider = { optedOutMap },
+            onSendStopSms = { _, _, _ ->
+                sendAttempts += 1
+                PromoStopSendResult.Sent
+            },
+            onRecordPromoOptOut = { sender, mode ->
+                recordAttempts += 1
+                if (recordAttempts == 1) {
+                    false
+                } else {
+                    optedOutMap = recordOptOutEntry(optedOutMap, sender, mode)
+                    true
+                }
+            },
+        )
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_SEND_STOP_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, sendAttempts)
+        assertEquals(1, recordAttempts)
+        composeRule.onAllNodesWithText("STOP sent and promotions muted locally.").assertCountEquals(0)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertIsDisplayed()
+        composeRule.onNodeWithText("without resending STOP", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_MUTE_LOCALLY_BUTTON).assertCountEquals(0)
+
+        // Retry only persists local opt-out; MUST NOT resend carrier STOP SMS
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_RETRY_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, sendAttempts)
+        assertEquals(2, recordAttempts)
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertCountEquals(0)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithText("STOP sent and promotions muted locally.").assertIsDisplayed()
+    }
+
+    @Test
+    fun localMute_storageWriteFailure_showsErrorWithoutSnackbar_andRetryPersists() {
+        val offer = sampleOffer()
+        var recordAttempts = 0
+        var optedOutMap by mutableStateOf<Map<String, PromoOptOutRecord>>(emptyMap())
+
+        renderOffersScreen(
+            offer = offer,
+            optedOutMapProvider = { optedOutMap },
+            onSendStopSms = { _, _, _ -> PromoStopSendResult.Sent },
+            onRecordPromoOptOut = { sender, mode ->
+                recordAttempts += 1
+                if (recordAttempts == 1) {
+                    false
+                } else {
+                    optedOutMap = recordOptOutEntry(optedOutMap, sender, mode)
+                    true
+                }
+            },
+        )
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_LOCAL_MUTE_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, recordAttempts)
+        composeRule.onAllNodesWithText("Future promotions muted locally.").assertCountEquals(0)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_RETRY_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, recordAttempts)
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertCountEquals(0)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithText("Future promotions muted locally.").assertIsDisplayed()
+    }
+
+    @Test
+    fun reenableAlerts_storageClearFailure_showsErrorWithoutSnackbar_andRetryClears() {
+        val offer = sampleOffer()
+        val key = PromoOptOutClassifier.normalizeSenderKey("56161")
+        var undoAttempts = 0
+        var optedOutMap by mutableStateOf(
+            mapOf(
+                key to PromoOptOutRecord(key, "56161", PromoOptOutMode.STOP_SMS_SENT, nowMillis),
+            ),
+        )
+
+        renderOffersScreen(
+            offer = offer,
+            optedOutMapProvider = { optedOutMap },
+            onSendStopSms = { _, _, _ -> PromoStopSendResult.Sent },
+            onRecordPromoOptOut = { _, _ -> true },
+            onUndoPromoOptOut = { sender ->
+                undoAttempts += 1
+                if (undoAttempts == 1) {
+                    false
+                } else {
+                    optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                    true
+                }
+            },
+        )
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, undoAttempts)
+        composeRule.onAllNodesWithText("Promotional opt-out removed.").assertCountEquals(0)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_RETRY_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(2, undoAttempts)
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_UNSUBSCRIBE_ERROR).assertCountEquals(0)
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertCountEquals(0)
+        composeRule.onNodeWithText("Promotional opt-out removed.").assertIsDisplayed()
     }
 }

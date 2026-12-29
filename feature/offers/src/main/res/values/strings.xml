@@ -145,10 +145,13 @@
     <string name="offers_detail_opted_out_badge">Opted Out</string>
     <string name="offers_detail_opted_out_stop_sent">Opted out · STOP sent to %1$s. Future promotions are muted locally.</string>
     <string name="offers_detail_opted_out_local_mute">Opted out · Future promotions from %1$s are muted locally.</string>
-    <string name="offers_detail_opt_out_undo">Undo</string>
+    <string name="offers_detail_opt_out_undo">Re-enable alerts</string>
     <string name="offers_unsubscribe_stop_sent_snackbar">STOP sent and promotions muted locally.</string>
     <string name="offers_unsubscribe_local_mute_snackbar">Future promotions muted locally.</string>
     <string name="offers_unsubscribe_undo_snackbar">Promotional opt-out removed.</string>
+    <string name="offers_unsubscribe_stop_sent_storage_error">STOP SMS was sent, but your local mute could not be saved. Retry to save locally without resending STOP.</string>
+    <string name="offers_unsubscribe_local_mute_storage_error">Could not save your local promotion mute. Please retry.</string>
+    <string name="offers_unsubscribe_undo_storage_error">Could not re-enable promotional alerts. Please retry.</string>
     <string name="offers_unsubscribe_send_failed_error">Could not send STOP SMS. You can retry or mute promotions locally instead.</string>
     <string name="offers_unsubscribe_error_default_sms_required">Set this app as your default SMS app to send a STOP SMS, or mute promotions locally instead.</string>
     <string name="offers_unsubscribe_error_permission_denied">SMS permission is required to send a STOP SMS. Grant permission and retry, or mute promotions locally instead.</string>

@@ -872,12 +872,12 @@ class OffersViewModel
                     initialValue = OffersUiState(isLoading = true),
                 )
 
-        fun recordPromoOptOut(
+        suspend fun recordPromoOptOut(
             senderAddress: String,
             mode: PromoOptOutMode,
-        ) {
+        ): Boolean {
             val normalizedKey = PromoOptOutClassifier.normalizeSenderKey(senderAddress)
-            if (normalizedKey.isEmpty()) return
+            if (normalizedKey.isEmpty()) return false
             val nowMillis = clockMillis()
             val store = promoOptOutStore
             if (store == null) {
@@ -893,9 +893,9 @@ class OffersViewModel
                                 )
                         )
                 }
-                return
+                return true
             }
-            viewModelScope.launch(ioDispatcher) {
+            return withContext(ioDispatcher) {
                 runCatching {
                     store.recordOptOut(
                         senderAddress = senderAddress,
@@ -904,24 +904,24 @@ class OffersViewModel
                     )
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
-                }
+                }.isSuccess
             }
         }
 
-        fun undoPromoOptOut(senderAddress: String) {
+        suspend fun undoPromoOptOut(senderAddress: String): Boolean {
             val normalizedKey = PromoOptOutClassifier.normalizeSenderKey(senderAddress)
-            if (normalizedKey.isEmpty()) return
+            if (normalizedKey.isEmpty()) return false
             val store = promoOptOutStore
             if (store == null) {
                 localOptOutsFlow.update { current -> current - normalizedKey }
-                return
+                return true
             }
-            viewModelScope.launch(ioDispatcher) {
+            return withContext(ioDispatcher) {
                 runCatching {
                     store.clearOptOut(senderAddress)
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
-                }
+                }.isSuccess
             }
         }
 

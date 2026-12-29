@@ -31,12 +31,17 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,6 +64,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -69,6 +75,7 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+@Suppress("LargeClass")
 class OffersViewModelAndScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -712,6 +719,57 @@ class OffersViewModelAndScreenTest {
         }
     }
 
+    @Test
+    fun recordAndUndoPromoOptOut_returnFalseOnIoFailure_rethrowCancellation_andReturnTrueOnSuccessOrFallback() =
+        runBlocking {
+            val failingDao = FailingAppMetadataDao(database.appMetadataDao())
+            val store = PromoOptOutStore(failingDao)
+            val viewModel =
+                OffersViewModel(
+                    extractedOfferDao = database.extractedOfferDao(),
+                    clockMillis = { nowMillis },
+                    zoneId = { istZone },
+                    promoOptOutStore = store,
+                )
+
+            failingDao.upsertThrowable = IOException("Disk full")
+            assertFalse(viewModel.recordPromoOptOut("56161", PromoOptOutMode.STOP_SMS_SENT))
+            assertNull(store.getOptOut("56161"))
+
+            failingDao.upsertThrowable = CancellationException("Cancelled write")
+            val recordCancelled =
+                runCatching {
+                    viewModel.recordPromoOptOut("56161", PromoOptOutMode.STOP_SMS_SENT)
+                }.exceptionOrNull()
+            assertTrue(recordCancelled is CancellationException)
+
+            failingDao.upsertThrowable = null
+            assertTrue(viewModel.recordPromoOptOut("56161", PromoOptOutMode.STOP_SMS_SENT))
+            assertEquals(PromoOptOutMode.STOP_SMS_SENT, store.getOptOut("56161")?.mode)
+
+            failingDao.deleteThrowable = IOException("Disk read-only")
+            assertFalse(viewModel.undoPromoOptOut("56161"))
+            assertEquals(PromoOptOutMode.STOP_SMS_SENT, store.getOptOut("56161")?.mode)
+
+            failingDao.deleteThrowable = CancellationException("Cancelled clear")
+            val undoCancelled =
+                runCatching {
+                    viewModel.undoPromoOptOut("56161")
+                }.exceptionOrNull()
+            assertTrue(undoCancelled is CancellationException)
+
+            failingDao.deleteThrowable = null
+            assertTrue(viewModel.undoPromoOptOut("56161"))
+            assertNull(store.getOptOut("56161"))
+
+            val fallbackViewModel = createViewModel()
+            assertTrue(fallbackViewModel.recordPromoOptOut("VM-SWIGGY-P", PromoOptOutMode.LOCAL_PROMO_MUTE))
+            assertTrue(fallbackViewModel.undoPromoOptOut("VM-SWIGGY-P"))
+            assertFalse(fallbackViewModel.recordPromoOptOut("   ", PromoOptOutMode.LOCAL_PROMO_MUTE))
+            assertFalse(fallbackViewModel.undoPromoOptOut("   "))
+            assertEquals("56161", PromoOptOutClassifier.normalizeSenderKey("56161"))
+        }
+
     private class FailingUpdateOfferDao(
         private val delegate: ExtractedOfferDao,
     ) : ExtractedOfferDao by delegate {
@@ -727,5 +785,26 @@ class OffersViewModelAndScreenTest {
             }
             return delegate.updateStatus(offerId, status, updatedAtEpochMillis)
         }
+    }
+}
+
+private class FailingAppMetadataDao(
+    private val delegate: AppMetadataDao,
+) : AppMetadataDao by delegate {
+    var upsertThrowable: Throwable? = null
+    var deleteThrowable: Throwable? = null
+
+    override suspend fun upsertValue(
+        key: String,
+        value: String,
+        nowMillis: Long,
+    ) {
+        upsertThrowable?.let { throw it }
+        delegate.upsertValue(key, value, nowMillis)
+    }
+
+    override suspend fun deleteByKey(key: String) {
+        deleteThrowable?.let { throw it }
+        delegate.deleteByKey(key)
     }
 }

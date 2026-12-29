@@ -104,6 +104,7 @@ internal fun OfferDetailSheet(
     onUndoUnsubscribe: () -> Unit = {},
     onRetryUnsubscribe: () -> Unit = {},
     onMuteLocallyInstead: () -> Unit = {},
+    showMuteLocallyFallback: Boolean = true,
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -335,9 +336,10 @@ internal fun OfferDetailSheet(
                     leadingIcon = Icons.Outlined.NotificationsOff,
                     leadingIconContentDescription = null,
                     actionsContent = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Surface(
                                 shape = MaterialTheme.shapes.small,
@@ -395,18 +397,20 @@ internal fun OfferDetailSheet(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                            TextButton(
-                                onClick = onMuteLocallyInstead,
-                                enabled = !isUnsubscribing,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(OffersTestTags.SHEET_UNSUBSCRIBE_MUTE_LOCALLY_BUTTON),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.offers_unsubscribe_mute_locally_instead),
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                            if (showMuteLocallyFallback) {
+                                TextButton(
+                                    onClick = onMuteLocallyInstead,
+                                    enabled = !isUnsubscribing,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(OffersTestTags.SHEET_UNSUBSCRIBE_MUTE_LOCALLY_BUTTON),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.offers_unsubscribe_mute_locally_instead),
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
                         }
                     },
