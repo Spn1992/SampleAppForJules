@@ -16,6 +16,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -516,7 +517,11 @@ class WaveG9AppInboxUpdatesTest {
                     ),
                 )
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = dao)
+                val cleaned =
+                    cleanupOrphanedVaultedThreadRules(
+                        vaultTrashDao = dao,
+                        preRegisteredContactsStore = VaultPreRegisteredContactsStore(db.appMetadataDao()),
+                    )
                 assertEquals(1, cleaned)
 
                 val remainingRules = dao.getAllVaultedThreads()

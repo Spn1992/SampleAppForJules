@@ -289,14 +289,14 @@ private const val VAULTED_THREAD_DELETE_CHUNK_SIZE = 500
 /**
  * Reconciles `vaulted_thread_rule` rows against remaining `VAULT_OWNED` messages after leaving
  * Vault & Recycle Bin so any thread that was unvaulted (even if Android assigned a new thread ID
- * on restore) has its stale vaulted-thread rule removed in batched queries. When
- * [preRegisteredContactsStore] is supplied, matching normalized addresses for deleted orphaned
- * rules are also removed while intentional zero-message pre-registered contacts are preserved.
+ * on restore) has its stale vaulted-thread rule removed in batched queries. Matching normalized
+ * addresses for deleted orphaned rules are also removed from [preRegisteredContactsStore] while
+ * intentional zero-message pre-registered contacts are preserved.
  */
 @Suppress("CyclomaticComplexMethod")
 internal suspend fun cleanupOrphanedVaultedThreadRules(
     vaultTrashDao: VaultTrashDao,
-    preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
+    preRegisteredContactsStore: VaultPreRegisteredContactsStore,
 ): Int {
     val vaultedRules = vaultTrashDao.getAllVaultedThreads()
     if (vaultedRules.isEmpty()) return 0
@@ -360,10 +360,10 @@ private suspend fun loadNormalizedVaultedAddresses(vaultTrashDao: VaultTrashDao)
         }.toHashSet()
 
 private suspend fun removeOrphanedPreRegisteredContacts(
-    preRegisteredContactsStore: VaultPreRegisteredContactsStore?,
+    preRegisteredContactsStore: VaultPreRegisteredContactsStore,
     orphanedNormalizedKeys: Set<String>,
 ) {
-    if (preRegisteredContactsStore == null || orphanedNormalizedKeys.isEmpty()) return
+    if (orphanedNormalizedKeys.isEmpty()) return
     for (normalizedAddress in orphanedNormalizedKeys) {
         preRegisteredContactsStore.removeContact(normalizedAddress)
     }
