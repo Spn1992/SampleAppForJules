@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -11,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
@@ -39,11 +41,13 @@ import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /**
@@ -292,6 +296,14 @@ class BubbleConversationActivity : FragmentActivity() {
                 }
             },
             onFallbackOpenDefaultSmsSettings = { openBubbleDefaultSmsSettingsFallback(target, onShowError) },
+            onUndoArchiveThread = { archivedThreadId, archivedSenderAddress ->
+                unarchiveConversationThread(
+                    threadId = archivedThreadId,
+                    senderAddress = archivedSenderAddress,
+                    privateSmsDatabase = privateSmsDatabase.get(),
+                    backgroundInboxSorter = backgroundInboxSorter,
+                )
+            },
         )
 
     internal fun launchBubbleHandoffOrReport(
@@ -461,7 +473,41 @@ internal data class BubbleConversationHostActions(
     val onHandoffMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> Unit,
     val onFallbackOpenDefaultSmsSettings: () -> Unit = {},
+    val onUndoArchiveThread: (suspend (threadId: Long, senderAddress: String) -> Boolean)? = null,
 )
+
+internal class BubbleArchiveUndoController(
+    private val snackbarHostState: SnackbarHostState,
+    private val scope: CoroutineScope,
+    private val context: Context,
+    private val accessibilityManager: AccessibilityManager?,
+    private val onClose: () -> Unit,
+) {
+    private val isArchiveFlowActive = AtomicBoolean(false)
+
+    fun onThreadArchived(onUndo: suspend () -> Boolean): Boolean {
+        if (!isArchiveFlowActive.compareAndSet(false, true)) {
+            return false
+        }
+        scope.launch {
+            try {
+                val undoPerformed =
+                    showConversationArchivedUndoSnackbar(
+                        snackbarHostState = snackbarHostState,
+                        accessibilityManager = accessibilityManager,
+                        context = context,
+                        onUndo = onUndo,
+                    )
+                if (!undoPerformed) {
+                    onClose()
+                }
+            } finally {
+                isArchiveFlowActive.set(false)
+            }
+        }
+        return true
+    }
+}
 
 @Composable
 internal fun BubbleConversationRootHost(
@@ -532,8 +578,24 @@ internal fun BubbleConversationContent(
             onRolePickerReturned = { roleRefreshTrigger += 1 },
             onFallbackOpenSettings = actions.onFallbackOpenDefaultSmsSettings,
         )
+    val archiveUndoController =
+        remember(trashSnackbarHostState, coroutineScope, context, accessibilityManager, actions.onClose) {
+            BubbleArchiveUndoController(
+                snackbarHostState = trashSnackbarHostState,
+                scope = coroutineScope,
+                context = context,
+                accessibilityManager = accessibilityManager,
+                onClose = actions.onClose,
+            )
+        }
     val callbacks =
-        remember(actions) {
+        remember(
+            actions,
+            archiveUndoController,
+            privateSmsDatabase,
+            backgroundInboxSorter,
+            conversationViewModel,
+        ) {
             ConversationHostCallbacks(
                 onClose = actions.onClose,
                 onRefreshInbox = actions.onRefreshInbox,
@@ -554,6 +616,28 @@ internal fun BubbleConversationContent(
                 onOpenSystemNotificationSettings = {
                     actions.onOpenSystemNotificationSettings()
                     ActivityLaunchResult.LaunchedPrimary
+                },
+                onThreadArchived = { archivedThreadId, archivedSenderAddress ->
+                    archiveUndoController.onThreadArchived {
+                        val customUndo = actions.onUndoArchiveThread
+                        val restored =
+                            if (customUndo != null) {
+                                customUndo(archivedThreadId, archivedSenderAddress)
+                            } else {
+                                privateSmsDatabase?.let { dbLazy ->
+                                    unarchiveConversationThread(
+                                        threadId = archivedThreadId,
+                                        senderAddress = archivedSenderAddress,
+                                        privateSmsDatabase = dbLazy.get(),
+                                        backgroundInboxSorter = backgroundInboxSorter,
+                                    )
+                                } ?: false
+                            }
+                        if (restored) {
+                            conversationViewModel.refreshThreadAfterMutation()
+                        }
+                        restored
+                    }
                 },
             )
         }
