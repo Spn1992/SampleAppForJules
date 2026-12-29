@@ -84,10 +84,13 @@ internal suspend fun persistDriveOAuthOutcome(
                         enabled = true,
                         scopeMode = grantedScopeMode,
                         grantedScopeMode = grantedScopeMode,
+                        remoteFolderId = null,
+                        lastSyncedEpochMs = null,
                         tokenIssuedAtEpochMs = now,
                         lastErrorType = DriveOAuthErrorType.NONE,
                     ),
                 )
+                configRepository.updateLastDriveBackupWatermark(null)
             }
             DriveOAuthFlowOutcome.Connected(
                 message = resources?.getString(R.string.backup_drive_connected) ?: "Google Drive connected",
@@ -235,9 +238,11 @@ internal fun applyDriveScopeModeConfig(
             grantedScopeMode = if (needsReconsent) null else current.grantedScopeMode,
             tokenIssuedAtEpochMs = if (needsReconsent) null else current.tokenIssuedAtEpochMs,
             remoteFolderId = null,
+            lastSyncedEpochMs = null,
             lastErrorType = if (needsReconsent) DriveOAuthErrorType.INSUFFICIENT_SCOPE else current.lastErrorType,
         ),
     )
+    configRepository.updateLastDriveBackupWatermark(null)
     return needsReconsent
 }
 

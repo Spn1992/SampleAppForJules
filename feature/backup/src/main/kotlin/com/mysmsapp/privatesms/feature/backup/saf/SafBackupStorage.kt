@@ -2,6 +2,9 @@ package com.mysmsapp.privatesms.feature.backup.saf
 
 import android.content.Context
 import android.content.res.Resources
+import android.database.Cursor
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
@@ -255,34 +258,116 @@ class AndroidDocumentFileTreeGateway(
     }
 
     override fun listArchives(treeUri: String): List<SafArchiveEntry> {
-        val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return emptyList()
-        return root
-            .listFiles()
-            .filter { it.isFile && (it.name?.endsWith(PSMSBAK_EXTENSION) == true) }
-            .map { file ->
-                SafArchiveEntry(
-                    name = file.name.orEmpty(),
-                    uriString = file.uri.toString(),
-                    sizeBytes = file.length(),
-                    lastModifiedEpochMs = file.lastModified(),
+        val parsedTreeUri = treeUri.toUri()
+        val rootDocId = resolveTreeRootDocumentId(parsedTreeUri) ?: return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parsedTreeUri, rootDocId)
+        val cursor = queryChildrenSafely(childrenUri, ARCHIVE_LIST_PROJECTION) ?: return emptyList()
+        val entries = ArrayList<SafArchiveEntry>()
+        cursor.use { c ->
+            val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+            val lastModIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+            while (c.moveToNext()) {
+                val docId = c.getStringOrNull(idIdx)
+                val displayName = c.getStringOrNull(nameIdx)
+                val mimeType = c.getStringOrNull(mimeIdx)
+                if (docId.isNullOrBlank() ||
+                    mimeType == DocumentsContract.Document.MIME_TYPE_DIR ||
+                    displayName?.endsWith(PSMSBAK_EXTENSION) != true
+                ) {
+                    continue
+                }
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId)
+                entries.add(
+                    SafArchiveEntry(
+                        name = displayName,
+                        uriString = docUri.toString(),
+                        sizeBytes = c.getLongOrDefault(sizeIdx, 0L),
+                        lastModifiedEpochMs = c.getLongOrDefault(lastModIdx, 0L),
+                    ),
                 )
-            }.sortedWith(
-                compareByDescending<SafArchiveEntry> { it.lastModifiedEpochMs }
-                    .thenByDescending { it.name },
-            )
+            }
+        }
+        return entries.sortedWith(
+            compareByDescending<SafArchiveEntry> { it.lastModifiedEpochMs }
+                .thenByDescending { it.name },
+        )
     }
 
     override fun deleteArchive(
         treeUri: String,
         fileUriOrName: String,
     ): Boolean {
-        val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return false
-        val target =
-            root.listFiles().firstOrNull {
-                it.uri.toString() == fileUriOrName || it.name == fileUriOrName
-            } ?: return false
-        return target.delete()
+        val targetUri =
+            if (fileUriOrName.contains("://")) {
+                fileUriOrName.toUri()
+            } else {
+                findArchiveDocumentUriByName(treeUri.toUri(), fileUriOrName) ?: return false
+            }
+        return deleteDocumentSafely(targetUri)
     }
+
+    private fun resolveTreeRootDocumentId(parsedTreeUri: Uri): String? =
+        try {
+            DocumentsContract.getTreeDocumentId(parsedTreeUri)?.takeIf { it.isNotBlank() }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
+    private fun queryChildrenSafely(
+        childrenUri: Uri,
+        projection: Array<String>,
+    ) = try {
+        context.contentResolver.query(childrenUri, projection, null, null, null)
+    } catch (_: FileNotFoundException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun findArchiveDocumentUriByName(
+        parsedTreeUri: Uri,
+        fileName: String,
+    ): Uri? {
+        val rootDocId = resolveTreeRootDocumentId(parsedTreeUri) ?: return null
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(parsedTreeUri, rootDocId)
+        val cursor = queryChildrenSafely(childrenUri, ARCHIVE_NAME_LOOKUP_PROJECTION) ?: return null
+        return cursor.use { c ->
+            val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            var foundUri: Uri? = null
+            while (c.moveToNext() && foundUri == null) {
+                val displayName = c.getStringOrNull(nameIdx)
+                val docId = c.getStringOrNull(idIdx)
+                if (displayName == fileName && !docId.isNullOrBlank()) {
+                    foundUri = DocumentsContract.buildDocumentUriUsingTree(parsedTreeUri, docId)
+                }
+            }
+            foundUri
+        }
+    }
+
+    private fun deleteDocumentSafely(targetUri: Uri): Boolean =
+        try {
+            DocumentsContract.deleteDocument(context.contentResolver, targetUri)
+        } catch (_: FileNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+
+    private fun Cursor.getStringOrNull(index: Int): String? = if (index >= 0 && !isNull(index)) getString(index) else null
+
+    private fun Cursor.getLongOrDefault(
+        index: Int,
+        defaultValue: Long,
+    ): Long = if (index >= 0 && !isNull(index)) getLong(index) else defaultValue
 
     override fun blobExists(
         treeUri: String,
@@ -411,6 +496,19 @@ class AndroidDocumentFileTreeGateway(
     companion object {
         const val PSMSBAK_EXTENSION = ".psmsbak"
         const val PSMSBAK_MIME_TYPE = "application/octet-stream"
+        internal val ARCHIVE_LIST_PROJECTION: Array<String> =
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
+        internal val ARCHIVE_NAME_LOOKUP_PROJECTION: Array<String> =
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            )
     }
 }
 
@@ -549,6 +647,7 @@ class SafBackupStorage(
         recoveryKey: RecoveryKey?,
     ): Pair<Int, String?> {
         if (remainingArchives.isEmpty()) {
+            val blobIndex = gateway.openBlobIndex(treeUri)
             val (pruned, _) =
                 markAndSweepSidecarBlobs(
                     treeUri = treeUri,
@@ -556,6 +655,7 @@ class SafBackupStorage(
                     finalizedArchiveUri = "",
                     passphrase = null,
                     recoveryKey = null,
+                    blobIndex = blobIndex,
                 )
             return pruned to null
         }
@@ -566,7 +666,8 @@ class SafBackupStorage(
                     ?: "Could not verify remaining local backups; local attachments were kept safely."
             return 0 to reason
         }
-        val existingBlobs = gateway.listBlobs(treeUri)
+        val blobIndex = gateway.openBlobIndex(treeUri)
+        val existingBlobs = blobIndex.listBlobs()
         val (pruned, verified) =
             markAndSweepSidecarBlobs(
                 treeUri = treeUri,
@@ -574,6 +675,7 @@ class SafBackupStorage(
                 finalizedArchiveUri = "",
                 passphrase = passphrase,
                 recoveryKey = recoveryKey,
+                blobIndex = blobIndex,
             )
         if (existingBlobs.isNotEmpty() && !verified) {
             val reason =

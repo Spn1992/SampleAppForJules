@@ -305,6 +305,7 @@ class BackupSettingsViewModel
             viewModelScope.launch {
                 val persisted =
                     withContext(effectiveIoDispatcher) {
+                        val previousTreeUri = configRepository.getSafFolderConfig()?.treeUri
                         val config =
                             runCatching { persistTreeUri() }
                                 .onFailure { error ->
@@ -312,6 +313,9 @@ class BackupSettingsViewModel
                                 }.getOrNull()
                                 ?: return@withContext false
                         configRepository.updateSafFolderConfig(config)
+                        if (previousTreeUri != config.treeUri) {
+                            configRepository.updateLastSafBackupWatermark(null)
+                        }
                         onScheduleUpdated(configRepository.getScheduleConfig())
                         true
                     }
