@@ -113,7 +113,7 @@ class VaultPreRegisteredContactsStoreTest {
             val observed = store.observeContacts().first()
             assertEquals(1, observed.size)
             assertEquals("Alex Confidential", observed.single().displayTitle)
-            assertEquals(setOf("+919876543210"), store.getNormalizedAddresses())
+            assertEquals(setOf("+919876543210"), store.getNormalizedAddressesStrict())
         }
 
     @Test
@@ -124,7 +124,7 @@ class VaultPreRegisteredContactsStoreTest {
 
             assertTrue(store.removeContact("09876543210", nowMillis = 3_000L))
             assertFalse(store.removeContact("+919999999999", nowMillis = 3_500L))
-            assertEquals(setOf("+14155550199"), store.getNormalizedAddresses())
+            assertEquals(setOf("+14155550199"), store.getNormalizedAddressesStrict())
 
             assertTrue(store.removeContact("+14155550199", nowMillis = 4_000L))
             assertTrue(store.getContacts().isEmpty())

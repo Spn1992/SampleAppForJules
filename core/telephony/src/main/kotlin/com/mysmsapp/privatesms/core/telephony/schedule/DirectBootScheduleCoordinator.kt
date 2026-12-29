@@ -698,17 +698,6 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
-     * Returns open (`ACTIVE` or `SUGGESTED`) bill reminders eligible for Passbook payment
-     * reconciliation, excluding `VAULT_OWNED` and `TRASH_OWNED` rows. Returns an empty list
-     * before user unlock (Direct Boot).
-     */
-    suspend fun getOpenBillRemindersForReconciliation(): List<ReminderEntity> =
-        withContext(ioDispatcher) {
-            if (!userUnlockedChecker.isUserUnlocked()) return@withContext emptyList()
-            reminderDaoProvider.get().getOpenBillReminders()
-        }
-
-    /**
      * Returns open (`ACTIVE` or `SUGGESTED`) bill reminders with their schedules and recorded
      * payment ledger rows, excluding `VAULT_OWNED` and `TRASH_OWNED` rows.
      */

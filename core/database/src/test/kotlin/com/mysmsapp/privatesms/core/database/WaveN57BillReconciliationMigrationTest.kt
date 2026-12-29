@@ -138,7 +138,7 @@ class WaveN57BillReconciliationMigrationTest {
             now = now,
         )
 
-        val openBills = reminderDao.getOpenBillReminders().map { it.reminderId }.toSet()
+        val openBills = reminderDao.getOpenBillRemindersWithSchedules().map { it.reminder.reminderId }.toSet()
         assertTrue("rem-v26-bill-1" in openBills)
         assertFalse("rem-vault-bill" in openBills)
         assertFalse("rem-trash-bill" in openBills)

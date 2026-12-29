@@ -99,7 +99,7 @@ class WaveK10VaultExitCleanupTest {
                     )
                 assertEquals(3, cleaned)
 
-                val remainingAddresses = preRegisteredStore.getNormalizedAddresses()
+                val remainingAddresses = preRegisteredStore.getNormalizedAddressesStrict()
                 assertFalse("+15559998888" in remainingAddresses)
                 assertTrue("+15551112222" in remainingAddresses)
                 assertTrue("+15553334444" in remainingAddresses)
@@ -123,7 +123,7 @@ class WaveK10VaultExitCleanupTest {
                         preRegisteredContactsStore = preRegisteredStore,
                     )
                 assertEquals(0, cleaned)
-                assertEquals(setOf("+919876543210"), preRegisteredStore.getNormalizedAddresses())
+                assertEquals(setOf("+919876543210"), preRegisteredStore.getNormalizedAddressesStrict())
             } finally {
                 db.close()
             }

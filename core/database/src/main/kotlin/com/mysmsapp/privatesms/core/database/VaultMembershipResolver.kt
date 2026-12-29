@@ -2,10 +2,6 @@ package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,29 +31,6 @@ data class VaultMembershipSnapshot(
         }
         val normalized = SenderAddressNormalizer.DEFAULT.normalize(address)
         return normalized.isNotEmpty() && normalized in vaultedNormalizedAddresses
-    }
-
-    fun isMultiRecipientVaulted(
-        threadId: Long?,
-        recipientAddress: String?,
-    ): Boolean {
-        if (threadId != null && threadId > 0L && threadId in vaultedThreadIds) {
-            return true
-        }
-        if (recipientAddress.isNullOrBlank() || vaultedNormalizedAddresses.isEmpty()) {
-            return false
-        }
-        return VaultMembershipResolver.extractNormalizedAddressTokens(recipientAddress).any { token ->
-            token in vaultedNormalizedAddresses
-        }
-    }
-
-    fun isAnyAddressVaulted(addresses: Iterable<String?>): Boolean {
-        if (vaultedNormalizedAddresses.isEmpty()) return false
-        return addresses.any { raw ->
-            val normalized = SenderAddressNormalizer.DEFAULT.normalize(raw)
-            normalized.isNotEmpty() && normalized in vaultedNormalizedAddresses
-        }
     }
 
     companion object {
@@ -230,30 +203,6 @@ class VaultMembershipResolver private constructor(
             vaultedThreads = vaultedThreads,
             preRegisteredAddresses = preRegisteredAddresses,
         )
-    }
-
-    /**
-     * Reactive stream emitting updated [VaultMembershipSnapshot] instances whenever either
-     * `vaulted_thread_rule` or pre-registered contacts change.
-     */
-    fun observeSnapshot(): Flow<VaultMembershipSnapshot> {
-        val store = preRegisteredContactsStore
-        return if (store == null) {
-            vaultTrashDao
-                .observeAllVaultedThreads()
-                .map { threads -> buildSnapshot(threads, emptySet()) }
-                .distinctUntilChanged()
-        } else {
-            combine(
-                vaultTrashDao.observeAllVaultedThreads(),
-                store.observeContacts(),
-            ) { threads, preRegistered ->
-                buildSnapshot(
-                    vaultedThreads = threads,
-                    preRegisteredAddresses = preRegistered.map { it.normalizedAddress },
-                )
-            }.distinctUntilChanged()
-        }
     }
 
     /**

@@ -96,13 +96,10 @@ class VaultPreRegisteredContactsStore
         suspend fun getContacts(): List<VaultPreRegisteredContact> =
             decodeContacts(appMetadataDao.getByKey(KEY_VAULT_PRE_REGISTERED_CONTACTS)?.metadataValue)
 
-        suspend fun getNormalizedAddresses(): Set<String> =
-            getContacts()
-                .mapTo(LinkedHashSet()) { it.normalizedAddress }
-
         /**
-         * Strict variant of [getNormalizedAddresses] for fail-closed privacy and security guards.
-         * Throws if `app_metadata` cannot be read or contains malformed JSON.
+         * Returns normalized addresses for all pre-registered Private Vault contacts for
+         * fail-closed privacy and security guards. Throws if `app_metadata` cannot be read or
+         * contains malformed JSON.
          */
         suspend fun getNormalizedAddressesStrict(): Set<String> =
             decodeNormalizedAddressesStrict(

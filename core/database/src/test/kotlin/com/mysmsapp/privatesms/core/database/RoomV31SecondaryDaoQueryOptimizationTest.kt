@@ -153,10 +153,10 @@ class RoomV31SecondaryDaoQueryOptimizationTest {
             assertZeroTempBTree("observeNonDismissedRemindersWithSchedules", nonDismissedRemindersPlan)
             assertPlanContains("observeNonDismissedRemindersWithSchedules", nonDismissedRemindersPlan, "idx_rem_status_time")
 
-            // 7. ReminderScheduleDao.getOpenBillReminders
+            // 7. ReminderScheduleDao.getOpenBillRemindersWithSchedules
             val openBillsPlan = queryPlanLines(sqliteDb, OPEN_BILL_REMINDERS_SQL)
-            assertZeroTempBTree("getOpenBillReminders", openBillsPlan)
-            assertPlanContains("getOpenBillReminders", openBillsPlan, "idx_rem_status_time")
+            assertZeroTempBTree("getOpenBillRemindersWithSchedules", openBillsPlan)
+            assertPlanContains("getOpenBillRemindersWithSchedules", openBillsPlan, "idx_rem_status_time")
 
             // 8. VaultTrashDao.getHiddenMessageMetasPage
             val hiddenMetasPlan =
@@ -246,10 +246,10 @@ class RoomV31SecondaryDaoQueryOptimizationTest {
             )
             assertEquals(1, observed.first { it.reminder.reminderId == "rem_bill_active" }.schedules.size)
 
-            val openBills = db.reminderScheduleDao().getOpenBillReminders()
+            val openBills = db.reminderScheduleDao().getOpenBillRemindersWithSchedules()
             assertEquals(
                 listOf("rem_bill_suggested", "rem_bill_active"),
-                openBills.map { it.reminderId },
+                openBills.map { it.reminder.reminderId },
             )
 
             val page1 = db.vaultTrashDao().getHiddenMessageMetasPage(afterMessageMetaId = 0L, limit = 2)
