@@ -1406,11 +1406,11 @@ fun PassbookScreen(
         ) { targetUri: Uri? ->
             val scope =
                 pendingCsvScopeName?.let { savedName ->
-                    runCatching { PassbookCsvExportScope.valueOf(savedName) }.getOrNull()
+                    PassbookCsvExportScope.entries.firstOrNull { it.name == savedName }
                 }
             val format =
                 pendingExportFormatName?.let { savedName ->
-                    runCatching { PassbookExportFormat.valueOf(savedName) }.getOrNull()
+                    PassbookExportFormat.entries.firstOrNull { it.name == savedName }
                 } ?: PassbookExportFormat.CSV
             pendingCsvScopeName = null
             pendingExportFormatName = null
