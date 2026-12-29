@@ -11,7 +11,9 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.buildPreResolvedShasFromCache
 import com.mysmsapp.privatesms.feature.backup.drive.collectVerifiedRemoteArchiveBlobShas
+import com.mysmsapp.privatesms.feature.backup.drive.persistVerifiedArchiveToIndex
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -81,13 +83,16 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             }
 
         val scopeMode = archive.scopeMode
+        val verifiedArchiveBlobIndex = configRepository.getVerifiedDriveArchiveBlobIndex()
         when (driveSyncClient.deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
             is DriveDeleteOutcome.Failure ->
                 return@withContext DriveSingleDeleteResult.Failed(
                     resources?.getString(R.string.backup_drive_delete_single_error, archive.name)
                         ?: "Could not delete ${archive.name} from Google Drive. Please try again.",
                 )
-            is DriveDeleteOutcome.Success -> Unit
+            is DriveDeleteOutcome.Success -> {
+                verifiedArchiveBlobIndex?.remove(scopeMode, archive.fileId)
+            }
         }
 
         currentCoroutineContext().ensureActive()
@@ -106,6 +111,8 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                     )
             }
 
+        verifiedArchiveBlobIndex?.retainOnly(scopeMode, remainingArchives.mapTo(HashSet()) { it.fileId })
+
         if (remainingArchives.isEmpty()) {
             val pruned = pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, emptySet())
             return@withContext DriveSingleDeleteResult.Success(
@@ -115,34 +122,108 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             )
         }
 
-        val referencedShas =
-            collectVerifiedRemoteArchiveBlobShas(
-                accessToken = accessToken,
-                scopeMode = scopeMode,
-                retainedArchives = remainingArchives,
-                configRepository = configRepository,
-                driveSyncClient = driveSyncClient,
-                streamingEngine = streamingEngine,
-                maxConcurrentArchiveDownloads = maxConcurrentArchiveDownloads,
-            )
-                ?: return@withContext DriveSingleDeleteResult.Success(
-                    deletedArchive = archive,
-                    remainingArchives = remainingArchives,
-                    prunedBlobCount = 0,
-                    skippedBlobPruningReason =
-                        resources?.getString(R.string.backup_drive_delete_some_remaining_skipped)
-                            ?: "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
-                )
-
-        val pruned = pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, referencedShas)
-
-        DriveSingleDeleteResult.Success(
-            deletedArchive = archive,
+        pruneRemainingRemoteBlobsForSingleDelete(
+            archive = archive,
             remainingArchives = remainingArchives,
-            prunedBlobCount = pruned,
+            accessToken = accessToken,
+            scopeMode = scopeMode,
+            configRepository = configRepository,
+            driveSyncClient = driveSyncClient,
+            streamingEngine = streamingEngine,
+            maxConcurrentArchiveDownloads = maxConcurrentArchiveDownloads,
+            resources = resources,
         )
     }
 }
+
+@Suppress("LongParameterList")
+private suspend fun pruneRemainingRemoteBlobsForSingleDelete(
+    archive: DriveRemoteArchive,
+    remainingArchives: List<DriveRemoteArchive>,
+    accessToken: String,
+    scopeMode: DriveSyncScopeMode,
+    configRepository: BackupConfigRepository,
+    driveSyncClient: DriveSyncClient,
+    streamingEngine: StreamingBackupEngine,
+    maxConcurrentArchiveDownloads: Int,
+    resources: Resources?,
+): DriveSingleDeleteResult.Success {
+    currentCoroutineContext().ensureActive()
+    val candidateRemoteBlobs =
+        listRemoteBlobsForSingleDelete(driveSyncClient, accessToken, scopeMode)
+            ?: return skippedPruningSuccess(
+                archive = archive,
+                remainingArchives = remainingArchives,
+                reason =
+                    resources?.getString(R.string.backup_drive_delete_verify_remaining_skipped)
+                        ?: "Could not verify remaining cloud backups; cloud attachments were kept safely.",
+            )
+
+    if (candidateRemoteBlobs.isEmpty()) {
+        return DriveSingleDeleteResult.Success(archive, remainingArchives, prunedBlobCount = 0)
+    }
+
+    val verifiedArchiveBlobIndex = configRepository.getVerifiedDriveArchiveBlobIndex()
+    val preResolvedShasByFileId = buildPreResolvedShasFromCache(verifiedArchiveBlobIndex, scopeMode, remainingArchives)
+    val referencedShas =
+        collectVerifiedRemoteArchiveBlobShas(
+            accessToken = accessToken,
+            scopeMode = scopeMode,
+            retainedArchives = remainingArchives,
+            configRepository = configRepository,
+            driveSyncClient = driveSyncClient,
+            streamingEngine = streamingEngine,
+            maxConcurrentArchiveDownloads = maxConcurrentArchiveDownloads,
+            preResolvedShasByFileId = preResolvedShasByFileId,
+            candidateRemoteBlobs = candidateRemoteBlobs,
+            onArchiveVerified = { verifiedArchive, shas ->
+                persistVerifiedArchiveToIndex(verifiedArchiveBlobIndex, scopeMode, verifiedArchive, shas)
+            },
+        )
+            ?: return skippedPruningSuccess(
+                archive = archive,
+                remainingArchives = remainingArchives,
+                reason =
+                    resources?.getString(R.string.backup_drive_delete_some_remaining_skipped)
+                        ?: "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
+            )
+
+    val pruned =
+        if (candidateRemoteBlobs.none { it !in referencedShas }) {
+            0
+        } else {
+            pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, referencedShas)
+        }
+    return DriveSingleDeleteResult.Success(archive, remainingArchives, prunedBlobCount = pruned)
+}
+
+private fun skippedPruningSuccess(
+    archive: DriveRemoteArchive,
+    remainingArchives: List<DriveRemoteArchive>,
+    reason: String,
+): DriveSingleDeleteResult.Success =
+    DriveSingleDeleteResult.Success(
+        deletedArchive = archive,
+        remainingArchives = remainingArchives,
+        prunedBlobCount = 0,
+        skippedBlobPruningReason = reason,
+    )
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun listRemoteBlobsForSingleDelete(
+    driveSyncClient: DriveSyncClient,
+    accessToken: String,
+    scopeMode: DriveSyncScopeMode,
+): Set<String>? =
+    try {
+        driveSyncClient
+            .listRemoteBlobs(accessToken, scopeMode)
+            .mapTo(HashSet()) { it.lowercase() }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
+    }
 
 @Suppress("TooGenericExceptionCaught")
 private suspend fun pruneUnreferencedBlobsSafely(
@@ -190,11 +271,13 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
 
         val scopeMode = driveStatus.scopeMode
         when (val outcome = driveSyncClient.deleteAllRemoteBackups(accessToken, scopeMode)) {
-            is DriveDeleteAllOutcome.Success ->
+            is DriveDeleteAllOutcome.Success -> {
+                configRepository.getVerifiedDriveArchiveBlobIndex()?.retainOnly(scopeMode, emptySet())
                 DriveDeleteAllResult.Success(
                     deletedArchiveCount = outcome.deletedArchiveCount,
                     deletedBlobCount = outcome.deletedBlobCount,
                 )
+            }
             is DriveDeleteAllOutcome.Failure -> {
                 val message =
                     if (hasBlockingDriveAuthError(outcome.errorType)) {

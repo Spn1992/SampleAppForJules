@@ -12,6 +12,8 @@ sealed interface DriveUploadOutcome {
         val folderId: String?,
         val rotatedOutCount: Int,
         val prunedBlobCount: Int = 0,
+        val md5Checksum: String? = null,
+        val sizeBytes: Long? = null,
     ) : DriveUploadOutcome
 
     data class Failure(
@@ -26,6 +28,7 @@ data class DriveRemoteArchive(
     val sizeBytes: Long? = null,
     val createdTimeEpochMs: Long? = null,
     val scopeMode: DriveSyncScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+    val md5Checksum: String? = null,
 )
 
 data class DriveArchiveUploadRequest(

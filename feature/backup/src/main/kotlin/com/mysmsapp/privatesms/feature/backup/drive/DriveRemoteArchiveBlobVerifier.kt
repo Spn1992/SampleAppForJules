@@ -45,6 +45,8 @@ internal suspend fun collectVerifiedRemoteArchiveBlobShas(
     streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     maxConcurrentArchiveDownloads: Int = DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS,
     preResolvedShasByFileId: Map<String, Set<String>> = emptyMap(),
+    candidateRemoteBlobs: Set<String>? = null,
+    onArchiveVerified: ((DriveRemoteArchive, Set<String>) -> Unit)? = null,
 ): Set<String>? {
     val passphrase =
         try {
@@ -74,6 +76,8 @@ internal suspend fun collectVerifiedRemoteArchiveBlobShas(
             streamingEngine = streamingEngine,
             maxConcurrentArchiveDownloads = maxConcurrentArchiveDownloads,
             preResolvedShasByFileId = preResolvedShasByFileId,
+            candidateRemoteBlobs = candidateRemoteBlobs,
+            onArchiveVerified = onArchiveVerified,
         )
     } finally {
         if (passphrase != null) {
@@ -87,7 +91,7 @@ internal suspend fun collectVerifiedRemoteArchiveBlobShas(
  * [recoveryKey] in memory. Does NOT zeroize the caller's [passphrase] array; per-archive copies
  * are zeroized in `finally`.
  */
-@Suppress("LongParameterList", "TooGenericExceptionCaught")
+@Suppress("LongParameterList", "TooGenericExceptionCaught", "LongMethod", "CyclomaticComplexMethod")
 internal suspend fun collectVerifiedRemoteArchiveBlobShas(
     accessToken: String,
     scopeMode: DriveSyncScopeMode,
@@ -98,27 +102,51 @@ internal suspend fun collectVerifiedRemoteArchiveBlobShas(
     streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     maxConcurrentArchiveDownloads: Int = DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS,
     preResolvedShasByFileId: Map<String, Set<String>> = emptyMap(),
+    candidateRemoteBlobs: Set<String>? = null,
+    onArchiveVerified: ((DriveRemoteArchive, Set<String>) -> Unit)? = null,
 ): Set<String>? {
     require(maxConcurrentArchiveDownloads >= 1) { "maxConcurrentArchiveDownloads must be >= 1" }
     if (retainedArchives.isEmpty()) return emptySet()
 
-    val allVerified = AtomicBoolean(true)
     val collectedShas = ConcurrentHashMap.newKeySet<String>()
+    val unconfirmedBlobs: MutableSet<String>? =
+        candidateRemoteBlobs?.let { candidates ->
+            ConcurrentHashMap.newKeySet<String>().apply {
+                candidates.forEach { add(it.lowercase()) }
+            }
+        }
+    val archivesToDownload = ArrayList<DriveRemoteArchive>(retainedArchives.size)
+    for (archive in retainedArchives) {
+        val preResolved = preResolvedShasByFileId[archive.fileId]
+        if (preResolved != null) {
+            for (sha in preResolved) {
+                val normalized = sha.lowercase()
+                collectedShas.add(normalized)
+                unconfirmedBlobs?.remove(normalized)
+            }
+        } else {
+            archivesToDownload.add(archive)
+        }
+    }
+
+    if (archivesToDownload.isEmpty() || (unconfirmedBlobs != null && unconfirmedBlobs.isEmpty())) {
+        return collectedShas
+    }
+
+    val allVerified = AtomicBoolean(true)
+    val allConfirmedEarly = AtomicBoolean(false)
     val semaphore = Semaphore(maxConcurrentArchiveDownloads)
     val siblingJobs = CopyOnWriteArrayList<Job>()
 
     coroutineScope {
-        for (remaining in retainedArchives) {
-            val preResolved = preResolvedShasByFileId[remaining.fileId]
-            if (preResolved != null) {
-                preResolved.forEach { collectedShas.add(it.lowercase()) }
-                continue
-            }
+        for (remaining in archivesToDownload) {
+            if (allConfirmedEarly.get() || !allVerified.get()) break
             val job =
                 launch {
+                    if (allConfirmedEarly.get() || !allVerified.get()) return@launch
                     semaphore.withPermit {
                         currentCoroutineContext().ensureActive()
-                        if (!allVerified.get()) return@withPermit
+                        if (allConfirmedEarly.get() || !allVerified.get()) return@withPermit
                         val shas =
                             extractVerifiedRemoteArchiveBlobShas(
                                 accessToken = accessToken,
@@ -130,20 +158,31 @@ internal suspend fun collectVerifiedRemoteArchiveBlobShas(
                                 recoveryKey = recoveryKey,
                             )
                         if (shas == null) {
-                            if (allVerified.compareAndSet(true, false)) {
+                            if (!allConfirmedEarly.get() && allVerified.compareAndSet(true, false)) {
                                 siblingJobs.forEach { it.cancel() }
                             }
                         } else {
-                            shas.forEach { collectedShas.add(it.lowercase()) }
+                            val normalizedShas = shas.mapTo(HashSet(shas.size)) { it.lowercase() }
+                            onArchiveVerified?.invoke(remaining, normalizedShas)
+                            collectedShas.addAll(normalizedShas)
+                            if (unconfirmedBlobs != null) {
+                                unconfirmedBlobs.removeAll(normalizedShas)
+                                if (unconfirmedBlobs.isEmpty() && allConfirmedEarly.compareAndSet(false, true)) {
+                                    siblingJobs.forEach { it.cancel() }
+                                }
+                            }
                         }
                     }
                 }
             siblingJobs.add(job)
+            if (allConfirmedEarly.get() || !allVerified.get()) {
+                job.cancel()
+            }
         }
     }
 
     currentCoroutineContext().ensureActive()
-    return if (allVerified.get()) collectedShas else null
+    return if (allConfirmedEarly.get() || allVerified.get()) collectedShas else null
 }
 
 @Suppress("LongParameterList", "TooGenericExceptionCaught")
@@ -220,6 +259,7 @@ private suspend fun tryExtractWithCredential(
     } catch (ce: CancellationException) {
         throw ce
     } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
         null
     }
 

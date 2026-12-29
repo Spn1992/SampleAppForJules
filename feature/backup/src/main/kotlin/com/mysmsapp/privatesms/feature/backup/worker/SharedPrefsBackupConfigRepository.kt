@@ -27,6 +27,8 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.drive.SharedPrefsVerifiedDriveArchiveBlobIndex
+import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import kotlinx.coroutines.CancellationException
@@ -72,6 +74,12 @@ class SharedPrefsBackupConfigRepository(
     private val legacySecretsMigrated = AtomicBoolean(false)
     private val secretGenerationLock = Any()
     private val historyLock = Any()
+    private val verifiedArchiveBlobIndex: VerifiedDriveArchiveBlobIndex =
+        SharedPrefsVerifiedDriveArchiveBlobIndex(
+            prefsProvider = { resolvedPrefs },
+            prefsKey = KEY_VERIFIED_DRIVE_ARCHIVE_BLOB_INDEX,
+            json = json,
+        )
     private val erasureListener: () -> Unit = {
         clearAll()
         directBootTriggerIndexStore?.clear()
@@ -89,6 +97,7 @@ class SharedPrefsBackupConfigRepository(
 
     override fun clearAll() {
         val configuredTreeUri = getSafFolderConfig()?.treeUri
+        verifiedArchiveBlobIndex.clear()
         synchronized(migrationLock) {
             resolvedPrefs.edit { clear() }
             legacySecretsMigrated.set(false)
@@ -341,6 +350,8 @@ class SharedPrefsBackupConfigRepository(
 
     override fun consumeCredentialRecoveryNotice(): Boolean = credentialStore.consumeCredentialRecoverySignal()
 
+    override fun getVerifiedDriveArchiveBlobIndex(): VerifiedDriveArchiveBlobIndex = verifiedArchiveBlobIndex
+
     private fun migrateLegacySecretsIfNeeded() {
         if (legacySecretsMigrated.get()) {
             return
@@ -407,6 +418,7 @@ class SharedPrefsBackupConfigRepository(
         internal const val KEY_BACKUP_RUN_HISTORY = "backup_run_history"
         internal const val KEY_LAST_BACKUP_WATERMARK = "last_backup_watermark"
         internal const val KEY_LAST_DRIVE_BACKUP_WATERMARK = "last_drive_backup_watermark"
+        internal const val KEY_VERIFIED_DRIVE_ARCHIVE_BLOB_INDEX = "verified_drive_archive_blob_index"
         const val MAX_BACKUP_RUN_HISTORY_ENTRIES = 20
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"

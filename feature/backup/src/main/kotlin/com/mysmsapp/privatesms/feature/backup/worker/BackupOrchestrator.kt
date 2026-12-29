@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobIndex
 import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveVerificationResult
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
@@ -159,6 +160,8 @@ interface BackupConfigRepository {
     fun consumePendingDriveOAuthRedirectUri(): String? = DriveOAuthRedirectBridge.consumePendingRedirect()
 
     fun consumeCredentialRecoveryNotice(): Boolean = false
+
+    fun getVerifiedDriveArchiveBlobIndex(): VerifiedDriveArchiveBlobIndex? = null
 
     fun clearAll() {}
 

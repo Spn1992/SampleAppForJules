@@ -119,7 +119,7 @@ internal class GoogleDriveResumableUploader(
         diagnosticPrefix: String,
         logFailureEvent: String,
     ): SessionInitOutcome {
-        val initUrl = "$baseApiUrl/upload/drive/v3/files?uploadType=resumable&fields=id,name"
+        val initUrl = "$baseApiUrl/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,md5Checksum"
         val reqBuilder =
             Request
                 .Builder()
