@@ -532,6 +532,9 @@ class SettingsViewModel private constructor(
             NotificationChannelStatusReader::readChannels,
         simNotificationChannelReader: (Context, List<ActiveSimSlot>) -> List<NotificationChannelStatus> =
             NotificationChannelStatusReader::readSimSlotChannels,
+        customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
+        passbookRepository: OfflinePassbookRepository? = null,
+        passbookLedgerEngine: PassbookLedgerEngine? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -579,6 +582,9 @@ class SettingsViewModel private constructor(
         backupHealthProvider = backupHealthProvider,
         notificationChannelReader = notificationChannelReader,
         simNotificationChannelReader = simNotificationChannelReader,
+        customSmsParserRuleRepository = customSmsParserRuleRepository,
+        passbookRepository = passbookRepository,
+        passbookLedgerEngine = passbookLedgerEngine,
         ioDispatcher = ioDispatcher,
     )
 
@@ -4220,10 +4226,8 @@ class SettingsViewModel private constructor(
             customSmsParserRuleRepository?.syncRulesIntoEngine()
             val recentSms =
                 passbookRepository
-                    ?.getAllMessagesSnapshot()
+                    ?.getRecentMessagesSnapshot(MAX_PARSER_TESTER_RECENT_SMS)
                     .orEmpty()
-                    .sortedByDescending { it.timestampEpochMillis }
-                    .take(MAX_PARSER_TESTER_RECENT_SMS)
             _uiState.update {
                 it.copy(
                     isFinanceLockedForParserTester = false,

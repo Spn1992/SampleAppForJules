@@ -277,8 +277,58 @@ interface PassbookDao {
     )
     fun observeRecentQuarantineCandidates(limit: Int = DEFAULT_SEARCH_LIMIT): Flow<List<QuarantineCandidateMessageProjection>>
 
-    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
+        """,
+    )
     suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getRecentMessagesSnapshot(limit: Int): List<SmsMessageMetaEntity>
+
+    @Query(
+        """
+        SELECT DISTINCT m.senderAddress
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        """,
+    )
+    suspend fun getDistinctSenderAddresses(): List<String>
+
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE m.senderAddress IN (:senders)
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
+        """,
+    )
+    suspend fun getMessagesBySendersChunk(senders: List<String>): List<SmsMessageMetaEntity>
+
+    suspend fun getMessagesBySenders(senders: List<String>): List<SmsMessageMetaEntity> {
+        if (senders.isEmpty()) return emptyList()
+        val distinctSenders = senders.distinct()
+        if (distinctSenders.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getMessagesBySendersChunk(distinctSenders)
+        }
+        return distinctSenders
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getMessagesBySendersChunk(chunk) }
+            .sortedByDescending { it.timestampEpochMillis }
+    }
 
     @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
     suspend fun getSmsById(smsId: String): SmsMessageMetaEntity?
@@ -418,6 +468,7 @@ interface PassbookDao {
             ON m.smsId = a.messageId
         WHERE a.passbookEligible = 1
           AND a.phishingFlagged = 0
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
         """,
     )
     suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity>

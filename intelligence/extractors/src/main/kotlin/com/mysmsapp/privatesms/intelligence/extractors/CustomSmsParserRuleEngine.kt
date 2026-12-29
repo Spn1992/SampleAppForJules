@@ -356,14 +356,38 @@ internal class CompiledCustomSmsRuleIndex private constructor(
     private val principalRules: Map<String, List<CompiledRule>>,
     private val scanRules: List<CompiledRule>,
     private val allRules: List<CompiledRule>,
+    internal val canonicalSignature: List<CanonicalRuleSignature>,
 ) {
+    internal data class CanonicalRuleSignature(
+        val ruleId: String,
+        val senderMatchMode: CustomSmsSenderMatchMode,
+        val normalizedPattern: String,
+        val lowerDebitKeywords: List<String>,
+        val lowerCreditKeywords: List<String>,
+        val lowerCustomCurrencyTokens: List<String>,
+        val amountTokenIndex: Int?,
+        val accountKind: AccountKind?,
+    )
+
     internal data class CompiledRule(
         val rule: CustomSmsParserRule,
         val normalizedPattern: String,
         val lowerDebitKeywords: List<String>,
         val lowerCreditKeywords: List<String>,
         val lowerCustomCurrencyTokens: List<String>,
-    )
+    ) {
+        fun toCanonicalSignature(): CanonicalRuleSignature =
+            CanonicalRuleSignature(
+                ruleId = rule.ruleId,
+                senderMatchMode = rule.senderMatchMode,
+                normalizedPattern = normalizedPattern,
+                lowerDebitKeywords = lowerDebitKeywords,
+                lowerCreditKeywords = lowerCreditKeywords,
+                lowerCustomCurrencyTokens = lowerCustomCurrencyTokens,
+                amountTokenIndex = rule.amountTokenIndex,
+                accountKind = rule.accountKind,
+            )
+    }
 
     val isEmpty: Boolean get() = allRules.isEmpty()
 
@@ -408,7 +432,31 @@ internal class CompiledCustomSmsRuleIndex private constructor(
                 principalRules = emptyMap(),
                 scanRules = emptyList(),
                 allRules = emptyList(),
+                canonicalSignature = emptyList(),
             )
+
+        fun computeCanonicalSignature(rules: List<CustomSmsParserRule>): List<CanonicalRuleSignature> {
+            if (rules.isEmpty()) return emptyList()
+            val signatures = ArrayList<CanonicalRuleSignature>(minOf(rules.size, CustomSmsParserRule.MAX_ACTIVE_RULES))
+            for (rawRule in rules.take(CustomSmsParserRule.MAX_ACTIVE_RULES)) {
+                if (!rawRule.enabled) continue
+                val sanitized = rawRule.sanitized()
+                if (sanitized.validate() != null) continue
+                signatures.add(
+                    CanonicalRuleSignature(
+                        ruleId = sanitized.ruleId,
+                        senderMatchMode = sanitized.senderMatchMode,
+                        normalizedPattern = normalizePattern(sanitized),
+                        lowerDebitKeywords = sanitized.debitKeywords.map { it.lowercase(Locale.ENGLISH) },
+                        lowerCreditKeywords = sanitized.creditKeywords.map { it.lowercase(Locale.ENGLISH) },
+                        lowerCustomCurrencyTokens = sanitized.customCurrencyTokens.map { it.lowercase(Locale.ENGLISH) },
+                        amountTokenIndex = sanitized.amountTokenIndex,
+                        accountKind = sanitized.accountKind,
+                    ),
+                )
+            }
+            return signatures
+        }
 
         fun compile(rules: List<CustomSmsParserRule>): CompiledCustomSmsRuleIndex {
             if (rules.isEmpty()) return EMPTY
@@ -416,19 +464,13 @@ internal class CompiledCustomSmsRuleIndex private constructor(
             val principal = LinkedHashMap<String, MutableList<CompiledRule>>()
             val scan = ArrayList<CompiledRule>()
             val all = ArrayList<CompiledRule>(rules.size)
+            val signatures = ArrayList<CanonicalRuleSignature>(rules.size)
 
             for (rawRule in rules.take(CustomSmsParserRule.MAX_ACTIVE_RULES)) {
                 if (!rawRule.enabled) continue
                 val sanitized = rawRule.sanitized()
                 if (sanitized.validate() != null) continue
-                val upperPattern =
-                    if (sanitized.senderMatchMode == CustomSmsSenderMatchMode.WILDCARD_GLOB) {
-                        CustomSmsSenderMatcher.collapseConsecutiveWildcards(
-                            sanitized.senderPattern.uppercase(Locale.ENGLISH),
-                        )
-                    } else {
-                        sanitized.senderPattern.uppercase(Locale.ENGLISH)
-                    }
+                val upperPattern = normalizePattern(sanitized)
                 val compiled =
                     CompiledRule(
                         rule = sanitized,
@@ -438,6 +480,7 @@ internal class CompiledCustomSmsRuleIndex private constructor(
                         lowerCustomCurrencyTokens = sanitized.customCurrencyTokens.map { it.lowercase(Locale.ENGLISH) },
                     )
                 all.add(compiled)
+                signatures.add(compiled.toCanonicalSignature())
                 when (sanitized.senderMatchMode) {
                     CustomSmsSenderMatchMode.EXACT ->
                         exact.getOrPut(upperPattern) { ArrayList(2) }.add(compiled)
@@ -454,8 +497,18 @@ internal class CompiledCustomSmsRuleIndex private constructor(
                 principalRules = principal,
                 scanRules = scan,
                 allRules = all,
+                canonicalSignature = signatures,
             )
         }
+
+        private fun normalizePattern(sanitized: CustomSmsParserRule): String =
+            if (sanitized.senderMatchMode == CustomSmsSenderMatchMode.WILDCARD_GLOB) {
+                CustomSmsSenderMatcher.collapseConsecutiveWildcards(
+                    sanitized.senderPattern.uppercase(Locale.ENGLISH),
+                )
+            } else {
+                sanitized.senderPattern.uppercase(Locale.ENGLISH)
+            }
     }
 }
 

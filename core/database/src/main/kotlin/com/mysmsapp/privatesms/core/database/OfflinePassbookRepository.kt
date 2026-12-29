@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -31,14 +32,29 @@ data class PruneTelephonyResult(
  * Smart Reminders, and local user overrides in the SQLCipher-backed Room database.
  */
 @Singleton
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class OfflinePassbookRepository {
     internal val dao: PassbookDao
     private val logger: AppLogger
     private val receiptAttachmentDao: PassbookReceiptAttachmentDao?
     private val receiptVaultCrypto: PassbookReceiptVaultCrypto?
+    private val vaultMembershipResolver: VaultMembershipResolver?
 
     @Inject
+    constructor(
+        dao: PassbookDao,
+        logger: AppLogger,
+        receiptAttachmentDao: PassbookReceiptAttachmentDao,
+        receiptVaultCrypto: PassbookReceiptVaultCrypto,
+        vaultMembershipResolver: VaultMembershipResolver,
+    ) {
+        this.dao = dao
+        this.logger = logger
+        this.receiptAttachmentDao = receiptAttachmentDao
+        this.receiptVaultCrypto = receiptVaultCrypto
+        this.vaultMembershipResolver = vaultMembershipResolver
+    }
+
     constructor(
         dao: PassbookDao,
         logger: AppLogger,
@@ -49,19 +65,27 @@ class OfflinePassbookRepository {
         this.logger = logger
         this.receiptAttachmentDao = receiptAttachmentDao
         this.receiptVaultCrypto = receiptVaultCrypto
+        this.vaultMembershipResolver = null
     }
 
     constructor(
         dao: PassbookDao,
         logger: AppLogger,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
     ) {
         this.dao = dao
         this.logger = logger
         this.receiptAttachmentDao = null
         this.receiptVaultCrypto = null
+        this.vaultMembershipResolver = vaultMembershipResolver
     }
 
-    constructor(dao: PassbookDao) : this(dao, PrivacySafeLogger())
+    constructor(
+        dao: PassbookDao,
+        vaultMembershipResolver: VaultMembershipResolver?,
+    ) : this(dao, PrivacySafeLogger(), vaultMembershipResolver)
+
+    constructor(dao: PassbookDao) : this(dao, PrivacySafeLogger(), null)
 
     fun observeAllMessages(): Flow<List<PassbookSmsRecord>> = dao.observeAllMessages().map { list -> list.map { it.toDomain() } }
 
@@ -159,10 +183,78 @@ class OfflinePassbookRepository {
     fun observeMessagesBySender(senderAddress: String): Flow<List<PassbookSmsRecord>> =
         dao.observeMessagesBySender(senderAddress).map { list -> list.map { it.toDomain() } }
 
-    suspend fun getAllMessagesSnapshot(): List<PassbookSmsRecord> = dao.getAllMessagesSnapshot().map { it.toDomain() }
+    suspend fun getAllMessagesSnapshot(): List<PassbookSmsRecord> {
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        return filterVaultedEntities(dao.getAllMessagesSnapshot(), vaultSnapshot).map { it.toDomain() }
+    }
 
-    suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> =
-        dao.getFinancialEligibleMessagesSnapshot().map { it.toDomain() }
+    suspend fun getRecentMessagesSnapshot(limit: Int): List<PassbookSmsRecord> {
+        val effectiveLimit = limit.coerceAtLeast(1)
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        return filterVaultedEntities(dao.getRecentMessagesSnapshot(effectiveLimit), vaultSnapshot).map { it.toDomain() }
+    }
+
+    suspend fun getDistinctSenderAddresses(): List<String> {
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        val senders = dao.getDistinctSenderAddresses()
+        if (vaultSnapshot.isEmpty) return senders
+        return senders.filterNot { sender ->
+            vaultSnapshot.isVaulted(threadId = null, address = sender)
+        }
+    }
+
+    suspend fun getMessagesBySenders(senders: Collection<String>): List<PassbookSmsRecord> {
+        val distinctSenders = senders.filter { it.isNotBlank() }.distinct()
+        if (distinctSenders.isEmpty()) return emptyList()
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        val allowedSenders =
+            if (vaultSnapshot.isEmpty) {
+                distinctSenders
+            } else {
+                distinctSenders.filterNot { sender ->
+                    vaultSnapshot.isVaulted(threadId = null, address = sender)
+                }
+            }
+        if (allowedSenders.isEmpty()) return emptyList()
+        val entities =
+            if (allowedSenders.size <= DEFAULT_QUERY_CHUNK_SIZE) {
+                dao.getMessagesBySenders(allowedSenders)
+            } else {
+                allowedSenders
+                    .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                    .flatMap { chunk -> dao.getMessagesBySenders(chunk) }
+                    .sortedByDescending { it.timestampEpochMillis }
+            }
+        return filterVaultedEntities(entities, vaultSnapshot).map { it.toDomain() }
+    }
+
+    suspend fun getFinancialEligibleMessagesSnapshot(): List<PassbookSmsRecord> {
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        return filterVaultedEntities(dao.getFinancialEligibleMessagesSnapshot(), vaultSnapshot).map { it.toDomain() }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadVaultSnapshotOrFailClosed(): VaultMembershipSnapshot? {
+        val resolver = vaultMembershipResolver ?: return VaultMembershipSnapshot.EMPTY
+        return try {
+            resolver.loadSnapshot()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            logger.warn("OfflinePassbookRepository", "passbook_vault_membership_load_failed fail_closed=true")
+            null
+        }
+    }
+
+    private fun filterVaultedEntities(
+        entities: List<SmsMessageMetaEntity>,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): List<SmsMessageMetaEntity> {
+        if (vaultSnapshot.isEmpty || entities.isEmpty()) return entities
+        return entities.filterNot { entity ->
+            vaultSnapshot.isVaulted(threadId = null, address = entity.senderAddress)
+        }
+    }
 
     suspend fun getFinancialEligibleMessagesByIds(smsIds: Collection<String>): List<PassbookSmsRecord> {
         val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()

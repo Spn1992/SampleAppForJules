@@ -72,11 +72,19 @@ open class PassbookLedgerEngine(
                 size > MAX_EXTRACTION_CACHE_ENTRIES
         }
 
+    private val customRulesLock = Any()
+
     @Volatile
     private var compiledCustomRules: CompiledCustomSmsRuleIndex = CompiledCustomSmsRuleIndex.EMPTY
 
     fun setCustomSmsRules(rules: List<CustomSmsParserRule>) {
-        compiledCustomRules = CompiledCustomSmsRuleIndex.compile(rules)
+        val nextSignature = CompiledCustomSmsRuleIndex.computeCanonicalSignature(rules)
+        synchronized(customRulesLock) {
+            if (nextSignature == compiledCustomRules.canonicalSignature) {
+                return
+            }
+            compiledCustomRules = CompiledCustomSmsRuleIndex.compile(rules)
+        }
         clearExtractionCache()
     }
 
@@ -90,7 +98,7 @@ open class PassbookLedgerEngine(
         return index.matchesAnyRuleSender(rawSender, header.principalCode)
     }
 
-    fun clearExtractionCache() {
+    open fun clearExtractionCache() {
         synchronized(extractionCacheLock) {
             extractionCache.clear()
         }
@@ -104,10 +112,15 @@ open class PassbookLedgerEngine(
     private fun extractBatchWithCache(
         messages: List<PassbookSmsRecord>,
         alreadyGated: Boolean,
+        alreadyGatedSmsIds: Set<String> = emptySet(),
     ): Array<FinancialTransaction?> {
         val count = messages.size
         if (count == 0) return emptyArray()
 
+        val effectiveAlreadyGated =
+            BooleanArray(count) { i ->
+                alreadyGated || messages[i].smsId in alreadyGatedSmsIds
+            }
         val keys =
             Array(count) { i ->
                 val sms = messages[i]
@@ -116,7 +129,7 @@ open class PassbookLedgerEngine(
                     senderAddress = sms.senderAddress,
                     body = sms.body,
                     timestampEpochMillis = sms.timestampEpochMillis,
-                    alreadyGated = alreadyGated,
+                    alreadyGated = effectiveAlreadyGated[i],
                 )
             }
         val results = arrayOfNulls<FinancialTransaction>(count)
@@ -138,7 +151,7 @@ open class PassbookLedgerEngine(
         val senderHeadersCache = HashMap<String, ParsedSenderHeaders>()
         for (i in 0 until missIndices.size) {
             val idx = missIndices[i]
-            results[idx] = extractSingleUncached(messages[idx], alreadyGated, senderHeadersCache)
+            results[idx] = extractSingleUncached(messages[idx], effectiveAlreadyGated[idx], senderHeadersCache)
         }
 
         synchronized(extractionCacheLock) {
@@ -167,7 +180,10 @@ open class PassbookLedgerEngine(
         if (trimmedBody.isEmpty()) return null
         val lowerBody = trimmedBody.lowercase(Locale.ROOT)
         val excluded =
-            !alreadyGated &&
+            if (alreadyGated) {
+                false
+            } else {
+                onScorerPassbookGateCheck(sms)
                 scorer.shouldExcludeFromPassbook(
                     sms =
                         IncomingSms(
@@ -179,6 +195,7 @@ open class PassbookLedgerEngine(
                     header = parsedHeaders.traiHeaderInfo,
                     lowerBody = lowerBody,
                 )
+            }
         if (excluded) return null
         onUncachedExtraction(sms)
         val builtIn =
@@ -350,12 +367,18 @@ open class PassbookLedgerEngine(
         messages: List<PassbookSmsRecord>,
         limit: Int = DEFAULT_UNCAPTURED_SENDER_LIMIT,
         maxScanMessages: Int = DEFAULT_UNCAPTURED_SCAN_WINDOW,
+        isPreSortedDescending: Boolean = false,
     ): List<UncapturedSenderGroup> {
         if (messages.isEmpty() || limit <= 0) return emptyList()
+        val effectiveScanWindow = maxScanMessages.coerceAtLeast(1)
         val recentSlice =
-            messages
-                .sortedByDescending { it.timestampEpochMillis }
-                .take(maxScanMessages.coerceAtLeast(1))
+            if (isPreSortedDescending) {
+                messages.take(effectiveScanWindow)
+            } else {
+                messages
+                    .sortedByDescending { it.timestampEpochMillis }
+                    .take(effectiveScanWindow)
+            }
         val grouped = LinkedHashMap<String, UncapturedSenderAccumulator>()
 
         for (sms in recentSlice) {
@@ -440,6 +463,8 @@ open class PassbookLedgerEngine(
 
     protected open fun onUncachedExtraction(sms: PassbookSmsRecord) = Unit
 
+    protected open fun onScorerPassbookGateCheck(sms: PassbookSmsRecord) = Unit
+
     private fun toTraiSenderHeader(headerInfo: TraiHeaderInfo): TraiSenderHeader {
         val rawTrimmed = headerInfo.rawSender
         val prefix = headerInfo.operatorCirclePrefix
@@ -516,6 +541,46 @@ open class PassbookLedgerEngine(
         monthLabelOverride: String? = null,
         alreadyGated: Boolean = false,
         persistedAccounts: List<FinancialAccountRef>? = null,
+    ): MonthlyPassbookSummary =
+        processCorpusInternal(
+            messages = messages,
+            userOverrides = userOverrides,
+            referenceTimeEpochMillis = referenceTimeEpochMillis,
+            monthLabelOverride = monthLabelOverride,
+            alreadyGated = alreadyGated,
+            persistedAccounts = persistedAccounts,
+            alreadyGatedSmsIds = emptySet(),
+        )
+
+    @Suppress("LongParameterList")
+    open fun processCorpus(
+        messages: List<PassbookSmsRecord>,
+        userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
+        referenceTimeEpochMillis: Long? = null,
+        monthLabelOverride: String? = null,
+        alreadyGated: Boolean = false,
+        persistedAccounts: List<FinancialAccountRef>? = null,
+        alreadyGatedSmsIds: Set<String>,
+    ): MonthlyPassbookSummary =
+        processCorpusInternal(
+            messages = messages,
+            userOverrides = userOverrides,
+            referenceTimeEpochMillis = referenceTimeEpochMillis,
+            monthLabelOverride = monthLabelOverride,
+            alreadyGated = alreadyGated,
+            persistedAccounts = persistedAccounts,
+            alreadyGatedSmsIds = alreadyGatedSmsIds,
+        )
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+    private fun processCorpusInternal(
+        messages: List<PassbookSmsRecord>,
+        userOverrides: Map<String, UserTransactionOverride>,
+        referenceTimeEpochMillis: Long?,
+        monthLabelOverride: String?,
+        alreadyGated: Boolean,
+        persistedAccounts: List<FinancialAccountRef>?,
+        alreadyGatedSmsIds: Set<String>,
     ): MonthlyPassbookSummary {
         val sortedSms = messages.sortedBy { it.timestampEpochMillis }
         val effectiveReferenceTime =
@@ -527,7 +592,7 @@ open class PassbookLedgerEngine(
         val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS)
         var rowsReorderedByDuplicateMerge = false
 
-        val extractedBatch = extractBatchWithCache(sortedSms, alreadyGated)
+        val extractedBatch = extractBatchWithCache(sortedSms, alreadyGated, alreadyGatedSmsIds)
         for (i in extractedBatch.indices) {
             val extracted = extractedBatch[i] ?: continue
             if (reconcileExtractedTransaction(ledgerRows, index, extracted)) {

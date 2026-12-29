@@ -343,9 +343,12 @@ class CustomSmsParserRuleRepository {
         nowMillis: Long,
         triggerBackfill: Boolean,
     ) {
-        syncRulesIntoEngine()
+        val enabledRules = syncRulesIntoEngine()
         if (triggerBackfill) {
-            scopedInboxRepositoryProvider?.invoke()?.rebuildPassbookForCustomRules(nowEpochMs = nowMillis)
+            scopedInboxRepositoryProvider?.invoke()?.rebuildPassbookForCustomRules(
+                nowEpochMs = nowMillis,
+                preSyncedEnabledRules = enabledRules,
+            )
         }
     }
 }
