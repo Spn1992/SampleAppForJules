@@ -1360,6 +1360,11 @@ interface ExtractedOfferDao {
     )
     suspend fun getById(offerId: String): ExtractedOfferEntity?
 
+    suspend fun getByIds(offerIds: List<String>): List<ExtractedOfferEntity> {
+        if (offerIds.isEmpty()) return emptyList()
+        return offerIds.distinct().mapNotNull { offerId -> getById(offerId) }
+    }
+
     @Query(
         """
         UPDATE extracted_offers
@@ -1752,6 +1757,26 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
             )
         }
         return suppressed
+    }
+
+    @Query(
+        """
+        SELECT eo.* FROM extracted_offers eo
+        WHERE eo.offer_id IN (:offerIds)
+          AND $OFFER_NOT_SUPPRESSED_SQL
+        """,
+    )
+    suspend fun getByIdsChunk(offerIds: List<String>): List<ExtractedOfferEntity>
+
+    override suspend fun getByIds(offerIds: List<String>): List<ExtractedOfferEntity> {
+        val distinctIds = offerIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk ->
+            getByIdsChunk(chunk)
+        }
     }
 
     @Query(

@@ -253,6 +253,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderScheduleRequest
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.applock.AppLockRoute
 import com.mysmsapp.privatesms.feature.applock.ApplockDestination
@@ -3422,6 +3423,29 @@ class MainActivity : FragmentActivity() {
                                         onCancelExpiryReminder = { reminderId ->
                                             directBootScheduleCoordinator.dismissReminder(
                                                 reminderId = reminderId,
+                                            )
+                                        },
+                                        onScheduleExpiryRemindersBatch = { requests ->
+                                            directBootScheduleCoordinator.scheduleRemindersBatch(
+                                                requests =
+                                                    requests.map { request ->
+                                                        ReminderScheduleRequest(
+                                                            reminderId = request.reminderId,
+                                                            scheduleId = request.scheduleId,
+                                                            reminderType = ReminderType.CUSTOM,
+                                                            title = request.title,
+                                                            providerName = request.providerName,
+                                                            eventEpochMillis = request.eventEpochMillis,
+                                                            triggerEpochMillis = request.triggerEpochMillis,
+                                                            referenceCode = request.referenceCode,
+                                                            sourceMessageId = request.sourceMessageId,
+                                                        )
+                                                    },
+                                            )
+                                        },
+                                        onCancelExpiryRemindersBatch = { reminderIds ->
+                                            directBootScheduleCoordinator.dismissRemindersBatch(
+                                                reminderIds = reminderIds,
                                             )
                                         },
                                         isSmsRoleHeld = offersIsSmsRoleHeld,
