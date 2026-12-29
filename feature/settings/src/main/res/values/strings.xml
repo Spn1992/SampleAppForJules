@@ -1460,6 +1460,8 @@
     <string name="private_vault_gallery_filter_count_format">Showing %1$d of %2$d items</string>
     <string name="private_vault_gallery_show_in_chat">Show in chat</string>
     <string name="private_vault_gallery_show_in_chat_cd">Show %1$s in chat</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): keep private_vault_gallery_show_in_chat verbatim at the start -->
+    <string name="private_vault_gallery_show_in_chat_item_cd">Show in chat: %1$s</string>
     <string name="private_vault_gallery_open_photo_action">Open %1$s</string>
     <string name="private_vault_gallery_photo_unavailable_cd">Encrypted photo unavailable</string>
     <string name="private_vault_gallery_unnamed_file">Encrypted file</string>
@@ -1560,7 +1562,8 @@
     <string name="settings_promo_opt_outs_mode_local_mute">Muted locally</string>
     <string name="settings_promo_opt_outs_date_format">Opted out %1$s</string>
     <string name="settings_promo_opt_outs_reenable_cta">Re-enable alerts</string>
-    <string name="settings_promo_opt_outs_reenable_cd">Re-enable promotional alerts for %1$s</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): keep settings_promo_opt_outs_reenable_cta verbatim at the start -->
+    <string name="settings_promo_opt_outs_reenable_cd">Re-enable alerts for %1$s</string>
     <string name="settings_promo_opt_outs_undo_cta">Undo</string>
     <string name="settings_promo_opt_outs_reenabled_snackbar">Re-enabled promotional alerts for %1$s.</string>
     <string name="settings_promo_opt_outs_restored_snackbar">Restored promotional mute for %1$s.</string>

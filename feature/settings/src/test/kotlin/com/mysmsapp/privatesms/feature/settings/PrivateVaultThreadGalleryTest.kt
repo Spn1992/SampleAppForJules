@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -22,8 +23,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -563,6 +566,225 @@ class PrivateVaultThreadGalleryTest {
         isUnlocked = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_gallery_search_field").assertDoesNotExist()
+    }
+
+    @Test
+    fun fileAndLinkRows_provideItemSpecificShowInChatContentDescriptions_andSatisfyVoiceLabelInvariants() {
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 1L,
+                    timestampMillis = 1_700_000_001_000L,
+                    body = "Archive doc https://archive.vault.test/old-file",
+                    attachments =
+                        listOf(
+                            sampleAttachment("old_statement.pdf", "application/pdf", 16_384L, "vault/old.tink", "sha-old"),
+                        ),
+                ),
+                sampleConversationItem(
+                    id = 2L,
+                    timestampMillis = 1_700_000_002_000L,
+                    body = "Latest link https://recent.vault.test/latest",
+                    attachments =
+                        listOf(
+                            sampleAttachment("recent_budget.csv", "text/csv", 2048L, "vault/rec.tink", "sha-rec"),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-cd",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    initialTab = PrivateVaultGalleryTab.FILES,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_gallery_file_show_in_chat_0")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Show in chat: recent_budget.csv")
+        composeRule
+            .onNodeWithTag("vault_gallery_file_show_in_chat_1")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Show in chat: old_statement.pdf")
+        composeRule
+            .onNodeWithTag("vault_thread_gallery_dialog")
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+
+        composeRule.onNodeWithTag("vault_gallery_tab_links").performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_gallery_link_show_in_chat_0")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Show in chat: https://recent.vault.test/latest")
+        composeRule
+            .onNodeWithTag("vault_gallery_link_show_in_chat_1")
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Show in chat: https://archive.vault.test/old-file")
+        composeRule
+            .onNodeWithTag("vault_thread_gallery_dialog")
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+    }
+
+    @Test
+    fun emptyMediaState_mergesDescendantsIntoPoliteLiveRegion() {
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-empty",
+                    threadTitle = "Alice",
+                    messages = emptyList(),
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    initialTab = PrivateVaultGalleryTab.MEDIA,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_gallery_empty_media")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assertTextContains("No encrypted photos yet", substring = true)
+            .assertTextContains("Photos shared in this Private Vault thread", substring = true)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h480dp-xxhdpi", fontScale = 2.0f)
+    fun filteredEmptyState_at200PercentFontScaleAnd320dp_scrollsToClearSearchButton() {
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 1L,
+                    timestampMillis = 1_700_000_001_000L,
+                    body = "Budget file",
+                    attachments =
+                        listOf(
+                            sampleAttachment("recent_budget.csv", "text/csv", 2048L, "vault/rec.tink", "sha-rec"),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-filtered-scroll",
+                    threadTitle = "Long Private Vault Conversation Title For Reflow",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    initialTab = PrivateVaultGalleryTab.FILES,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_search_toggle_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_gallery_search_field").performTextInput("does-not-exist")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("vault_gallery_filtered_empty")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithTag("vault_gallery_clear_search_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_file_item_0").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi", fontScale = 2.0f)
+    fun reflowAt200PercentFontScaleAnd320dp_preservesTabCounts_twoColumnGrid_andNonOverlappingFallbackText() {
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 1L,
+                    timestampMillis = 1_700_000_001_000L,
+                    body = "https://one.vault.test https://two.vault.test https://three.vault.test",
+                    attachments =
+                        listOf(
+                            sampleAttachment("broken_photo_preview.png", "image/png", 512L, null, null),
+                            sampleAttachment("second_broken.png", "image/png", 512L, null, null),
+                            sampleAttachment("third_broken.png", "image/png", 512L, null, null),
+                            sampleAttachment("doc_1.pdf", "application/pdf", 1024L, "vault/d1.tink", "sha-d1"),
+                            sampleAttachment("doc_2.pdf", "application/pdf", 1024L, "vault/d2.tink", "sha-d2"),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:a11y-reflow",
+                    threadTitle = "Very Long Encrypted Thread Title For Reflow Check",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    initialTab = PrivateVaultGalleryTab.MEDIA,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tab counts remain intact under PrimaryScrollableTabRow reflow
+        composeRule.onNodeWithTag("vault_gallery_tab_media").assertTextContains("Media (3)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_files").assertTextContains("Files (2)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_links").assertTextContains("Links (3)", substring = true)
+
+        // Media grid drops to 2 columns under reflow: items 0 & 1 on row 0, item 2 on row 1
+        val tile0Bounds = composeRule.onNodeWithTag("vault_gallery_media_item_0").fetchSemanticsNode().boundsInRoot
+        val tile1Bounds = composeRule.onNodeWithTag("vault_gallery_media_item_1").fetchSemanticsNode().boundsInRoot
+        val tile2Bounds = composeRule.onNodeWithTag("vault_gallery_media_item_2").fetchSemanticsNode().boundsInRoot
+        assertEquals("Items 0 and 1 should share row 0 in 2-column reflow grid", tile0Bounds.top, tile1Bounds.top, 2f)
+        assertTrue(
+            "Item 2 should wrap to row 1 in 2-column reflow grid (tile0.bottom=${tile0Bounds.bottom}, tile2.top=${tile2Bounds.top})",
+            tile2Bounds.top >= tile0Bounds.bottom - 1f,
+        )
+
+        // Failed-tile fallback text does not overlap the 48dp Show in chat badge
+        val fallbackBounds =
+            composeRule
+                .onNodeWithTag("vault_gallery_media_fallback_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val badgeBounds =
+            composeRule
+                .onNodeWithTag("vault_gallery_media_show_in_chat_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Fallback content (bottom=${fallbackBounds.bottom}) must stay above Show in chat badge (top=${badgeBounds.top})",
+            fallbackBounds.bottom <= badgeBounds.top + 1f,
+        )
     }
 
     private fun encryptSamplePng(
