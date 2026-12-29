@@ -259,9 +259,12 @@ class OfflinePassbookRepository {
     suspend fun getFinancialEligibleMessagesByIds(smsIds: Collection<String>): List<PassbookSmsRecord> {
         val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()
         if (distinctIds.isEmpty()) return emptyList()
-        return distinctIds
-            .chunked(DEFAULT_QUERY_CHUNK_SIZE)
-            .flatMap { chunk -> dao.getFinancialEligibleMessagesByIds(chunk) }
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed() ?: return emptyList()
+        val entities =
+            distinctIds
+                .chunked(DEFAULT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getFinancialEligibleMessagesByIds(chunk) }
+        return filterVaultedEntities(entities, vaultSnapshot)
             .sortedByDescending { it.timestampEpochMillis }
             .map { it.toDomain() }
     }
