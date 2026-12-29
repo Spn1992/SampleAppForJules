@@ -2,9 +2,13 @@ package com.mysmsapp.privatesms.convention
 
 import com.mysmsapp.privatesms.testing.UnitTestWatchdogConfig
 import org.gradle.api.Project
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.withType
+import org.gradle.process.CommandLineArgumentProvider
 import java.io.File
 import java.time.Duration
 
@@ -17,6 +21,13 @@ internal const val WATCHDOG_PER_TEST_TIMEOUT_SECONDS_SYSPROP: String =
     UnitTestWatchdogConfig.PER_TEST_TIMEOUT_SECONDS_PROPERTY
 internal const val WATCHDOG_REPORT_DIR_SYSPROP: String =
     UnitTestWatchdogConfig.WATCHDOG_REPORT_DIR_PROPERTY
+
+internal class WatchdogReportDirArgumentProvider(
+    @get:Internal
+    val reportDir: Provider<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf("-D$WATCHDOG_REPORT_DIR_SYSPROP=${reportDir.get().asFile.absolutePath}")
+}
 
 internal fun resolveUnitTestTaskTimeoutMinutes(rawProperty: String?): Long =
     rawProperty
@@ -55,14 +66,10 @@ internal fun Project.configureUnitTestTimeoutsAndWatchdog() {
     }
 
     tasks.withType<Test>().configureEach {
-        val reportDir =
-            buildDirectory
-                .dir("test-results/$name")
-                .get()
-                .asFile.absolutePath
+        val reportDir = buildDirectory.dir("test-results/$name")
         timeout.set(Duration.ofMinutes(taskTimeoutMinutes))
         systemProperty(JUPITER_DEFAULT_TIMEOUT_SYSPROP, "${perTestTimeoutSeconds}s")
         systemProperty(WATCHDOG_PER_TEST_TIMEOUT_SECONDS_SYSPROP, perTestTimeoutSeconds.toString())
-        systemProperty(WATCHDOG_REPORT_DIR_SYSPROP, reportDir)
+        jvmArgumentProviders.add(WatchdogReportDirArgumentProvider(reportDir))
     }
 }
