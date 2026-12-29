@@ -237,6 +237,7 @@ internal suspend fun clearSnoozePreferencesInDao(
     conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
     threads: List<InboxThreadSummary>,
     nowMillis: Long,
+    timedOnly: Boolean = false,
 ): List<Pair<String, ConversationNotificationPreferenceEntity?>> {
     val candidateKeysByThread =
         threads.map { thread ->
@@ -252,26 +253,32 @@ internal suspend fun clearSnoozePreferencesInDao(
     val snapshots = LinkedHashMap<String, ConversationNotificationPreferenceEntity?>()
     val upserts = LinkedHashMap<String, ConversationNotificationPreferenceEntity>()
     for (candidateKeys in candidateKeysByThread) {
-        val existingPref = candidateKeys.firstNotNullOfOrNull { existingPrefsByKey[it] } ?: continue
-        val hasMutedOrTimedState =
-            existingPref.isMuted ||
-                existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true) ||
-                existingPref.mutedUntilEpochMillis != null
-        if (!hasMutedOrTimedState) continue
-        snapshots.putIfAbsent(existingPref.threadKey, existingPref)
-        val updatedAlertLevel =
-            if (existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true)) {
-                ConversationAlertLevel.DEFAULT.name
-            } else {
-                existingPref.alertLevel
-            }
-        upserts[existingPref.threadKey] =
-            existingPref.copy(
-                alertLevel = updatedAlertLevel,
-                isMuted = false,
-                mutedUntilEpochMillis = null,
-                updatedAtEpochMillis = nowMillis,
-            )
+        for (candidateKey in candidateKeys) {
+            val existingPref = existingPrefsByKey[candidateKey] ?: continue
+            val shouldClear =
+                if (timedOnly) {
+                    existingPref.mutedUntilEpochMillis != null
+                } else {
+                    existingPref.isMuted ||
+                        existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true) ||
+                        existingPref.mutedUntilEpochMillis != null
+                }
+            if (!shouldClear) continue
+            snapshots.putIfAbsent(existingPref.threadKey, existingPref)
+            val updatedAlertLevel =
+                if (existingPref.alertLevel.equals(ConversationAlertLevel.MUTED.name, ignoreCase = true)) {
+                    ConversationAlertLevel.DEFAULT.name
+                } else {
+                    existingPref.alertLevel
+                }
+            upserts[existingPref.threadKey] =
+                existingPref.copy(
+                    alertLevel = updatedAlertLevel,
+                    isMuted = false,
+                    mutedUntilEpochMillis = null,
+                    updatedAtEpochMillis = nowMillis,
+                )
+        }
     }
     for (chunk in upserts.values.toList().chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
         conversationNotificationPreferenceDao.upsertAll(chunk)

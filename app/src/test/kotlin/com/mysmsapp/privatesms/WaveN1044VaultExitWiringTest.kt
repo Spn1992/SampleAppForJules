@@ -79,7 +79,7 @@ class WaveN1044VaultExitWiringTest {
     }
 
     @Test
-    fun `MainActivity VaultRouteLifecycleEffect disposal removes orphaned pre-registered contacts off main thread`() {
+    fun `MainActivity VaultRouteLifecycleEffect preserves trashed and pre-registered contacts on Vault exit`() {
         val db = buildInMemoryDb()
         val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, IO_THREAD_NAME) }
         val ioDispatcher = ioExecutor.asCoroutineDispatcher()
@@ -145,40 +145,58 @@ class WaveN1044VaultExitWiringTest {
         preRegisteredStore: VaultPreRegisteredContactsStore,
     ) {
         val dao = db.vaultTrashDao()
-        dao.upsertVaultedThread(
-            VaultedThreadEntity(
-                threadId = 100L,
-                normalizedAddressKey = "+15551112222",
-                lockedAtMillis = 1_000L,
+        dao.upsertVaultedThreads(
+            listOf(
+                VaultedThreadEntity(threadId = 100L, normalizedAddressKey = "+15551112222", lockedAtMillis = 1_000L),
+                VaultedThreadEntity(threadId = 200L, normalizedAddressKey = "+15559998888", lockedAtMillis = 1_000L),
+                VaultedThreadEntity(threadId = 250L, normalizedAddressKey = "+15554445555", lockedAtMillis = 1_000L),
+                VaultedThreadEntity(threadId = 300L, normalizedAddressKey = "+15556667777", lockedAtMillis = 1_000L),
             ),
         )
         dao.insertMessageMeta(
-            MessageMetaEntity(
+            sampleVaultMeta(
                 threadId = 100L,
                 address = "+1 555-111-2222",
-                protocol = MessageProtocol.SMS,
-                providerMessageId = null,
-                storageState = MessageStorageState.VAULT_OWNED,
-                timestampMillis = 1_000L,
-                isRead = true,
-                displayTitle = "Active Vault Sender",
-                previewSummary = "Still vaulted",
-                createdAtMillis = 1_000L,
-                updatedAtMillis = 1_000L,
+                state = MessageStorageState.VAULT_OWNED,
+                title = "Active Vault Sender",
             ),
         )
-        dao.upsertVaultedThread(
-            VaultedThreadEntity(
-                threadId = 200L,
-                normalizedAddressKey = "+15559998888",
-                lockedAtMillis = 1_000L,
+        dao.insertMessageMeta(
+            sampleVaultMeta(
+                threadId = 250L,
+                address = "+1 555-444-5555",
+                state = MessageStorageState.TRASH_OWNED,
+                originBeforeTrash = MessageStorageState.VAULT_OWNED,
+                title = "Trashed Vault Sender",
             ),
         )
 
-        assertTrue(preRegisteredStore.registerContact("+1 (555) 999-8888", "Unvaulted Sender", 1_000L).isSuccess)
+        assertTrue(preRegisteredStore.registerContact("+1 (555) 999-8888", "Purged Private Contact", 1_000L).isSuccess)
         assertTrue(preRegisteredStore.registerContact("+1 (555) 111-2222", "Active Vault Sender", 2_000L).isSuccess)
         assertTrue(preRegisteredStore.registerContact("+1 (555) 333-4444", "Zero-Msg Contact", 3_000L).isSuccess)
     }
+
+    private fun sampleVaultMeta(
+        threadId: Long,
+        address: String,
+        state: MessageStorageState,
+        originBeforeTrash: MessageStorageState? = null,
+        title: String,
+    ): MessageMetaEntity =
+        MessageMetaEntity(
+            threadId = threadId,
+            address = address,
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = state,
+            originBeforeTrash = originBeforeTrash,
+            timestampMillis = 1_000L,
+            isRead = true,
+            displayTitle = title,
+            previewSummary = "Message",
+            createdAtMillis = 1_000L,
+            updatedAtMillis = 1_000L,
+        )
 
     private fun createWiredMainActivity(
         db: PrivateSmsDatabase,
@@ -242,10 +260,10 @@ class WaveN1044VaultExitWiringTest {
                     .getAllVaultedThreads()
                     .map { it.threadId }
                     .toSet()
-            assertEquals(setOf(100L), remainingRules)
+            assertEquals(setOf(100L, 200L, 250L), remainingRules)
 
             val remainingPreRegistered = preRegisteredStore.getNormalizedAddressesStrict()
-            assertFalse("+15559998888" in remainingPreRegistered)
+            assertTrue("+15559998888" in remainingPreRegistered)
             assertTrue("+15551112222" in remainingPreRegistered)
             assertTrue("+15553334444" in remainingPreRegistered)
         }

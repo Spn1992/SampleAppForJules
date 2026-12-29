@@ -2845,12 +2845,7 @@ class MainActivity : FragmentActivity() {
                                                     },
                                             ) {
                                                 if (muted) {
-                                                    updateThreadTriageFlags(targetThreads) { existing, now ->
-                                                        existing.copy(
-                                                            isMuted = true,
-                                                            updatedAtMillis = now,
-                                                        )
-                                                    }
+                                                    muteThreads(targetThreads)
                                                 } else {
                                                     clearSnoozeThreads(targetThreads)
                                                 }
@@ -3947,6 +3942,22 @@ class MainActivity : FragmentActivity() {
                     conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
                     threads = threads,
                     preset = preset,
+                )
+            }
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return previous
+    }
+
+    private suspend fun muteThreads(threads: List<InboxThreadSummary>): ThreadTriageRollbackSnapshot {
+        if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
+        val db = privateSmsDatabase.get()
+        val previous =
+            db.withTransaction {
+                muteThreadsInDaos(
+                    appMetadataDao = db.appMetadataDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    threads = threads,
                 )
             }
         backgroundInboxSorter.refreshInboxIfAuthorized()
@@ -7775,6 +7786,45 @@ internal suspend fun snoozeThreadsInDaos(
             threads = threads,
             untilMillis = untilMillis,
             nowMillis = nowMillis,
+        )
+    return ThreadTriageRollbackSnapshot(
+        triageStates = triageSnapshots,
+        appMetadata = metadataSnapshots,
+        notificationPreferences = preferenceSnapshots,
+    )
+}
+
+@Suppress("LongParameterList")
+internal suspend fun muteThreadsInDaos(
+    appMetadataDao: AppMetadataDao,
+    threadTriageStateDao: ThreadTriageStateDao,
+    conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+    threads: List<InboxThreadSummary>,
+    nowMillis: Long = System.currentTimeMillis(),
+): ThreadTriageRollbackSnapshot {
+    if (threads.isEmpty()) return ThreadTriageRollbackSnapshot()
+    val triageSnapshots =
+        updateThreadTriageFlagsInDao(
+            dao = threadTriageStateDao,
+            threads = threads,
+            now = nowMillis,
+        ) { existing, now ->
+            existing.copy(
+                isMuted = true,
+                updatedAtMillis = now,
+            )
+        }
+    val metadataSnapshots =
+        clearSnoozeMetadataInDao(
+            appMetadataDao = appMetadataDao,
+            threads = threads,
+        )
+    val preferenceSnapshots =
+        clearSnoozePreferencesInDao(
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            threads = threads,
+            nowMillis = nowMillis,
+            timedOnly = true,
         )
     return ThreadTriageRollbackSnapshot(
         triageStates = triageSnapshots,
