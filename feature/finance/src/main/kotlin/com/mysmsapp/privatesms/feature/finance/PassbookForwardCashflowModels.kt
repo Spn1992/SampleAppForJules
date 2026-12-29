@@ -109,7 +109,6 @@ data class PassbookHorizonForecast(
 data class PassbookForwardCashflowSummary(
     val startingLiquidBalancePaise: Long? = null,
     val inferredMonthlyIncomePaise: Long = 0L,
-    val inferredIncomeMonthCount: Int = 0,
     val billsOnlyByHorizon: Map<PassbookForecastHorizon, PassbookHorizonForecast> = emptyMap(),
     val withIncomeByHorizon: Map<PassbookForecastHorizon, PassbookHorizonForecast> = emptyMap(),
 ) {
@@ -255,7 +254,6 @@ object PassbookForwardCashflowCalculator {
         return PassbookForwardCashflowSummary(
             startingLiquidBalancePaise = startingLiquidBalance,
             inferredMonthlyIncomePaise = incomeBaseline.monthlyIncomePaise + manualMonthlyCreditPaise,
-            inferredIncomeMonthCount = incomeBaseline.monthCount,
             billsOnlyByHorizon = billsOnlyMap,
             withIncomeByHorizon = withIncomeMap,
         )
@@ -498,7 +496,6 @@ object PassbookForwardCashflowCalculator {
         if (incomeByMonth.isEmpty()) {
             return InferredIncomeBaseline(
                 monthlyIncomePaise = 0L,
-                monthCount = 0,
                 settledInCurrentMonth = false,
             )
         }
@@ -509,7 +506,6 @@ object PassbookForwardCashflowCalculator {
                 .map { it.value }
         return InferredIncomeBaseline(
             monthlyIncomePaise = computeConservativeMonthlyBaseline(recentAmounts),
-            monthCount = recentAmounts.size,
             settledInCurrentMonth = incomeByMonth.containsKey(currentMonth),
         )
     }
@@ -577,7 +573,6 @@ object PassbookForwardCashflowCalculator {
 
 private data class InferredIncomeBaseline(
     val monthlyIncomePaise: Long,
-    val monthCount: Int,
     val settledInCurrentMonth: Boolean,
 )
 

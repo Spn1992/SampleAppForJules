@@ -418,7 +418,6 @@ class PassbookForwardCashflowBillsAndControlsTest {
         return PassbookForwardCashflowSummary(
             startingLiquidBalancePaise = startingLiquidPaise,
             inferredMonthlyIncomePaise = 3_000_000L,
-            inferredIncomeMonthCount = 3,
             billsOnlyByHorizon = PassbookForecastHorizon.entries.associateWith { billsOnly.copy(horizon = it) },
             withIncomeByHorizon = PassbookForecastHorizon.entries.associateWith { withIncome.copy(horizon = it) },
         )

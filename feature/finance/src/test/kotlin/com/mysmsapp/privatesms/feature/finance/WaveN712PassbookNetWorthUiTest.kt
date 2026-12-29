@@ -216,7 +216,6 @@ class WaveN712PassbookNetWorthUiTest {
             totalNetWorthPaise = 70_000_000L,
             visibleManualAssetCount = 2,
             visibleManualLiabilityCount = 1,
-            hiddenManualAccountCount = 0,
         )
 
     private fun sampleNetWorthTrend(): PassbookNetWorthTrendSummary =
@@ -243,6 +242,5 @@ class WaveN712PassbookNetWorthUiTest {
                     ),
                 ),
             maxAbsNetWorthPaise = 70_000_000L,
-            latestDeltaPaise = 5_000_000L,
         )
 }

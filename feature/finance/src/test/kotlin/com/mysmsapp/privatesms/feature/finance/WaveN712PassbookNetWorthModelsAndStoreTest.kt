@@ -50,7 +50,6 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
         assertEquals(38_500_000L, summary.totalNetWorthPaise)
         assertEquals(1, summary.visibleManualAssetCount)
         assertEquals(1, summary.visibleManualLiabilityCount)
-        assertEquals(1, summary.hiddenManualAccountCount)
         assertTrue(summary.hasAnyData)
     }
 
@@ -100,7 +99,6 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
         assertEquals(15_000_000L, trend.points.last().deltaFromPreviousPaise)
         assertTrue(trend.points.last().isCurrentMonth)
         assertEquals(65_000_000L, trend.maxAbsNetWorthPaise)
-        assertEquals(15_000_000L, trend.latestDeltaPaise)
     }
 
     @Test
@@ -250,7 +248,6 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
         assertEquals(listOf("2026-10", "2026-11"), trendWithHistory.points.map { it.monthKey })
         assertTrue(trendWithHistory.points.none { it.isCurrentMonth })
         assertEquals(20_000_000L, trendWithHistory.maxAbsNetWorthPaise)
-        assertEquals(10_000_000L, trendWithHistory.latestDeltaPaise)
 
         val trendCurrentOnly =
             computeNetWorthTrendSummary(
@@ -261,7 +258,6 @@ class WaveN712PassbookNetWorthModelsAndStoreTest {
                 zoneId = ZoneOffset.UTC,
             )
         assertTrue(trendCurrentOnly.isEmpty)
-        assertNull(trendCurrentOnly.latestDeltaPaise)
     }
 
     @Test

@@ -119,27 +119,6 @@ fun computeManualAccountBalanceDeltaPaise(
 }
 
 /**
- * Applies opt-in balance adjustments to matching [PassbookManualAccount] rows for [entry].
- * When [applyAdjustment] is false, returns [manualAccounts] unchanged.
- */
-fun applyManualEntryBalanceAdjustments(
-    manualAccounts: List<PassbookManualAccount>,
-    entry: ManualCashExpense,
-    applyAdjustment: Boolean,
-    updatedAtEpochMillis: Long = entry.updatedAtEpochMillis,
-): List<PassbookManualAccount> {
-    if (!applyAdjustment || manualAccounts.isEmpty()) return manualAccounts
-    return manualAccounts.map { account ->
-        val delta = computeManualAccountBalanceDeltaPaise(account, entry)
-        if (delta == 0L) {
-            account
-        } else {
-            account.withAdjustedBalance(deltaPaise = delta, updatedAtEpochMillis = updatedAtEpochMillis)
-        }
-    }
-}
-
-/**
  * Computes the net signed balance delta (`newDelta - oldDelta`, in paise) per affected manual
  * Net Worth account when transitioning from [previousEntry] to [nextEntry].
  *
@@ -206,7 +185,6 @@ data class PassbookNetWorthSummary(
     val totalNetWorthPaise: Long,
     val visibleManualAssetCount: Int,
     val visibleManualLiabilityCount: Int,
-    val hiddenManualAccountCount: Int,
 ) {
     val hasAnyData: Boolean
         get() =
@@ -232,7 +210,6 @@ data class PassbookNetWorthSummary(
                 totalNetWorthPaise = 0L,
                 visibleManualAssetCount = 0,
                 visibleManualLiabilityCount = 0,
-                hiddenManualAccountCount = 0,
             )
     }
 }
@@ -250,7 +227,6 @@ data class PassbookNetWorthTrendPoint(
 data class PassbookNetWorthTrendSummary(
     val points: List<PassbookNetWorthTrendPoint>,
     val maxAbsNetWorthPaise: Long,
-    val latestDeltaPaise: Long?,
 ) {
     val isEmpty: Boolean
         get() = points.isEmpty()
@@ -260,7 +236,6 @@ data class PassbookNetWorthTrendSummary(
             PassbookNetWorthTrendSummary(
                 points = emptyList(),
                 maxAbsNetWorthPaise = 0L,
-                latestDeltaPaise = null,
             )
     }
 }
@@ -284,7 +259,6 @@ internal fun computeNetWorthSummary(
     manualAccounts: List<PassbookManualAccount>,
 ): PassbookNetWorthSummary {
     val visibleManual = manualAccounts.filterNot { it.isHidden }
-    val hiddenCount = manualAccounts.size - visibleManual.size
     val visibleAssets = visibleManual.filter { it.side == PassbookManualAccountSide.ASSET }
     val visibleLiabilities = visibleManual.filter { it.side == PassbookManualAccountSide.LIABILITY }
 
@@ -308,7 +282,6 @@ internal fun computeNetWorthSummary(
         totalNetWorthPaise = totalAssetsPaise - totalLiabilitiesPaise,
         visibleManualAssetCount = visibleAssets.size,
         visibleManualLiabilityCount = visibleLiabilities.size,
-        hiddenManualAccountCount = hiddenCount,
     )
 }
 
@@ -381,6 +354,5 @@ internal fun computeNetWorthTrendSummary(
     return PassbookNetWorthTrendSummary(
         points = points,
         maxAbsNetWorthPaise = maxAbs,
-        latestDeltaPaise = points.lastOrNull()?.deltaFromPreviousPaise,
     )
 }
