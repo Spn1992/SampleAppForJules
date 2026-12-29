@@ -64,6 +64,7 @@ private data class DriveFileItem(
     val name: String,
     val createdTime: String? = null,
     val size: String? = null,
+    val md5Checksum: String? = null,
 )
 
 @Serializable
@@ -178,6 +179,8 @@ class OkHttpGoogleDriveSyncClient(
                     fileId = uploadedFile.id,
                     folderId = parentFolderId.takeIf { scopeMode == DriveSyncScopeMode.DRIVE_FILE_VISIBLE },
                     rotatedOutCount = rotated,
+                    md5Checksum = uploadedFile.md5Checksum?.takeIf { it.isNotBlank() },
+                    sizeBytes = uploadedFile.size?.toLongOrNull() ?: archiveSizeBytes.takeIf { it >= 0L },
                 )
             } catch (_: IOException) {
                 logger.warn("drive_network_unavailable")
@@ -257,6 +260,8 @@ class OkHttpGoogleDriveSyncClient(
             fileId = uploadedFile.id,
             folderId = parentFolderId.takeIf { request.scopeMode == DriveSyncScopeMode.DRIVE_FILE_VISIBLE },
             rotatedOutCount = rotated,
+            md5Checksum = uploadedFile.md5Checksum?.takeIf { it.isNotBlank() },
+            sizeBytes = uploadedFile.size?.toLongOrNull() ?: request.archiveSizeBytes.takeIf { it >= 0L },
         )
     }
 
@@ -309,7 +314,7 @@ class OkHttpGoogleDriveSyncClient(
                     scopeMode = scopeMode,
                     space = space,
                     query = query,
-                    fields = "nextPageToken,files(id,name,createdTime,size)",
+                    fields = "nextPageToken,files(id,name,createdTime,size,md5Checksum)",
                     orderBy = "createdTime desc",
                     pageToken = pageToken,
                 )
@@ -418,6 +423,7 @@ class OkHttpGoogleDriveSyncClient(
                     sizeBytes = item.size?.toLongOrNull(),
                     createdTimeEpochMs = parseDriveTimestampEpochMs(item.createdTime),
                     scopeMode = scopeMode,
+                    md5Checksum = item.md5Checksum?.takeIf { it.isNotBlank() },
                 )
             }.sortedWith(
                 compareByDescending<DriveRemoteArchive> { it.createdTimeEpochMs ?: Long.MIN_VALUE }

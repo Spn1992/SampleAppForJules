@@ -144,6 +144,7 @@ class WaveD11DriveDeleteConcurrencyTest {
             val fakeSyncClient =
                 FakeDriveSyncClient(
                     remainingArchives = remainingArchives,
+                    remoteBlobs = expectedReferencedBlobIds + "f".repeat(64),
                     openArchive = { fileId ->
                         val current = activeDownloads.incrementAndGet()
                         peakDownloads.updateAndGet { maxOf(it, current) }
@@ -195,6 +196,7 @@ class WaveD11DriveDeleteConcurrencyTest {
             val fakeSyncClient =
                 FakeDriveSyncClient(
                     remainingArchives = remainingArchives,
+                    remoteBlobs = setOf("a".repeat(64), "f".repeat(64)),
                     openArchive = { fileId ->
                         if (fileId == "rem-bad") {
                             ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)) // corrupt archive
@@ -240,6 +242,7 @@ class WaveD11DriveDeleteConcurrencyTest {
             val fakeSyncClient =
                 FakeDriveSyncClient(
                     remainingArchives = remainingArchives,
+                    remoteBlobs = setOf("f".repeat(64)),
                     openArchive = {
                         delay(5_000L)
                         ByteArrayInputStream(ByteArray(0))
@@ -324,6 +327,7 @@ class WaveD11DriveDeleteConcurrencyTest {
     private class FakeDriveSyncClient(
         private val remainingArchives: List<DriveRemoteArchive>,
         private val openArchive: suspend (String) -> InputStream,
+        private val remoteBlobs: Set<String> = emptySet(),
         private val onPrune: suspend (Set<String>) -> Int = { 0 },
         private val deleteAllOutcome: DriveDeleteAllOutcome = DriveDeleteAllOutcome.Success(0, 0),
     ) : DriveSyncClient {
@@ -354,6 +358,11 @@ class WaveD11DriveDeleteConcurrencyTest {
             scopeMode: DriveSyncScopeMode,
             fileId: String,
         ): InputStream = openArchive(fileId)
+
+        override suspend fun listRemoteBlobs(
+            accessToken: String,
+            scopeMode: DriveSyncScopeMode,
+        ): Set<String> = remoteBlobs
 
         override suspend fun pruneUnreferencedBlobs(
             accessToken: String,

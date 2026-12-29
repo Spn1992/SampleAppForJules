@@ -30,7 +30,9 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.InMemoryVerifiedDriveArchiveBlobIndex
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobIndex
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
@@ -464,6 +466,7 @@ internal open class FakeBackupConfigRepository(
     private var driveRefreshToken: String? = null
     private var driveAccessTokenExpiresAtEpochMs: Long? = null
     private var pendingOAuthRequest: PendingDriveOAuthRequest? = null
+    private val verifiedArchiveBlobIndex = InMemoryVerifiedDriveArchiveBlobIndex()
     var pendingDriveOAuthRedirectUri: String? = null
     var credentialRecoveryNotice: Boolean = false
     var networkAvailable: Boolean = false
@@ -539,6 +542,12 @@ internal open class FakeBackupConfigRepository(
         val current = credentialRecoveryNotice
         credentialRecoveryNotice = false
         return current
+    }
+
+    override fun getVerifiedDriveArchiveBlobIndex(): VerifiedDriveArchiveBlobIndex = verifiedArchiveBlobIndex
+
+    override fun clearAll() {
+        verifiedArchiveBlobIndex.clear()
     }
 
     override fun isUnmeteredWifiConnected(): Boolean = wifiConnected

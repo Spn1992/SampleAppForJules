@@ -8,7 +8,11 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveUploadRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobEntry
+import com.mysmsapp.privatesms.feature.backup.drive.VerifiedDriveArchiveBlobIndex
+import com.mysmsapp.privatesms.feature.backup.drive.buildPreResolvedShasFromCache
 import com.mysmsapp.privatesms.feature.backup.drive.collectVerifiedRemoteArchiveBlobShas
+import com.mysmsapp.privatesms.feature.backup.drive.persistVerifiedArchiveToIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.storageId
 import kotlinx.coroutines.coroutineScope
@@ -128,6 +132,16 @@ internal suspend fun mirrorBackupToDrive(
             )
     ) {
         is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Success -> {
+            val currentArchiveBlobShas = buildReferencedBlobStorageIds(referencedBlobTable)
+            val verifiedArchiveBlobIndex = configRepository.getVerifiedDriveArchiveBlobIndex()
+            recordUploadedArchiveInBlobIndex(
+                index = verifiedArchiveBlobIndex,
+                scopeMode = activeDriveStatus.scopeMode,
+                fileId = upload.fileId,
+                md5Checksum = upload.md5Checksum,
+                sizeBytes = upload.sizeBytes ?: safResult.writtenEntry.sizeBytes.takeIf { it >= 0L },
+                referencedBlobStorageIds = currentArchiveBlobShas,
+            )
             val drivePruned =
                 pruneRemoteDriveBlobsFailClosed(
                     driveSyncClient = driveSyncClient,
@@ -135,10 +149,11 @@ internal suspend fun mirrorBackupToDrive(
                     token = token,
                     scopeMode = activeDriveStatus.scopeMode,
                     uploadedArchiveFileId = upload.fileId,
-                    currentArchiveBlobShas = buildReferencedBlobStorageIds(referencedBlobTable),
+                    currentArchiveBlobShas = currentArchiveBlobShas,
                     knownRemoteBlobs = knownRemoteBlobs,
                     passphrase = passphrase,
                     recoveryKey = recoveryKey,
+                    verifiedArchiveBlobIndex = verifiedArchiveBlobIndex,
                 )
             configRepository.updateDriveSyncStatus(
                 activeDriveStatus.copy(
@@ -217,6 +232,7 @@ internal suspend fun pruneRemoteDriveBlobsFailClosed(
     knownRemoteBlobs: Set<String>?,
     passphrase: CharArray,
     recoveryKey: RecoveryKey,
+    verifiedArchiveBlobIndex: VerifiedDriveArchiveBlobIndex? = null,
 ): Int {
     val normalizedCurrentShas = currentArchiveBlobShas.mapTo(HashSet()) { it.lowercase() }
     val remoteBlobs = resolveRemoteBlobsForPruning(driveSyncClient, logger, token, scopeMode, knownRemoteBlobs) ?: return 0
@@ -225,19 +241,30 @@ internal suspend fun pruneRemoteDriveBlobsFailClosed(
     }
 
     val retainedArchives = listRetainedRemoteArchivesForPruning(driveSyncClient, logger, token, scopeMode) ?: return 0
-    if (retainedArchives.none { it.fileId == uploadedArchiveFileId }) {
+    verifiedArchiveBlobIndex?.retainOnly(scopeMode, retainedArchives.mapTo(HashSet()) { it.fileId })
+    val uploadedArchive = retainedArchives.firstOrNull { it.fileId == uploadedArchiveFileId }
+    if (uploadedArchive == null) {
         logger.warn("drive_blob_gc_skipped_uploaded_archive_missing")
         return 0
     }
+    persistVerifiedArchiveToIndex(
+        index = verifiedArchiveBlobIndex,
+        scopeMode = scopeMode,
+        archive = uploadedArchive,
+        referencedBlobStorageIds = normalizedCurrentShas,
+    )
     val verifiedReferencedShas =
-        collectVerifiedRemoteArchiveBlobShas(
-            accessToken = token,
+        collectVerifiedReferencedShasForPruning(
+            driveSyncClient = driveSyncClient,
+            token = token,
             scopeMode = scopeMode,
             retainedArchives = retainedArchives,
+            uploadedArchiveFileId = uploadedArchiveFileId,
+            normalizedCurrentShas = normalizedCurrentShas,
+            remoteBlobs = remoteBlobs,
             passphrase = passphrase,
             recoveryKey = recoveryKey,
-            driveSyncClient = driveSyncClient,
-            preResolvedShasByFileId = mapOf(uploadedArchiveFileId to normalizedCurrentShas),
+            verifiedArchiveBlobIndex = verifiedArchiveBlobIndex,
         )
     if (verifiedReferencedShas == null) {
         logger.warn("drive_blob_gc_skipped_unverified_remote_archive")
@@ -260,6 +287,72 @@ internal suspend fun pruneRemoteDriveBlobsFailClosed(
         logger.warn("drive_blob_gc_prune_failed")
         0
     }
+}
+
+@Suppress("LongParameterList")
+private fun recordUploadedArchiveInBlobIndex(
+    index: VerifiedDriveArchiveBlobIndex?,
+    scopeMode: DriveSyncScopeMode,
+    fileId: String,
+    md5Checksum: String?,
+    sizeBytes: Long?,
+    referencedBlobStorageIds: Set<String>,
+) {
+    if (index == null) return
+    val normalizedMd5 = md5Checksum?.trim()
+    if (normalizedMd5.isNullOrBlank() || sizeBytes == null || sizeBytes < 0L) return
+    index.put(
+        VerifiedDriveArchiveBlobEntry(
+            scopeMode = scopeMode,
+            fileId = fileId,
+            md5Checksum = normalizedMd5,
+            sizeBytes = sizeBytes,
+            referencedBlobStorageIds = referencedBlobStorageIds,
+        ),
+    )
+}
+
+@Suppress("LongParameterList")
+private suspend fun collectVerifiedReferencedShasForPruning(
+    driveSyncClient: DriveSyncClient,
+    token: String,
+    scopeMode: DriveSyncScopeMode,
+    retainedArchives: List<DriveRemoteArchive>,
+    uploadedArchiveFileId: String,
+    normalizedCurrentShas: Set<String>,
+    remoteBlobs: Set<String>,
+    passphrase: CharArray,
+    recoveryKey: RecoveryKey,
+    verifiedArchiveBlobIndex: VerifiedDriveArchiveBlobIndex?,
+): Set<String>? {
+    val preResolvedShasByFileId =
+        HashMap(
+            buildPreResolvedShasFromCache(
+                index = verifiedArchiveBlobIndex,
+                scopeMode = scopeMode,
+                retainedArchives = retainedArchives,
+            ),
+        ).apply {
+            put(uploadedArchiveFileId, normalizedCurrentShas)
+        }
+    return collectVerifiedRemoteArchiveBlobShas(
+        accessToken = token,
+        scopeMode = scopeMode,
+        retainedArchives = retainedArchives,
+        passphrase = passphrase,
+        recoveryKey = recoveryKey,
+        driveSyncClient = driveSyncClient,
+        preResolvedShasByFileId = preResolvedShasByFileId,
+        candidateRemoteBlobs = remoteBlobs,
+        onArchiveVerified = { verifiedArchive, shas ->
+            persistVerifiedArchiveToIndex(
+                index = verifiedArchiveBlobIndex,
+                scopeMode = scopeMode,
+                archive = verifiedArchive,
+                referencedBlobStorageIds = shas,
+            )
+        },
+    )
 }
 
 @Suppress("TooGenericExceptionCaught")
