@@ -1,25 +1,51 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.os.Build
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -34,6 +60,123 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
     val composeRule = createComposeRule()
 
     private val now = 1_796_500_000_000L
+
+    private fun hasLiveRegion(mode: LiveRegionMode): SemanticsMatcher = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, mode)
+
+    private fun hasRole(role: Role): SemanticsMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
+
+    private fun hasErrorSemantics(): SemanticsMatcher =
+        SemanticsMatcher("has error semantics") { node ->
+            node.config.getOrNull(SemanticsProperties.Error) != null
+        }
+
+    private fun sampleSmsAccount(): FinancialAccountRef =
+        FinancialAccountRef(
+            accountId = "acct-hdfc",
+            institution = "HDFC Bank",
+            displayName = "HDFC Savings XX1234",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "1234",
+            reportedBalancePaise = 5_000_000L,
+            availableCreditLimitPaise = null,
+            lastSmsTimestampMillis = now,
+            lastSmsId = "sms-1",
+        )
+
+    private fun sampleSmsAccountLink(): PassbookSavingsGoalLink =
+        PassbookSavingsGoalLink(
+            linkId = "link-1",
+            goalId = "goal-1",
+            linkType = PassbookSavingsGoalLinkType.SMS_ACCOUNT,
+            targetId = "acct-hdfc",
+            allocationCapPaise = 500_000L,
+            allocationPercentBps = 5_000,
+        )
+
+    private fun sampleOverAllocatedProgress(): PassbookSavingsGoalProgress {
+        val goal =
+            PassbookSavingsGoal(
+                goalId = "goal-1",
+                name = "Emergency",
+                targetAmountPaise = 10_000_000L,
+                currencyCode = "INR",
+            )
+        val link =
+            PassbookSavingsGoalLink(
+                linkId = "link-1",
+                goalId = "goal-1",
+                linkType = PassbookSavingsGoalLinkType.SMS_ACCOUNT,
+                targetId = "acct-hdfc",
+                allocationCapPaise = 500_000L,
+                allocationPercentBps = 5_000,
+            )
+        return PassbookSavingsGoalProgress(
+            goal = goal,
+            contributions = emptyList(),
+            savedPaise = 500_000L,
+            targetPaise = 10_000_000L,
+            remainingPaise = 9_500_000L,
+            progressRatio = 0.05f,
+            progressPercent = 5,
+            remainingMonths = null,
+            requiredMonthlyPacePaise = null,
+            status = PassbookSavingsGoalStatus.ON_TRACK,
+            links = listOf(link),
+            linkedAccountSavedPaise = 500_000L,
+            manualSavedPaise = 0L,
+            sourceBreakdowns =
+                listOf(
+                    PassbookSavingsGoalSourceBreakdown(
+                        link = link,
+                        displayLabel = "HDFC Savings XX1234",
+                        contributedPaise = 500_000L,
+                        rawAvailablePaise = 5_000_000L,
+                        isOverAllocated = true,
+                    ),
+                ),
+            isOverAllocated = true,
+        )
+    }
+
+    private fun samplePlannerLiabilities(): List<PassbookManualAccount> =
+        listOf(
+            PassbookManualAccount(
+                accountId = "l-high",
+                name = "High APR Loan",
+                side = PassbookManualAccountSide.LIABILITY,
+                category = PassbookManualAccountCategory.PERSONAL_LOAN,
+                currentBalancePaise = 10_000_000L,
+                aprBps = 3_600,
+                minimumMonthlyPaymentPaise = 100_000L,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+            PassbookManualAccount(
+                accountId = "l-low",
+                name = "Small Car Loan",
+                side = PassbookManualAccountSide.LIABILITY,
+                category = PassbookManualAccountCategory.CAR_LOAN,
+                currentBalancePaise = 2_000_000L,
+                aprBps = 1_000,
+                minimumMonthlyPaymentPaise = 200_000L,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+
+    private fun sampleCardBillDues(): Map<String, CardBillDueSummary> =
+        mapOf(
+            "card-1" to
+                CardBillDueSummary(
+                    accountId = "card-1",
+                    reminderId = "rem-1",
+                    totalDuePaise = 1_500_000L,
+                    minimumDuePaise = 75_000L,
+                    dueEpochMillis = now + 86_400_000L,
+                    providerName = "HDFC Card",
+                    maskedLast4 = "4321",
+                ),
+        )
 
     @Test
     fun `savings goal editor allows selecting linked sources and emits link inputs on save`() {
@@ -82,6 +225,193 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         assertEquals(1, savedLinks.size)
         assertEquals(PassbookSavingsGoalLinkType.SMS_ACCOUNT, savedLinks.first().linkType)
         assertEquals("acct-hdfc", savedLinks.first().targetId)
+    }
+
+    @Test
+    fun `validateSavingsGoalLinkDrafts preserves unedited masked cap, clears edited blank cap, and handles JPY`() {
+        val link =
+            PassbookSavingsGoalLink(
+                linkId = "link-1",
+                goalId = "goal-1",
+                linkType = PassbookSavingsGoalLinkType.SMS_ACCOUNT,
+                targetId = "acct-hdfc",
+                allocationCapPaise = 500_000L,
+                allocationPercentBps = 5_000,
+            )
+        val uneditedDraft = link.toDraft().copy(capRupeesInput = "", hasEditedCap = false)
+        val preserved = validateSavingsGoalLinkDrafts(listOf(uneditedDraft))
+        assertTrue(preserved.isValid)
+        assertEquals(500_000L, preserved.inputs.single().allocationCapPaise)
+
+        val clearedDraft = link.toDraft().copy(capRupeesInput = "", hasEditedCap = true)
+        val cleared = validateSavingsGoalLinkDrafts(listOf(clearedDraft))
+        assertTrue(cleared.isValid)
+        assertNull(cleared.inputs.single().allocationCapPaise)
+
+        val jpyLink =
+            PassbookSavingsGoalLink(
+                linkId = "link-jpy",
+                goalId = "goal-jpy",
+                linkType = PassbookSavingsGoalLinkType.SMS_ACCOUNT,
+                targetId = "acct-jpy",
+                allocationCapPaise = 5_000L,
+            )
+        val jpyDraft = jpyLink.toDraft(currencyCode = "JPY")
+        assertEquals("5000", jpyDraft.capRupeesInput)
+        val jpyEdited = jpyDraft.copy(capRupeesInput = "7500", hasEditedCap = true)
+        val jpyValidated = validateSavingsGoalLinkDrafts(listOf(jpyEdited), currencyCode = "JPY")
+        assertTrue(jpyValidated.isValid)
+        assertEquals(7_500L, jpyValidated.inputs.single().allocationCapPaise)
+    }
+
+    @Test
+    fun `savings goal links expose masked privacy semantics, account headings, scoped labels, and non-dirty reveal`() {
+        val initialDrafts = listOf(sampleSmsAccountLink().toDraft())
+        var drafts by mutableStateOf(initialDrafts)
+        var draftUpdateCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    PassbookSavingsGoalLinksEditorSection(
+                        drafts = drafts,
+                        currencyCode = "INR",
+                        hideBalances = true,
+                        smsAccounts = listOf(sampleSmsAccount()),
+                        manualAccounts = emptyList(),
+                        availableTags = emptyList(),
+                        accountNicknames = emptyMap(),
+                        capErrorTargetId = null,
+                        percentErrorTargetId = null,
+                        onDraftsChange = { updated ->
+                            draftUpdateCount += 1
+                            drafts = updated
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNode(hasText("HDFC Savings XX1234") and isHeading()).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalLinksTestTags.capInput("acct-hdfc"))
+            .assertTextContains("HDFC Savings XX1234 allocation cap", substring = true)
+            .assert(
+                SemanticsMatcher("does not expose literal bullets") { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.EditableText)
+                        ?.text
+                        ?.contains("••••") != true
+                },
+            )
+        composeRule.onNodeWithText("Hidden while privacy mode is on.").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalLinksTestTags.percentInput("acct-hdfc"))
+            .assertTextContains("HDFC Savings XX1234 allocation %", substring = true)
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalLinksTestTags.capRevealButton("acct-hdfc"))
+            .assertContentDescriptionEquals("Reveal allocation cap for HDFC Savings XX1234")
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, draftUpdateCount)
+        assertEquals(initialDrafts, drafts)
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalLinksTestTags.capRevealButton("acct-hdfc"))
+            .assertContentDescriptionEquals("Hide allocation cap for HDFC Savings XX1234")
+
+        composeRule.onNodeWithTag(PassbookSavingsGoalLinksTestTags.capInput("acct-hdfc")).performTextClearance()
+        composeRule.waitForIdle()
+        assertTrue(drafts.single().hasEditedCap)
+        assertNull(validateSavingsGoalLinkDrafts(drafts).inputs.single().allocationCapPaise)
+    }
+
+    @Test
+    fun `savings goal sources breakdown exposes spoken cap text and polite over-allocated warning`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookSavingsGoalSourcesBreakdownSection(
+                    progress = sampleOverAllocatedProgress(),
+                    hideBalances = true,
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookSavingsGoalLinksTestTags.OVER_ALLOCATED_WARNING)
+            .onChildren()
+            .filterToOne(hasLiveRegion(LiveRegionMode.Polite))
+            .assertIsDisplayed()
+
+        composeRule
+            .onNode(
+                hasContentDescription("50% share · Cap: Amount hidden", substring = false),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+    }
+
+    @Test
+    fun `tag rule links picker reflows vertically at 320dp width and at 200 percent font scale`() {
+        var narrowWidth by mutableStateOf(true)
+        var fontScale by mutableStateOf(1.0f)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density = baseDensity.density, fontScale = fontScale),
+                ) {
+                    Box(modifier = if (narrowWidth) Modifier.width(320.dp) else Modifier.width(420.dp)) {
+                        PassbookSavingsGoalLinksEditorSection(
+                            drafts = emptyList(),
+                            currencyCode = "INR",
+                            hideBalances = false,
+                            smsAccounts = emptyList(),
+                            manualAccounts = emptyList(),
+                            availableTags = emptyList(),
+                            accountNicknames = emptyMap(),
+                            capErrorTargetId = null,
+                            percentErrorTargetId = null,
+                            onDraftsChange = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        // Narrow 320dp width stacks Add tag button below Custom tag input.
+        val narrowInputBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavingsGoalLinksTestTags.CUSTOM_TAG_INPUT)
+                .getUnclippedBoundsInRoot()
+        val narrowButtonBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavingsGoalLinksTestTags.ADD_TAG_BUTTON)
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Add tag button below input at 320dp width, got input=$narrowInputBounds button=$narrowButtonBounds",
+            narrowButtonBounds.top >= narrowInputBounds.bottom,
+        )
+
+        // Wide 420dp width at 200% font scale also stacks vertically.
+        composeRule.runOnIdle {
+            narrowWidth = false
+            fontScale = 2.0f
+        }
+        composeRule.waitForIdle()
+
+        val scaledInputBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavingsGoalLinksTestTags.CUSTOM_TAG_INPUT)
+                .getUnclippedBoundsInRoot()
+        val scaledButtonBounds =
+            composeRule
+                .onNodeWithTag(PassbookSavingsGoalLinksTestTags.ADD_TAG_BUTTON)
+                .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Add tag button below input at 2.0f font scale, got input=$scaledInputBounds button=$scaledButtonBounds",
+            scaledButtonBounds.top >= scaledInputBounds.bottom,
+        )
     }
 
     @Test
@@ -177,7 +507,114 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.incompleteEditButton("l-2"))
             .performScrollTo()
+            .assertContentDescriptionEquals("Edit, Personal Loan")
             .performClick()
         assertTrue(editedAccountId == "l-2")
+    }
+
+    @Test
+    fun `debt payoff planner exposes polite live regions under visible and masked balance modes`() {
+        var hideBalances by mutableStateOf(false)
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = samplePlannerLiabilities(),
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = hideBalances,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
+            .assert(hasLiveRegion(LiveRegionMode.Polite))
+            .assertContentDescriptionEquals("")
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.NEGATIVE_AMORTIZATION_WARNING)
+            .performScrollTo()
+            .onChildren()
+            .filterToOne(hasLiveRegion(LiveRegionMode.Polite))
+            .assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
+            .assertContentDescriptionContains("Debt-free in", substring = true)
+
+        composeRule.runOnIdle { hideBalances = true }
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
+            .assertContentDescriptionContains("Amount hidden", substring = true)
+            .assert(
+                SemanticsMatcher("does not leak raw rupee symbol") { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.ContentDescription)
+                        ?.joinToString(" ")
+                        ?.contains("₹") != true
+                },
+            )
+    }
+
+    @Test
+    fun `debt payoff planner exposes switch role semantics and inline APR validation errors`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = samplePlannerLiabilities(),
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH)
+            .performScrollTo()
+            .assert(hasRole(Role.Switch))
+            .assertIsOff()
+            .assertTextContains("Include detected credit card bill dues", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertIsOn()
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT)
+            .performScrollTo()
+            .performTextClearance()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT).performTextInput("150")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT).assert(hasErrorSemantics())
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Enter an APR between 0 and 100%", substring = true)
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT).performTextClearance()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_ERROR, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val hasErrorAfterClear =
+            composeRule
+                .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Error) != null
+        assertFalse("Blank card APR should be valid and fall back to default 36%", hasErrorAfterClear)
     }
 }

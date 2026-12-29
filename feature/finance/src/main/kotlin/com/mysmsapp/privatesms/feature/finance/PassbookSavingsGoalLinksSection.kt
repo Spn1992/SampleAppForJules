@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,15 +16,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -48,6 +50,8 @@ object PassbookSavingsGoalLinksTestTags {
 
     fun capInput(targetId: String): String = "passbook_savings_goal_link_cap_$targetId"
 
+    fun capRevealButton(targetId: String): String = "passbook_savings_goal_link_cap_reveal_$targetId"
+
     fun percentInput(targetId: String): String = "passbook_savings_goal_link_percent_$targetId"
 
     fun sourceRow(linkId: String): String = "passbook_savings_goal_source_row_$linkId"
@@ -58,14 +62,21 @@ internal data class PassbookSavingsGoalLinkDraft(
     val targetId: String,
     val capRupeesInput: String = "",
     val percentInput: String = "",
+    val savedCapPaise: Long? = null,
+    val hasEditedCap: Boolean = false,
 )
 
-internal fun PassbookSavingsGoalLink.toDraft(): PassbookSavingsGoalLinkDraft {
+internal fun PassbookSavingsGoalLink.toDraft(
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+): PassbookSavingsGoalLinkDraft {
+    val positiveCapPaise = allocationCapPaise?.takeIf { it > 0L }
     val capText =
-        allocationCapPaise
-            ?.takeIf { it > 0L }
+        positiveCapPaise
             ?.let { paise ->
-                if (paise % 100L == 0L) (paise / 100L).toString() else "%.2f".format(Locale.US, paise / 100.0)
+                PassbookBudgetCalculator.formatPaiseForInput(
+                    paise = paise,
+                    currencyCode = currencyCode,
+                )
             }.orEmpty()
     val percentText =
         allocationPercentBps
@@ -78,6 +89,8 @@ internal fun PassbookSavingsGoalLink.toDraft(): PassbookSavingsGoalLinkDraft {
         targetId = targetId,
         capRupeesInput = capText,
         percentInput = percentText,
+        savedCapPaise = positiveCapPaise,
+        hasEditedCap = false,
     )
 }
 
@@ -89,7 +102,10 @@ internal data class PassbookSavingsGoalLinkValidationResult(
     val isValid: Boolean get() = capErrorTargetId == null && percentErrorTargetId == null
 }
 
-internal fun validateSavingsGoalLinkDrafts(drafts: List<PassbookSavingsGoalLinkDraft>): PassbookSavingsGoalLinkValidationResult {
+internal fun validateSavingsGoalLinkDrafts(
+    drafts: List<PassbookSavingsGoalLinkDraft>,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+): PassbookSavingsGoalLinkValidationResult {
     val inputs = ArrayList<PassbookSavingsGoalLinkInput>(drafts.size)
     for (draft in drafts) {
         if (draft.linkType == PassbookSavingsGoalLinkType.TAG_RULE) {
@@ -102,14 +118,14 @@ internal fun validateSavingsGoalLinkDrafts(drafts: List<PassbookSavingsGoalLinkD
         }
         val trimmedCap = draft.capRupeesInput.trim()
         val parsedCapPaise =
-            if (trimmedCap.isEmpty()) {
-                null
-            } else {
-                val parsed = PassbookBudgetCalculator.parseRupeeInputToPaise(rawInput = trimmedCap)
-                if (parsed == null || parsed <= 0L) {
-                    return PassbookSavingsGoalLinkValidationResult(capErrorTargetId = draft.targetId)
-                }
-                parsed
+            when {
+                !draft.hasEditedCap && draft.savedCapPaise != null -> draft.savedCapPaise
+                trimmedCap.isEmpty() -> null
+                else ->
+                    PassbookBudgetCalculator
+                        .parseRupeeInputToPaise(rawInput = trimmedCap, currencyCode = currencyCode)
+                        ?.takeIf { it > 0L }
+                        ?: return PassbookSavingsGoalLinkValidationResult(capErrorTargetId = draft.targetId)
             }
         val trimmedPercent = draft.percentInput.trim()
         val parsedPercentBps =
@@ -242,6 +258,7 @@ internal fun PassbookSavingsGoalLinksEditorSection(
                 AccountAllocationLimitsCard(
                     draft = draft,
                     displayLabel = label,
+                    currencyCode = currencyCode,
                     currencyLabel = currencyLabel,
                     hideBalances = hideBalances,
                     capHasError = capErrorTargetId == draft.targetId,
@@ -407,55 +424,55 @@ private fun TagRuleLinksPicker(
             }
         }
     }
-    Row(
+    AdaptiveActionRow(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PrivateSmsLabeledTextField(
-            value = customTagText,
-            onValueChange = { customTagText = it },
-            label = stringResource(R.string.passbook_savings_goal_links_custom_tag_label),
-            placeholder = stringResource(R.string.passbook_savings_goal_links_custom_tag_placeholder),
-            singleLine = true,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .testTag(PassbookSavingsGoalLinksTestTags.CUSTOM_TAG_INPUT),
-        )
-        TextButton(
-            onClick = {
-                val cleaned =
-                    PassbookSavingsGoalCalculator.sanitizeLinkTargetId(
-                        PassbookSavingsGoalLinkType.TAG_RULE,
-                        customTagText.removePrefix("#"),
-                    )
-                if (cleaned.isNotEmpty()) {
-                    val exists =
-                        drafts.any {
-                            it.linkType == PassbookSavingsGoalLinkType.TAG_RULE &&
-                                it.targetId.equals(cleaned, ignoreCase = true)
-                        }
-                    if (!exists) {
-                        onDraftsChange(
-                            drafts +
-                                PassbookSavingsGoalLinkDraft(
-                                    linkType = PassbookSavingsGoalLinkType.TAG_RULE,
-                                    targetId = cleaned,
-                                ),
+        primaryAction = { primaryModifier ->
+            PrivateSmsLabeledTextField(
+                value = customTagText,
+                onValueChange = { customTagText = it },
+                label = stringResource(R.string.passbook_savings_goal_links_custom_tag_label),
+                placeholder = stringResource(R.string.passbook_savings_goal_links_custom_tag_placeholder),
+                singleLine = true,
+                modifier =
+                    primaryModifier
+                        .testTag(PassbookSavingsGoalLinksTestTags.CUSTOM_TAG_INPUT),
+            )
+        },
+        secondaryAction = { secondaryModifier ->
+            TextButton(
+                onClick = {
+                    val cleaned =
+                        PassbookSavingsGoalCalculator.sanitizeLinkTargetId(
+                            PassbookSavingsGoalLinkType.TAG_RULE,
+                            customTagText.removePrefix("#"),
                         )
+                    if (cleaned.isNotEmpty()) {
+                        val exists =
+                            drafts.any {
+                                it.linkType == PassbookSavingsGoalLinkType.TAG_RULE &&
+                                    it.targetId.equals(cleaned, ignoreCase = true)
+                            }
+                        if (!exists) {
+                            onDraftsChange(
+                                drafts +
+                                    PassbookSavingsGoalLinkDraft(
+                                        linkType = PassbookSavingsGoalLinkType.TAG_RULE,
+                                        targetId = cleaned,
+                                    ),
+                            )
+                        }
+                        customTagText = ""
                     }
-                    customTagText = ""
-                }
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(PassbookSavingsGoalLinksTestTags.ADD_TAG_BUTTON),
-        ) {
-            Text(text = stringResource(R.string.passbook_savings_goal_links_add_tag_cta))
-        }
-    }
+                },
+                modifier =
+                    secondaryModifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSavingsGoalLinksTestTags.ADD_TAG_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.passbook_savings_goal_links_add_tag_cta))
+            }
+        },
+    )
 }
 
 @Suppress("LongParameterList")
@@ -463,12 +480,22 @@ private fun TagRuleLinksPicker(
 private fun AccountAllocationLimitsCard(
     draft: PassbookSavingsGoalLinkDraft,
     displayLabel: String,
+    currencyCode: String,
     currencyLabel: String,
     hideBalances: Boolean,
     capHasError: Boolean,
     percentHasError: Boolean,
     onDraftUpdate: (PassbookSavingsGoalLinkDraft) -> Unit,
 ) {
+    val capAmountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = draft.savedCapPaise,
+            hideBalances = hideBalances,
+            draft.linkType,
+            draft.targetId,
+            allowZero = false,
+            currencyCode = currencyCode,
+        )
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surface,
@@ -483,32 +510,44 @@ private fun AccountAllocationLimitsCard(
                 text = displayLabel,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
             )
-            PrivateSmsLabeledTextField(
-                value = if (hideBalances && draft.capRupeesInput.isNotEmpty()) "••••" else draft.capRupeesInput,
-                onValueChange = { next ->
-                    if (!hideBalances || next != "••••") {
-                        onDraftUpdate(draft.copy(capRupeesInput = next))
-                    }
-                },
-                label = stringResource(R.string.passbook_savings_goal_links_cap_label, currencyLabel),
+            PassbookPrivacyAmountField(
+                state = capAmountState,
+                label =
+                    stringResource(
+                        R.string.passbook_savings_goal_links_cap_label,
+                        displayLabel,
+                        currencyLabel,
+                    ),
                 placeholder = stringResource(R.string.passbook_savings_goal_links_cap_placeholder),
+                privacyHint = stringResource(R.string.passbook_savings_goal_links_cap_privacy_hint),
+                revealContentDescription =
+                    stringResource(R.string.passbook_savings_goal_links_cap_reveal_cd, displayLabel),
+                hideContentDescription =
+                    stringResource(R.string.passbook_savings_goal_links_cap_hide_cd, displayLabel),
                 errorMessage =
                     if (capHasError) {
                         stringResource(R.string.passbook_savings_goal_links_cap_error)
                     } else {
                         null
                     },
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookSavingsGoalLinksTestTags.capInput(draft.targetId)),
+                onUserValueChange = {
+                    onDraftUpdate(
+                        draft.copy(
+                            capRupeesInput = capAmountState.text,
+                            hasEditedCap = true,
+                        ),
+                    )
+                },
+                inputTestTag = PassbookSavingsGoalLinksTestTags.capInput(draft.targetId),
+                revealButtonTestTag = PassbookSavingsGoalLinksTestTags.capRevealButton(draft.targetId),
+                modifier = Modifier.fillMaxWidth(),
             )
             PrivateSmsLabeledTextField(
                 value = draft.percentInput,
                 onValueChange = { onDraftUpdate(draft.copy(percentInput = it)) },
-                label = stringResource(R.string.passbook_savings_goal_links_percent_label),
+                label = stringResource(R.string.passbook_savings_goal_links_percent_label, displayLabel),
                 placeholder = stringResource(R.string.passbook_savings_goal_links_percent_placeholder),
                 errorMessage =
                     if (percentHasError) {
@@ -580,10 +619,12 @@ internal fun PassbookSavingsGoalSourcesBreakdownSection(
                             .fillMaxWidth()
                             .testTag(PassbookSavingsGoalLinksTestTags.OVER_ALLOCATED_WARNING),
                 ) {
-                    Text(
+                    AccessibleInlineStatusText(
                         text = stringResource(R.string.passbook_savings_goal_over_allocated_warning),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
+                        tone = AccessibleInlineStatusTone.Error,
+                        liveRegionMode = LiveRegionMode.Polite,
                         modifier = Modifier.padding(10.dp),
                     )
                 }
@@ -628,10 +669,17 @@ private fun SavingsGoalSourceBreakdownRow(
     currencyCode: String,
     hideBalances: Boolean,
 ) {
-    val capText =
+    val capDisplay =
         breakdown.link.allocationCapPaise?.takeIf { it > 0L }?.let { cap ->
-            val capDisplay = passbookMaskedAmountDisplay(cap, hideBalances, currencyCode = currencyCode)
-            stringResource(R.string.passbook_savings_goal_sources_cap_note, capDisplay.visualText)
+            passbookMaskedAmountDisplay(cap, hideBalances, currencyCode = currencyCode)
+        }
+    val capVisualText =
+        capDisplay?.let { display ->
+            stringResource(R.string.passbook_savings_goal_sources_cap_note, display.visualText)
+        }
+    val capSpokenText =
+        capDisplay?.let { display ->
+            stringResource(R.string.passbook_savings_goal_sources_cap_note, display.spokenText)
         }
     val percentText =
         breakdown.link.allocationPercentBps?.takeIf { it > 0 }?.let { bps ->
@@ -643,7 +691,8 @@ private fun SavingsGoalSourceBreakdownRow(
         } else {
             null
         }
-    val subtext = listOfNotNull(tagCountText, percentText, capText).joinToString(" · ")
+    val visualSubtext = listOfNotNull(tagCountText, percentText, capVisualText).joinToString(" · ")
+    val spokenSubtext = listOfNotNull(tagCountText, percentText, capSpokenText).joinToString(" · ")
 
     AdaptiveKeyValueRow(
         modifier = Modifier.testTag(PassbookSavingsGoalLinksTestTags.sourceRow(breakdown.link.linkId)),
@@ -654,9 +703,11 @@ private fun SavingsGoalSourceBreakdownRow(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
-                if (subtext.isNotEmpty()) {
-                    Text(
-                        text = subtext,
+                if (visualSubtext.isNotEmpty()) {
+                    PassbookMaskedText(
+                        visualText = visualSubtext,
+                        spokenText = spokenSubtext,
+                        isMasked = hideBalances && capDisplay != null,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
