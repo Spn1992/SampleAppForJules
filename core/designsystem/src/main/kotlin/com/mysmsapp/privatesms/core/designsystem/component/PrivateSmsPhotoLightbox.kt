@@ -8,12 +8,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,6 +67,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -489,22 +492,9 @@ private fun <T> BoxScope.PhotoLightboxOverlayChrome(
                 },
     )
 
-    if (bottomOverlay != null) {
-        bottomOverlay(activeItem)
-    } else if (activePageLoaded && showZoomControls) {
-        PhotoLightboxBottomControls(
-            scale = scale,
-            maxZoomScale = maxZoomScale,
-            onZoomOut = onZoomOut,
-            onResetZoom = onResetZoom,
-            onZoomIn = onZoomIn,
-            onPanLeft = { onPan(1f, 0f) },
-            onPanUp = { onPan(0f, 1f) },
-            onPanDown = { onPan(0f, -1f) },
-            onPanRight = { onPan(-1f, 0f) },
-            testTagPrefix = testTagPrefix,
-            labels = labels,
-            closeButtonFocusRequester = closeButtonFocusRequester,
+    val showBottomZoomControls = activePageLoaded && showZoomControls
+    if (bottomOverlay != null || showBottomZoomControls) {
+        Box(
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -512,7 +502,51 @@ private fun <T> BoxScope.PhotoLightboxOverlayChrome(
                         isTraversalGroup = true
                         traversalIndex = 3f
                     },
-        )
+        ) {
+            if (bottomOverlay != null && showBottomZoomControls) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    PhotoLightboxBottomControls(
+                        scale = scale,
+                        maxZoomScale = maxZoomScale,
+                        onZoomOut = onZoomOut,
+                        onResetZoom = onResetZoom,
+                        onZoomIn = onZoomIn,
+                        onPanLeft = { onPan(1f, 0f) },
+                        onPanUp = { onPan(0f, 1f) },
+                        onPanDown = { onPan(0f, -1f) },
+                        onPanRight = { onPan(-1f, 0f) },
+                        testTagPrefix = testTagPrefix,
+                        labels = labels,
+                        closeButtonFocusRequester = closeButtonFocusRequester,
+                        applyNavigationBarsPadding = false,
+                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        bottomOverlay(activeItem)
+                    }
+                }
+            } else if (bottomOverlay != null) {
+                bottomOverlay(activeItem)
+            } else {
+                PhotoLightboxBottomControls(
+                    scale = scale,
+                    maxZoomScale = maxZoomScale,
+                    onZoomOut = onZoomOut,
+                    onResetZoom = onResetZoom,
+                    onZoomIn = onZoomIn,
+                    onPanLeft = { onPan(1f, 0f) },
+                    onPanUp = { onPan(0f, 1f) },
+                    onPanDown = { onPan(0f, -1f) },
+                    onPanRight = { onPan(-1f, 0f) },
+                    testTagPrefix = testTagPrefix,
+                    labels = labels,
+                    closeButtonFocusRequester = closeButtonFocusRequester,
+                )
+            }
+        }
     }
 }
 
@@ -759,19 +793,93 @@ private fun PhotoLightboxTopBar(
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+    val fontScale = LocalDensity.current.fontScale
 
     LaunchedEffect(Unit) {
         runCatching { closeButtonFocusRequester.requestFocus() }.let {}
     }
 
-    Row(
+    BoxWithConstraints(
         modifier =
             modifier
                 .fillMaxWidth()
                 .background(mediaOverlay.container)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = if (actions != null) Arrangement.SpaceBetween else Arrangement.Start,
+    ) {
+        val reflow =
+            actions != null &&
+                shouldReflowAdaptiveLayout(
+                    maxWidth = maxWidth,
+                    fontScale = fontScale,
+                )
+        if (reflow) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PhotoLightboxTopBarHeaderRow(
+                    title = title,
+                    pageCounterLabel = pageCounterLabel,
+                    onDismiss = onDismiss,
+                    testTagPrefix = testTagPrefix,
+                    closeContentDescription = closeContentDescription,
+                    closeButtonFocusRequester = closeButtonFocusRequester,
+                    titleEndPadding = 0.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions()
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (actions != null) Arrangement.SpaceBetween else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PhotoLightboxTopBarHeaderRow(
+                    title = title,
+                    pageCounterLabel = pageCounterLabel,
+                    onDismiss = onDismiss,
+                    testTagPrefix = testTagPrefix,
+                    closeContentDescription = closeContentDescription,
+                    closeButtonFocusRequester = closeButtonFocusRequester,
+                    titleEndPadding = 12.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (actions != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = actions,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PhotoLightboxTopBarHeaderRow(
+    title: String,
+    pageCounterLabel: String?,
+    onDismiss: () -> Unit,
+    testTagPrefix: String,
+    closeContentDescription: String,
+    closeButtonFocusRequester: FocusRequester,
+    titleEndPadding: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+    Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
@@ -792,12 +900,11 @@ private fun PhotoLightboxTopBar(
                 )
             }
         }
-
         Column(
             modifier =
                 Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
+                    .padding(start = 12.dp, end = titleEndPadding),
         ) {
             Text(
                 text = title,
@@ -816,14 +923,6 @@ private fun PhotoLightboxTopBar(
                             .testTag("${testTagPrefix}_counter"),
                 )
             }
-        }
-
-        if (actions != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = actions,
-            )
         }
     }
 }
@@ -906,6 +1005,7 @@ private fun PhotoLightboxBottomControls(
     labels: PhotoLightboxLabels,
     closeButtonFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    applyNavigationBarsPadding: Boolean = true,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val isZoomed = scale > PHOTO_LIGHTBOX_MIN_ZOOM_SCALE
@@ -921,14 +1021,22 @@ private fun PhotoLightboxBottomControls(
         shape = MaterialTheme.shapes.extraLarge,
         modifier =
             modifier
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp)
-                .testTag("${testTagPrefix}_zoom_controls"),
+                .let { base ->
+                    if (applyNavigationBarsPadding) {
+                        base
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                    } else {
+                        base.padding(horizontal = 12.dp)
+                    }
+                }.testTag("${testTagPrefix}_zoom_controls"),
     ) {
         FlowRow(
             modifier =
                 Modifier
-                    .verticalScroll(rememberScrollState())
+                    .let { base ->
+                        if (applyNavigationBarsPadding) base else base.heightIn(max = 120.dp)
+                    }.verticalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp),

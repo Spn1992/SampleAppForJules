@@ -159,16 +159,27 @@
     <string name="staged_photo_editor_saving_cd">Saving edited photo</string>
     <string name="staged_photo_editor_save_failed">Unable to save edited photo. Try again.</string>
     <string name="staged_photo_editor_aspect_free">Free</string>
-    <string name="staged_photo_editor_aspect_free_cd">Free crop aspect ratio</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_aspect_free text. -->
+    <string name="staged_photo_editor_aspect_free_cd">Free, crop aspect ratio</string>
     <string name="staged_photo_editor_aspect_1_1">1:1</string>
-    <string name="staged_photo_editor_aspect_1_1_cd">1 to 1 square crop aspect ratio</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_aspect_1_1 text. -->
+    <string name="staged_photo_editor_aspect_1_1_cd">1:1, square crop aspect ratio</string>
     <string name="staged_photo_editor_aspect_4_3">4:3</string>
-    <string name="staged_photo_editor_aspect_4_3_cd">4 to 3 crop aspect ratio</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_aspect_4_3 text. -->
+    <string name="staged_photo_editor_aspect_4_3_cd">4:3, crop aspect ratio</string>
     <string name="staged_photo_editor_aspect_16_9">16:9</string>
-    <string name="staged_photo_editor_aspect_16_9_cd">16 to 9 crop aspect ratio</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_aspect_16_9 text. -->
+    <string name="staged_photo_editor_aspect_16_9_cd">16:9, crop aspect ratio</string>
     <string name="staged_photo_editor_rotation_announcement_format">Rotated %1$d degrees clockwise</string>
     <string name="staged_photo_editor_reset_announcement">Edits reset to original photo</string>
     <string name="staged_photo_editor_crop_overlay_cd">Crop selection area</string>
+    <string name="staged_photo_editor_crop_move_left_cd">Move crop left</string>
+    <string name="staged_photo_editor_crop_move_up_cd">Move crop up</string>
+    <string name="staged_photo_editor_crop_move_down_cd">Move crop down</string>
+    <string name="staged_photo_editor_crop_move_right_cd">Move crop right</string>
+    <string name="staged_photo_editor_crop_shrink_cd">Shrink crop area</string>
+    <string name="staged_photo_editor_crop_expand_cd">Expand crop area</string>
+    <string name="staged_photo_editor_crop_adjusted_announcement_format">Crop area %1$d%% by %2$d%%</string>
 
     <!-- ScheduleStatusBanners -->
     <string name="schedule_exact_timing_paused_title">Exact timing paused</string>
