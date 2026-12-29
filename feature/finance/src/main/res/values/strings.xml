@@ -1463,6 +1463,8 @@
     <string name="passbook_net_worth_debt_planner_cta">Debt Payoff Planner</string>
     <string name="passbook_debt_planner_title">Debt Payoff Planner</string>
     <string name="passbook_debt_planner_subtitle">Compare Snowball (smallest balance first) vs Avalanche (highest APR first) offline.</string>
+    <string name="passbook_debt_planner_currency_label">Currency</string>
+    <string name="passbook_debt_planner_currency_option_cd">Simulate debts in %1$s</string>
     <string name="passbook_debt_planner_strategy_label">Payoff strategy</string>
     <string name="passbook_debt_planner_strategy_snowball">Snowball</string>
     <string name="passbook_debt_planner_strategy_avalanche">Avalanche</string>

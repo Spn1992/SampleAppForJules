@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import java.math.BigInteger
 import java.time.Instant
 import java.time.YearMonth
@@ -21,7 +22,7 @@ data class DebtPayoffAccountInput(
     val balancePaise: Long,
     val aprBps: Int,
     val minimumMonthlyPaymentPaise: Long,
-    val currencyCode: String = "INR",
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
     val source: DebtAccountSource = DebtAccountSource.MANUAL_LIABILITY,
 )
 
@@ -36,6 +37,7 @@ data class DebtPayoffAccountSchedule(
     val totalInterestPaidPaise: Long,
     val totalPaidPaise: Long,
     val payoffOrder: Int?,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 data class DebtPayoffPlanResult(
@@ -51,6 +53,7 @@ data class DebtPayoffPlanResult(
     val negativeAmortizationAccountIds: Set<String>,
     val hitMaxMonthsCap: Boolean,
     val accountSchedules: List<DebtPayoffAccountSchedule>,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 data class DebtPayoffComparison(
@@ -59,11 +62,13 @@ data class DebtPayoffComparison(
     val avalancheInterestSavingsOverSnowballPaise: Long,
     val incompleteLiabilities: List<PassbookManualAccount>,
     val simulatedAccounts: List<DebtPayoffAccountInput>,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 data class DebtPayoffInputPartition(
     val configuredInputs: List<DebtPayoffAccountInput>,
     val incompleteLiabilities: List<PassbookManualAccount>,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
 /**
@@ -80,16 +85,40 @@ object PassbookDebtPayoffEngine {
     private const val FALLBACK_CARD_MIN_DUE_PERCENT = 5L
     private const val MIN_FALLBACK_PAYMENT_PAISE = 100L
 
+    fun availableCurrencyCodes(
+        manualAccounts: List<PassbookManualAccount>,
+        cardBillDues: Map<String, CardBillDueSummary> = emptyMap(),
+    ): List<String> {
+        val codes = LinkedHashSet<String>()
+        manualAccounts
+            .asSequence()
+            .filter { !it.isHidden && it.side == PassbookManualAccountSide.LIABILITY && it.currentBalancePaise > 0L }
+            .mapTo(codes) { InrCurrencyFormatter.normalizeCurrencyCode(it.currencyCode) }
+        if (hasActiveCardBillDues(cardBillDues)) {
+            codes += InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+        }
+        return sortCurrencyCodes(codes)
+    }
+
     fun buildInputs(
         manualAccounts: List<PassbookManualAccount>,
         includeCardBills: Boolean = false,
         cardBillDues: Map<String, CardBillDueSummary> = emptyMap(),
         cardBillSimulationAprBps: Int = DEFAULT_CARD_BILL_APR_BPS,
+        currencyCode: String? = null,
     ): DebtPayoffInputPartition {
         val visibleLiabilities =
             manualAccounts
                 .filter { !it.isHidden && it.side == PassbookManualAccountSide.LIABILITY && it.currentBalancePaise > 0L }
                 .sortedWith(compareBy<PassbookManualAccount> { it.name.lowercase() }.thenBy { it.accountId })
+
+        val targetCurrencyCode =
+            resolveTargetCurrencyCode(
+                visibleLiabilities = visibleLiabilities,
+                includeCardBills = includeCardBills,
+                cardBillDues = cardBillDues,
+                requestedCurrencyCode = currencyCode,
+            )
 
         val configured = ArrayList<DebtPayoffAccountInput>(visibleLiabilities.size + cardBillDues.size)
         val incomplete = ArrayList<PassbookManualAccount>()
@@ -97,20 +126,50 @@ object PassbookDebtPayoffEngine {
         for (account in visibleLiabilities) {
             val configuredInput = toConfiguredManualDebtInput(account)
             if (configuredInput != null) {
-                configured += configuredInput
+                if (configuredInput.currencyCode == targetCurrencyCode) {
+                    configured += configuredInput
+                }
             } else {
                 incomplete += account
             }
         }
 
-        if (includeCardBills && cardBillDues.isNotEmpty()) {
+        if (includeCardBills && cardBillDues.isNotEmpty() && targetCurrencyCode == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE) {
             configured += buildCardBillInputs(cardBillDues, cardBillSimulationAprBps)
         }
 
         return DebtPayoffInputPartition(
             configuredInputs = configured,
             incompleteLiabilities = incomplete,
+            currencyCode = targetCurrencyCode,
         )
+    }
+
+    private fun resolveTargetCurrencyCode(
+        visibleLiabilities: List<PassbookManualAccount>,
+        includeCardBills: Boolean,
+        cardBillDues: Map<String, CardBillDueSummary>,
+        requestedCurrencyCode: String?,
+    ): String {
+        val explicit = requestedCurrencyCode?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicit != null) {
+            return InrCurrencyFormatter.normalizeCurrencyCode(explicit)
+        }
+        val configuredCurrencies = LinkedHashSet<String>()
+        for (account in visibleLiabilities) {
+            if (toConfiguredManualDebtInput(account) != null) {
+                configuredCurrencies += InrCurrencyFormatter.normalizeCurrencyCode(account.currencyCode)
+            }
+        }
+        if (includeCardBills && hasActiveCardBillDues(cardBillDues)) {
+            configuredCurrencies += InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+        }
+        if (configuredCurrencies.isNotEmpty()) {
+            return sortCurrencyCodes(configuredCurrencies).first()
+        }
+        val effectiveCardDues = if (includeCardBills) cardBillDues else emptyMap()
+        return availableCurrencyCodes(visibleLiabilities, effectiveCardDues).firstOrNull()
+            ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
     }
 
     private fun toConfiguredManualDebtInput(account: PassbookManualAccount): DebtPayoffAccountInput? {
@@ -123,7 +182,7 @@ object PassbookDebtPayoffEngine {
             balancePaise = account.currentBalancePaise,
             aprBps = apr,
             minimumMonthlyPaymentPaise = minPayment,
-            currencyCode = account.currencyCode,
+            currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(account.currencyCode),
             source = DebtAccountSource.MANUAL_LIABILITY,
         )
     }
@@ -147,7 +206,7 @@ object PassbookDebtPayoffEngine {
                     balancePaise = balancePaise,
                     aprBps = safeCardApr,
                     minimumMonthlyPaymentPaise = minPaymentPaise,
-                    currencyCode = "INR",
+                    currencyCode = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
                     source = DebtAccountSource.CREDIT_CARD_BILL,
                 )
             }
@@ -162,6 +221,7 @@ object PassbookDebtPayoffEngine {
         cardBillDues: Map<String, CardBillDueSummary> = emptyMap(),
         cardBillSimulationAprBps: Int = DEFAULT_CARD_BILL_APR_BPS,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        currencyCode: String? = null,
     ): DebtPayoffComparison {
         val partition =
             buildInputs(
@@ -169,6 +229,7 @@ object PassbookDebtPayoffEngine {
                 includeCardBills = includeCardBills,
                 cardBillDues = cardBillDues,
                 cardBillSimulationAprBps = cardBillSimulationAprBps,
+                currencyCode = currencyCode,
             )
         val safeExtra = extraMonthlyPaymentPaise.coerceAtLeast(0L)
         val snowball =
@@ -178,6 +239,7 @@ object PassbookDebtPayoffEngine {
                 extraMonthlyPaymentPaise = safeExtra,
                 referenceTimeMillis = referenceTimeMillis,
                 zoneId = zoneId,
+                currencyCode = partition.currencyCode,
             )
         val avalanche =
             simulate(
@@ -186,6 +248,7 @@ object PassbookDebtPayoffEngine {
                 extraMonthlyPaymentPaise = safeExtra,
                 referenceTimeMillis = referenceTimeMillis,
                 zoneId = zoneId,
+                currencyCode = partition.currencyCode,
             )
         val avalancheSavings =
             if (!snowball.hasNegativeAmortization && !avalanche.hasNegativeAmortization) {
@@ -199,32 +262,48 @@ object PassbookDebtPayoffEngine {
             avalancheInterestSavingsOverSnowballPaise = avalancheSavings,
             incompleteLiabilities = partition.incompleteLiabilities,
             simulatedAccounts = partition.configuredInputs,
+            currencyCode = partition.currencyCode,
         )
     }
 
+    @Suppress("LongParameterList")
     fun simulate(
         accounts: List<DebtPayoffAccountInput>,
         strategy: DebtPayoffStrategy,
         extraMonthlyPaymentPaise: Long,
         referenceTimeMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        currencyCode: String? = null,
     ): DebtPayoffPlanResult {
         val safeExtra = extraMonthlyPaymentPaise.coerceAtLeast(0L)
-        val activeInputs =
-            accounts.filter {
-                it.balancePaise > 0L &&
-                    it.aprBps in MIN_LIABILITY_APR_BPS..MAX_LIABILITY_APR_BPS &&
-                    it.minimumMonthlyPaymentPaise >= 0L
-            }
+        val normalizedValidInputs =
+            accounts
+                .filter {
+                    it.balancePaise > 0L &&
+                        it.aprBps in MIN_LIABILITY_APR_BPS..MAX_LIABILITY_APR_BPS &&
+                        it.minimumMonthlyPaymentPaise >= 0L
+                }.map { input ->
+                    val normalized = InrCurrencyFormatter.normalizeCurrencyCode(input.currencyCode)
+                    if (normalized == input.currencyCode) input else input.copy(currencyCode = normalized)
+                }
+        val targetCurrencyCode =
+            currencyCode?.trim()?.takeIf { it.isNotEmpty() }?.let { InrCurrencyFormatter.normalizeCurrencyCode(it) }
+                ?: sortCurrencyCodes(normalizedValidInputs.mapTo(LinkedHashSet()) { it.currencyCode }).firstOrNull()
+                ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+        val activeInputs = normalizedValidInputs.filter { it.currencyCode == targetCurrencyCode }
         val baseMonth = YearMonth.from(Instant.ofEpochMilli(referenceTimeMillis).atZone(zoneId).toLocalDate())
         if (activeInputs.isEmpty()) {
-            return emptyPlanResult(strategy = strategy, extraMonthlyPaymentPaise = safeExtra)
+            return emptyPlanResult(
+                strategy = strategy,
+                extraMonthlyPaymentPaise = safeExtra,
+                currencyCode = targetCurrencyCode,
+            )
         }
-        val mainRun = runSimulationLoop(activeInputs, strategy, safeExtra, baseMonth)
+        val mainRun = runSimulationLoop(activeInputs, strategy, safeExtra, baseMonth, targetCurrencyCode)
         if (safeExtra == 0L || mainRun.hasNegativeAmortization) {
             return mainRun
         }
-        val baselineRun = runSimulationLoop(activeInputs, strategy, 0L, baseMonth)
+        val baselineRun = runSimulationLoop(activeInputs, strategy, 0L, baseMonth, targetCurrencyCode)
         val interestSaved =
             if (baselineRun.hasNegativeAmortization || baselineRun.hitMaxMonthsCap) {
                 (baselineRun.totalInterestPaidPaise - mainRun.totalInterestPaidPaise).coerceAtLeast(0L)
@@ -239,6 +318,7 @@ object PassbookDebtPayoffEngine {
     private fun emptyPlanResult(
         strategy: DebtPayoffStrategy,
         extraMonthlyPaymentPaise: Long,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
     ): DebtPayoffPlanResult =
         DebtPayoffPlanResult(
             strategy = strategy,
@@ -253,6 +333,7 @@ object PassbookDebtPayoffEngine {
             negativeAmortizationAccountIds = emptySet(),
             hitMaxMonthsCap = false,
             accountSchedules = emptyList(),
+            currencyCode = currencyCode,
         )
 
     internal fun computeMonthlyInterestPaise(
@@ -283,11 +364,21 @@ private data class PaymentStepResult(
     val nextPayoffOrder: Int,
 )
 
+private fun hasActiveCardBillDues(cardBillDues: Map<String, CardBillDueSummary>): Boolean =
+    cardBillDues.values.any { ((it.remainingDuePaise ?: it.totalDuePaise) ?: 0L) > 0L }
+
+private fun sortCurrencyCodes(codes: Collection<String>): List<String> =
+    codes.sortedWith(
+        compareBy<String> { it != InrCurrencyFormatter.DEFAULT_CURRENCY_CODE }
+            .thenBy { it },
+    )
+
 private fun runSimulationLoop(
     inputs: List<DebtPayoffAccountInput>,
     strategy: DebtPayoffStrategy,
     extraMonthlyPaymentPaise: Long,
     baseMonth: YearMonth,
+    currencyCode: String,
 ): DebtPayoffPlanResult {
     val states = inputs.map { MutableDebtState(it) }
     val totalPrincipalPaise = inputs.sumOf { it.balancePaise }
@@ -347,6 +438,7 @@ private fun runSimulationLoop(
         negativeAmortizationAccountIds = negativeAmortizationIds.toSet(),
         hitMaxMonthsCap = hitCap,
         accountSchedules = buildAccountSchedules(states),
+        currencyCode = currencyCode,
     )
 }
 
@@ -445,6 +537,7 @@ private fun buildAccountSchedules(states: List<MutableDebtState>): List<DebtPayo
                 totalInterestPaidPaise = debt.totalInterestPaidPaise,
                 totalPaidPaise = debt.totalPaidPaise,
                 payoffOrder = debt.payoffOrder,
+                currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(debt.input.currencyCode),
             )
         }
 
