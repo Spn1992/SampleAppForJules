@@ -336,7 +336,7 @@ internal class CompiledPatternMatcher private constructor(
                     sb.append(pattern[i + 1])
                     i += 2
                 } else {
-                    sb.append(if (c in 'A'..'Z') (c.code + 32).toChar() else c)
+                    sb.append(if (c in 'A'..'Z') Char(c.code + 32) else c)
                     i++
                 }
             }

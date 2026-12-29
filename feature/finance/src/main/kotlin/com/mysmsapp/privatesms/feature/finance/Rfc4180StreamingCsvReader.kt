@@ -154,7 +154,7 @@ object Rfc4180StreamingCsvReader {
 
         var nextCharInt = readNextChar()
         while (nextCharInt != -1) {
-            val ch = nextCharInt.toChar()
+            val ch = Char(nextCharInt)
             if (atStartOfFile) {
                 atStartOfFile = false
                 if (ch == UTF8_BOM) {

@@ -187,7 +187,7 @@ internal object OfxStatementParser {
                     ch = readChar()
                     while (ch != -1 && ch != '>'.code) {
                         if (tagContent.length < MAX_TAG_NAME_CHARS) {
-                            tagContent.append(ch.toChar())
+                            tagContent.append(Char(ch))
                         }
                         ch = readChar()
                     }
@@ -232,7 +232,7 @@ internal object OfxStatementParser {
                     }
                 } else if (currentLeafTag != null) {
                     if (textBuffer.length < MAX_FIELD_VALUE_CHARS) {
-                        textBuffer.append(ch.toChar())
+                        textBuffer.append(Char(ch))
                     }
                 }
                 ch = readChar()
@@ -541,8 +541,18 @@ internal object OfxStatementParser {
             val hex = match.groupValues[2]
             val named = match.groupValues[3]
             when {
-                decimal.isNotEmpty() -> decimal.toIntOrNull()?.toChar()?.toString() ?: match.value
-                hex.isNotEmpty() -> hex.toIntOrNull(16)?.toChar()?.toString() ?: match.value
+                decimal.isNotEmpty() ->
+                    decimal
+                        .toIntOrNull()
+                        ?.takeIf { it in Char.MIN_VALUE.code..Char.MAX_VALUE.code }
+                        ?.let { Char(it).toString() }
+                        ?: match.value
+                hex.isNotEmpty() ->
+                    hex
+                        .toIntOrNull(16)
+                        ?.takeIf { it in Char.MIN_VALUE.code..Char.MAX_VALUE.code }
+                        ?.let { Char(it).toString() }
+                        ?: match.value
                 named == "amp" -> "&"
                 named == "lt" -> "<"
                 named == "gt" -> ">"

@@ -96,7 +96,7 @@ class WaveN293TransliteratorOptimizationTest {
     @Test
     fun exhaustiveBmpEquivalence_matchesReferenceForAll65536Chars() {
         for (code in 0x0000..0xFFFF) {
-            val input = code.toChar().toString()
+            val input = Char(code).toString()
             val expectedTransliterated = ReferenceTransliterator.transliterate(input)
             val actualTransliterated = SmsSimpleCharacterTransliterator.transliterate(input)
             assertEquals(
