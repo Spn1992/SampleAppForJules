@@ -2,6 +2,9 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -10,6 +13,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,13 +27,17 @@ import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
+import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
+import com.mysmsapp.privatesms.feature.backup.ui.formatCloudSyncHubSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,6 +46,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -279,6 +288,115 @@ class BackupHubNavigationTest {
             assertFalse("Card $cardTag must expose non-blank onClickLabel", clickLabel.isNullOrBlank())
             assertNoHeadingInSubtree(composeRule.onNodeWithTag(cardTag, useUnmergedTree = true).fetchSemanticsNode())
         }
+    }
+
+    @Test
+    fun formatCloudSyncHubSummary_reflectsDayAndCountRetentionModesOnNonDriveFlavors() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val baseSchedule =
+            BackupScheduleConfig(
+                frequency = ScheduleFrequency.DAILY,
+                hourOfDay = 2,
+                minute = 0,
+                wifiOnlyForDriveMirror = false,
+                keepLastN = 10,
+                retentionMode = BackupRetentionMode.DAYS,
+                maxAgeDays = 30,
+            )
+
+        listOf(7, 30, 90).forEach { days ->
+            val summary =
+                formatCloudSyncHubSummary(
+                    state =
+                        BackupSettingsUiState(
+                            isDriveSupportedInFlavor = false,
+                            scheduleConfig = baseSchedule.copy(retentionMode = BackupRetentionMode.DAYS, maxAgeDays = days),
+                        ),
+                    is24Hour = true,
+                    locale = Locale.US,
+                    resources = resources,
+                )
+            assertEquals("Daily at 02:00 · Keep backups for $days days", summary)
+        }
+
+        val countSummary =
+            formatCloudSyncHubSummary(
+                state =
+                    BackupSettingsUiState(
+                        isDriveSupportedInFlavor = false,
+                        scheduleConfig = baseSchedule.copy(retentionMode = BackupRetentionMode.COUNT, keepLastN = 10),
+                    ),
+                is24Hour = true,
+                locale = Locale.US,
+                resources = resources,
+            )
+        assertEquals("Daily at 02:00 · Keep last 10 encrypted backups", countSummary)
+    }
+
+    @Test
+    fun retentionRowAndNonDriveHubCard_displayDayBasedAndCountBasedRetentionSummaries() {
+        var uiState by mutableStateOf(
+            BackupSettingsTestFixtures.previewMockupState().copy(
+                isDriveSupportedInFlavor = false,
+                scheduleConfig =
+                    BackupScheduleConfig(
+                        frequency = ScheduleFrequency.DAILY,
+                        hourOfDay = 2,
+                        minute = 0,
+                        wifiOnlyForDriveMirror = false,
+                        keepLastN = 10,
+                        retentionMode = BackupRetentionMode.DAYS,
+                        maxAgeDays = 30,
+                    ),
+            ),
+        )
+
+        fun updateRetention(
+            mode: BackupRetentionMode,
+            days: Int = uiState.scheduleConfig.maxAgeDays,
+            count: Int = uiState.scheduleConfig.keepLastN,
+        ) {
+            composeRule.runOnUiThread {
+                uiState =
+                    uiState.copy(
+                        scheduleConfig =
+                            uiState.scheduleConfig.copy(retentionMode = mode, maxAgeDays = days, keepLastN = count),
+                    )
+            }
+            composeRule.waitForIdle()
+        }
+
+        composeRule.setContent { MySmsTheme { BackupSettingsScreen(state = uiState) } }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Keep backups for 30 days", substring = true)
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("retention_row")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals("Keep backups for 30 days")
+
+        listOf(7, 90).forEach { days ->
+            updateRetention(BackupRetentionMode.DAYS, days = days)
+            composeRule.onNodeWithTag("retention_row").performScrollTo().assertTextEquals("Keep backups for $days days")
+        }
+
+        updateRetention(BackupRetentionMode.COUNT, count = 10)
+        composeRule.onNodeWithTag("retention_row").performScrollTo().assertTextEquals("Keep last 10 encrypted backups")
+
+        composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE)
+            .performScrollTo()
+            .assertTextContains("Keep last 10 encrypted backups", substring = true)
     }
 
     private class TestBackDispatcherOwner : NavigationEventDispatcherOwner {

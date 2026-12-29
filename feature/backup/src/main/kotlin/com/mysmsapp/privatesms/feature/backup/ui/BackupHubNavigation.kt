@@ -333,7 +333,7 @@ internal fun BackupScheduleAndRetentionSection(
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
                 SettingsActionRow(
                     icon = Icons.Outlined.Inventory2,
-                    label = stringResource(R.string.backup_retention_keep_last, state.scheduleConfig.keepLastN),
+                    label = formatBackupRetentionSummary(state.scheduleConfig, resources),
                     onClick = onClickRetention,
                     testTag = "retention_row",
                 )
@@ -395,7 +395,7 @@ internal fun formatCloudSyncHubSummary(
             resources = resources,
         )
     if (!state.isDriveSupportedInFlavor) {
-        val retentionSummary = resources.getString(R.string.backup_retention_keep_last, state.scheduleConfig.keepLastN)
+        val retentionSummary = formatBackupRetentionSummary(state.scheduleConfig, resources)
         return resources.getString(R.string.backup_hub_summary_join, scheduleSummary, retentionSummary)
     }
     val driveSummary =
