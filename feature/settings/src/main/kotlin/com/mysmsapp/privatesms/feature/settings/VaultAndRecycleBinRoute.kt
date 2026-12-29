@@ -70,6 +70,7 @@ import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
+import com.mysmsapp.privatesms.core.telephony.custody.VaultMmsUriContract
 import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
@@ -1215,6 +1216,16 @@ private fun VaultDestinationContent(
                             runVaultGuarded {
                                 withContext(Dispatchers.IO) {
                                     handler.getRecordedSendFailure(VaultSmsUriContract.buildUri(messageMetaId))
+                                }
+                            }.getOrNull()
+                        }
+                    },
+                onLoadMmsSendFailureDetails =
+                    outboundSmsCustodyHandler?.let { handler ->
+                        { messageMetaId ->
+                            runVaultGuarded {
+                                withContext(Dispatchers.IO) {
+                                    handler.getRecordedVaultMmsSendFailure(VaultMmsUriContract.buildUri(messageMetaId))
                                 }
                             }.getOrNull()
                         }

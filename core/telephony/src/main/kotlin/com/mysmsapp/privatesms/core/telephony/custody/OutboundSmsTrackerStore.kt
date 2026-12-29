@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import java.lang.ref.WeakReference
 
 /**
@@ -69,6 +72,15 @@ interface OutboundSmsTrackerStore {
     fun loadSendFailure(trackerKey: String): SmsSendFailureDetails? = null
 
     fun removeSendFailure(trackerKey: String) = Unit
+
+    fun saveMmsSendFailure(
+        trackerKey: String,
+        error: MmsUiErrorState,
+    ) = Unit
+
+    fun loadMmsSendFailure(trackerKey: String): MmsUiErrorState? = null
+
+    fun removeMmsSendFailure(trackerKey: String) = Unit
 
     fun clearAll() = Unit
 }
@@ -200,6 +212,33 @@ class SharedPreferencesOutboundSmsTrackerStore(
         }
     }
 
+    override fun saveMmsSendFailure(
+        trackerKey: String,
+        error: MmsUiErrorState,
+    ) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            failurePrefs?.edit(commit = false) {
+                putString("$MMS_FAILURE_KEY_PREFIX$trackerKey", encodeMmsFailure(error))
+            }
+        }
+    }
+
+    override fun loadMmsSendFailure(trackerKey: String): MmsUiErrorState? {
+        if (trackerKey.isBlank()) return null
+        val raw = runCatching { failurePrefs?.getString("$MMS_FAILURE_KEY_PREFIX$trackerKey", null) }.getOrNull() ?: return null
+        return decodeMmsFailure(raw)
+    }
+
+    override fun removeMmsSendFailure(trackerKey: String) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            failurePrefs?.edit(commit = false) {
+                remove("$MMS_FAILURE_KEY_PREFIX$trackerKey")
+            }
+        }
+    }
+
     override fun clearAll() {
         runCatching {
             prefs?.edit(commit = false) { clear() }
@@ -215,11 +254,13 @@ class SharedPreferencesOutboundSmsTrackerStore(
         private const val SEND_KEY_PREFIX: String = "send_"
         private const val DELIVERY_KEY_PREFIX: String = "deliv_"
         private const val FAILURE_KEY_PREFIX: String = "fail_"
+        private const val MMS_FAILURE_KEY_PREFIX: String = "mms_fail_"
         private const val FIELD_DELIMITER: String = "|"
         private const val ITEM_DELIMITER: String = ","
         private const val SEND_FIELD_COUNT: Int = 5
         private const val DELIVERY_FIELD_COUNT: Int = 4
         private const val FAILURE_FIELD_COUNT: Int = 3
+        private const val MMS_FAILURE_FIELD_COUNT: Int = 3
 
         private fun encodeSendState(state: PersistedSendTrackerState): String =
             listOf(
@@ -269,6 +310,26 @@ class SharedPreferencesOutboundSmsTrackerStore(
                 carrierErrorCode = carrierErrorCode,
                 suggestsAlternateSim = reason.suggestsAlternateSim,
                 messageResId = reason.messageResId,
+            )
+        }
+
+        private fun encodeMmsFailure(error: MmsUiErrorState): String =
+            listOf(
+                error.code.name,
+                if (error.canRetry) "1" else "0",
+                (error.httpStatusCode?.takeIf { it > 0 } ?: 0).toString(),
+            ).joinToString(FIELD_DELIMITER)
+
+        private fun decodeMmsFailure(raw: String): MmsUiErrorState? {
+            val parts = raw.split(FIELD_DELIMITER)
+            if (parts.size < MMS_FAILURE_FIELD_COUNT) return null
+            val code = MmsErrorCode.entries.firstOrNull { it.name == parts[0] } ?: return null
+            val canRetry = parts[1] == "1"
+            val httpStatusCode = parts[2].toIntOrNull()?.takeIf { it > 0 }
+            return MmsErrorMapper.fromPersistedCode(
+                code = code,
+                canRetry = canRetry,
+                httpStatusCode = httpStatusCode,
             )
         }
 

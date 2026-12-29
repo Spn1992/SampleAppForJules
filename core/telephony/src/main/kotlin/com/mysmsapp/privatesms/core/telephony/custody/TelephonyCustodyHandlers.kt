@@ -74,6 +74,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
@@ -1129,6 +1130,7 @@ class OutboundSmsCustodyHandler(
         smsRoleController: SmsRoleController,
         contactsResolver: ContactsResolver,
         preferenceReader: TelephonyMetadataPreferenceReader,
+        trackerStore: OutboundSmsTrackerStore,
         activeSimProvider: ActiveSimProvider,
         vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
         mmsTransportCoordinatorLazy: dagger.Lazy<MmsTransportCoordinator>,
@@ -1146,6 +1148,7 @@ class OutboundSmsCustodyHandler(
         contactsResolver = contactsResolver,
         logger = PrivacySafeLogger(),
         preferenceReader = preferenceReader,
+        trackerStore = trackerStore,
         activeSimProvider = activeSimProvider,
         vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
         mmsTransportCoordinatorProvider = { mmsTransportCoordinatorLazy.get() },
@@ -1374,6 +1377,15 @@ class OutboundSmsCustodyHandler(
             return null
         }
         return SmsSendFailureMapper.fromPersistedErrorCode(providerStore.readSmsErrorCode(smsUri))
+    }
+
+    /**
+     * Returns the persisted, PII-free [MmsUiErrorState] for a failed outbound Private Vault MMS
+     * URI (`privatevault://mms/<messageMetaId>`), or `null` if none is recorded.
+     */
+    fun getRecordedVaultMmsSendFailure(mmsUri: Uri): MmsUiErrorState? {
+        if (VaultMmsUriContract.parseMessageMetaId(mmsUri) == null) return null
+        return trackerStore.loadMmsSendFailure(mmsUri.toString())
     }
 
     private fun resolveVaultTrashDao(): VaultTrashDao? =
@@ -1908,6 +1920,7 @@ class OutboundSmsCustodyHandler(
             if (!claimed) {
                 return OutboundSmsResult.Failed(listOf(vaultUri), "Failed vault MMS is no longer eligible for retry")
             }
+            trackerStore.removeMmsSendFailure(vaultUri.toString())
 
             return dispatchVaultOutboundMmsSuspend(
                 mmsCoordinator = mmsCoordinator,
@@ -1948,10 +1961,12 @@ class OutboundSmsCustodyHandler(
                 )
         ) {
             is MmsSubmissionResult.InFlight -> {
+                trackerStore.removeMmsSendFailure(vaultUri.toString())
                 logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_MMS_DISPATCHED)
                 OutboundSmsResult.Sent(listOf(vaultUri), resolvedSubId = effectiveSubId)
             }
             is MmsSubmissionResult.Rejected -> {
+                trackerStore.saveMmsSendFailure(vaultUri.toString(), submission.error)
                 runCatchingNonCancellation {
                     vaultDao.updateVaultOutboundMmsSendState(
                         messageMetaId = messageMetaId,

@@ -21,8 +21,11 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
+import com.mysmsapp.privatesms.core.telephony.custody.VaultMmsUriContract
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
@@ -289,6 +292,7 @@ class DefaultMmsTransportCoordinator(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    private val trackerStore: OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
 ) : MmsTransportCoordinator {
     @Inject
     constructor(
@@ -306,6 +310,7 @@ class DefaultMmsTransportCoordinator(
         activeSimProvider: ActiveSimProvider,
         preferenceReader: TelephonyMetadataPreferenceReader,
         vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
+        trackerStore: OutboundSmsTrackerStore,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -323,6 +328,7 @@ class DefaultMmsTransportCoordinator(
         activeSimProvider = activeSimProvider,
         preferenceReader = preferenceReader,
         vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
+        trackerStore = trackerStore,
     )
 
     private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
@@ -1140,6 +1146,9 @@ class DefaultMmsTransportCoordinator(
             return
         }
 
+        if (transfer.mmsId > 0L) {
+            trackerStore.removeMmsSendFailure(VaultMmsUriContract.buildUri(transfer.mmsId).toString())
+        }
         _transferStates.update { current ->
             current + (transfer.transferId to MmsTransferState.Sent(transfer.mmsId, transfer.subscriptionId))
         }
@@ -1163,6 +1172,9 @@ class DefaultMmsTransportCoordinator(
         updatedAtMillis: Long,
         onHook: (PendingHookAction) -> Unit,
     ) {
+        if (transfer.mmsId > 0L) {
+            trackerStore.saveMmsSendFailure(VaultMmsUriContract.buildUri(transfer.mmsId).toString(), error)
+        }
         recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
         onHook(
             PendingHookAction.VaultOutboundStatusUpdate(

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms
 
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
@@ -41,6 +42,7 @@ class MmsColdStartRecoveryCoordinator(
     private val persistenceAdapter: MmsProviderPersistenceAdapter,
     private val lifecycleHooks: MmsTransferLifecycleHooks,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    private val trackerStore: OutboundSmsTrackerStore? = null,
 ) {
     @Inject
     constructor(
@@ -51,6 +53,7 @@ class MmsColdStartRecoveryCoordinator(
         persistenceAdapter: MmsProviderPersistenceAdapter,
         lifecycleHooks: MmsTransferLifecycleHooks,
         vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
+        trackerStore: OutboundSmsTrackerStore,
     ) : this(
         transferJournal = transferJournal,
         stagingStore = stagingStore,
@@ -59,6 +62,7 @@ class MmsColdStartRecoveryCoordinator(
         persistenceAdapter = persistenceAdapter,
         lifecycleHooks = lifecycleHooks,
         vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
+        trackerStore = trackerStore,
     )
 
     private val staleTransferReconciler =
@@ -69,6 +73,7 @@ class MmsColdStartRecoveryCoordinator(
             persistenceAdapter = persistenceAdapter,
             lifecycleHooks = lifecycleHooks,
             vaultTrashDaoProvider = vaultTrashDaoProvider,
+            trackerStore = trackerStore,
         )
 
     suspend fun recoverInterruptedTransfersIfNeeded(

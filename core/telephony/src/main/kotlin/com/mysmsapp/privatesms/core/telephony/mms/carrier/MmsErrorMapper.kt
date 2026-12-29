@@ -472,4 +472,101 @@ object MmsErrorMapper {
             titleResId = R.string.mms_error_sim_inactive_title,
             messageResId = R.string.mms_error_sim_inactive_message,
         )
+
+    @Suppress("CyclomaticComplexMethod")
+    fun fromPersistedCode(
+        code: MmsErrorCode,
+        canRetry: Boolean,
+        httpStatusCode: Int? = null,
+    ): MmsUiErrorState {
+        val validHttp = httpStatusCode?.takeIf { it > 0 }
+        return when (code) {
+            MmsErrorCode.NO_CELLULAR_DATA_ON_SIM ->
+                mapSmsManagerError(MMS_ERROR_NO_DATA_NETWORK).copy(canRetry = canRetry)
+            MmsErrorCode.MOBILE_DATA_DISABLED ->
+                mapSmsManagerError(MMS_ERROR_DATA_DISABLED).copy(canRetry = canRetry)
+            MmsErrorCode.INVALID_OR_MISSING_APN ->
+                mapSmsManagerError(MMS_ERROR_INVALID_APN).copy(canRetry = canRetry)
+            MmsErrorCode.UNABLE_TO_CONNECT_MMSC ->
+                mapSmsManagerError(MMS_ERROR_UNABLE_CONNECT_MMS).copy(canRetry = canRetry)
+            MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE ->
+                simSubscriptionInactive().copy(canRetry = canRetry)
+            MmsErrorCode.MMS_DISABLED_BY_CARRIER ->
+                mapSmsManagerError(MMS_ERROR_MMS_DISABLED_BY_CARRIER).copy(canRetry = canRetry)
+            MmsErrorCode.PAYLOAD_TOO_LARGE ->
+                if (validHttp == 413) {
+                    mapHttpGatewayError(413).copy(canRetry = canRetry)
+                } else {
+                    mapSmsManagerError(MMS_ERROR_TOO_LARGE_FOR_TRANSPORT).copy(
+                        canRetry = canRetry,
+                        httpStatusCode = validHttp,
+                    )
+                }
+            MmsErrorCode.MMSC_HTTP_ERROR ->
+                mapHttpGatewayError(validHttp ?: 0).copy(canRetry = canRetry)
+            MmsErrorCode.TRANSIENT_IO_OR_RETRY ->
+                mapSmsManagerError(MMS_ERROR_IO_ERROR).copy(canRetry = canRetry, httpStatusCode = validHttp)
+            MmsErrorCode.GROUP_MMS_UNSUPPORTED ->
+                groupMmsUnsupported().copy(canRetry = canRetry)
+            MmsErrorCode.DEFAULT_SMS_ROLE_REQUIRED ->
+                defaultSmsRoleRequired().copy(canRetry = canRetry)
+            MmsErrorCode.CORRUPT_PDU_PAYLOAD ->
+                corruptPayload(reason = MmsDecodeFailureReason.entries.first(), canRetryDownload = canRetry)
+            else -> fromPersistedCarrierOrGenericCode(code, canRetry, validHttp)
+        }
+    }
+
+    private fun fromPersistedCarrierOrGenericCode(
+        code: MmsErrorCode,
+        canRetry: Boolean,
+        validHttp: Int?,
+    ): MmsUiErrorState =
+        when (code) {
+            MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND ->
+                MmsUiErrorState(
+                    code = MmsErrorCode.MESSAGE_EXPIRED_OR_NOT_FOUND,
+                    title = "Message is no longer available",
+                    userMessage = "This multimedia message expired or was removed by your carrier before it finished downloading.",
+                    canRetry = canRetry,
+                    httpStatusCode = validHttp,
+                    titleResId = R.string.mms_error_message_expired_title,
+                    messageResId = R.string.mms_error_message_expired_message,
+                )
+            MmsErrorCode.SERVICE_DENIED_BY_CARRIER ->
+                MmsUiErrorState(
+                    code = MmsErrorCode.SERVICE_DENIED_BY_CARRIER,
+                    title = "Carrier blocked this multimedia message",
+                    userMessage = "Your carrier did not allow this multimedia message. Check your SIM settings or plan support.",
+                    canRetry = canRetry,
+                    httpStatusCode = validHttp,
+                    titleResId = R.string.mms_error_service_denied_title,
+                    messageResId = R.string.mms_error_service_denied_message,
+                )
+            MmsErrorCode.RECIPIENT_LIMIT_EXCEEDED ->
+                MmsUiErrorState(
+                    code = MmsErrorCode.RECIPIENT_LIMIT_EXCEEDED,
+                    title = "Too many recipients",
+                    userMessage = "This message has more recipients than your carrier allows.",
+                    canRetry = canRetry,
+                    httpStatusCode = validHttp,
+                    titleResId = R.string.mms_error_recipient_limit_title,
+                    messageResId = R.string.mms_error_recipient_limit_generic_message,
+                )
+            else ->
+                if (canRetry) {
+                    mapSmsManagerError(MMS_ERROR_UNSPECIFIED, validHttp ?: 0)
+                } else {
+                    MmsUiErrorState(
+                        code = MmsErrorCode.UNSPECIFIED_FAILURE,
+                        title = "Could not send multimedia message",
+                        userMessage =
+                            "Your carrier could not send this multimedia message. " +
+                                "Check the recipient number and SIM settings.",
+                        canRetry = false,
+                        httpStatusCode = validHttp,
+                        titleResId = R.string.mms_error_send_failed_title,
+                        messageResId = R.string.mms_error_send_permanent_message,
+                    )
+                }
+        }
 }

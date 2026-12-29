@@ -43,6 +43,7 @@
     <string name="mms_error_payload_too_large_http_message">Your carrier rejected this multimedia message because it is too large. Remove or shrink attachments and try again.</string>
     <string name="mms_error_payload_too_large_sized_message">This message is %1$d KB, which exceeds your carrier limit of %2$d KB. Remove or shrink an attachment and try again.</string>
     <string name="mms_error_recipient_limit_message">This message has %1$d recipients, exceeding your carrier limit of %2$d.</string>
+    <string name="mms_error_recipient_limit_generic_message">This message has more recipients than your carrier allows.</string>
     <string name="mms_error_http_gateway_message">Your carrier messaging service returned an error. Tap Retry when your mobile data connection is stable.</string>
     <string name="mms_error_http_gateway_code_message">Your carrier messaging service returned an error (code %1$d). Tap Retry when your mobile data connection is stable.</string>
     <string name="mms_error_transient_retry_message">The transfer was interrupted. Check your signal and mobile data, then tap Retry.</string>
