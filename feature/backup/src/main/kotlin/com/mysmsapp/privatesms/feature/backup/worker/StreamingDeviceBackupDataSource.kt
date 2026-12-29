@@ -5,7 +5,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 import android.content.Context
 import android.database.Cursor
 import android.provider.Telephony
-import android.util.Base64
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
@@ -111,6 +111,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import java.io.InputStream
+import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
 
 private const val MANUAL_RECURRING_PAGE_SIZE = 200
@@ -148,6 +149,8 @@ internal class StreamingDeviceBackupDataSource(
     private var cachedMmsAddressByThreadId: Map<Long, String>? = null
     private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
     private var cachedFinanceTransactions: List<FinanceTransactionRecord>? = null
+    private var capturedSmsWatermarkSummary: TelephonyWatermarkSummary? = null
+    private var capturedMmsWatermarkSummary: TelephonyWatermarkSummary? = null
 
     private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
         cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
@@ -234,6 +237,8 @@ internal class StreamingDeviceBackupDataSource(
         cachedFinanceTransactions = null
         cachedHiddenMetasByProtocol = null
         cachedSettings = null
+        capturedSmsWatermarkSummary = null
+        capturedMmsWatermarkSummary = null
         while (true) {
             val resource = openResources.poll() ?: break
             runCatching { resource.close() }
@@ -248,14 +253,18 @@ internal class StreamingDeviceBackupDataSource(
                 }
             val capturedAddressesByThreadId = HashMap<Long, String>()
             val batch = ArrayList<SmsRecordWithThread>(SMS_AUDIT_BATCH_SIZE)
+            var streamedCount = 0
+            var streamedMaxId = 0L
+            var streamedMaxDate = 0L
             for (item in stream.asSequence()) {
                 currentCoroutineContext().ensureActive()
+                streamedCount++
+                streamedMaxId = maxOf(streamedMaxId, item.record.providerMessageId ?: 0L)
+                streamedMaxDate = maxOf(streamedMaxDate, item.record.timestampEpochMs)
                 val threadId = item.threadId
                 if (threadId != null && threadId !in capturedAddressesByThreadId) {
                     val normalized = addressNormalizer.normalize(item.record.address)
-                    if (normalized.isNotEmpty()) {
-                        capturedAddressesByThreadId[threadId] = normalized
-                    }
+                    if (normalized.isNotEmpty()) capturedAddressesByThreadId[threadId] = normalized
                 }
                 batch.add(item)
                 if (batch.size >= SMS_AUDIT_BATCH_SIZE) {
@@ -286,6 +295,7 @@ internal class StreamingDeviceBackupDataSource(
             }
             cachedSmsAddressByThreadId = capturedAddressesByThreadId
             cachedNormalizedAddressByThreadId = null
+            capturedSmsWatermarkSummary = TelephonyWatermarkSummary(streamedCount, streamedMaxId, streamedMaxDate)
         }
 
     override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
@@ -297,8 +307,19 @@ internal class StreamingDeviceBackupDataSource(
         return flow {
             val capturedMmsAddressesByThreadId = HashMap<Long, String>()
             val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
+            var streamedCount = 0
+            var streamedMaxId = 0L
+            var streamedMaxDate = 0L
             for (record in stream.asSequence()) {
                 currentCoroutineContext().ensureActive()
+                streamedCount++
+                if (record.pdu.originalPduId > streamedMaxId) {
+                    streamedMaxId = record.pdu.originalPduId
+                }
+                val mmsDateMs = EpochMillis.fromMmsProvider(record.pdu.dateSeconds).value
+                if (mmsDateMs > streamedMaxDate) {
+                    streamedMaxDate = mmsDateMs
+                }
                 val threadId = record.pdu.originalThreadId
                 if (threadId > 0L) {
                     val key =
@@ -314,6 +335,12 @@ internal class StreamingDeviceBackupDataSource(
             }
             cachedMmsAddressByThreadId = capturedMmsAddressesByThreadId
             cachedNormalizedAddressByThreadId = null
+            capturedMmsWatermarkSummary =
+                TelephonyWatermarkSummary(
+                    count = streamedCount,
+                    maxId = streamedMaxId,
+                    maxDate = streamedMaxDate,
+                )
         }
     }
 
@@ -1219,7 +1246,7 @@ internal class StreamingDeviceBackupDataSource(
                 if (!computedSha256.equals(entity.sha256Hex, ignoreCase = true)) {
                     continue
                 }
-                val payloadBase64 = Base64.encodeToString(decryptedBytes, Base64.NO_WRAP)
+                val payloadBase64 = Base64.getEncoder().encodeToString(decryptedBytes)
                 emit(
                     PassbookReceiptAttachmentBackupRecord(
                         attachmentId = entity.attachmentId,
@@ -1365,6 +1392,48 @@ internal class StreamingDeviceBackupDataSource(
                 emit(entity.toSuppressionTombstoneRecord())
             }
         }
+
+    override suspend fun countPlaintextExportMessages(
+        includeMms: Boolean,
+        includeVaultAndTrash: Boolean,
+        dateRangeFilter: ExportDateRangeFilter?,
+        isRealVaultExportAuthorized: () -> Boolean,
+    ): Int {
+        currentCoroutineContext().ensureActive()
+        var total = BackupDeviceDataReader.countTelephonySmsMessages(context.contentResolver, dateRangeFilter)
+        if (includeMms && providerGateway != null) {
+            currentCoroutineContext().ensureActive()
+            total +=
+                StreamingDeviceBackupLightweightSupport.countTelephonyMmsMessages(
+                    contentResolver = context.contentResolver,
+                    dateRangeFilter = dateRangeFilter,
+                )
+        }
+        if (includeVaultAndTrash && isRealVaultExportAuthorized()) {
+            val (startEpochMs, endEpochMs) = dateRangeFilter?.normalizedBounds ?: (null to null)
+            val vaultDao = database.vaultTrashDao()
+            currentCoroutineContext().ensureActive()
+            if (isRealVaultExportAuthorized()) {
+                total += vaultDao.countHiddenSmsMessages(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
+            }
+            if (includeMms && isRealVaultExportAuthorized()) {
+                currentCoroutineContext().ensureActive()
+                total += vaultDao.countHiddenMmsMessages(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
+            }
+        }
+        return total
+    }
+
+    override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? =
+        StreamingDeviceBackupLightweightSupport.computeLightweightWatermark(
+            contentResolver = context.contentResolver,
+            database = database,
+            hasMmsGateway = providerGateway != null,
+            contentSelection = contentSelection,
+            loadSettings = ::loadSettings,
+            capturedSmsSummary = capturedSmsWatermarkSummary,
+            capturedMmsSummary = capturedMmsWatermarkSummary,
+        )
 
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100

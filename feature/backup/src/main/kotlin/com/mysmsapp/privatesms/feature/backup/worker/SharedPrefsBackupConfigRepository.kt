@@ -228,7 +228,27 @@ class SharedPrefsBackupConfigRepository(
             }
         }
         return try {
-            computeDefaultPreExportWatermark(nowEpochMs, contentSelection)
+            openStreamingBackupSource(nowEpochMs).use { dataSource ->
+                computeDefaultPreExportWatermark(dataSource, nowEpochMs, contentSelection)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    override suspend fun computeChangeWatermark(
+        nowEpochMs: Long,
+        contentSelection: BackupContentSelection,
+        dataSource: StreamingBackupDataSource,
+    ): String? {
+        if (watermarkProvider != null) {
+            return computePreExportChangeWatermark(nowEpochMs, contentSelection)
+        }
+        return try {
+            computeDefaultPreExportWatermark(dataSource, nowEpochMs, contentSelection)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
@@ -237,17 +257,21 @@ class SharedPrefsBackupConfigRepository(
     }
 
     private suspend fun computeDefaultPreExportWatermark(
+        dataSource: StreamingBackupDataSource,
         nowEpochMs: Long,
         contentSelection: BackupContentSelection,
-    ): String =
-        openStreamingBackupSource(nowEpochMs).use { dataSource ->
-            StreamingBackupWatermarkHasher.compute(
+    ): String? {
+        if (dataSource is StreamingDeviceBackupDataSource) {
+            return dataSource.computeLightweightChangeWatermark(contentSelection)
+        }
+        return dataSource.computeLightweightChangeWatermark(contentSelection)
+            ?: StreamingBackupWatermarkHasher.compute(
                 dataSource = dataSource,
                 json = json,
                 nowEpochMs = nowEpochMs,
                 contentSelection = contentSelection,
             )
-        }
+    }
 
     override fun getPassphraseChars(): CharArray {
         migrateLegacySecretsIfNeeded()

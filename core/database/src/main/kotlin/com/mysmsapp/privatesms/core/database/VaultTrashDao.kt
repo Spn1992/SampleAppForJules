@@ -451,6 +451,42 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
+        SELECT COUNT(*) FROM message_meta m
+        INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'SMS'
+          AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
+          AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
+        """,
+    )
+    suspend fun countHiddenSmsMessages(
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM message_meta m
+        INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'MMS'
+          AND (
+              :startEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
+          )
+          AND (
+              :endEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) <= :endEpochMs
+          )
+        """,
+    )
+    suspend fun countHiddenMmsMessages(
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int
+
+    @Query(
+        """
         SELECT * FROM message_meta
         WHERE storage_state = 'TRASH_OWNED'
           AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')

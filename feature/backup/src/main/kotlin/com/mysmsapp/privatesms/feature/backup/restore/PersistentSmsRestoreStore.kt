@@ -8,7 +8,6 @@ import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
-import android.util.Base64
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -168,6 +167,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -4041,8 +4041,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     private fun decodeAndVerifyReceiptBackupBytes(record: PassbookReceiptAttachmentBackupRecord): ByteArray? {
+        val normalizedBase64 = stripAsciiWhitespace(record.payloadBase64)
         val decodedBytes =
-            runCatching { Base64.decode(record.payloadBase64, Base64.DEFAULT) }.getOrNull() ?: return null
+            runCatching { Base64.getDecoder().decode(normalizedBase64) }.getOrNull() ?: return null
         if (decodedBytes.isEmpty() || decodedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES) {
             return null
         }
@@ -4054,6 +4055,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
         return decodedBytes
     }
+
+    private fun stripAsciiWhitespace(input: String): String {
+        val hasWhitespace = input.any { isAsciiWhitespace(it) }
+        if (!hasWhitespace) return input
+        return buildString(input.length) {
+            for (ch in input) {
+                if (!isAsciiWhitespace(ch)) {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    private fun isAsciiWhitespace(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
 
     override suspend fun restorePassbookSmartRemindersBatch(
         reminders: List<PassbookSmartReminderBackupRecord>,
