@@ -4,6 +4,9 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.GroupedCandidateScanCursor
+import com.mysmsapp.privatesms.core.database.GroupedFilterQuerySpec
+import com.mysmsapp.privatesms.core.database.GroupedFilterSearchSqlBuilder
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ProviderBackedConversationSearchRow
@@ -1224,6 +1227,12 @@ class MessageSearchRepository private constructor(
         }
     }
 
+    private data class GroupedSearchPageFetchResult(
+        val rows: List<ProviderBackedConversationSearchRow>,
+        val chunksScanned: Int,
+        val exhausted: Boolean,
+    )
+
     private suspend fun fetchBoundedGroupedSearchPage(
         boundedDao: BoundedMessageQueryDao,
         ftsMatchExpression: String?,
@@ -1232,7 +1241,8 @@ class MessageSearchRepository private constructor(
         cursorTimestamp: Long?,
         cursorThreadId: Long,
         pageSize: Int,
-    ): List<ProviderBackedConversationSearchRow> {
+        remainingScanBudget: Int,
+    ): GroupedSearchPageFetchResult {
         val isAsc = sortOrder == SearchSortOrder.OLDEST_FIRST
         if (ftsMatchExpression != null) {
             val query =
@@ -1241,67 +1251,194 @@ class MessageSearchRepository private constructor(
                 } else {
                     boundedDao::searchProviderBackedFtsGroupedPageDesc
                 }
-            return invokeFtsWithBodyQuery(query, ftsMatchExpression, params, cursorTimestamp, cursorThreadId, pageSize)
+            val rows = invokeFtsWithBodyQuery(query, ftsMatchExpression, params, cursorTimestamp, cursorThreadId, pageSize)
+            return GroupedSearchPageFetchResult(
+                rows = rows,
+                chunksScanned = 1,
+                exhausted = rows.size < pageSize,
+            )
         }
-        return fetchBoundedGroupedFilteredPage(
+        return fetchTwoPhaseGroupedFilteredPage(
             boundedDao = boundedDao,
             params = params,
-            useFullBody = params.amountOnly || params.linksOnly,
             isAsc = isAsc,
             cursorTimestamp = cursorTimestamp,
             cursorThreadId = cursorThreadId,
             pageSize = pageSize,
+            remainingScanBudget = remainingScanBudget,
         )
     }
 
-    private suspend fun fetchBoundedGroupedFilteredPage(
+    private data class Phase1CandidateScanState(
+        val candidatesByThreadId: LinkedHashMap<Long, MessageMetaEntity>,
+        var scanCursorTs: Long?,
+        var scanCursorMetaId: Long? = null,
+        var boundaryTimestampMillis: Long? = null,
+        var chunksScanned: Int = 0,
+        var sawRowBeyondBoundary: Boolean = false,
+        var reachedEof: Boolean = false,
+    )
+
+    private fun absorbGroupedCandidateChunk(
+        chunk: List<MessageMetaEntity>,
+        pageSize: Int,
+        state: Phase1CandidateScanState,
+    ) {
+        for (row in chunk) {
+            val boundary = state.boundaryTimestampMillis
+            if (boundary != null && row.timestampMillis != boundary) {
+                state.sawRowBeyondBoundary = true
+                return
+            }
+            state.candidatesByThreadId.putIfAbsent(row.threadId, row)
+            if (boundary == null && state.candidatesByThreadId.size >= pageSize) {
+                state.boundaryTimestampMillis = row.timestampMillis
+            }
+        }
+    }
+
+    private suspend fun scanPhase1GroupedCandidates(
         boundedDao: BoundedMessageQueryDao,
-        params: BoundedSqlFilterParams,
-        useFullBody: Boolean,
+        spec: GroupedFilterQuerySpec,
         isAsc: Boolean,
         cursorTimestamp: Long?,
         cursorThreadId: Long,
         pageSize: Int,
-    ): List<ProviderBackedConversationSearchRow> {
-        val isOutbound = params.isOutbound
-        return when {
-            useFullBody && isOutbound != null -> {
-                val query =
-                    if (isAsc) {
-                        boundedDao::queryProviderBackedOutboundFilteredWithBodyGroupedPageAsc
-                    } else {
-                        boundedDao::queryProviderBackedOutboundFilteredWithBodyGroupedPageDesc
-                    }
-                invokeOutboundWithBodyQuery(query, isOutbound, params, cursorTimestamp, cursorThreadId, pageSize)
+        remainingScanBudget: Int,
+    ): Phase1CandidateScanState {
+        val chunkSize = maxOf(pageSize * 2, GROUPED_CANDIDATE_MIN_CHUNK_SIZE)
+        val state =
+            Phase1CandidateScanState(
+                candidatesByThreadId = LinkedHashMap(pageSize * 2),
+                scanCursorTs = cursorTimestamp,
+            )
+        while (state.chunksScanned < remainingScanBudget) {
+            state.chunksScanned++
+            val chunk =
+                boundedDao.queryProviderBackedGroupedCandidatesRaw(
+                    GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                        spec = spec,
+                        cursor =
+                            GroupedCandidateScanCursor(
+                                isAsc = isAsc,
+                                pageCursorTimestampMillis = cursorTimestamp,
+                                pageCursorThreadId = cursorThreadId,
+                                scanCursorTimestampMillis = state.scanCursorTs,
+                                scanCursorMessageMetaId = state.scanCursorMetaId,
+                                limit = chunkSize,
+                            ),
+                    ),
+                )
+            if (chunk.isEmpty()) {
+                state.reachedEof = true
+                break
             }
-            useFullBody -> {
-                val query =
-                    if (isAsc) {
-                        boundedDao::queryProviderBackedFilteredWithBodyGroupedPageAsc
-                    } else {
-                        boundedDao::queryProviderBackedFilteredWithBodyGroupedPageDesc
-                    }
-                invokeFilteredWithBodyQuery(query, params, cursorTimestamp, cursorThreadId, pageSize)
+            absorbGroupedCandidateChunk(chunk, pageSize, state)
+            if (state.sawRowBeyondBoundary) break
+            val last = chunk.last()
+            val stalled = state.scanCursorTs == last.timestampMillis && state.scanCursorMetaId == last.messageMetaId
+            if (chunk.size < chunkSize || stalled) {
+                state.reachedEof = true
+                break
             }
-            isOutbound != null -> {
-                val query =
-                    if (isAsc) {
-                        boundedDao::queryProviderBackedOutboundFilteredGroupedPageAsc
-                    } else {
-                        boundedDao::queryProviderBackedOutboundFilteredGroupedPageDesc
-                    }
-                invokeOutboundMetadataQuery(query, isOutbound, params, cursorTimestamp, cursorThreadId, pageSize)
+            state.scanCursorTs = last.timestampMillis
+            state.scanCursorMetaId = last.messageMetaId
+        }
+        return state
+    }
+
+    private suspend fun fetchTwoPhaseGroupedFilteredPage(
+        boundedDao: BoundedMessageQueryDao,
+        params: BoundedSqlFilterParams,
+        isAsc: Boolean,
+        cursorTimestamp: Long?,
+        cursorThreadId: Long,
+        pageSize: Int,
+        remainingScanBudget: Int,
+    ): GroupedSearchPageFetchResult {
+        val spec = params.toGroupedFilterQuerySpec()
+        val state =
+            scanPhase1GroupedCandidates(
+                boundedDao = boundedDao,
+                spec = spec,
+                isAsc = isAsc,
+                cursorTimestamp = cursorTimestamp,
+                cursorThreadId = cursorThreadId,
+                pageSize = pageSize,
+                remainingScanBudget = remainingScanBudget,
+            )
+        if (state.candidatesByThreadId.isEmpty()) {
+            return GroupedSearchPageFetchResult(
+                rows = emptyList(),
+                chunksScanned = state.chunksScanned,
+                exhausted = state.reachedEof,
+            )
+        }
+        val sortedCandidates = sortGroupedCandidates(state.candidatesByThreadId.values, isAsc)
+        val winning = sortedCandidates.take(pageSize)
+        val countByThreadId = fetchBatchedGroupedMatchCounts(boundedDao, spec, winning.map { it.threadId })
+        val rows =
+            winning.map { representative ->
+                ProviderBackedConversationSearchRow(
+                    representative = representative,
+                    matchCount = countByThreadId[representative.threadId] ?: 1,
+                    groupTimestampMillis = representative.timestampMillis,
+                )
             }
-            else -> {
-                val query =
-                    if (isAsc) {
-                        boundedDao::queryProviderBackedFilteredGroupedPageAsc
-                    } else {
-                        boundedDao::queryProviderBackedFilteredGroupedPageDesc
-                    }
-                invokeFilteredMetadataQuery(query, params, cursorTimestamp, cursorThreadId, pageSize)
+        val hasMoreBeyondPage = sortedCandidates.size > pageSize || state.sawRowBeyondBoundary || !state.reachedEof
+        return GroupedSearchPageFetchResult(
+            rows = rows,
+            chunksScanned = state.chunksScanned,
+            exhausted = !hasMoreBeyondPage,
+        )
+    }
+
+    private fun BoundedSqlFilterParams.toGroupedFilterQuerySpec(): GroupedFilterQuerySpec =
+        GroupedFilterQuerySpec(
+            minTimestampMillis = minTimestampMillis,
+            maxTimestampMillis = maxTimestampMillis,
+            simSlot = simSlot,
+            hasFallbackSubIds = hasFallbackSubIds,
+            fallbackSubIds = fallbackSubIds,
+            attachmentsOnly = attachmentsOnly,
+            imagesOnly = imagesOnly,
+            unreadOnly = unreadOnly,
+            contactFilterPattern = contactFilterPattern,
+            isOutbound = isOutbound,
+            amountOnly = amountOnly,
+            linksOnly = linksOnly,
+            category = category,
+            customFolderName = customFolderName,
+            starredOnly = starredOnly,
+        )
+
+    private fun sortGroupedCandidates(
+        candidates: Collection<MessageMetaEntity>,
+        isAsc: Boolean,
+    ): List<MessageMetaEntity> =
+        if (isAsc) {
+            candidates.sortedWith(compareBy<MessageMetaEntity> { it.timestampMillis }.thenBy { it.threadId })
+        } else {
+            candidates.sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.threadId })
+        }
+
+    private suspend fun fetchBatchedGroupedMatchCounts(
+        boundedDao: BoundedMessageQueryDao,
+        spec: GroupedFilterQuerySpec,
+        threadIds: List<Long>,
+    ): Map<Long, Int> {
+        if (threadIds.isEmpty()) return emptyMap()
+        val counts = HashMap<Long, Int>(threadIds.size)
+        for (chunk in threadIds.chunked(AUDIT_QUERY_CHUNK_SIZE)) {
+            val rows =
+                boundedDao.countProviderBackedGroupedMatchesRaw(
+                    GroupedFilterSearchSqlBuilder.buildBatchedMatchCountQuery(spec, chunk),
+                )
+            for (row in rows) {
+                counts[row.threadId] = row.matchCount
             }
         }
+        return counts
     }
 
     private suspend fun fetchBoundedThreadPage(
@@ -1690,6 +1827,41 @@ class MessageSearchRepository private constructor(
         return true
     }
 
+    private fun advanceGroupedCursor(
+        rawPage: List<ProviderBackedConversationSearchRow>,
+        lastProcessedIndex: Int,
+        exhausted: Boolean,
+        pageSize: Int,
+        collectedSize: Int,
+        scannedPages: Int,
+        maxScannedPages: Int,
+        state: BoundedScanCursorState,
+    ): Boolean {
+        if (lastProcessedIndex in 0 until rawPage.lastIndex) {
+            val stoppedAt = rawPage[lastProcessedIndex]
+            state.hasMore = true
+            state.nextCursorTimestamp = stoppedAt.groupTimestampMillis
+            state.nextCursorMetaId = stoppedAt.representative.threadId
+            return false
+        }
+        if (exhausted) return false
+        val last = rawPage.last()
+        val lastTimestamp = last.groupTimestampMillis
+        val lastThreadId = last.representative.threadId
+        if (state.cursorTimestamp == lastTimestamp && state.cursorMetaId == lastThreadId) {
+            return false
+        }
+        state.cursorTimestamp = lastTimestamp
+        state.cursorMetaId = lastThreadId
+        if (collectedSize >= pageSize || scannedPages >= maxScannedPages) {
+            state.hasMore = true
+            state.nextCursorTimestamp = state.cursorTimestamp
+            state.nextCursorMetaId = state.cursorMetaId
+            return false
+        }
+        return true
+    }
+
     private suspend fun executeBoundedRowSearch(
         filters: SearchFilterCriteria,
         minTimestampMillis: Long?,
@@ -1788,8 +1960,8 @@ class MessageSearchRepository private constructor(
         var scannedPages = 0
 
         while (collected.size < pageSize && scannedPages < maxScannedPages) {
-            scannedPages++
-            val rawPage =
+            val remainingBudget = (maxScannedPages - scannedPages).coerceAtLeast(1)
+            val fetchResult =
                 fetchBoundedGroupedSearchPage(
                     boundedDao = boundedDao,
                     ftsMatchExpression = ftsMatchExpression,
@@ -1798,7 +1970,10 @@ class MessageSearchRepository private constructor(
                     cursorTimestamp = scanState.cursorTimestamp,
                     cursorThreadId = scanState.cursorMetaId,
                     pageSize = pageSize,
+                    remainingScanBudget = remainingBudget,
                 )
+            scannedPages += fetchResult.chunksScanned
+            val rawPage = fetchResult.rows
             if (rawPage.isEmpty()) break
 
             val lastProcessedIndex =
@@ -1817,16 +1992,15 @@ class MessageSearchRepository private constructor(
                     pageSize = pageSize,
                     collected = collected,
                 )
-            if (!advanceBoundedCursor(
+            if (!advanceGroupedCursor(
                     rawPage = rawPage,
                     lastProcessedIndex = lastProcessedIndex,
+                    exhausted = fetchResult.exhausted,
                     pageSize = pageSize,
                     collectedSize = collected.size,
                     scannedPages = scannedPages,
                     maxScannedPages = maxScannedPages,
                     state = scanState,
-                    timestampOf = { it.groupTimestampMillis },
-                    tieBreakerIdOf = { it.representative.threadId },
                 )
             ) {
                 break
@@ -2974,6 +3148,7 @@ class MessageSearchRepository private constructor(
         private const val THREAD_KEY_PREFIX = "thread:"
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
         private const val AUDIT_QUERY_CHUNK_SIZE = 500
+        private const val GROUPED_CANDIDATE_MIN_CHUNK_SIZE = 60
         private const val ASCII_MAX_CODE = 128
         private const val MAX_RECENT_QUERIES = 10
         private const val MMS_VIDEO_MARKER = "mms video"
