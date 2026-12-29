@@ -6,21 +6,27 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.RecurringCadenceDebitProjection
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
@@ -3148,6 +3154,10 @@ data class PassbookUiState(
     val manualAccounts: List<PassbookManualAccount> = emptyList(),
     val netWorthSnapshots: List<PassbookNetWorthSnapshot> = emptyList(),
     val csvImportState: CsvImportUiState = CsvImportUiState(),
+    val customSmsParserRules: List<CustomSmsParserRule> = emptyList(),
+    val uncapturedSenderGroups: List<UncapturedSenderGroup> = emptyList(),
+    val recentLocalSmsForTester: List<PassbookSmsRecord> = emptyList(),
+    val isLoadingCustomSmsDiagnostics: Boolean = false,
     internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
@@ -3545,6 +3555,8 @@ class PassbookViewModel(
     private val csvImportStore: PassbookCsvImportStore = InMemoryPassbookCsvImportStore(),
     private val manualRecurringStore: PassbookManualRecurringStore = InMemoryPassbookManualRecurringStore(),
     private val receiptAttachmentRepository: PassbookReceiptAttachmentRepository? = null,
+    private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
+    private val scopedInboxRepository: ScopedInboxRepository? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -3564,6 +3576,8 @@ class PassbookViewModel(
         csvImportStore: PassbookCsvImportStore,
         manualRecurringStore: PassbookManualRecurringStore,
         receiptAttachmentRepository: PassbookReceiptAttachmentRepository,
+        customSmsParserRuleRepository: CustomSmsParserRuleRepository,
+        scopedInboxRepository: ScopedInboxRepository,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -3585,6 +3599,8 @@ class PassbookViewModel(
         csvImportStore = csvImportStore,
         manualRecurringStore = manualRecurringStore,
         receiptAttachmentRepository = receiptAttachmentRepository,
+        customSmsParserRuleRepository = customSmsParserRuleRepository,
+        scopedInboxRepository = scopedInboxRepository,
     )
 
     private data class LedgerTimeConfig(
@@ -3682,6 +3698,7 @@ class PassbookViewModel(
     private var fullSettledExportCountJob: Job? = null
     private var csvImportLoadJob: Job? = null
     private var csvMappingPreviewJob: Job? = null
+    private var customSmsDiagnosticsJob: Job? = null
 
     @Volatile
     internal var cachedCsvImportRecords: List<CsvStreamRecord> = emptyList()
@@ -3781,6 +3798,7 @@ class PassbookViewModel(
     init {
         observeAuthState()
         observeAuxiliaryStores()
+        observeCustomSmsParserRules()
         observePassbookPrivacyPreferences()
         observeLocalSummaryAdjustments()
         observeCardBillReminders()
@@ -3883,18 +3901,24 @@ class PassbookViewModel(
         }
     }
 
+    private fun cancelJobsOnFinanceLock() {
+        ledgerLoadJob?.cancel()
+        ledgerLoadJob = null
+        allMessagesLoadJob?.cancel()
+        sourceSmsLookupJob?.cancel()
+        fullSettledExportCountJob?.cancel()
+        fullSettledExportCountJob = null
+        customSmsDiagnosticsJob?.cancel()
+        customSmsDiagnosticsJob = null
+        clearCsvImportSession()
+    }
+
     private fun applyAuthStateUpdate(
         lockEnabled: Boolean,
         locked: Boolean,
     ) {
         if (locked) {
-            ledgerLoadJob?.cancel()
-            ledgerLoadJob = null
-            allMessagesLoadJob?.cancel()
-            sourceSmsLookupJob?.cancel()
-            fullSettledExportCountJob?.cancel()
-            fullSettledExportCountJob = null
-            clearCsvImportSession()
+            cancelJobsOnFinanceLock()
         }
         val shouldStartLedger = !locked && repository != null && ledgerLoadJob?.isActive != true
         val shouldShowLoadingOnUnlock = shouldStartLedger && !baseSummaryFlow.value.isHydrated
@@ -3919,6 +3943,9 @@ class PassbookViewModel(
                     highlightedSmsId = null,
                     showExportCsvDialog = false,
                     fullSettledExportCount = null,
+                    uncapturedSenderGroups = emptyList(),
+                    recentLocalSmsForTester = emptyList(),
+                    isLoadingCustomSmsDiagnostics = false,
                     csvImportState =
                         current.csvImportState.copy(
                             isSheetVisible = false,
@@ -8666,9 +8693,152 @@ class PassbookViewModel(
         }
     }
 
+    private fun observeCustomSmsParserRules() {
+        val ruleRepo = customSmsParserRuleRepository ?: return
+        viewModelScope.launch {
+            ruleRepo.observeAllRules().collect { rules ->
+                engine.setCustomSmsRules(rules.filter { it.enabled })
+                _uiState.update { current ->
+                    current.copy(customSmsParserRules = rules)
+                }
+            }
+        }
+    }
+
+    fun refreshCustomSmsDiagnostics() {
+        if (_uiState.value.isFinanceLocked) return
+        customSmsDiagnosticsJob?.cancel()
+        customSmsDiagnosticsJob =
+            viewModelScope.launch {
+                _uiState.update { it.copy(isLoadingCustomSmsDiagnostics = true) }
+                val messages =
+                    withContext(ioDispatcher) {
+                        repository?.getAllMessagesSnapshot() ?: _uiState.value.messages
+                    }
+                val (groups, recentSms) =
+                    withContext(defaultDispatcher) {
+                        val uncaptured = engine.findUncapturedSenderGroups(messages)
+                        val recent =
+                            messages
+                                .sortedByDescending { it.timestampEpochMillis }
+                                .take(MAX_RECENT_LOCAL_SMS_FOR_TESTER)
+                        uncaptured to recent
+                    }
+                if (!_uiState.value.isFinanceLocked) {
+                    _uiState.update { current ->
+                        current.copy(
+                            uncapturedSenderGroups = groups,
+                            recentLocalSmsForTester = recentSms,
+                            isLoadingCustomSmsDiagnostics = false,
+                        )
+                    }
+                }
+            }
+    }
+
+    fun diagnoseSms(
+        sender: String,
+        body: String,
+        overrideRules: List<CustomSmsParserRule>? = null,
+    ): SmsExtractionDiagnostic {
+        val now = System.currentTimeMillis()
+        if (_uiState.value.isFinanceLocked) {
+            return engine.diagnoseSms(
+                sms = PassbookSmsRecord(smsId = "tester_locked", senderAddress = "", body = "", timestampEpochMillis = now),
+                overrideCustomRules = emptyList(),
+            )
+        }
+        return engine.diagnoseSms(
+            sms =
+                PassbookSmsRecord(
+                    smsId = "tester_preview",
+                    senderAddress = sender,
+                    body = body,
+                    timestampEpochMillis = now,
+                ),
+            overrideCustomRules = overrideRules,
+        )
+    }
+
+    fun saveCustomSmsParserRule(
+        rule: CustomSmsParserRule,
+        onResult: (CustomSmsParserRuleSaveResult) -> Unit = {},
+    ) {
+        if (_uiState.value.isFinanceLocked) return
+        val ruleRepo = customSmsParserRuleRepository
+        if (ruleRepo == null) {
+            val sanitized = rule.sanitized()
+            val error = sanitized.validate()
+            if (error != null) {
+                onResult(CustomSmsParserRuleSaveResult.Invalid(error))
+                return
+            }
+            val existing = _uiState.value.customSmsParserRules
+            val updated = existing.filterNot { it.ruleId == sanitized.ruleId } + sanitized
+            engine.setCustomSmsRules(updated.filter { it.enabled })
+            _uiState.update { it.copy(customSmsParserRules = updated) }
+            refreshCustomSmsDiagnostics()
+            onResult(CustomSmsParserRuleSaveResult.Saved(sanitized))
+            return
+        }
+        viewModelScope.launch {
+            val result =
+                withContext(ioDispatcher) {
+                    ruleRepo.saveRule(rule)
+                }
+            if (result is CustomSmsParserRuleSaveResult.Saved) {
+                refreshCustomSmsDiagnostics()
+            }
+            onResult(result)
+        }
+    }
+
+    fun toggleCustomSmsParserRule(
+        ruleId: String,
+        enabled: Boolean,
+    ) {
+        if (_uiState.value.isFinanceLocked) return
+        val ruleRepo = customSmsParserRuleRepository
+        if (ruleRepo == null) {
+            val updated =
+                _uiState.value.customSmsParserRules.map { rule ->
+                    if (rule.ruleId == ruleId) rule.copy(enabled = enabled) else rule
+                }
+            engine.setCustomSmsRules(updated.filter { it.enabled })
+            _uiState.update { it.copy(customSmsParserRules = updated) }
+            refreshCustomSmsDiagnostics()
+            return
+        }
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                ruleRepo.setRuleEnabled(ruleId = ruleId, enabled = enabled)
+            }
+            refreshCustomSmsDiagnostics()
+        }
+    }
+
+    fun deleteCustomSmsParserRule(ruleId: String) {
+        if (_uiState.value.isFinanceLocked) return
+        val ruleRepo = customSmsParserRuleRepository
+        if (ruleRepo == null) {
+            val updated = _uiState.value.customSmsParserRules.filterNot { it.ruleId == ruleId }
+            engine.setCustomSmsRules(updated.filter { it.enabled })
+            _uiState.update { it.copy(customSmsParserRules = updated) }
+            refreshCustomSmsDiagnostics()
+            return
+        }
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                ruleRepo.deleteRule(ruleId)
+            }
+            refreshCustomSmsDiagnostics()
+        }
+    }
+
     companion object {
         const val LOAD_ERROR_MESSAGE = "Could not load passbook transactions. Tap Retry to try again."
         const val DEFAULT_LEDGER_DEBOUNCE_MILLIS: Long = 50L
+        private const val MAX_RECENT_LOCAL_SMS_FOR_TESTER: Int = 30
         private const val MONTH_TREND_LOOKBACK_OFFSET: Long =
             (PassbookSpendTrendComparison.MAX_TREND_MONTHS - 1).toLong()
         internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L

@@ -1108,18 +1108,44 @@ class ScopedInboxRepository(
         }
     }
 
+    /**
+     * Rebuilds the derived Passbook ledger after custom SMS parser rules are created, edited,
+     * toggled, or deleted so matching historical local SMS backfill automatically while
+     * preserving non-overridable TRAI `-P`, phishing, and OTP guards.
+     */
+    suspend fun rebuildPassbookForCustomRules(nowEpochMs: Long = System.currentTimeMillis()) {
+        val enabledRules = database.customSmsParserRuleDao().getEnabledSnapshot().map { it.toDomain() }
+        passbookLedgerEngine.setCustomSmsRules(enabledRules)
+        rebuildPassbookDerivedLedger(nowEpochMs)
+    }
+
     private suspend fun rebuildPassbookDerivedLedger(nowEpochMs: Long) {
         passbookRepository.pruneHiddenSuppressedMessages()
         val financialMessages = passbookRepository.getFinancialEligibleMessagesSnapshot()
+        val combinedMessages =
+            if (passbookLedgerEngine.hasActiveCustomSmsRules()) {
+                val byId = LinkedHashMap<String, PassbookSmsRecord>(financialMessages.size)
+                for (msg in financialMessages) {
+                    byId[msg.smsId] = msg
+                }
+                for (msg in passbookRepository.getAllMessagesSnapshot()) {
+                    if (msg.smsId !in byId && passbookLedgerEngine.matchesAnyCustomSmsRuleSender(msg.senderAddress)) {
+                        byId[msg.smsId] = msg
+                    }
+                }
+                byId.values.toList()
+            } else {
+                financialMessages
+            }
         val overrides = passbookRepository.getUserOverridesSnapshot()
         val persistedAccounts = passbookRepository.getAccountsSnapshot()
-        val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
+        val referenceTime = combinedMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
         val summary =
             passbookLedgerEngine.processCorpus(
-                messages = financialMessages,
+                messages = combinedMessages,
                 userOverrides = overrides,
                 referenceTimeEpochMillis = referenceTime,
-                alreadyGated = true,
+                alreadyGated = !passbookLedgerEngine.hasActiveCustomSmsRules(),
                 persistedAccounts = persistedAccounts,
             )
         passbookRepository.persistDerivedLedgerOnly(

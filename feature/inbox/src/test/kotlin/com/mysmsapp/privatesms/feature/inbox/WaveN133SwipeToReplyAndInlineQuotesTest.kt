@@ -1003,12 +1003,10 @@ private fun createTestScheduledDispatcher(
     lateinit var coordinator: DirectBootScheduleCoordinator
     val dispatcherCtor =
         ScheduledSmsRadioDispatcher::class.java.constructors.first { ctor ->
-            !ctor.isSynthetic &&
-                ctor.parameterCount >= 12 &&
-                ctor.parameterTypes[9] == CoroutineDispatcher::class.java
+            ctor.parameterCount == 18 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
         }
-    val requiredArgs =
-        arrayOf<Any?>(
+    val dispatcher =
+        dispatcherCtor.newInstance(
             context,
             ledgerProvider,
             directBootIndexStore,
@@ -1021,10 +1019,12 @@ private fun createTestScheduledDispatcher(
             Dispatchers.Unconfined,
             TelephonyMetadataPreferenceReader.defaultDisabled(),
             EmptyActiveSimProvider,
-        )
-    val dispatcher =
-        dispatcherCtor.newInstance(
-            *Array<Any?>(dispatcherCtor.parameterCount) { index -> requiredArgs.getOrNull(index) },
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ) as ScheduledSmsRadioDispatcher
     coordinator =
         createTestScheduleCoordinator(
@@ -1060,9 +1060,7 @@ private fun createTestScheduleCoordinator(
 ): DirectBootScheduleCoordinator {
     val coordinatorCtor =
         DirectBootScheduleCoordinator::class.java.constructors.first { ctor ->
-            !ctor.isSynthetic &&
-                ctor.parameterCount >= 11 &&
-                ctor.parameterTypes[9] == CoroutineDispatcher::class.java
+            ctor.parameterCount == 11 && ctor.parameterTypes[9] == CoroutineDispatcher::class.java
         }
     val userUnlockedChecker =
         object : UserUnlockedChecker {
@@ -1077,22 +1075,18 @@ private fun createTestScheduleCoordinator(
 
             override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
         }
-    val requiredArgs =
-        arrayOf<Any?>(
-            context,
-            directBootIndexStore,
-            notificationHelper,
-            exactAlarmCapability,
-            userUnlockedChecker,
-            fallbackWorkScheduler,
-            Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
-            Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
-            Provider { dispatcher },
-            Dispatchers.Unconfined,
-            { ZoneId.systemDefault() },
-        )
     return coordinatorCtor.newInstance(
-        *Array<Any?>(coordinatorCtor.parameterCount) { index -> requiredArgs.getOrNull(index) },
+        context,
+        directBootIndexStore,
+        notificationHelper,
+        exactAlarmCapability,
+        userUnlockedChecker,
+        fallbackWorkScheduler,
+        Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+        Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+        Provider { dispatcher },
+        Dispatchers.Unconfined,
+        { ZoneId.systemDefault() },
     ) as DirectBootScheduleCoordinator
 }
 

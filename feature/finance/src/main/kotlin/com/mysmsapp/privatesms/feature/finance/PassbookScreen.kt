@@ -7828,6 +7828,22 @@ private fun PassbookMerchantRulesSheetHost(
 ) {
     val context = LocalContext.current
     val summary = state.summary
+    val customSmsRulesCallbacks = LocalPassbookCustomSmsRulesCallbacks.current
+    var showCustomSmsRulesSheet by remember { mutableStateOf(false) }
+    val activeCustomCallbacks =
+        resolveActiveCustomSmsRulesCallbacks(
+            showSheet = showCustomSmsRulesSheet,
+            isFinanceLocked = state.isFinanceLocked,
+            callbacks = customSmsRulesCallbacks,
+        )
+    if (activeCustomCallbacks != null) {
+        PassbookCustomSmsRulesSheetHost(
+            state = state,
+            callbacks = activeCustomCallbacks,
+            onDismiss = { showCustomSmsRulesSheet = false },
+        )
+        return
+    }
     val effectiveOnSaveMerchantRule: (
         String,
         PassbookMerchantRuleMatchMode,
@@ -7946,6 +7962,7 @@ private fun PassbookMerchantRulesSheetHost(
                 preview.allConflictingTransactionIds.size
             }
         },
+        onOpenCustomSmsParserRules = customSmsRulesCallbacks?.let { { showCustomSmsRulesSheet = true } },
         onDismiss = onDismiss,
     )
 }

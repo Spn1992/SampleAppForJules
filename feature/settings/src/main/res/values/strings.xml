@@ -1484,4 +1484,38 @@
     </plurals>
     <string name="private_vault_export_aborted_locked">Private Vault locked before export could finish. Nothing was written.</string>
     <string name="private_vault_export_failed">Could not export selected messages. Please try again.</string>
+
+    <!-- Wave N1054: Offline SMS Parser Tester in System Health -->
+    <string name="settings_health_sms_parser_tester_action">Test SMS parser offline</string>
+    <string name="settings_health_sms_parser_tester_subtitle">Inspect why a local SMS was or wasn’t captured by Passbook, and add custom sender rules offline.</string>
+    <string name="settings_sms_parser_tester_title">Offline SMS parser tester</string>
+    <string name="settings_sms_parser_tester_subtitle">Runs the offline spam/phishing scorer, built-in financial extractor, and your encrypted custom sender rules locally on device.</string>
+    <string name="settings_sms_parser_tester_locked_message">Passbook finance lock is active. Unlock Passbook first to inspect local SMS messages or create custom parser rules.</string>
+    <string name="settings_sms_parser_tester_pick_recent">Pick a recent local SMS</string>
+    <string name="settings_sms_parser_tester_sender_label">Sender header</string>
+    <string name="settings_sms_parser_tester_sender_placeholder">e.g. AD-COOPBK-T</string>
+    <string name="settings_sms_parser_tester_body_label">SMS text</string>
+    <string name="settings_sms_parser_tester_body_placeholder">Paste SMS text to test offline…</string>
+    <string name="settings_sms_parser_tester_run_action">Run offline test</string>
+    <string name="settings_sms_parser_tester_verdict_built_in">Parsed by built-in rules</string>
+    <string name="settings_sms_parser_tester_verdict_custom">Parsed by custom rule</string>
+    <string name="settings_sms_parser_tester_verdict_rejected">Not captured</string>
+    <string name="settings_sms_parser_tester_candidates_label">Detected numeric tokens</string>
+    <string name="settings_sms_parser_tester_guard_note">Blocked by offline safety guard (TRAI -P promotional header, phishing, or OTP). Custom rules cannot bypass this guard.</string>
+    <string name="settings_sms_parser_tester_create_rule_action">Create custom rule</string>
+    <string name="settings_sms_parser_tester_save_rule_action">Save custom rule</string>
+    <string name="settings_sms_parser_tester_rule_saved_feedback">Custom rule saved and Passbook refreshed offline.</string>
+    <string name="settings_sms_parser_tester_close_action">Close</string>
+    <string name="settings_sms_parser_tester_debit_keywords_label">Debit keywords (comma-separated)</string>
+    <string name="settings_sms_parser_tester_credit_keywords_label">Credit keywords (comma-separated)</string>
+    <string name="settings_sms_parser_tester_reason_trai_promo">Blocked: TRAI -P promotional header</string>
+    <string name="settings_sms_parser_tester_reason_phishing">Blocked: Flagged as phishing or scam</string>
+    <string name="settings_sms_parser_tester_reason_otp">Ignored: OTP or verification code</string>
+    <string name="settings_sms_parser_tester_reason_promo_copy">Ignored: Promotional or marketing copy</string>
+    <string name="settings_sms_parser_tester_reason_failed">Ignored: Failed or declined transaction</string>
+    <string name="settings_sms_parser_tester_reason_missing_currency">Missing recognized currency token</string>
+    <string name="settings_sms_parser_tester_reason_missing_verb">Missing debit or credit keyword</string>
+    <string name="settings_sms_parser_tester_reason_missing_amount">No valid transaction amount detected</string>
+    <string name="settings_sms_parser_tester_reason_scorer_excluded">Excluded as promotional or spam</string>
+    <string name="settings_sms_parser_tester_reason_empty">Empty SMS body</string>
 </resources>

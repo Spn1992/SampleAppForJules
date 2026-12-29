@@ -376,10 +376,22 @@ internal fun FinancePassbookSection(
             )
         }
 
+    val customSmsRulesCallbacks =
+        remember(passbookViewModel) {
+            com.mysmsapp.privatesms.feature.finance.PassbookCustomSmsRulesCallbacks(
+                onRefreshDiagnostics = passbookViewModel::refreshCustomSmsDiagnostics,
+                onDiagnoseSms = passbookViewModel::diagnoseSms,
+                onSaveRule = passbookViewModel::saveCustomSmsParserRule,
+                onToggleRule = passbookViewModel::toggleCustomSmsParserRule,
+                onDeleteRule = passbookViewModel::deleteCustomSmsParserRule,
+            )
+        }
+
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
             LocalPassbookReceiptHostCallbacks provides receiptHostCallbacks,
             LocalPassbookReceiptPickerGraceCallbacks provides receiptPickerGraceCallbacks,
+            com.mysmsapp.privatesms.feature.finance.LocalPassbookCustomSmsRulesCallbacks provides customSmsRulesCallbacks,
         ) {
             PassbookScreen(
                 state = passbookState,
