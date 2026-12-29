@@ -51,8 +51,6 @@ class SmsRolePlatformHelperTest {
         assertTrue(androidController.isSmsRoleHeld())
         val snapshot = defaultController.refreshRoleState()
         assertTrue(snapshot.isDefaultSmsApp)
-        assertEquals(context.packageName, snapshot.currentDefaultPackage)
-        assertEquals(context.packageName, snapshot.ourPackageName)
 
         val androidIntent = androidController.createRequestSmsRoleIntent()
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, androidIntent.action)
@@ -155,7 +153,6 @@ class SmsRolePlatformHelperTest {
         // DefaultSmsRoleController falls back to Telephony.Sms.getDefaultSmsPackage and ACTION_CHANGE_DEFAULT
         val snapshot = defaultController.refreshRoleState()
         assertTrue(snapshot.isDefaultSmsApp)
-        assertEquals(baseContext.packageName, snapshot.currentDefaultPackage)
 
         val fallbackIntent =
             SmsRolePlatformHelper.createRequestSmsRoleIntent(

@@ -250,12 +250,13 @@ class BillPaymentLedgerCoordinatorTest {
             seedBillReminder(reminderId = "bill-manual", amountPaise = 500_000L, recurrenceRule = null)
 
             assertTrue(
-                coordinator.logManualBillPayment(
-                    reminderId = "bill-manual",
-                    amountPaise = 200_000L,
-                    note = "Part 1",
-                    paidAtEpochMillis = dueEpoch - 200_000L,
-                ),
+                coordinator
+                    .logManualBillPaymentWithOutcome(
+                        reminderId = "bill-manual",
+                        amountPaise = 200_000L,
+                        note = "Part 1",
+                        paidAtEpochMillis = dueEpoch - 200_000L,
+                    ).logged,
             )
             val mid = db.reminderScheduleDao().getReminderWithSchedules("bill-manual")!!
             assertEquals(ReminderStatus.ACTIVE.name, mid.reminder.status)
@@ -264,12 +265,13 @@ class BillPaymentLedgerCoordinatorTest {
             assertEquals(ReminderPaymentSource.MANUAL, mid.currentCyclePayments.single().sourceType)
 
             assertTrue(
-                coordinator.logManualBillPayment(
-                    reminderId = "bill-manual",
-                    amountPaise = 300_000L,
-                    note = "Part 2",
-                    paidAtEpochMillis = dueEpoch - 100_000L,
-                ),
+                coordinator
+                    .logManualBillPaymentWithOutcome(
+                        reminderId = "bill-manual",
+                        amountPaise = 300_000L,
+                        note = "Part 2",
+                        paidAtEpochMillis = dueEpoch - 100_000L,
+                    ).logged,
             )
             val completed = db.reminderScheduleDao().getReminderWithSchedules("bill-manual")!!
             assertEquals(ReminderStatus.COMPLETED.name, completed.reminder.status)

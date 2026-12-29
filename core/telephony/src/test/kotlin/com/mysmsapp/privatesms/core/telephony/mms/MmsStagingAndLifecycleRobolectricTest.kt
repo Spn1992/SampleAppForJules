@@ -97,7 +97,9 @@ class MmsStagingAndLifecycleRobolectricTest {
     @Test
     fun `allocates writable inbound download slot, enforces maxBytes cap, and rejects path traversal`() {
         val downloadSlot = stagingStore.createInboundDownloadSlot()
-        assertEquals(0L, downloadSlot.byteLength)
+        val downloadFile = File(stagingStore.stagingDirectory(), "pdu_${downloadSlot.slotId}.mms")
+        assertTrue(downloadFile.exists())
+        assertEquals(0L, downloadFile.length())
 
         // Simulate SmsManager writing downloaded Retrieve.conf bytes through FileProvider URI
         val inboundBytes = ByteArray(512) { (it and 0xFF).toByte() }
@@ -219,11 +221,12 @@ class MmsStagingAndLifecycleRobolectricTest {
                 assertTrue(slot.contentUri.path!!.startsWith("/chat_transcript_export/transcript_"))
                 assertTrue(slot.contentUri.path!!.endsWith(ext))
                 assertEquals(mime, slot.mimeType)
-                assertEquals(payload.size.toLong(), slot.byteLength)
 
                 val readViaProvider = context.contentResolver.openInputStream(slot.contentUri)!!.use { it.readBytes() }
                 assertArrayEquals(payload, readViaProvider)
-                stagedDiskFiles += File(stagingStore.transcriptExportDirectory(), "transcript_${slot.slotId}$ext")
+                val stagedDiskFile = File(stagingStore.transcriptExportDirectory(), "transcript_${slot.slotId}$ext")
+                assertEquals(payload.size.toLong(), stagedDiskFile.length())
+                stagedDiskFiles += stagedDiskFile
             }
 
             // Active/executable MIME types must be rejected

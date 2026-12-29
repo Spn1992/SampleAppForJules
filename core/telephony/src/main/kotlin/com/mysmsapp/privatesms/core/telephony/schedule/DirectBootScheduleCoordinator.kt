@@ -1153,26 +1153,6 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
-     * Logs a manual partial or full payment against a bill reminder for its current billing cycle.
-     * Completes the bill (or advances a recurring bill to its next cycle with zero carried-over
-     * paid balance) only when cumulative payments reach or exceed the total bill amount.
-     */
-    suspend fun logManualBillPayment(
-        reminderId: String,
-        amountPaise: Long,
-        paidAtEpochMillis: Long = System.currentTimeMillis(),
-        note: String? = null,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean =
-        logManualBillPaymentWithOutcome(
-            reminderId = reminderId,
-            amountPaise = amountPaise,
-            paidAtEpochMillis = paidAtEpochMillis,
-            note = note,
-            nowEpochMillis = nowEpochMillis,
-        ).logged
-
-    /**
      * Logs a manual partial or full payment against a bill reminder and returns structured
      * settlement metadata indicating whether the payment completed the current cycle and, for
      * recurring bills, the next cycle due timestamp.
