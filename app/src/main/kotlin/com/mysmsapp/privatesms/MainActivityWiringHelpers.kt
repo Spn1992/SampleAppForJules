@@ -187,6 +187,7 @@ internal fun rememberHydratedThreadDraftPreviews(
     threads: List<InboxThreadSummary>,
     draftsByThreadKey: Map<String, ThreadDraftSummary>,
     isRoleHeld: Boolean,
+    draftHydrationRevision: Int = 0,
     mergeInMemory: (List<InboxThreadSummary>, Map<String, ThreadDraftSummary>) -> List<InboxThreadSummary> =
         { currentThreads, currentDrafts ->
             mergeThreadDraftPreviews(
@@ -205,7 +206,7 @@ internal fun rememberHydratedThreadDraftPreviews(
         initialValue = inMemoryMerged,
         key1 = threads,
         key2 = draftsByThreadKey,
-        key3 = isRoleHeld,
+        key3 = isRoleHeld to draftHydrationRevision,
     ) {
         value = inMemoryMerged
         if (threads.isEmpty()) return@produceState
