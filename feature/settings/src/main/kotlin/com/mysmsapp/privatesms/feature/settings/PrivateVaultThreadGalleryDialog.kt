@@ -1086,7 +1086,6 @@ private fun VaultGalleryFilteredEmptyState(onClearSearch: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .padding(24.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("vault_gallery_filtered_empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -1102,7 +1101,10 @@ private fun VaultGalleryFilteredEmptyState(onClearSearch: () -> Unit) {
             style = MaterialTheme.typography.titleMedium,
             color = colors.onSurface,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
+            modifier =
+                Modifier
+                    .padding(top = 12.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
         )
         Text(
             text = stringResource(R.string.private_vault_gallery_filtered_empty_body),
