@@ -36,6 +36,7 @@ internal fun PassbookManualDirectionSelector(
     onSelectDirection: (TransactionDirection) -> Unit,
     expenseChipTestTag: String,
     incomeChipTestTag: String,
+    transferChipTestTag: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -69,6 +70,15 @@ internal fun PassbookManualDirectionSelector(
                 role = Role.RadioButton,
                 modifier = Modifier.testTag(incomeChipTestTag),
             )
+            if (transferChipTestTag != null) {
+                PrivateSmsFilterChip(
+                    selected = selectedDirection == TransactionDirection.NEUTRAL,
+                    onClick = { onSelectDirection(TransactionDirection.NEUTRAL) },
+                    label = { Text(stringResource(R.string.passbook_cash_direction_transfer)) },
+                    role = Role.RadioButton,
+                    modifier = Modifier.testTag(transferChipTestTag),
+                )
+            }
         }
     }
 }
