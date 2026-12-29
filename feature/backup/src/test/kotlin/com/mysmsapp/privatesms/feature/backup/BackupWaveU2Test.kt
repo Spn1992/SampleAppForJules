@@ -40,6 +40,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -608,6 +609,11 @@ class BackupWaveU2Test {
                         scopeMode: DriveSyncScopeMode,
                     ): DriveArchiveListOutcome = DriveArchiveListOutcome.Success(listOf(corruptRemaining))
 
+                    override suspend fun listRemoteBlobs(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                    ): Set<String> = setOf("a".repeat(64))
+
                     override suspend fun openRemoteArchiveInputStream(
                         accessToken: String,
                         scopeMode: DriveSyncScopeMode,
@@ -639,6 +645,108 @@ class BackupWaveU2Test {
             assertFalse("Remote blobs must NOT be pruned when a remaining archive cannot be verified", pruneCalled)
             assertEquals(0, success.prunedBlobCount)
             assertNotNull(success.skippedBlobPruningReason)
+        }
+
+    @Test
+    fun `safe post-delete remote blob pruning exits early when no candidate remote blobs exist`() =
+        runTest {
+            val configRepo = FakeWaveU2BackupConfigRepository()
+            configRepo.updateDriveSyncStatus(
+                DriveSyncStatus(
+                    enabled = true,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                ),
+            )
+            configRepo.updateDriveOAuthTokens(
+                accessToken = "valid-token",
+                refreshToken = "refresh-token",
+                expiresAtEpochMs = 2_000_000_000_000L,
+            )
+
+            var openArchiveCalled = false
+            var pruneCalled = false
+            val targetArchive =
+                DriveRemoteArchive(
+                    fileId = "archive-1",
+                    name = "backup-1.psmsbak",
+                    sizeBytes = 128L,
+                    createdTimeEpochMs = 1_710_000_000_000L,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                )
+            val remainingArchive =
+                DriveRemoteArchive(
+                    fileId = "archive-2",
+                    name = "backup-2.psmsbak",
+                    sizeBytes = 128L,
+                    createdTimeEpochMs = 1_710_000_010_000L,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                )
+
+            val fakeDriveClient =
+                object : DriveSyncClient {
+                    override val isSupportedInFlavor: Boolean = true
+
+                    override suspend fun uploadEncryptedArchiveStream(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                        fileName: String,
+                        archiveSizeBytes: Long,
+                        openArchiveStream: () -> InputStream,
+                        keepLastN: Int,
+                    ): DriveUploadOutcome = DriveUploadOutcome.Success("id", null, 0)
+
+                    override suspend fun deleteRemoteArchive(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                        fileId: String,
+                    ): DriveDeleteOutcome = DriveDeleteOutcome.Success(fileId)
+
+                    override suspend fun listRemoteArchives(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                    ): DriveArchiveListOutcome = DriveArchiveListOutcome.Success(listOf(remainingArchive))
+
+                    override suspend fun listRemoteBlobs(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                    ): Set<String> = emptySet()
+
+                    override suspend fun openRemoteArchiveInputStream(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                        fileId: String,
+                    ): InputStream {
+                        openArchiveCalled = true
+                        return ByteArrayInputStream("corrupt-not-psmsbak".toByteArray())
+                    }
+
+                    override suspend fun pruneUnreferencedBlobs(
+                        accessToken: String,
+                        scopeMode: DriveSyncScopeMode,
+                        referencedSha256Hexes: Set<String>,
+                    ): Int {
+                        pruneCalled = true
+                        return 1
+                    }
+                }
+
+            val result =
+                deleteSingleDriveArchiveWithSafeBlobPruning(
+                    archive = targetArchive,
+                    configRepository = configRepo,
+                    driveOAuthClient = com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient,
+                    driveSyncClient = fakeDriveClient,
+                    nowEpochMs = 1_710_000_000_000L,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+
+            assertTrue(result is DriveSingleDeleteResult.Success)
+            val success = result as DriveSingleDeleteResult.Success
+            assertFalse("Archive verification must be skipped when no candidate remote blobs exist", openArchiveCalled)
+            assertFalse("Remote blob pruning must not run when no candidate remote blobs exist", pruneCalled)
+            assertEquals(0, success.prunedBlobCount)
+            assertNull(success.skippedBlobPruningReason)
         }
 
     @Test
