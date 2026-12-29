@@ -67,8 +67,6 @@ data class BlocklistImportPreviewData(
     val parsed: ParsedBlocklistImport,
     val mergeCounts: BlocklistImportModeCounts,
     val replaceCounts: BlocklistImportModeCounts,
-    val existingRulesCount: Int,
-    val existingTrustedSendersCount: Int,
 ) {
     fun countsFor(mode: BlocklistImportMode): BlocklistImportModeCounts =
         when (mode) {

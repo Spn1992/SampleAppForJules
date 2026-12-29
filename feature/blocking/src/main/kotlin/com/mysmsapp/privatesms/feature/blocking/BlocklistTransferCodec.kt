@@ -132,8 +132,6 @@ internal object BlocklistTransferCodec {
                     duplicateCount = parsed.inFileDuplicateCount,
                     skippedInvalidCount = parsed.skippedInvalidCount,
                 ),
-            existingRulesCount = existingRules.size,
-            existingTrustedSendersCount = existingTrustedSenders.size,
         )
     }
 

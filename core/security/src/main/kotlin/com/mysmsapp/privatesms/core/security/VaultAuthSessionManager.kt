@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Base64
+import java.util.concurrent.CopyOnWriteArraySet
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -105,9 +106,13 @@ class VaultAuthSessionManager(
     private val hasDecoyPinMaterialLocked: Boolean
         get() = storedDecoySalt != null && storedDecoyPinHash != null
 
-    private fun setVaultSessionModeLocked(mode: VaultSessionMode) {
+    private fun setVaultSessionModeLocked(mode: VaultSessionMode): Boolean {
+        val previousMode = _vaultSessionMode.value
         _vaultSessionMode.value = mode
         _isUnlocked.value = mode == VaultSessionMode.UNLOCKED_REAL
+        val leftRealUnlocked = previousMode == VaultSessionMode.UNLOCKED_REAL && mode != VaultSessionMode.UNLOCKED_REAL
+        val enteredNonRealMode = mode == VaultSessionMode.LOCKED || mode == VaultSessionMode.UNLOCKED_DECOY
+        return leftRealUnlocked || enteredNonRealMode
     }
 
     fun acknowledgeIntrusionAlerts() {
@@ -189,8 +194,12 @@ class VaultAuthSessionManager(
     }
 
     fun lockVaultSession() {
-        sessionCore.withStateLock {
-            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+            }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
@@ -355,6 +364,7 @@ class VaultAuthSessionManager(
     fun unlockVaultWithBiometricSuccess() = handleBiometricSuccessInternal(PinVerificationScope.VAULT)
 
     fun unlockVaultWithPinForMode(pin: CharArray): VaultSessionMode {
+        var shouldNotifyLocked = false
         val outcome =
             sessionCore.verifyPinWithSecondary(
                 pin = pin,
@@ -381,14 +391,17 @@ class VaultAuthSessionManager(
 
                     DualPinMatchOutcome.SECONDARY -> {
                         lastVaultActivityMillis = postNow
-                        setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_DECOY)
+                        shouldNotifyLocked = setVaultSessionModeLocked(VaultSessionMode.UNLOCKED_DECOY)
                     }
 
                     DualPinMatchOutcome.NO_MATCH -> {
-                        setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                        shouldNotifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
                     }
                 }
             }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
+        }
         return when (outcome) {
             DualPinMatchOutcome.PRIMARY -> VaultSessionMode.UNLOCKED_REAL
             DualPinMatchOutcome.SECONDARY -> VaultSessionMode.UNLOCKED_DECOY
@@ -428,29 +441,38 @@ class VaultAuthSessionManager(
     private fun verifyPinInternal(
         pin: CharArray,
         scope: PinVerificationScope,
-    ): Boolean =
-        sessionCore.verifyPin(
-            pin = pin,
-            surface =
-                when (scope) {
-                    PinVerificationScope.VAULT -> PinIntrusionSurface.VAULT
-                    PinVerificationScope.APP -> PinIntrusionSurface.APP_LOCK
-                    PinVerificationScope.ACTION_ONLY -> PinIntrusionSurface.ACTION_ONLY
-                },
-        ) { matched, postNow ->
-            if (!sessionCore.isHydratedOnceLocked && matched && scope != PinVerificationScope.ACTION_ONLY) {
-                sessionUnlockedBeforeHydration = true
-            }
-            if (matched) {
-                applyScopeUnlockLocked(scope = scope, nowMillis = postNow)
-            } else {
-                when (scope) {
-                    PinVerificationScope.VAULT -> setVaultSessionModeLocked(VaultSessionMode.LOCKED)
-                    PinVerificationScope.APP -> _isAppUnlocked.value = false
-                    PinVerificationScope.ACTION_ONLY -> Unit
+    ): Boolean {
+        var shouldNotifyLocked = false
+        val verified =
+            sessionCore.verifyPin(
+                pin = pin,
+                surface =
+                    when (scope) {
+                        PinVerificationScope.VAULT -> PinIntrusionSurface.VAULT
+                        PinVerificationScope.APP -> PinIntrusionSurface.APP_LOCK
+                        PinVerificationScope.ACTION_ONLY -> PinIntrusionSurface.ACTION_ONLY
+                    },
+            ) { matched, postNow ->
+                if (!sessionCore.isHydratedOnceLocked && matched && scope != PinVerificationScope.ACTION_ONLY) {
+                    sessionUnlockedBeforeHydration = true
+                }
+                if (matched) {
+                    applyScopeUnlockLocked(scope = scope, nowMillis = postNow)
+                } else {
+                    when (scope) {
+                        PinVerificationScope.VAULT -> {
+                            shouldNotifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                        }
+                        PinVerificationScope.APP -> _isAppUnlocked.value = false
+                        PinVerificationScope.ACTION_ONLY -> Unit
+                    }
                 }
             }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
+        return verified
+    }
 
     private fun applyScopeUnlockLocked(
         scope: PinVerificationScope,
@@ -478,15 +500,22 @@ class VaultAuthSessionManager(
     fun currentTimeMillis(): Long = clockMillis()
 
     fun onVaultUserInteraction() {
-        sessionCore.withStateLock {
-            val now = clockMillis()
-            if (isVaultSessionActiveLocked) {
-                if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
-                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                val now = clockMillis()
+                if (isVaultSessionActiveLocked) {
+                    if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
+                        setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                    } else {
+                        lastVaultActivityMillis = now
+                        false
+                    }
                 } else {
-                    lastVaultActivityMillis = now
+                    false
                 }
             }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
@@ -507,31 +536,43 @@ class VaultAuthSessionManager(
     }
 
     fun onUserInteraction() {
-        sessionCore.withStateLock {
-            val now = clockMillis()
-            if (isVaultSessionActiveLocked) {
-                if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
-                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
-                } else {
-                    lastVaultActivityMillis = now
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                var notifyLocked = false
+                val now = clockMillis()
+                if (isVaultSessionActiveLocked) {
+                    if (now - lastVaultActivityMillis > persistedInactivityTimeoutMillis) {
+                        notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                    } else {
+                        lastVaultActivityMillis = now
+                    }
                 }
-            }
-            if (_isAppUnlocked.value) {
-                if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
-                    _isAppUnlocked.value = false
-                } else {
-                    lastAppActivityMillis = now
+                if (_isAppUnlocked.value) {
+                    if (now - lastAppActivityMillis > persistedInactivityTimeoutMillis) {
+                        _isAppUnlocked.value = false
+                    } else {
+                        lastAppActivityMillis = now
+                    }
                 }
+                notifyLocked
             }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
     fun checkVaultAutoLockOnTimeout() {
-        sessionCore.withStateLock {
-            val now = clockMillis()
-            if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
-                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                val now = clockMillis()
+                if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
+                    setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                } else {
+                    false
+                }
             }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
@@ -549,14 +590,20 @@ class VaultAuthSessionManager(
     }
 
     fun checkAutoLockOnTimeout() {
-        sessionCore.withStateLock {
-            val now = clockMillis()
-            if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
-                setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                var notifyLocked = false
+                val now = clockMillis()
+                if (isVaultSessionActiveLocked && now - lastVaultActivityMillis >= persistedInactivityTimeoutMillis) {
+                    notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                }
+                if (_isAppUnlocked.value && now - lastAppActivityMillis >= persistedInactivityTimeoutMillis) {
+                    _isAppUnlocked.value = false
+                }
+                notifyLocked
             }
-            if (_isAppUnlocked.value && now - lastAppActivityMillis >= persistedInactivityTimeoutMillis) {
-                _isAppUnlocked.value = false
-            }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
@@ -578,14 +625,20 @@ class VaultAuthSessionManager(
         }
 
     fun lockSession() {
-        sessionCore.withStateLock {
-            pinConfigurationAuthorized = false
-            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
-            _isAppUnlocked.value = false
+        val shouldNotifyLocked =
+            sessionCore.withStateLock {
+                pinConfigurationAuthorized = false
+                val notifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+                _isAppUnlocked.value = false
+                notifyLocked
+            }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
     fun clearForErasure() {
+        var shouldNotifyLocked = false
         sessionCore.clearForErasure {
             lastVaultActivityMillis = 0L
             lastAppActivityMillis = 0L
@@ -601,8 +654,11 @@ class VaultAuthSessionManager(
                 decoyPinMutatedBeforeHydration = true
                 sessionUnlockedBeforeHydration = true
             }
-            setVaultSessionModeLocked(VaultSessionMode.LOCKED)
+            shouldNotifyLocked = setVaultSessionModeLocked(VaultSessionMode.LOCKED)
             _isAppUnlocked.value = false
+        }
+        if (shouldNotifyLocked) {
+            notifyLockListeners()
         }
     }
 
@@ -739,5 +795,21 @@ class VaultAuthSessionManager(
                 INACTIVITY_TIMEOUT_30_MIN_MILLIS,
             )
         const val DEFAULT_PBKDF2_ITERATIONS = PinAuthSessionCore.DEFAULT_PBKDF2_ITERATIONS
+
+        private val lockListeners = CopyOnWriteArraySet<() -> Unit>()
+
+        fun registerLockListener(listener: () -> Unit) {
+            lockListeners.add(listener)
+        }
+
+        fun unregisterLockListener(listener: () -> Unit) {
+            lockListeners.remove(listener)
+        }
+
+        private fun notifyLockListeners() {
+            for (listener in lockListeners) {
+                runCatching { listener() }
+            }
+        }
     }
 }

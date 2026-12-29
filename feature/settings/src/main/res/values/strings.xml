@@ -1429,7 +1429,9 @@
     <string name="private_vault_contact_remove_rule_cd">Remove private contact rule for %1$s</string>
     <string name="private_vault_contact_saved_status">Private contact rule saved. Incoming messages will auto-lock to Private Vault.</string>
     <string name="private_vault_contact_removed_status">Private contact rule removed. Existing vaulted messages were kept.</string>
+    <string name="private_vault_contact_restored_status">Private contact rule restored. Incoming messages will auto-lock to Private Vault.</string>
     <string name="private_vault_contact_save_failed">Couldn\'t save private contact right now. Please try again.</string>
+    <string name="private_vault_contact_remove_failed">Couldn\'t remove private contact right now. Please try again.</string>
     <string name="private_vault_conversation_empty_title">Start your encrypted chat</string>
     <string name="private_vault_conversation_empty_body">Messages sent here lock directly into Private Vault and stay hidden from the main inbox and search.</string>
     <string name="private_vault_date_today">Today</string>

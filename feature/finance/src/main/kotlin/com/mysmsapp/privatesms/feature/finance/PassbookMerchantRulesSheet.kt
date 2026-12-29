@@ -21,7 +21,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,12 +41,17 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +72,7 @@ internal object PassbookMerchantRulesTestTags {
     const val EDITOR_CARD = "merchant_rules_editor_card"
     const val PATTERN_INPUT = "merchant_rules_pattern_input"
     const val PATTERN_ERROR = "merchant_rules_pattern_error"
+    const val FORM_ERROR = "merchant_rules_form_error"
     const val MODE_EXACT_CHIP = "merchant_rules_mode_exact_chip"
     const val MODE_CONTAINS_CHIP = "merchant_rules_mode_contains_chip"
     const val PREVIEW_CARD = "merchant_rules_preview_card"
@@ -981,7 +986,21 @@ private fun MerchantRuleEditorCard(
     val isContainsPatternTooShort = isContainsRulePatternTooShort(draftPattern, draftMode)
     val effectiveValidationError =
         validationError ?: if (isContainsPatternTooShort) PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT else null
-    val errorText = merchantRuleValidationErrorText(effectiveValidationError)
+    val isFormValidationError =
+        effectiveValidationError == PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED ||
+            effectiveValidationError == PassbookMerchantRuleValidationError.INVALID_CATEGORY
+    val patternErrorText =
+        if (isFormValidationError) {
+            null
+        } else {
+            merchantRuleValidationErrorText(effectiveValidationError)
+        }
+    val formErrorText =
+        if (isFormValidationError) {
+            merchantRuleValidationErrorText(effectiveValidationError)
+        } else {
+            null
+        }
     var isExtraActionsExpanded by remember(editorKey) {
         mutableStateOf(
             draftRenameTo.isNotBlank() ||
@@ -1038,7 +1057,7 @@ private fun MerchantRuleEditorCard(
                 onValueChange = onPatternChange,
                 label = stringResource(R.string.passbook_merchant_rules_pattern_label),
                 placeholder = stringResource(R.string.passbook_merchant_rules_pattern_placeholder),
-                errorMessage = errorText,
+                errorMessage = patternErrorText,
                 errorTestTag = PassbookMerchantRulesTestTags.PATTERN_ERROR,
                 singleLine = true,
                 modifier =
@@ -1089,6 +1108,7 @@ private fun MerchantRuleEditorCard(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
+                        .disclosureState(isExtraActionsExpanded)
                         .testTag(PassbookMerchantRulesTestTags.MORE_ACTIONS_TOGGLE),
             ) {
                 val toggleLabel =
@@ -1120,13 +1140,12 @@ private fun MerchantRuleEditorCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         renameSuggestions.forEach { suggestion ->
-                            OutlinedButton(
+                            PrivateSmsOutlinedButton(
                                 onClick = { onRenameToChange(suggestion) },
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(PassbookMerchantRulesTestTags.renameSuggestionChip(suggestion)),
+                                    Modifier.testTag(
+                                        PassbookMerchantRulesTestTags.renameSuggestionChip(suggestion),
+                                    ),
                             ) {
                                 Text(suggestion, style = MaterialTheme.typography.labelMedium)
                             }
@@ -1144,36 +1163,25 @@ private fun MerchantRuleEditorCard(
                             .fillMaxWidth()
                             .testTag(PassbookMerchantRulesTestTags.TAGS_INPUT),
                 )
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Exclude from spend",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Omit matching transactions from spend totals and budgets",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = draftExcludeFromSpend,
-                        onCheckedChange = onExcludeFromSpendChange,
-                        modifier = Modifier.testTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH),
-                    )
-                }
+                PrivateSmsToggleRow(
+                    title = "Exclude from spend",
+                    subtitle = "Omit matching transactions from spend totals and budgets",
+                    checked = draftExcludeFromSpend,
+                    onCheckedChange = onExcludeFromSpendChange,
+                    modifier = Modifier.testTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH),
+                )
             }
             val hasPreviewablePattern = hasPreviewableMerchantRulePattern(draftPattern, draftMode, isContainsPatternTooShort)
             if (hasPreviewablePattern) {
                 MerchantRuleLivePreviewCard(preview = preview)
+            }
+            if (formErrorText != null) {
+                AccessibleInlineStatusText(
+                    text = formErrorText,
+                    tone = AccessibleInlineStatusTone.Error,
+                    liveRegionMode = LiveRegionMode.Polite,
+                    modifier = Modifier.testTag(PassbookMerchantRulesTestTags.FORM_ERROR),
+                )
             }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),

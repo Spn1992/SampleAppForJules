@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 import java.util.Locale
@@ -161,6 +162,19 @@ interface ConversationNotificationPreferenceDao {
 
     @Upsert
     suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>)
+
+    @Query("DELETE FROM conversation_notification_preferences WHERE thread_key IN (:threadKeys)")
+    suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int
+
+    @Transaction
+    suspend fun deleteByThreadKeys(threadKeys: List<String>): Int {
+        if (threadKeys.isEmpty()) return 0
+        var deletedRows = 0
+        for (chunk in threadKeys.distinct().chunked(SQLITE_IN_CHUNK_SIZE)) {
+            deletedRows += deleteByThreadKeysChunk(chunk)
+        }
+        return deletedRows
+    }
 
     companion object {
         const val DEFAULT_PAGE_LIMIT: Int = 500

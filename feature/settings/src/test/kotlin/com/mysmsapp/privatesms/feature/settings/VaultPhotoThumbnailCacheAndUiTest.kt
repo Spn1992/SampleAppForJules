@@ -4,6 +4,8 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -29,6 +31,9 @@ import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import kotlinx.coroutines.CompletableDeferred
@@ -54,6 +59,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+@Suppress("LargeClass", "TooManyFunctions")
 class VaultPhotoThumbnailCacheAndUiTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -573,6 +579,147 @@ class VaultPhotoThumbnailCacheAndUiTest {
             composeRule.waitForIdle()
             assertEquals("Locking vault must evict all cached thumbnails", 0, VaultPhotoThumbnailCache.sizeKiB)
         }
+
+    @Test
+    fun privateVaultManagementScreen_evictsThumbnailCacheOnRouteExitBeforeLaunchedEffectCanRun() =
+        runBlocking {
+            var now = 500_000L
+            val session = createConfiguredVaultSession { now }
+            val meta = sampleEncryptedAttachment("vault/back_exit.tink", "sha-back-exit")
+            val bitmap = populateSingletonThumbnailCache(meta)
+            var showVault by mutableStateOf(true)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    val isUnlocked by session.isUnlocked.collectAsState()
+                    if (showVault) {
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                session.lockVaultSession()
+                            }
+                        }
+                        PrivateVaultManagementScreen(
+                            isUnlocked = isUnlocked,
+                            isDecoyMode = false,
+                            vaultMessages = emptyList(),
+                            onNavigateBack = { showVault = false },
+                            onRequestBiometricUnlock = {},
+                            onUnvaultMessageToInbox = {},
+                            onMoveVaultMessageToTrash = {},
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+            assertTrue("Cache should remain populated while unlocked on screen", VaultPhotoThumbnailCache.sizeKiB > 0)
+
+            // Simulate Back navigation leaving composition so LaunchedEffect is cancelled before onDispose locks session.
+            showVault = false
+            composeRule.waitForIdle()
+
+            assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+            assertEquals("Back navigation exit must evict all cached thumbnails", 0, VaultPhotoThumbnailCache.sizeKiB)
+            assertNull(VaultPhotoThumbnailCache.getCached(meta))
+            assertFalse("Eviction on exit must not recycle cached bitmaps", bitmap.isRecycled)
+        }
+
+    @Test
+    fun vaultAuthSessionManager_lockPathsEvictThumbnailCacheWithoutMountedComposable() =
+        runBlocking {
+            var now = 1_000_000L
+            val session = createConfiguredVaultSession { now }
+            val meta = sampleEncryptedAttachment("vault/headless_lock.tink", "sha-headless-lock")
+            val bitmap = populateSingletonThumbnailCache(meta)
+
+            session.lockVaultSession()
+            assertEquals("lockVaultSession must evict cache without mounted UI", 0, VaultPhotoThumbnailCache.sizeKiB)
+            assertNull(VaultPhotoThumbnailCache.getCached(meta))
+            assertFalse("Eviction must not recycle cached bitmaps", bitmap.isRecycled)
+
+            session.unlockVaultWithBiometricSuccess()
+            populateSingletonThumbnailCache(meta)
+            session.lockSession()
+            assertEquals("lockSession must evict cache without mounted UI", 0, VaultPhotoThumbnailCache.sizeKiB)
+
+            session.unlockVaultWithBiometricSuccess()
+            populateSingletonThumbnailCache(meta)
+            now += VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS
+            session.checkVaultAutoLockOnTimeout()
+            assertEquals("Inactivity timeout must evict cache without mounted UI", 0, VaultPhotoThumbnailCache.sizeKiB)
+
+            session.unlockVaultWithBiometricSuccess()
+            populateSingletonThumbnailCache(meta)
+            assertEquals(VaultSessionMode.UNLOCKED_DECOY, session.unlockVaultWithPinForMode("9999".toCharArray()))
+            assertEquals("Switching to decoy mode must evict cached thumbnails immediately", 0, VaultPhotoThumbnailCache.sizeKiB)
+
+            session.unlockVaultWithBiometricSuccess()
+            populateSingletonThumbnailCache(meta)
+            assertEquals(VaultSessionMode.LOCKED, session.unlockVaultWithPinForMode("0000".toCharArray()))
+            assertEquals("Failed PIN lockout must evict cached thumbnails", 0, VaultPhotoThumbnailCache.sizeKiB)
+
+            now += 10_000L
+            session.unlockVaultWithBiometricSuccess()
+            populateSingletonThumbnailCache(meta)
+            session.clearForErasure()
+            assertEquals("clearForErasure must evict cached thumbnails", 0, VaultPhotoThumbnailCache.sizeKiB)
+        }
+
+    @Test
+    fun vaultAuthSessionManager_lockEvictsInFlightDecodeAndIsolatesThrowingListener() =
+        runBlocking {
+            var now = 2_000_000L
+            val session = createConfiguredVaultSession { now }
+            val meta = sampleEncryptedAttachment("vault/inflight_session_lock.tink", "sha-inflight-session")
+            val decodeStarted = CompletableDeferred<Unit>()
+            val allowFinish = CompletableDeferred<Unit>()
+            val throwingListener: () -> Unit = { error("Simulated listener error") }
+
+            VaultAuthSessionManager.registerLockListener(throwingListener)
+            try {
+                session.unlockVaultWithBiometricSuccess()
+                val inflightJob =
+                    async(Dispatchers.Default) {
+                        VaultPhotoThumbnailCache.getOrLoad(metadata = meta) { _, _ ->
+                            decodeStarted.complete(Unit)
+                            allowFinish.await()
+                            DecodedVaultBitmap(Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888))
+                        }
+                    }
+
+                decodeStarted.await()
+                session.lockVaultSession()
+                assertEquals(VaultSessionMode.LOCKED, session.vaultSessionMode.value)
+                allowFinish.complete(Unit)
+
+                assertNull("In-flight decode started before lock must not return bitmap after eviction", inflightJob.await())
+                assertEquals("In-flight decode must not repopulate cache after lock", 0, VaultPhotoThumbnailCache.sizeKiB)
+                assertNull(VaultPhotoThumbnailCache.getCached(meta))
+            } finally {
+                VaultAuthSessionManager.unregisterLockListener(throwingListener)
+            }
+        }
+
+    private fun createConfiguredVaultSession(clockMillis: () -> Long): VaultAuthSessionManager =
+        VaultAuthSessionManager(
+            pinStore = InMemoryVaultPinStore(),
+            clockMillis = clockMillis,
+            inactivityTimeoutMillis = VaultAuthSessionManager.INACTIVITY_TIMEOUT_1_MIN_MILLIS,
+            pbkdf2Iterations = 10_000,
+        ).apply {
+            unlockVaultWithBiometricSuccess()
+            configureVaultPin("1234".toCharArray())
+            configureDecoyVaultPin("9999".toCharArray())
+        }
+
+    private suspend fun populateSingletonThumbnailCache(meta: EncryptedAttachmentMetadata): Bitmap {
+        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        VaultPhotoThumbnailCache.getOrLoad(metadata = meta) { _, _ ->
+            DecodedVaultBitmap(bitmap)
+        }
+        assertTrue("Expected thumbnail cache populated before lock", VaultPhotoThumbnailCache.sizeKiB > 0)
+        assertNotNull(VaultPhotoThumbnailCache.getCached(meta))
+        return bitmap
+    }
 
     private fun sampleEncryptedAttachment(
         relativePath: String,
