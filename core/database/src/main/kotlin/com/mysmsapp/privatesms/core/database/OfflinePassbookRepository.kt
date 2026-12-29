@@ -33,7 +33,7 @@ data class PruneTelephonyResult(
 @Singleton
 @Suppress("TooManyFunctions")
 class OfflinePassbookRepository {
-    private val dao: PassbookDao
+    internal val dao: PassbookDao
     private val logger: AppLogger
     private val receiptAttachmentDao: PassbookReceiptAttachmentDao?
     private val receiptVaultCrypto: PassbookReceiptVaultCrypto?
@@ -462,7 +462,7 @@ class OfflinePassbookRepository {
         cleanupReceiptsForTransactionIds(transactionIds)
     }
 
-    private suspend fun cleanupReceiptsForTransactionIds(transactionIds: Collection<String>) {
+    internal suspend fun cleanupReceiptsForTransactionIds(transactionIds: Collection<String>) {
         val receiptDao = receiptAttachmentDao ?: return
         if (transactionIds.isEmpty()) return
         val distinctTransactionIds = transactionIds.filter { it.isNotBlank() }.distinct()

@@ -455,8 +455,30 @@ interface PassbookDao {
     )
     suspend fun getTransactionSourceSmsIdPairsBySmsIds(smsIds: List<String>): List<FinancialTransactionSmsIdPairProjection>
 
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE sourceSmsId IN (:smsIds)
+           OR pairedSourceSmsId IN (:smsIds)
+        """,
+    )
+    suspend fun getTransactionsBySourceOrPairedSmsIds(smsIds: List<String>): List<FinancialTransactionEntity>
+
     @Query("SELECT DISTINCT sourceSmsId FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
     suspend fun getReminderSourceSmsIdsBySmsIds(smsIds: List<String>): List<String>
+
+    @Query("SELECT * FROM smart_reminders WHERE sourceSmsId IN (:smsIds)")
+    suspend fun getRemindersBySourceSmsIds(smsIds: List<String>): List<SmartReminderEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM financial_transactions
+        WHERE state = 'UPCOMING_MANDATE'
+          AND mandateStatus = 'SUPERSEDED'
+          AND supersededByTransactionId IN (:transactionIds)
+        """,
+    )
+    suspend fun countMandatesSupersededByTransactionIds(transactionIds: List<String>): Int
 
     @Query(
         """
