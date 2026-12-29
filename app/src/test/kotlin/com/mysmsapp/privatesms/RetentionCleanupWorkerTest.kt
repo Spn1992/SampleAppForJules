@@ -5,12 +5,15 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.os.Build
 import androidx.room.Room
+import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -18,6 +21,7 @@ import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadAutoDeleteEntity
@@ -2074,6 +2078,360 @@ class RetentionCleanupWorkerTest {
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(promo140KeywordId)!!.storageState)
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(legitBankDebitId)!!.storageState)
         }
+
+    @Test
+    fun `waveN1066 explain query plan for timestamp-bounded retention query uses composite index with no temp B-tree`() {
+        val sql =
+            BoundedMessageQueryDao.GET_PROVIDER_BACKED_PAGE_UP_TO_TIMESTAMP_SQL
+                .replace(Regex(":[a-zA-Z0-9_]+"), "?")
+        val args = arrayOf<Any?>(nowMillis - RetentionPolicy.MILLIS_PER_DAY, 0L, 0L, 0L, 250)
+        val plan =
+            buildString {
+                db.openHelper.readableDatabase
+                    .query(SimpleSQLiteQuery("EXPLAIN QUERY PLAN $sql", args))
+                    .use { cursor ->
+                        while (cursor.moveToNext()) {
+                            appendLine((0 until cursor.columnCount).joinToString(" | ") { cursor.getString(it).orEmpty() })
+                        }
+                    }
+            }
+        assertTrue(
+            "Expected SEARCH message_meta USING INDEX index_message_meta_storage_state_timestamp_millis, got:\n$plan",
+            plan.contains("index_message_meta_storage_state_timestamp_millis", ignoreCase = true) &&
+                plan.contains("SEARCH", ignoreCase = true),
+        )
+        assertFalse(
+            "Expected no USE TEMP B-TREE in retention keyset query plan, got:\n$plan",
+            plan.contains("USE TEMP B-TREE", ignoreCase = true),
+        )
+    }
+
+    @Test
+    fun `waveN1066 equal-timestamp rows spanning 250-row page boundary are all processed without skips or duplicates`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            val totalRows = 300
+            val insertedIds = ArrayList<Long>(totalRows)
+
+            for (i in 1..totalRows) {
+                insertedIds +=
+                    seedSms(
+                        providerId = 20_000L + i,
+                        address = "AD-HDFCBK-S",
+                        body = "Your OTP is ${100_000 + i}",
+                        ageDays = 5,
+                        category = SmsCategory.PERSONAL,
+                        labelsCsv = MessageLabel.OTP.name,
+                    )
+            }
+
+            val report = buildCoordinator(roleHeld = { true }).runCleanup()
+
+            assertEquals(totalRows, report.scannedCount)
+            assertEquals(totalRows, report.movedToTrashCount)
+            assertTrue(
+                insertedIds.all { id ->
+                    db.vaultTrashDao().getMessageMetaById(id)?.storageState == MessageStorageState.TRASH_OWNED
+                },
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `waveN1066 skips unexpired and non-positive timestamps and avoids audit or override queries for protected-only pages`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+
+            // Unexpired rows + zero/negative timestamp rows must never be scanned or trigger audit/override lookups.
+            for (i in 1..20) {
+                seedSms(
+                    providerId = 30_000L + i,
+                    address = "AD-HDFCBK-S",
+                    body = "Fresh OTP $i",
+                    ageDays = 0,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+            }
+            for (i in 1..5) {
+                seedSms(
+                    providerId = 30_100L + i,
+                    address = "AD-HDFCBK-S",
+                    body = "Zero ts OTP $i",
+                    ageDays = null,
+                    labelsCsv = MessageLabel.OTP.name,
+                )
+            }
+            val negativeTsMetaId =
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 30_200L,
+                        address = "AD-HDFCBK-S",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 30_200L,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = -500L,
+                        isRead = true,
+                        displayTitle = "AD-HDFCBK-S",
+                        previewSummary = "Negative ts OTP",
+                        createdAtMillis = nowMillis,
+                        updatedAtMillis = nowMillis,
+                    ),
+                )
+
+            val countingAuditDao = CountingClassificationAuditDao(db.classificationAuditDao())
+            val countingOverrideDao = CountingSingleMessageOverrideDao(db.singleMessageOverrideDao())
+            val coordinator =
+                RetentionCleanupCoordinator(
+                    isSmsRoleHeld = { true },
+                    retentionPreferencesStore = retentionStore,
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    classificationAuditDao = countingAuditDao,
+                    starredMessageDao = db.starredMessageDao(),
+                    blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
+                    vaultTrashStateMachine = stateMachine,
+                    singleMessageOverrideDao = countingOverrideDao,
+                    trustedSenderDao = db.trustedSenderDao(),
+                    scopedMoveRuleDao = db.scopedMoveRuleDao(),
+                    keywordSortingRuleDao = db.keywordSortingRuleDao(),
+                    telephonyProviderGateway = provider,
+                    pinnedMessageDao = db.pinnedMessageDao(),
+                    threadAutoDeleteDao = db.threadAutoDeleteDao(),
+                    clockMillis = { nowMillis },
+                )
+
+            val unexpiredReport = coordinator.runCleanup()
+            assertEquals(0, unexpiredReport.scannedCount)
+            assertEquals(0, unexpiredReport.movedToTrashCount)
+            assertEquals(0, countingAuditDao.batchLookupCalls.get())
+            assertEquals(0, countingOverrideDao.batchLookupCalls.get())
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(negativeTsMetaId)!!.storageState)
+
+            // Seed expired rows that are ALL starred or pinned: pre-filtering must avoid audit/override queries.
+            seedSms(
+                providerId = 30_301L,
+                address = "AD-HDFCBK-S",
+                body = "Starred expired OTP",
+                ageDays = 5,
+                labelsCsv = MessageLabel.OTP.name,
+            )
+            seedSms(
+                providerId = 30_302L,
+                address = "AD-HDFCBK-S",
+                body = "Pinned expired OTP",
+                ageDays = 5,
+                labelsCsv = MessageLabel.OTP.name,
+            )
+            db.starredMessageDao().star(StarredMessageEntity("sms:30301", nowMillis))
+            db.pinnedMessageDao().pinMessages(
+                listOf(PinnedMessageEntity(30_302L, "sms:30302", "Pinned expired OTP", nowMillis, nowMillis)),
+            )
+
+            val protectedReport = coordinator.runCleanup()
+            assertEquals(2, protectedReport.scannedCount)
+            assertEquals(1, protectedReport.skippedStarredCount)
+            assertEquals(1, protectedReport.skippedPinnedCount)
+            assertEquals(0, protectedReport.movedToTrashCount)
+            assertEquals(0, countingAuditDao.batchLookupCalls.get())
+            assertEquals(0, countingOverrideDao.batchLookupCalls.get())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `waveN1066 benchmark 10000-message corpus with 95 percent unexpired achieves at least 80 percent scan reduction`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            val totalMessages = 10_000
+            val expiredCount = 500
+            val unexpiredCount = totalMessages - expiredCount
+            val expiredBaseTs = nowMillis - 5L * RetentionPolicy.MILLIS_PER_DAY
+            val freshBaseTs = nowMillis - 60_000L
+
+            for (i in 1..expiredCount) {
+                val providerId = 40_000L + i
+                val ts = expiredBaseTs + i
+                provider.smsRows[providerId] =
+                    SmsEnvelope(
+                        originalProviderId = providerId,
+                        originalThreadId = 40_000L + i,
+                        address = "AD-HDFCBK-S",
+                        body = "Expired OTP $i",
+                        dateMillis = ts,
+                        dateSentMillis = ts,
+                        smsType = 1,
+                        read = true,
+                        seen = true,
+                        status = -1,
+                        locked = false,
+                        subId = 1,
+                        serviceCenter = null,
+                    )
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 40_000L + i,
+                        address = "AD-HDFCBK-S",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = providerId,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = ts,
+                        isRead = true,
+                        displayTitle = "AD-HDFCBK-S",
+                        previewSummary = "Expired OTP $i",
+                        createdAtMillis = ts,
+                        updatedAtMillis = ts,
+                    ),
+                )
+            }
+            val expiredAudits =
+                (1..expiredCount).map { i ->
+                    val providerId = 40_000L + i
+                    ClassificationAuditEntity(
+                        messageId = "sms:$providerId",
+                        category = SmsCategory.PERSONAL.name,
+                        customFolderName = null,
+                        labelsCsv = MessageLabel.OTP.name,
+                        transactionScore = 0.8,
+                        promotionScore = 0.2,
+                        confidence = 0.9,
+                        traiSuffix = "S",
+                        traiPriorWeight = 0.5,
+                        winningRuleId = "test",
+                        rulePackVersion = "v1",
+                        normalizedTemplateHash = "h-$providerId",
+                        phishingFlagged = false,
+                        passbookEligible = false,
+                        visibleInAllMessages = true,
+                        evaluatedAtEpochMs = nowMillis,
+                    )
+                }
+            db.classificationAuditDao().upsertAll(expiredAudits)
+
+            for (i in 1..unexpiredCount) {
+                val providerId = 50_000L + i
+                val ts = freshBaseTs + i
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 50_000L + i,
+                        address = "+15550009999",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = providerId,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = ts,
+                        isRead = true,
+                        displayTitle = "+15550009999",
+                        previewSummary = "Recent message $i",
+                        createdAtMillis = ts,
+                        updatedAtMillis = ts,
+                    ),
+                )
+            }
+
+            // Baseline full-scan measurement using legacy getProviderBackedPageById + per-page audit/override queries.
+            val baselineStart = System.nanoTime()
+            var baselineScanned = 0
+            var baselineQueries = 0
+            var lastId = 0L
+            while (true) {
+                val page = db.boundedMessageQueryDao().getProviderBackedPageById(lastId, 250)
+                baselineQueries++
+                if (page.isEmpty()) break
+                baselineScanned += page.size
+                val keys = page.map { "sms:${it.providerMessageId}" }
+                db.classificationAuditDao().getByMessageIdsChunked(keys)
+                db.singleMessageOverrideDao().getByMessageIdsChunked(keys)
+                baselineQueries += 2
+                lastId = page.last().messageMetaId
+                if (page.size < 250) break
+            }
+            val baselineMs = (System.nanoTime() - baselineStart) / 1_000_000.0
+
+            // Bounded retention cleanup measurement.
+            val countingBoundedDao = CountingBoundedRetentionDao(db.boundedMessageQueryDao())
+            val countingAuditDao = CountingClassificationAuditDao(db.classificationAuditDao())
+            val countingOverrideDao = CountingSingleMessageOverrideDao(db.singleMessageOverrideDao())
+            val coordinator =
+                RetentionCleanupCoordinator(
+                    isSmsRoleHeld = { true },
+                    retentionPreferencesStore = retentionStore,
+                    boundedMessageQueryDao = countingBoundedDao,
+                    classificationAuditDao = countingAuditDao,
+                    starredMessageDao = db.starredMessageDao(),
+                    blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
+                    vaultTrashStateMachine = stateMachine,
+                    singleMessageOverrideDao = countingOverrideDao,
+                    trustedSenderDao = db.trustedSenderDao(),
+                    scopedMoveRuleDao = db.scopedMoveRuleDao(),
+                    keywordSortingRuleDao = db.keywordSortingRuleDao(),
+                    telephonyProviderGateway = provider,
+                    pinnedMessageDao = db.pinnedMessageDao(),
+                    threadAutoDeleteDao = db.threadAutoDeleteDao(),
+                    clockMillis = { nowMillis },
+                )
+
+            val boundedStart = System.nanoTime()
+            val report = coordinator.runCleanup()
+            val boundedMs = (System.nanoTime() - boundedStart) / 1_000_000.0
+            val boundedQueries =
+                countingBoundedDao.boundedPageCalls.get() +
+                    countingAuditDao.batchLookupCalls.get() +
+                    countingOverrideDao.batchLookupCalls.get()
+
+            val scannedReductionPct = (1.0 - report.scannedCount.toDouble() / baselineScanned.toDouble()) * 100.0
+            val queryReductionPct = (1.0 - boundedQueries.toDouble() / baselineQueries.toDouble()) * 100.0
+            println(
+                "WaveN1066 Retention Benchmark (10000 msgs, 95% unexpired): " +
+                    "baseline=$baselineScanned rows / ${baselineQueries}q / ${"%.2f".format(baselineMs)}ms, " +
+                    "bounded=${report.scannedCount} rows / ${boundedQueries}q / ${"%.2f".format(boundedMs)}ms " +
+                    "(scanned reduction=${"%.1f".format(scannedReductionPct)}%, query reduction=${"%.1f".format(queryReductionPct)}%)",
+            )
+
+            assertEquals(expiredCount, report.scannedCount)
+            assertEquals(expiredCount, report.movedToTrashCount)
+            assertTrue("Expected >=80% scanned-row reduction, got $scannedReductionPct%", scannedReductionPct >= 80.0)
+            assertTrue("Expected >=80% SQLite query reduction, got $queryReductionPct%", queryReductionPct >= 80.0)
+        }
+
+    private class CountingBoundedRetentionDao(
+        private val delegate: BoundedMessageQueryDao,
+    ) : BoundedMessageQueryDao by delegate {
+        val boundedPageCalls = AtomicInteger(0)
+
+        override suspend fun getProviderBackedPageUpToTimestamp(
+            maxTimestampMillis: Long,
+            cursorTimestampMillis: Long,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<MessageMetaEntity> {
+            boundedPageCalls.incrementAndGet()
+            return delegate.getProviderBackedPageUpToTimestamp(
+                maxTimestampMillis = maxTimestampMillis,
+                cursorTimestampMillis = cursorTimestampMillis,
+                cursorMessageMetaId = cursorMessageMetaId,
+                limit = limit,
+            )
+        }
+    }
+
+    private class CountingClassificationAuditDao(
+        private val delegate: ClassificationAuditDao,
+    ) : ClassificationAuditDao by delegate {
+        val batchLookupCalls = AtomicInteger(0)
+
+        override suspend fun getByMessageIds(messageIds: List<String>): List<ClassificationAuditEntity> {
+            batchLookupCalls.incrementAndGet()
+            return delegate.getByMessageIds(messageIds)
+        }
+    }
+
+    private class CountingSingleMessageOverrideDao(
+        private val delegate: SingleMessageOverrideDao,
+    ) : SingleMessageOverrideDao by delegate {
+        val batchLookupCalls = AtomicInteger(0)
+
+        override suspend fun getByMessageIds(messageIds: List<String>): List<SingleMessageOverrideEntity> {
+            batchLookupCalls.incrementAndGet()
+            return delegate.getByMessageIds(messageIds)
+        }
+    }
 
     private class FakeProviderGateway : TelephonyProviderGateway {
         val smsRows = LinkedHashMap<Long, SmsEnvelope>()

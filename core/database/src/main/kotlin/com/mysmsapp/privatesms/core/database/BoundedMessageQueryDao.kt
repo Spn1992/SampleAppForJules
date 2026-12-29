@@ -256,6 +256,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -279,6 +281,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -302,6 +306,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -328,6 +334,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -353,6 +361,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -378,6 +388,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -402,6 +414,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -425,6 +439,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -448,6 +464,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -474,6 +492,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -499,6 +519,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -519,6 +541,108 @@ interface BoundedMessageQueryDao {
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
         contactFilterPattern: String? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MIN_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedArchivedThreadsFilteredPage(
+        archivedThreadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Query(QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_PAGE_ASC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedArchivedThreadsFilteredPageAsc(
+        archivedThreadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MIN_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Query(QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_WITH_BODY_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedArchivedThreadsFilteredWithBodyPage(
+        archivedThreadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
+        amountOnly: Boolean = false,
+        linksOnly: Boolean = false,
+        category: String? = null,
+        customFolderName: String? = null,
+        starredOnly: Boolean = false,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<ProviderBackedSearchRow>
+
+    @Query(QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_WITH_BODY_PAGE_ASC_SQL)
+    @Suppress("LongParameterList")
+    suspend fun queryProviderBackedArchivedThreadsFilteredWithBodyPageAsc(
+        archivedThreadIds: List<Long>,
+        minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
+        simSlot: Int? = null,
+        hasFallbackSubIds: Boolean = false,
+        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
+        isOutbound: Boolean? = null,
         amountOnly: Boolean = false,
         linksOnly: Boolean = false,
         category: String? = null,
@@ -550,6 +674,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorThreadId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -576,6 +702,8 @@ interface BoundedMessageQueryDao {
         category: String? = null,
         customFolderName: String? = null,
         starredOnly: Boolean = false,
+        archiveFilterMode: Int = ARCHIVE_FILTER_NONE,
+        archivedThreadIds: List<Long> = EMPTY_ARCHIVED_THREAD_ID_SENTINEL,
         cursorTimestampMillis: Long? = null,
         cursorThreadId: Long = Long.MIN_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
@@ -1061,6 +1189,14 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
+    @Query(GET_PROVIDER_BACKED_PAGE_UP_TO_TIMESTAMP_SQL)
+    suspend fun getProviderBackedPageUpToTimestamp(
+        maxTimestampMillis: Long,
+        cursorTimestampMillis: Long = 0L,
+        cursorMessageMetaId: Long = 0L,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
     @Query(GET_AUDIT_MESSAGE_IDS_BY_WINNING_RULE_IDS_PAGE_SQL)
     suspend fun getAuditMessageIdsByWinningRuleIdsPage(
         winningRuleIds: List<String>,
@@ -1174,8 +1310,14 @@ interface BoundedMessageQueryDao {
         private const val SQLITE_MAX_BIND_PARAMS = 999
         private const val FIXED_THREAD_BATCH_BIND_PARAM_COUNT = 32
         const val MAX_SQL_EXCLUDED_VAULT_ADDRESSES = 200
+        const val ARCHIVE_FILTER_NONE = 0
+        const val ARCHIVE_FILTER_ACTIVE_ONLY = 1
+        const val ARCHIVE_FILTER_ARCHIVED_ONLY_THREAD_IDS = 2
+        const val ARCHIVE_FILTER_ARCHIVED_ONLY_EXISTS = 3
+        const val MAX_SQL_ARCHIVED_THREAD_IDS = 500
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
         val EMPTY_VAULT_ADDRESS_SENTINEL: List<String> = listOf("__no_excluded_vault_address__")
+        val EMPTY_ARCHIVED_THREAD_ID_SENTINEL: List<Long> = listOf(-1L)
 
         internal fun threadBatchChunkSize(
             fallbackSubIdsSize: Int,
@@ -1424,7 +1566,7 @@ interface BoundedMessageQueryDao {
           )
             """
 
-        private const val PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL =
+        private const val PROVIDER_BACKED_SEARCH_COMMON_BASE_FILTERS_SQL =
             """
 $PROVIDER_BACKED_VAULT_EXCLUSION_SQL
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
@@ -1446,6 +1588,42 @@ $PROVIDER_BACKED_VAULT_EXCLUSION_SQL
               OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
               OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
           )
+            """
+
+        private const val PROVIDER_BACKED_ARCHIVE_FILTER_SQL =
+            """
+          AND (
+              :archiveFilterMode != 1
+              OR NOT EXISTS (
+                  SELECT 1 FROM thread_triage_state AS ts
+                  WHERE ts.is_archived = 1
+                    AND ts.thread_key = 'thread:' || m.thread_id
+              )
+          )
+          AND (
+              :archiveFilterMode != 2
+              OR m.thread_id IN (:archivedThreadIds)
+          )
+          AND (
+              :archiveFilterMode != 3
+              OR EXISTS (
+                  SELECT 1 FROM thread_triage_state AS ts
+                  WHERE ts.is_archived = 1
+                    AND ts.thread_key = 'thread:' || m.thread_id
+              )
+          )
+            """
+
+        private const val PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL =
+            """
+$PROVIDER_BACKED_SEARCH_COMMON_BASE_FILTERS_SQL
+$PROVIDER_BACKED_ARCHIVE_FILTER_SQL
+            """
+
+        private const val PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL =
+            """
+$PROVIDER_BACKED_SEARCH_COMMON_BASE_FILTERS_SQL
+          AND (:isOutbound IS NULL OR m.is_outbound = :isOutbound)
             """
 
         private const val PROVIDER_BACKED_SEARCH_FILTERS_SQL =
@@ -1529,6 +1707,33 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id > :cursorMessageMetaId)
           )
         ORDER BY m.timestamp_millis ASC, m.message_meta_id ASC
+        LIMIT :limit
+            """
+
+        // Unary `+` on `m.timestamp_millis` in ORDER BY prevents SQLite's planner from choosing
+        // `index_message_meta_storage_state_timestamp_millis` (scanning all active rows) over
+        // `index_message_meta_storage_state_thread_id_timestamp_millis` for bounded `IN` seeks.
+        private const val PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_SQL =
+            """
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+            """
+
+        private const val PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_ASC_SQL =
+            """
+$PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis > :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id > :cursorMessageMetaId)
+          )
+        ORDER BY +m.timestamp_millis ASC, m.message_meta_id ASC
         LIMIT :limit
             """
 
@@ -1682,6 +1887,63 @@ $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
         """
 
+        const val QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_PAGE_SQL =
+            """
+        SELECT m.* FROM message_meta AS m
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:archivedThreadIds)
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
+$PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_SQL
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_PAGE_ASC_SQL =
+            """
+        SELECT m.* FROM message_meta AS m
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:archivedThreadIds)
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
+$PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_ASC_SQL
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_WITH_BODY_PAGE_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:archivedThreadIds)
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_SQL
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_ARCHIVED_THREADS_FILTERED_WITH_BODY_PAGE_ASC_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.thread_id IN (:archivedThreadIds)
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
+$PROVIDER_BACKED_BODY_FILTERS_SQL
+$PROVIDER_BACKED_ARCHIVED_THREADS_TAIL_ASC_SQL
+        """
+
+        const val GET_PROVIDER_BACKED_PAGE_UP_TO_TIMESTAMP_SQL =
+            """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND timestamp_millis > 0
+          AND timestamp_millis <= :maxTimestampMillis
+          AND timestamp_millis >= :cursorTimestampMillis
+          AND (
+              timestamp_millis > :cursorTimestampMillis
+              OR message_meta_id > :cursorMessageMetaId
+          )
+        ORDER BY timestamp_millis ASC, message_meta_id ASC
+        LIMIT :limit
+        """
+
         internal const val SEARCH_PROVIDER_BACKED_FTS_GROUPED_PAGE_DESC_SQL =
             """
         SELECT m.*,
@@ -1718,7 +1980,7 @@ $PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id = :threadId
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_SQL
         """
@@ -1731,7 +1993,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_SQL
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id = :threadId
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
         """
@@ -1743,7 +2005,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id = :threadId
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_SQL
         """
@@ -1755,7 +2017,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_SQL
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id = :threadId
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
         """
@@ -1768,7 +2030,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_ASC_SQL
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id IN (:threadIds)
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         ORDER BY m.thread_id DESC, m.timestamp_millis DESC, m.message_meta_id DESC
@@ -1783,7 +2045,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id IN (:threadIds)
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         ORDER BY m.thread_id ASC, m.timestamp_millis ASC, m.message_meta_id ASC
@@ -1797,7 +2059,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id IN (:threadIds)
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         ORDER BY m.thread_id DESC, m.timestamp_millis DESC, m.message_meta_id DESC
@@ -1811,7 +2073,7 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND m.thread_id IN (:threadIds)
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
+$PROVIDER_BACKED_SEARCH_BASE_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
         ORDER BY m.thread_id ASC, m.timestamp_millis ASC, m.message_meta_id ASC
