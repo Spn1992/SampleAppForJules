@@ -41,6 +41,10 @@ data class PassbookManualAccountEntity(
     val note: String? = null,
     @ColumnInfo(name = "is_hidden", defaultValue = "0")
     val isHidden: Boolean = false,
+    @ColumnInfo(name = "apr_bps")
+    val aprBps: Int? = null,
+    @ColumnInfo(name = "minimum_monthly_payment_paise")
+    val minimumMonthlyPaymentPaise: Long? = null,
     @ColumnInfo(name = "created_at_epoch_millis")
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
