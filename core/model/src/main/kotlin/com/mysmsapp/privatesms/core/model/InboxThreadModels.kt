@@ -131,6 +131,7 @@ data class InboxThreadSummary(
     val pinnedAtMillis: Long = 0L,
     val isArchived: Boolean = false,
     val isMuted: Boolean = false,
+    val snoozedUntilEpochMillis: Long? = null,
     val customFolderName: String? = null,
     val draftPreview: String? = null,
     val hasDraft: Boolean = !draftPreview.isNullOrBlank(),
@@ -143,6 +144,22 @@ data class InboxThreadSummary(
 
     val hasFailedMessage: Boolean
         get() = failedMessageCount > 0
+
+    fun isSnoozedAt(nowEpochMillis: Long): Boolean = snoozedUntilEpochMillis != null && snoozedUntilEpochMillis > nowEpochMillis
+
+    val isSnoozed: Boolean
+        get() = isSnoozedAt(System.currentTimeMillis())
+
+    fun isEffectivelyMutedAt(nowEpochMillis: Long): Boolean {
+        val until = snoozedUntilEpochMillis
+        if (until != null) {
+            return until > nowEpochMillis
+        }
+        return isMuted
+    }
+
+    val isEffectivelyMuted: Boolean
+        get() = isEffectivelyMutedAt(System.currentTimeMillis())
 
     fun matchesFilter(tab: InboxFilterTab): Boolean =
         when (tab) {

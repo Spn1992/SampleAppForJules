@@ -469,7 +469,7 @@ private fun toggleSwipeActionLabelRes(
         InboxSwipeAction.ARCHIVE ->
             if (thread.isArchived) R.string.inbox_action_unarchive else R.string.inbox_action_archive
         InboxSwipeAction.STAR -> if (thread.isStarred) R.string.inbox_action_unstar else R.string.inbox_action_star
-        InboxSwipeAction.MUTE -> if (thread.isMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute
+        InboxSwipeAction.MUTE -> if (thread.isEffectivelyMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute
         else -> R.string.inbox_action_swipe_off
     }
 
@@ -488,7 +488,7 @@ private fun swipeActionIconForThread(
         InboxSwipeAction.STAR ->
             if (thread.isStarred) Icons.Outlined.StarOutline else Icons.Filled.Star
         InboxSwipeAction.MUTE ->
-            if (thread.isMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff
+            if (thread.isEffectivelyMuted) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff
         InboxSwipeAction.SNOOZE -> Icons.Outlined.Snooze
         InboxSwipeAction.MOVE_TO_TRASH -> Icons.Outlined.Delete
     }
@@ -1111,14 +1111,14 @@ internal fun InboxThreadOverflowMenu(
                     Text(
                         text =
                             stringResource(
-                                if (thread.isMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
+                                if (thread.isEffectivelyMuted) R.string.inbox_action_unmute else R.string.inbox_action_mute,
                             ),
                     )
                 },
                 leadingIcon = {
                     Icon(
                         imageVector =
-                            if (thread.isMuted) {
+                            if (thread.isEffectivelyMuted) {
                                 Icons.Outlined.NotificationsActive
                             } else {
                                 Icons.Outlined.NotificationsOff

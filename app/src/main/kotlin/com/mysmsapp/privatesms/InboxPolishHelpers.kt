@@ -166,7 +166,7 @@ internal fun isThreadCandidateForUnansweredNudge(
     nowMillis: Long,
 ): Boolean {
     val eligibleCategory = thread.category == SmsCategory.PERSONAL || thread.category == SmsCategory.GENERAL
-    if (!eligibleCategory || thread.isArchived || thread.isMuted) return false
+    if (!eligibleCategory || thread.isArchived || thread.isEffectivelyMutedAt(nowMillis)) return false
     if (thread.isOtp || thread.hasAutoPayNotice || thread.hasDraft) return false
     val ageMillis = nowMillis - thread.timestampEpochMs
     return thread.timestampEpochMs > 0L &&

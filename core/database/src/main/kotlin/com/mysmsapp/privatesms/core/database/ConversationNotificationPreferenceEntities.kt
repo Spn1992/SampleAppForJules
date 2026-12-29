@@ -133,6 +133,9 @@ data class ConversationNotificationPreferenceEntity(
 
 @Dao
 interface ConversationNotificationPreferenceDao {
+    @Query("SELECT * FROM conversation_notification_preferences")
+    suspend fun getAll(): List<ConversationNotificationPreferenceEntity>
+
     @Query("SELECT * FROM conversation_notification_preferences WHERE thread_key = :threadKey LIMIT 1")
     suspend fun getByThreadKey(threadKey: String): ConversationNotificationPreferenceEntity?
 
