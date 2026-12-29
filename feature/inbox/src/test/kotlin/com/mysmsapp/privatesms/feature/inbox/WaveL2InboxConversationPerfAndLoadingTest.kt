@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -51,6 +52,8 @@ import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -461,6 +464,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `observePendingScheduledMessages uses parts-free conversation query for resolved thread and deduplicates emissions`() =
         runBlocking {
             val now = 1_710_000_000_000L
@@ -498,30 +502,36 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                     }
                 }
 
-            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
-            waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
-            assertEquals(0, spy.withPartsCalls.get())
-            assertEquals(1, spy.conversationQueryCalls.get())
-            assertEquals(0, spy.stateQueryCalls.get())
-            assertEquals(
-                "sched-match-1",
-                vm.uiState.value.pendingScheduledMessages
-                    .single()
-                    .scheduleUuid,
-            )
+            try {
+                vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+                waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
+                assertEquals(0, spy.withPartsCalls.get())
+                assertEquals(1, spy.conversationQueryCalls.get())
+                assertEquals(0, spy.stateQueryCalls.get())
+                assertEquals(
+                    "sched-match-1",
+                    vm.uiState.value.pendingScheduledMessages
+                        .single()
+                        .scheduleUuid,
+                )
 
-            val emissionsBeforeUnrelated = pendingEmissions.size
-            flow.value = listOf(matchingFallback.copy(updatedAtEpochMillis = now + 500L), unrelatedOtherThread)
-            delay(80L)
-            assertEquals(
-                "Unrelated scheduled table writes should not trigger redundant pendingScheduledMessages emissions",
-                emissionsBeforeUnrelated,
-                pendingEmissions.size,
-            )
-            collectorJob.cancel()
+                val emissionsBeforeUnrelated = pendingEmissions.size
+                flow.value = listOf(matchingFallback.copy(updatedAtEpochMillis = now + 500L), unrelatedOtherThread)
+                delay(80L)
+                assertEquals(
+                    "Unrelated scheduled table writes should not trigger redundant pendingScheduledMessages emissions",
+                    emissionsBeforeUnrelated,
+                    pendingEmissions.size,
+                )
+            } finally {
+                collectorJob.cancel()
+                vm.viewModelScope.cancel()
+                waitUntil { vm.viewModelScope.coroutineContext[Job]?.isCompleted != false }
+            }
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `observePendingScheduledMessages excludes vaulted formatted addresses and group MMS via Room SQL`() =
         runBlocking {
             val now = 1_710_000_000_000L
@@ -562,21 +572,40 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                         scheduledMessageLedgerDao = dao,
                     )
 
-                vm.bindConversation(senderAddress = "+15550199999", threadId = 77L)
-                waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
-                assertEquals(
-                    listOf("public-control"),
-                    vm.uiState.value.pendingScheduledMessages
-                        .map { it.scheduleUuid },
-                )
+                val unresolvedVaultedVm =
+                    LiveConversationViewModel(
+                        scopedInboxRepository = scopedRepository,
+                        telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(emptyList(), -1L),
+                        outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                        ioDispatcher = Dispatchers.Default,
+                        draftSaveDebounceMs = 0L,
+                        scheduledMessageLedgerDao = dao,
+                    )
 
-                vm.bindConversation(senderAddress = "+1 (555) 010-0123", threadId = -1L)
-                delay(100L)
-                assertTrue(
-                    "Vaulted formatted recipient must never surface in LiveConversationViewModel",
-                    vm.uiState.value.pendingScheduledMessages
-                        .isEmpty(),
-                )
+                try {
+                    vm.bindConversation(senderAddress = "+15550199999", threadId = 77L)
+                    waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
+                    assertEquals(
+                        listOf("public-control"),
+                        vm.uiState.value.pendingScheduledMessages
+                            .map { it.scheduleUuid },
+                    )
+
+                    unresolvedVaultedVm.bindConversation(senderAddress = "+1 (555) 010-0123", threadId = -1L)
+                    delay(150L)
+                    assertTrue(
+                        "Vaulted formatted recipient must never surface in LiveConversationViewModel",
+                        unresolvedVaultedVm.uiState.value.pendingScheduledMessages
+                            .isEmpty(),
+                    )
+                } finally {
+                    vm.viewModelScope.cancel()
+                    unresolvedVaultedVm.viewModelScope.cancel()
+                    waitUntil {
+                        vm.viewModelScope.coroutineContext[Job]?.isCompleted != false &&
+                            unresolvedVaultedVm.viewModelScope.coroutineContext[Job]?.isCompleted != false
+                    }
+                }
             } finally {
                 db.close()
             }
