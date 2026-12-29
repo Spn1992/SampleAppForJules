@@ -205,6 +205,8 @@ class ScheduleSendBottomSheetUpgradeTest {
     @Test
     fun `ScheduleSendBottomSheet stacks Pick Date and Pick Time and preset trailingTime at 200 percent fontScale`() {
         val tags = ScheduleSendSheetTestTags.Default
+        val preCutoffMillis =
+            ZonedDateTime.of(2026, 8, 20, 14, 0, 0, 0, ZoneId.systemDefault()).toInstant().toEpochMilli()
         composeRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
@@ -219,6 +221,7 @@ class ScheduleSendBottomSheetUpgradeTest {
                         onSetCustomScheduleEpochMillis = {},
                         onConfirmClick = {},
                         onCancelClick = {},
+                        nowEpochMillis = preCutoffMillis,
                     )
                 }
             }

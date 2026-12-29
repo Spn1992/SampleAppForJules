@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.R
 
 object DestructiveActionDialogTestTags {
@@ -50,6 +51,7 @@ fun DestructiveActionConfirmDialog(
     extraContent: (@Composable () -> Unit)? = null,
     impactSummaryContentDescription: String? = null,
     confirmEnabled: Boolean = true,
+    properties: DialogProperties = DialogProperties(),
 ) {
     val summaryModifier =
         if (impactSummaryContentDescription != null) {
@@ -61,6 +63,7 @@ fun DestructiveActionConfirmDialog(
         onDismissRequest = onDismiss,
         title = title,
         modifier = modifier.testTag(dialogTestTag),
+        properties = properties,
         icon = {
             Icon(
                 imageVector = Icons.Outlined.WarningAmber,

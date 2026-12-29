@@ -17,8 +17,6 @@
     <string name="compose_send_sms_cta">Send SMS</string>
     <string name="compose_confirm_tap_note">Confirm tap required to send or schedule</string>
     <string name="compose_schedule_sim_part_format">%1$s · %2$s</string>
-    <string name="compose_schedule_tonight_label">Tonight, 8:00 PM</string>
-    <string name="compose_schedule_tomorrow_label">Tomorrow, 8:30 AM</string>
     <string name="compose_schedule_update_cta">Update schedule</string>
     <string name="compose_schedule_confirm_cta">Schedule SMS</string>
     <string name="compose_contacts_card_title">Search contacts by name</string>

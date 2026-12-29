@@ -29,6 +29,7 @@ internal class ThreadSearchScreenController(
     val onOpenCustomDateRangePicker: () -> Unit,
     val onDismissCustomDateRangePicker: () -> Unit,
     val onApplyCustomDateRange: (Long?, Long?) -> Unit,
+    val onClearFilters: () -> Unit,
     val onPreviousMatch: () -> Unit,
     val onNextMatch: () -> Unit,
 )
@@ -234,6 +235,15 @@ internal fun rememberThreadSearchScreenController(
                             customEndEpochMillis = endMs,
                         )
                     }
+            }
+        },
+        onClearFilters = {
+            showCustomDateRangePicker = false
+            val bridgeClear = state.actionBridge?.onClearThreadSearchFilters
+            if (bridgeClear != null) {
+                bridgeClear()
+            } else {
+                localFilter = ThreadSearchFilterState()
             }
         },
         onPreviousMatch = {

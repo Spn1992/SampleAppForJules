@@ -22,9 +22,8 @@
     <!-- ScheduleSendBottomSheet -->
     <string name="schedule_send_title">Schedule send</string>
     <string name="schedule_send_preset_later_today">Later today</string>
-    <string name="schedule_send_preset_later_today_time">6:00 PM</string>
+    <string name="schedule_send_preset_tomorrow_evening">Tomorrow evening</string>
     <string name="schedule_send_preset_tomorrow_morning">Tomorrow morning</string>
-    <string name="schedule_send_preset_tomorrow_morning_time">8:00 AM</string>
     <string name="schedule_send_confirm_default">Schedule SMS</string>
     <string name="schedule_send_message_text_label">Message text</string>
     <string name="schedule_send_pick_date_time">Pick date &amp; time</string>
