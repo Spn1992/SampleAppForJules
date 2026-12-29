@@ -52,6 +52,8 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.WorkManagerAwayModeExpir
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.SystemCellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SystemMobileDataAvailabilityChecker
@@ -303,5 +305,11 @@ abstract class TelephonyModule {
         fun provideDefaultSmsRoleController(
             @ApplicationContext context: Context,
         ): DefaultSmsRoleController = DefaultSmsRoleController(context)
+
+        @Provides
+        @Singleton
+        fun provideOutboundSmsTrackerStore(
+            @ApplicationContext context: Context,
+        ): OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context)
     }
 }

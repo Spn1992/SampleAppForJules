@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 
 private const val GROUP_MMS_FALLBACK_ADDRESS = "Group MMS"
 
@@ -97,6 +98,7 @@ data class PrivateVaultConversationItem(
     val subscriptionId: Int? = meta.subscriptionId,
     val simSlot: Int? = meta.simSlot,
     val failureDetails: SmsSendFailureDetails? = null,
+    val mmsFailureState: MmsUiErrorState? = null,
 )
 
 internal fun resolveVaultSmsFailureDetailsMessage(

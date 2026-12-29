@@ -5,6 +5,8 @@ import android.provider.Telephony
 import android.telephony.SmsManager
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.VaultMmsUriContract
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundMmsDownloadFailedEvent
@@ -62,6 +64,7 @@ enum class MmsStaleStorageErrorPolicy {
  *    error, invoke suspend [MmsTransferLifecycleHooks], and remove the journal entry unless
  *    reconciliation failed.
  */
+@Suppress("LongParameterList")
 class MmsStaleTransferReconciler internal constructor(
     private val transferJournal: MmsTransferJournal,
     private val deleteStagedSlot: (String) -> Unit,
@@ -69,6 +72,7 @@ class MmsStaleTransferReconciler internal constructor(
     private val persistenceAdapter: MmsProviderPersistenceAdapter,
     private val lifecycleHooks: MmsTransferLifecycleHooks,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    private val trackerStore: OutboundSmsTrackerStore? = null,
 ) {
     constructor(
         transferJournal: MmsTransferJournal,
@@ -77,6 +81,7 @@ class MmsStaleTransferReconciler internal constructor(
         persistenceAdapter: MmsProviderPersistenceAdapter,
         lifecycleHooks: MmsTransferLifecycleHooks,
         vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+        trackerStore: OutboundSmsTrackerStore? = null,
     ) : this(
         transferJournal = transferJournal,
         deleteStagedSlot = { slotId -> stagingStore.deleteSlot(slotId) },
@@ -84,6 +89,7 @@ class MmsStaleTransferReconciler internal constructor(
         persistenceAdapter = persistenceAdapter,
         lifecycleHooks = lifecycleHooks,
         vaultTrashDaoProvider = vaultTrashDaoProvider,
+        trackerStore = trackerStore,
     )
 
     private enum class StaleReconciliationResult {
@@ -198,6 +204,15 @@ class MmsStaleTransferReconciler internal constructor(
             return StaleReconciliationResult.FAILED
         }
         return if (reconcileResult.getOrDefault(false)) {
+            if (entry.mmsId > 0L) {
+                val interruptedError = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
+                runCatching {
+                    trackerStore?.saveMmsSendFailure(
+                        VaultMmsUriContract.buildUri(entry.mmsId).toString(),
+                        interruptedError,
+                    )
+                }.onFailure { if (it is CancellationException) throw it }
+            }
             StaleReconciliationResult.RECONCILED
         } else {
             StaleReconciliationResult.ALREADY_RESOLVED

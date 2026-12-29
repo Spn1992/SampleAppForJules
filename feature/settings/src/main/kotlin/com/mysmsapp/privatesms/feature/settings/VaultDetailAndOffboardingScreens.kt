@@ -115,7 +115,10 @@ import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
 import com.mysmsapp.privatesms.core.telephony.mms.appendDraftAttachmentIfAbsent
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsResponseStatus
 import com.mysmsapp.privatesms.core.telephony.mms.estimateDraftMmsBudget
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
@@ -414,6 +417,7 @@ fun PrivateVaultManagementScreen(
     onObserveThreadSmsEnvelopes: ((PrivateVaultThreadSummary) -> Flow<List<ArchivedSmsEnvelopeEntity>>)? = null,
     onObserveThreadMmsPdus: ((PrivateVaultThreadSummary) -> Flow<List<ArchivedMmsPduEntity>>)? = null,
     onLoadSendFailureDetails: (suspend (Long) -> SmsSendFailureDetails?)? = null,
+    onLoadMmsSendFailureDetails: (suspend (Long) -> MmsUiErrorState?)? = null,
     onSendVaultReply: (suspend (PrivateVaultThreadSummary, String, Int) -> OutboundSmsResult)? = null,
     onSendVaultMmsReply: (suspend (PrivateVaultThreadSummary, String?, List<MmsAttachmentInput>, Int) -> OutboundSmsResult)? = null,
     onRetryVaultReply: (suspend (Long, Int?) -> OutboundSmsResult)? = null,
@@ -984,9 +988,42 @@ fun PrivateVaultManagementScreen(
                         value = resolved
                     }
                 }
+            val loadedMmsFailureById by
+                produceState<Map<Long, MmsUiErrorState>>(
+                    initialValue = emptyMap(),
+                    activeThread.messages,
+                    mmsPdusState,
+                    onLoadMmsSendFailureDetails,
+                    isRealUnlocked,
+                    failureRefreshNonce,
+                ) {
+                    val loader = onLoadMmsSendFailureDetails
+                    if (!isRealUnlocked || loader == null) {
+                        value = emptyMap()
+                    } else {
+                        val resolved = LinkedHashMap<Long, MmsUiErrorState>()
+                        for (msg in activeThread.messages) {
+                            val mmsPdu = mmsPdusByMetaId[msg.messageMetaId]
+                            if (mmsPdu?.toVaultSendStatus() == VaultMessageSendStatus.FAILED) {
+                                val details = runVaultGuarded { loader(msg.messageMetaId) }.getOrNull()
+                                if (details != null) {
+                                    resolved[msg.messageMetaId] = details
+                                }
+                            }
+                        }
+                        value = resolved
+                    }
+                }
             val isConversationLoading = !hasObservedEnvelopes || !hasCompletedInitialContentHydration
             val conversationItems =
-                remember(activeThread.messages, envelopesByMetaId, mmsPdusByMetaId, loadedContentById, loadedFailureDetailsById) {
+                remember(
+                    activeThread.messages,
+                    envelopesByMetaId,
+                    mmsPdusByMetaId,
+                    loadedContentById,
+                    loadedFailureDetailsById,
+                    loadedMmsFailureById,
+                ) {
                     activeThread.messages.map { meta ->
                         val envelope = envelopesByMetaId[meta.messageMetaId]
                         val mmsPdu = mmsPdusByMetaId[meta.messageMetaId]
@@ -1006,9 +1043,21 @@ fun PrivateVaultManagementScreen(
                                 else -> meta.isOutbound == true
                             }
                         val failureDetails =
-                            if (sendStatus == VaultMessageSendStatus.FAILED) {
+                            if (sendStatus == VaultMessageSendStatus.FAILED && envelope != null) {
                                 loadedFailureDetailsById[meta.messageMetaId]
-                                    ?: envelope?.errorCode?.let { SmsSendFailureMapper.fromPersistedErrorCode(it) }
+                                    ?: SmsSendFailureMapper.fromPersistedErrorCode(envelope.errorCode)
+                            } else {
+                                null
+                            }
+                        val mmsFailureState =
+                            if (sendStatus == VaultMessageSendStatus.FAILED && mmsPdu != null) {
+                                loadedMmsFailureById[meta.messageMetaId]
+                                    ?: mmsPdu.responseStatus
+                                        ?.takeIf { it > 0 }
+                                        ?.let { MmsResponseStatus.fromWireOctet(it) }
+                                        ?.takeIf { !it.isSuccess }
+                                        ?.let { MmsErrorMapper.mapSendConfFailure(it) }
+                                    ?: MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_UNSPECIFIED)
                             } else {
                                 null
                             }
@@ -1026,6 +1075,7 @@ fun PrivateVaultManagementScreen(
                                 } ?: mmsPdu?.subId?.takeIf { it >= 0 } ?: meta.subscriptionId,
                             simSlot = meta.simSlot,
                             failureDetails = failureDetails,
+                            mmsFailureState = mmsFailureState,
                         )
                     }
                 }

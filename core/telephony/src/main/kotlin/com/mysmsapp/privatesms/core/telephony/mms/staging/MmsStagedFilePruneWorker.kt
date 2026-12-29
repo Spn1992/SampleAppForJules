@@ -16,6 +16,8 @@ import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
 import com.mysmsapp.privatesms.core.telephony.manifest.TelephonyReceiverEntryPoint
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
@@ -117,6 +119,7 @@ class MmsStagedFilePruneWorker(
                 persistenceAdapter = dependencies.persistenceAdapter,
                 lifecycleHooks = dependencies.lifecycleHooks,
                 vaultTrashDaoProvider = ::resolveVaultTrashDao,
+                trackerStore = testTrackerStoreOverride ?: SharedPreferencesOutboundSmsTrackerStore(applicationContext),
             )
         return reconciler
             .reconcileStaleEntries(
@@ -269,6 +272,9 @@ class MmsStagedFilePruneWorker(
 
         @Volatile
         internal var testVaultTrashDaoOverride: VaultTrashDao? = null
+
+        @Volatile
+        internal var testTrackerStoreOverride: OutboundSmsTrackerStore? = null
     }
 }
 

@@ -901,8 +901,16 @@ private fun PrivateVaultConversationBubble(
 
                 if (isFailed) {
                     val failureReasonText =
-                        remember(context, item.failureDetails) {
+                        remember(context, item.failureDetails, item.mmsFailureState) {
                             resolveVaultSmsFailureDetailsMessage(context, item.failureDetails)
+                                ?: item.mmsFailureState?.let { mmsFailure ->
+                                    runCatching {
+                                        com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
+                                            .localize(context, mmsFailure)
+                                            .userMessage
+                                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                                        ?: mmsFailure.userMessage.takeIf { it.isNotBlank() }
+                                }
                         }
                     if (!failureReasonText.isNullOrBlank()) {
                         Text(
@@ -915,43 +923,46 @@ private fun PrivateVaultConversationBubble(
                                     .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}"),
                         )
                     }
-                    val retryContentDescription =
-                        if (isRetrying) {
-                            stringResource(
-                                R.string.private_vault_msg_retrying_cd_format,
-                                senderLabel,
-                                formattedTime,
+                    val canRetry = item.mmsFailureState?.canRetry ?: true
+                    if (canRetry) {
+                        val retryContentDescription =
+                            if (isRetrying) {
+                                stringResource(
+                                    R.string.private_vault_msg_retrying_cd_format,
+                                    senderLabel,
+                                    formattedTime,
+                                )
+                            } else {
+                                stringResource(
+                                    R.string.private_vault_msg_retry_cd_format,
+                                    senderLabel,
+                                    formattedTime,
+                                )
+                            }
+                        TextButton(
+                            onClick = onRetryFailedMessage,
+                            enabled = isDefaultSmsApp && !isRetrying,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .semantics { contentDescription = retryContentDescription }
+                                    .testTag("vault_retry_btn_${item.meta.messageMetaId}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
                             )
-                        } else {
-                            stringResource(
-                                R.string.private_vault_msg_retry_cd_format,
-                                senderLabel,
-                                formattedTime,
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text =
+                                    if (isRetrying) {
+                                        stringResource(R.string.private_vault_msg_retrying_cta)
+                                    } else {
+                                        stringResource(R.string.private_vault_msg_retry_cta)
+                                    },
                             )
                         }
-                    TextButton(
-                        onClick = onRetryFailedMessage,
-                        enabled = isDefaultSmsApp && !isRetrying,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .semantics { contentDescription = retryContentDescription }
-                                .testTag("vault_retry_btn_${item.meta.messageMetaId}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text =
-                                if (isRetrying) {
-                                    stringResource(R.string.private_vault_msg_retrying_cta)
-                                } else {
-                                    stringResource(R.string.private_vault_msg_retry_cta)
-                                },
-                        )
                     }
                 }
             }
