@@ -80,14 +80,17 @@ fun PrivateSmsThreadSearchTopBar(
     modifier: Modifier = Modifier,
     searchPlaceholder: String = searchLabel,
     showCounter: Boolean = query.isNotBlank(),
+    isSearching: Boolean = false,
     extraTrailingActions: (@Composable FlowRowScope.() -> Unit)? = null,
     bottomContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val hasMatches = matchCount > 0
+    val canNavigateMatches = hasMatches && !isSearching
+    val shouldShowCounter = showCounter && !isSearching
     val hasValidActiveMatch = matchCount > 0 && activeMatchIndex in 0 until matchCount
     val counterVisualText =
-        if (!showCounter) {
+        if (!shouldShowCounter) {
             ""
         } else if (hasValidActiveMatch) {
             "${activeMatchIndex + 1} / $matchCount"
@@ -95,7 +98,7 @@ fun PrivateSmsThreadSearchTopBar(
             "0 / 0"
         }
     val counterSpokenDescription =
-        if (!showCounter) {
+        if (!shouldShowCounter) {
             ""
         } else if (hasValidActiveMatch) {
             stringResource(
@@ -157,13 +160,14 @@ fun PrivateSmsThreadSearchTopBar(
                             onValueChange = onQueryChange,
                             label = searchLabel,
                             placeholder = searchPlaceholder,
+                            isLoading = isSearching,
                             clearButtonContentDescription = clearContentDescription,
                             clearButtonTestTag = clearTestTag,
                             onClear = { onQueryChange("") },
                             keyboardActions =
                                 KeyboardActions(
                                     onSearch = {
-                                        if (hasMatches) {
+                                        if (canNavigateMatches) {
                                             onNextMatchClick()
                                         }
                                     },
@@ -210,7 +214,7 @@ fun PrivateSmsThreadSearchTopBar(
 
                         IconButton(
                             onClick = onPreviousMatchClick,
-                            enabled = hasMatches,
+                            enabled = canNavigateMatches,
                             modifier =
                                 Modifier
                                     .size(48.dp)
@@ -219,13 +223,13 @@ fun PrivateSmsThreadSearchTopBar(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowUp,
                                 contentDescription = previousMatchContentDescription,
-                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+                                tint = if (canNavigateMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
                             )
                         }
 
                         IconButton(
                             onClick = onNextMatchClick,
-                            enabled = hasMatches,
+                            enabled = canNavigateMatches,
                             modifier =
                                 Modifier
                                     .size(48.dp)
@@ -234,7 +238,7 @@ fun PrivateSmsThreadSearchTopBar(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = nextMatchContentDescription,
-                                tint = if (hasMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
+                                tint = if (canNavigateMatches) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.4f),
                             )
                         }
 

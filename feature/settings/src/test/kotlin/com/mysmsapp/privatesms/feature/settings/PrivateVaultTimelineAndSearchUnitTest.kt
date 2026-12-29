@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -158,5 +160,73 @@ class PrivateVaultTimelineAndSearchUnitTest {
         assertEquals(2, stepPrivateVaultSearchMatchIndex(0, 3, forward = false))
         assertEquals(0, stepPrivateVaultSearchMatchIndex(2, 3, forward = true))
         assertEquals(1, stepPrivateVaultSearchMatchIndex(0, 3, forward = true))
+    }
+
+    @Test
+    fun buildPrivateVaultSearchHighlightedText_highlightsMultipleCaseInsensitiveAndNonOverlappingMatches() {
+        val activeColors = VaultSearchHighlightColors(background = Color.Blue, content = Color.White)
+        val passiveColors = VaultSearchHighlightColors(background = Color.Yellow, content = Color.Black)
+
+        val emptyQuery = buildPrivateVaultSearchHighlightedText("Secret note", "   ", activeColors)
+        assertEquals("Secret note", emptyQuery.text)
+        assertTrue(emptyQuery.spanStyles.isEmpty())
+
+        val multiMatch =
+            buildPrivateVaultSearchHighlightedText(
+                text = "Secret code and SECRET key",
+                searchQuery = "  secret ",
+                highlightColors = activeColors,
+            )
+        assertEquals(2, multiMatch.spanStyles.size)
+        assertEquals(0, multiMatch.spanStyles[0].start)
+        assertEquals(6, multiMatch.spanStyles[0].end)
+        assertEquals(Color.Blue, multiMatch.spanStyles[0].item.background)
+        assertEquals(Color.White, multiMatch.spanStyles[0].item.color)
+        assertEquals(FontWeight.SemiBold, multiMatch.spanStyles[0].item.fontWeight)
+        assertEquals(16, multiMatch.spanStyles[1].start)
+        assertEquals(22, multiMatch.spanStyles[1].end)
+
+        // Overlapping-safe progression: "aaaa" with query "aa" -> [0..2), [2..4)
+        val overlapping =
+            buildPrivateVaultSearchHighlightedText(
+                text = "aaaa",
+                searchQuery = "aa",
+                highlightColors = passiveColors,
+            )
+        assertEquals(2, overlapping.spanStyles.size)
+        assertEquals(0 to 2, overlapping.spanStyles[0].start to overlapping.spanStyles[0].end)
+        assertEquals(2 to 4, overlapping.spanStyles[1].start to overlapping.spanStyles[1].end)
+        assertEquals(Color.Yellow, overlapping.spanStyles[0].item.background)
+        assertEquals(Color.Black, overlapping.spanStyles[0].item.color)
+    }
+
+    @Test
+    fun buildPrivateVaultHighlightedSubject_highlightsSubjectValueOnlyAndSkipsLocalizedPrefix() {
+        val colors = VaultSearchHighlightColors(background = Color.Cyan, content = Color.Black)
+
+        val prefixOnly =
+            buildPrivateVaultHighlightedSubject(
+                formattedSubject = "Subject: Confidential Dossier",
+                rawSubject = "Confidential Dossier",
+                searchQuery = "subject",
+                highlightColors = colors,
+            )
+        assertEquals("Subject: Confidential Dossier", prefixOnly.text)
+        assertTrue(
+            "Localized 'Subject:' prefix must not be highlighted",
+            prefixOnly.spanStyles.isEmpty(),
+        )
+
+        val subjectContainsKeyword =
+            buildPrivateVaultHighlightedSubject(
+                formattedSubject = "Subject: Subject review",
+                rawSubject = "Subject review",
+                searchQuery = "subject",
+                highlightColors = colors,
+            )
+        assertEquals(1, subjectContainsKeyword.spanStyles.size)
+        assertEquals(9, subjectContainsKeyword.spanStyles[0].start)
+        assertEquals(16, subjectContainsKeyword.spanStyles[0].end)
+        assertEquals(Color.Cyan, subjectContainsKeyword.spanStyles[0].item.background)
     }
 }

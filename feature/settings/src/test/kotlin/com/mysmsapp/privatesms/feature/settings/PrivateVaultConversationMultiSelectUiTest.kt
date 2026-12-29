@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
@@ -10,16 +11,24 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,12 +36,15 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -60,6 +72,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = RobolectricDeviceQualifiers.Pixel7)
@@ -600,5 +613,245 @@ class PrivateVaultConversationMultiSelectUiTest {
         assertEquals(2, handoffBegins)
         assertEquals(2, handoffEnds)
         assertEquals("No bytes should be written if vault locked during handoff", 0, exportedBytes.size())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun photoOnlyAndFallbackAttachments_routeTapsAndLongPressToMultiSelect_andToggleExpandBadge() {
+        val loadedBitmap = Bitmap.createBitmap(120, 120, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val photoMeta =
+            EncryptedAttachmentMetadata(
+                relativeFilePath = "vault/photo_only.tink",
+                plaintextSha256 = "sha-plain-1",
+                ciphertextSha256 = "sha-cipher-1",
+                plaintextByteSize = 4096L,
+                associatedData = "vault:msg:801:part:0",
+            )
+        val fallbackMeta =
+            EncryptedAttachmentMetadata(
+                relativeFilePath = "vault/fallback_doc.tink",
+                plaintextSha256 = "sha-plain-2",
+                ciphertextSha256 = "sha-cipher-2",
+                plaintextByteSize = 8192L,
+                associatedData = "vault:msg:802:part:0",
+            )
+        val photoOnlyMsg =
+            testMessage(801L, 1_750_000_000_000L, body = "").copy(
+                attachments =
+                    listOf(
+                        VaultAttachmentMetadata(
+                            displayName = "vault_snap.jpg",
+                            mimeType = "image/jpeg",
+                            byteSize = 4096L,
+                            encryptedAttachment = photoMeta,
+                        ),
+                    ),
+            )
+        val fallbackMsg =
+            testMessage(802L, 1_750_000_060_000L, body = "").copy(
+                attachments =
+                    listOf(
+                        VaultAttachmentMetadata(
+                            displayName = "statement.pdf",
+                            mimeType = "application/pdf",
+                            byteSize = 8192L,
+                            encryptedAttachment = fallbackMeta,
+                        ),
+                    ),
+            )
+        var lightboxOpens = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread = testThread(),
+                    messages = listOf(photoOnlyMsg, fallbackMsg),
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    onUserInteraction = {},
+                    onOpenPhotoPreview = { _, _ -> lightboxOpens += 1 },
+                    onLoadVaultThumbnail = { meta, _ ->
+                        if (meta.relativeFilePath == photoMeta.relativeFilePath) loadedBitmap else null
+                    },
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag("vault_thread_attachment_thumbnail_801_0", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        // Photo-only bubble has full-width >= 48dp interactive hit target and shows expand badge outside multi-select.
+        composeRule
+            .onNodeWithTag("vault_thread_msg_bubble_801")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag("vault_thread_attachment_expand_badge_801_0", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Outside multi-select, tapping photo opens lightbox.
+        composeRule.onNodeWithTag("vault_thread_attachment_801_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lightboxOpens)
+
+        // Long-pressing the photo thumbnail enters multi-select mode and selects message 801.
+        composeRule.onNodeWithTag("vault_thread_attachment_801_0").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_multiselect_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
+        composeRule
+            .onNodeWithTag("vault_thread_attachment_expand_badge_801_0", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        // Tapping fallback attachment row during multi-select adds message 802 to selection.
+        composeRule.onNodeWithTag("vault_thread_attachment_802_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("2 selected")
+
+        // Tapping photo thumbnail during multi-select toggles selection off without opening lightbox.
+        composeRule.onNodeWithTag("vault_thread_attachment_801_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
+        assertEquals("Photo lightbox must not open during multi-select", 1, lightboxOpens)
+
+        // Tapping photo-only bubble padding during multi-select toggles message 801 back on.
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_801").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("2 selected")
+
+        // Closing multi-select restores expand badge.
+        composeRule.onNodeWithTag("vault_multiselect_close_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("vault_thread_attachment_expand_badge_801_0", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Long-pressing fallback attachment row also enters multi-select mode.
+        composeRule.onNodeWithTag("vault_thread_attachment_802_0").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_multiselect_top_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
+    }
+
+    @Test
+    fun failedOutboundBubble_suppressesRetryButtonDuringMultiSelect() {
+        val failedOutbound =
+            testMessage(811L, 1_750_000_000_000L, "Failed outbound secret", isOutbound = true).copy(
+                sendStatus = VaultMessageSendStatus.FAILED,
+            )
+        var retryCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread = testThread(),
+                    messages = listOf(failedOutbound),
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = { retryCount += 1 },
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    onUserInteraction = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_retry_btn_811").assertIsDisplayed()
+
+        // Entering multi-select suppresses inline Retry so tapping selects safely without resending.
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_811").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_retry_btn_811").assertDoesNotExist()
+        assertEquals(0, retryCount)
+
+        // Exiting multi-select restores inline Retry.
+        composeRule.onNodeWithTag("vault_multiselect_close_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_retry_btn_811").assertIsDisplayed()
+    }
+
+    @Test
+    fun multiSelectTopBar_on360dpViewport_givesCountLabelAtLeast200dpWithoutTruncation() {
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(360.dp)) {
+                    PrivateVaultConversationMultiSelectTopBar(
+                        selectedCount = 12,
+                        totalCount = 24,
+                        callbacks =
+                            VaultConversationMultiSelectCallbacks(
+                                onClose = {},
+                                onToggleSelectAll = {},
+                                onCopySelected = {},
+                                onExportSelected = {},
+                                onUnvaultSelected = {},
+                                onMoveSelectedToTrash = {},
+                            ),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val countNode = composeRule.onNodeWithTag("vault_multiselect_count_label")
+        countNode.assertIsDisplayed().assertTextContains("12 selected")
+        val bounds = countNode.getUnclippedBoundsInRoot()
+        val labelWidth = bounds.right - bounds.left
+        assertTrue(
+            "Expected countLabel width >= 200.dp on 360dp viewport, was $labelWidth",
+            labelWidth >= 200.dp,
+        )
+
+        val layoutResults = mutableListOf<TextLayoutResult>()
+        val succeeded =
+            countNode
+                .fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult]
+                .action
+                ?.invoke(layoutResults) == true
+        assertTrue("Expected GetTextLayoutResult to succeed", succeeded && layoutResults.isNotEmpty())
+        assertFalse(
+            "Count label must not ellipsize or overflow on 360dp viewport",
+            layoutResults.first().hasVisualOverflow,
+        )
+
+        // All five actions remain visible and reachable with >= 48dp touch targets.
+        for (tag in listOf(
+            "vault_multiselect_close_btn",
+            "vault_multiselect_select_all_btn",
+            "vault_multiselect_copy_btn",
+            "vault_multiselect_export_btn",
+            "vault_multiselect_unvault_btn",
+            "vault_multiselect_trash_btn",
+        )) {
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        }
     }
 }

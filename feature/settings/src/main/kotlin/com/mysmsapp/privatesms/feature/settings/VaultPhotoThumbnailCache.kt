@@ -6,7 +6,7 @@ import android.content.res.Configuration
 import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -355,6 +355,7 @@ internal fun VaultInlinePhotoThumbnailBox(
     imageTestTag: String,
     loadingTestTag: String,
     modifier: Modifier = Modifier,
+    expandBadgeTestTag: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     when (state) {
@@ -383,7 +384,14 @@ internal fun VaultInlinePhotoThumbnailBox(
                             Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(EXPAND_BADGE_PADDING)
-                                .size(EXPAND_BADGE_SIZE),
+                                .size(EXPAND_BADGE_SIZE)
+                                .then(
+                                    if (expandBadgeTestTag != null) {
+                                        Modifier.testTag(expandBadgeTestTag)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -440,6 +448,9 @@ internal fun VaultConversationAttachmentItem(
     onUserInteraction: () -> Unit,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
     onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
+    isMultiSelectMode: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterMultiSelect: () -> Unit = {},
 ) {
     val photoIndex =
         if (attachment.isPreviewableImage) {
@@ -456,6 +467,8 @@ internal fun VaultConversationAttachmentItem(
             R.string.private_vault_reader_attachment_preview_cd,
             displayName,
         )
+    val toggleActionLabel = stringResource(R.string.private_vault_multiselect_toggle_action_label)
+    val longPressActionLabel = stringResource(R.string.private_vault_multiselect_long_press_label)
     val thumbnailState =
         if (attachment.isPreviewableImage) {
             rememberVaultThumbnailState(
@@ -467,17 +480,17 @@ internal fun VaultConversationAttachmentItem(
         }
 
     val clickableModifier =
-        if (canPreview) {
-            Modifier.clickable(
-                role = Role.Button,
-                onClickLabel = previewActionLabel,
-            ) {
-                onUserInteraction()
-                onOpenPhotoPreview.invoke(previewablePhotos, photoIndex)
-            }
-        } else {
-            Modifier
-        }
+        vaultAttachmentInteractionModifier(
+            isMultiSelectMode = isMultiSelectMode,
+            canPreview = canPreview,
+            previewActionLabel = previewActionLabel,
+            toggleActionLabel = toggleActionLabel,
+            longPressActionLabel = longPressActionLabel,
+            onToggleSelect = onToggleSelect,
+            onEnterMultiSelect = onEnterMultiSelect,
+            onUserInteraction = onUserInteraction,
+            onOpenPreview = { onOpenPhotoPreview?.invoke(previewablePhotos, photoIndex) },
+        )
 
     if (attachment.isPreviewableImage && thumbnailState !is VaultThumbnailLoadState.Failed) {
         Box(
@@ -493,9 +506,10 @@ internal fun VaultConversationAttachmentItem(
                 state = thumbnailState,
                 imageContentDescription = displayName,
                 loadingContentDescription = stringResource(R.string.private_vault_photo_lightbox_loading_cd),
-                showExpandBadge = canPreview,
+                showExpandBadge = canPreview && !isMultiSelectMode,
                 imageTestTag = "vault_thread_attachment_thumbnail_${messageMetaId}_$index",
                 loadingTestTag = "vault_thread_attachment_loading_${messageMetaId}_$index",
+                expandBadgeTestTag = "vault_thread_attachment_expand_badge_${messageMetaId}_$index",
             )
         }
         return
@@ -539,7 +553,7 @@ internal fun VaultConversationAttachmentItem(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                if (canPreview) {
+                if (canPreview && !isMultiSelectMode) {
                     Text(
                         text = stringResource(R.string.private_vault_reader_attachment_preview_hint),
                         style = MaterialTheme.typography.labelSmall,
@@ -550,3 +564,42 @@ internal fun VaultConversationAttachmentItem(
         }
     }
 }
+
+@Suppress("LongParameterList")
+private fun vaultAttachmentInteractionModifier(
+    isMultiSelectMode: Boolean,
+    canPreview: Boolean,
+    previewActionLabel: String,
+    toggleActionLabel: String,
+    longPressActionLabel: String,
+    onToggleSelect: () -> Unit,
+    onEnterMultiSelect: () -> Unit,
+    onUserInteraction: () -> Unit,
+    onOpenPreview: () -> Unit,
+): Modifier =
+    when {
+        isMultiSelectMode ->
+            Modifier.combinedClickable(
+                role = Role.Checkbox,
+                onClickLabel = toggleActionLabel,
+                onClick = onToggleSelect,
+                onLongClick = onToggleSelect,
+            )
+        canPreview ->
+            Modifier.combinedClickable(
+                role = Role.Button,
+                onClickLabel = previewActionLabel,
+                onLongClickLabel = longPressActionLabel,
+                onClick = {
+                    onUserInteraction()
+                    onOpenPreview()
+                },
+                onLongClick = onEnterMultiSelect,
+            )
+        else ->
+            Modifier.combinedClickable(
+                onLongClickLabel = longPressActionLabel,
+                onClick = onUserInteraction,
+                onLongClick = onEnterMultiSelect,
+            )
+    }

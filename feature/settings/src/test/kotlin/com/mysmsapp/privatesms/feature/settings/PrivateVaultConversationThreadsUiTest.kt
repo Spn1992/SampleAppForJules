@@ -41,11 +41,13 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -1739,6 +1741,270 @@ class PrivateVaultConversationThreadsUiTest {
             composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isEmpty()
         }
         composeRule.onNodeWithTag("vault_item_201").assertIsDisplayed()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun threadSearch_rendersDistinctActiveAndPassiveInlineHighlightsInBodyAndSubject() {
+        val messages =
+            listOf(
+                sampleConversationMessage(
+                    id = 901L,
+                    isOutbound = false,
+                    body = "Check subject details and subject code",
+                ).copy(subject = "Subject dossier"),
+                sampleConversationMessage(
+                    id = 902L,
+                    isOutbound = true,
+                    body = "Latest subject confirmation",
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread =
+                        PrivateVaultThreadSummary(
+                            threadKey = "thread:90",
+                            threadId = 90L,
+                            address = "+15551112222",
+                            normalizedAddress = "+15551112222",
+                            displayTitle = "Alice Vance",
+                        ),
+                    messages = messages,
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    searchDebounceMs = 0L,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("subject")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_thread_search_counter").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_thread_search_counter").assertIsDisplayed()
+
+        // Active match is message 902 (newest), passive match is message 901.
+        val activeBodyText = annotatedTextInBubble("vault_thread_msg_902", "Latest subject confirmation")
+        assertEquals(1, activeBodyText.spanStyles.size)
+        assertEquals(7 to 14, activeBodyText.spanStyles[0].start to activeBodyText.spanStyles[0].end)
+
+        val passiveBodyText = annotatedTextInBubble("vault_thread_msg_901", "Check subject details and subject code")
+        assertEquals(2, passiveBodyText.spanStyles.size)
+        assertEquals(6 to 13, passiveBodyText.spanStyles[0].start to passiveBodyText.spanStyles[0].end)
+        assertEquals(26 to 33, passiveBodyText.spanStyles[1].start to passiveBodyText.spanStyles[1].end)
+
+        // Subject highlight must skip the localized "Subject: " prefix and highlight only "Subject" in "Subject dossier".
+        val passiveSubjectText = annotatedTextInBubble("vault_thread_msg_901", "Subject: Subject dossier")
+        assertEquals(1, passiveSubjectText.spanStyles.size)
+        assertEquals(9 to 16, passiveSubjectText.spanStyles[0].start to passiveSubjectText.spanStyles[0].end)
+
+        // Active and passive highlight background colors must be visually distinct.
+        assertTrue(
+            "Active and passive inline highlight styles must differ",
+            activeBodyText.spanStyles[0].item.background != passiveBodyText.spanStyles[0].item.background,
+        )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun threadSearch_refiningActiveQueryDuringDebounce_hidesStaleCounterShowsLoadingAndDisablesNav() {
+        val messages =
+            listOf(
+                sampleConversationMessage(id = 911L, isOutbound = false, body = "Secret alpha"),
+                sampleConversationMessage(id = 912L, isOutbound = true, body = "Secret beta"),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread =
+                        PrivateVaultThreadSummary(
+                            threadKey = "thread:91",
+                            threadId = 91L,
+                            address = "+15551112222",
+                            normalizedAddress = "+15551112222",
+                            displayTitle = "Alice Vance",
+                        ),
+                    messages = messages,
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    searchDebounceMs = VAULT_SEARCH_DEBOUNCE_MS,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("secret")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_thread_search_counter").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_thread_search_prev").assertIsEnabled()
+        composeRule.onNodeWithTag("vault_thread_search_next").assertIsEnabled()
+
+        // Refine the already-matching query while debounce is pending.
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("vault_thread_search_input").performTextInput(" beta")
+            composeRule.mainClock.advanceTimeBy(50L)
+
+            composeRule.onNodeWithTag("vault_thread_search_counter").assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("Searching").assertIsDisplayed()
+            composeRule.onNodeWithTag("vault_thread_search_prev").assertIsNotEnabled()
+            composeRule.onNodeWithTag("vault_thread_search_next").assertIsNotEnabled()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_thread_search_counter").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithContentDescription("Searching").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_thread_search_prev").assertIsEnabled()
+        composeRule.onNodeWithTag("vault_thread_search_next").assertIsEnabled()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun threadSearch_anchorsFocusByMessageIdAcrossInsertionsAndDeletions() {
+        var messages by mutableStateOf(
+            listOf(
+                sampleConversationMessage(id = 921L, isOutbound = false, body = "First secret"),
+                sampleConversationMessage(id = 922L, isOutbound = false, body = "Second secret"),
+                sampleConversationMessage(id = 923L, isOutbound = true, body = "Third secret"),
+            ),
+        )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread =
+                        PrivateVaultThreadSummary(
+                            threadKey = "thread:92",
+                            threadId = 92L,
+                            address = "+15551112222",
+                            normalizedAddress = "+15551112222",
+                            displayTitle = "Alice Vance",
+                        ),
+                    messages = messages,
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                    searchDebounceMs = 0L,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_search_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_thread_search_input").performTextInput("secret")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("vault_thread_search_counter").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Step back once from 923 (3/3) to 922 (2/3).
+        composeRule.onNodeWithTag("vault_thread_search_prev").performClick()
+        composeRule.waitForIdle()
+        assertActiveSearchBubble("vault_thread_msg_922")
+
+        // Insert an earlier matching message -> focus stays anchored on 922 and counter becomes 3 / 4.
+        messages =
+            listOf(sampleConversationMessage(id = 920L, isOutbound = false, body = "Earlier secret")) + messages
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_thread_search_counter").assert(hasText("3 / 4"))
+                true
+            }.getOrDefault(false)
+        }
+        assertActiveSearchBubble("vault_thread_msg_922")
+
+        // Remove an earlier matching message -> focus stays anchored on 922 and counter becomes 2 / 3.
+        messages = messages.filterNot { it.meta.messageMetaId == 920L }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_thread_search_counter").assert(hasText("2 / 3"))
+                true
+            }.getOrDefault(false)
+        }
+        assertActiveSearchBubble("vault_thread_msg_922")
+
+        // Remove the focused message 922 itself -> falls back cleanly to newest remaining match (923, 2 / 2).
+        messages = messages.filterNot { it.meta.messageMetaId == 922L }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_thread_search_counter").assert(hasText("2 / 2"))
+                true
+            }.getOrDefault(false)
+        }
+        assertActiveSearchBubble("vault_thread_msg_923")
+    }
+
+    private fun annotatedTextInBubble(
+        bubbleTag: String,
+        expectedText: String,
+    ): AnnotatedString {
+        val node =
+            composeRule
+                .onNode(
+                    hasAnyAncestor(hasTestTag(bubbleTag)) and
+                        SemanticsMatcher("contains text '$expectedText'") { semanticsNode ->
+                            semanticsNode.config
+                                .getOrNull(SemanticsProperties.Text)
+                                ?.any { it.text == expectedText } == true
+                        },
+                    useUnmergedTree = true,
+                ).fetchSemanticsNode()
+        return node.config
+            .getOrNull(SemanticsProperties.Text)
+            ?.first { it.text == expectedText }
+            ?: error("Expected AnnotatedString '$expectedText' inside $bubbleTag")
+    }
+
+    private fun assertActiveSearchBubble(bubbleTag: String) {
+        composeRule
+            .onNode(
+                hasAnyAncestor(hasTestTag(bubbleTag)) and
+                    SemanticsMatcher("active match state") { node ->
+                        node.config.getOrNull(SemanticsProperties.StateDescription) == "Current search match"
+                    },
+            ).assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteraction.textColor(): Color {
