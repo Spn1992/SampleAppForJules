@@ -430,7 +430,6 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 )
             assertEquals(2, moveResult.affectedCount)
             assertEquals(2, moveResult.movedToRecycleBinCount)
-            assertEquals(0, moveResult.permanentlyDeletedCount)
 
             val trashedMetas = database.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED)
             assertEquals(setOf("VM-LOANAD-P", "+919811122233"), trashedMetas.map { it.address }.toSet())
@@ -449,7 +448,6 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                     mode = QuarantineBatchDeleteMode.DELETE_PERMANENTLY,
                 )
             assertEquals(1, permResult.affectedCount)
-            assertEquals(1, permResult.permanentlyDeletedCount)
             assertNull(database.passbookDao().getSmsById("sms:102"))
             assertFalse(gateway.smsMap.containsKey(102L))
             // sms:103 is still untouched, and trashed items remain in Recycle Bin

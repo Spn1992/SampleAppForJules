@@ -40,7 +40,6 @@ class WaveN76DraftRulePreviewLiveRegionTest {
                             category = "PERSONAL",
                         ),
                     ),
-                scannedMessageCount = 10,
                 legitimateMatchCount = 1,
             )
 

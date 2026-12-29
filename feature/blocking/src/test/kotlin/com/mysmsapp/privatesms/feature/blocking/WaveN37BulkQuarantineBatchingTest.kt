@@ -609,7 +609,6 @@ class WaveN37BulkQuarantineBatchingTest {
 
             assertEquals(200, result.affectedCount)
             assertEquals(190, result.movedToRecycleBinCount)
-            assertEquals(0, result.permanentlyDeletedCount)
             assertEquals(10, result.orphanedCount)
 
             // Guard against reintroducing per-message resolveVaultTrashMeta loops.

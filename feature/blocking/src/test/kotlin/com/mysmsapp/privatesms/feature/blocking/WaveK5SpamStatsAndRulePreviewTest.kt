@@ -173,7 +173,6 @@ class WaveK5SpamStatsAndRulePreviewTest {
         assertEquals(5, stats.totalQuarantinedCount)
         assertEquals(3, stats.ruleBlockedCount)
         assertEquals(1, stats.spamDetectedCount)
-        assertEquals(1, stats.unknownSenderCount)
         assertEquals(3, stats.activeRulesCount)
         assertEquals(2, stats.ruleHitCounts["r1"])
         assertEquals(1, stats.ruleHitCounts["r2"])
@@ -451,7 +450,6 @@ class WaveK5SpamStatsAndRulePreviewTest {
                 totalQuarantinedCount = 5,
                 ruleBlockedCount = 2,
                 spamDetectedCount = 3,
-                unknownSenderCount = 0,
                 activeRulesCount = 2,
                 ruleHitCounts = mapOf("r1" to 2),
             )
@@ -492,7 +490,6 @@ class WaveK5SpamStatsAndRulePreviewTest {
                             category = SmsCategory.TRANSACTIONS.name,
                         ),
                     ),
-                scannedMessageCount = 20,
             )
         composeRule.setContent {
             MySmsTheme {
