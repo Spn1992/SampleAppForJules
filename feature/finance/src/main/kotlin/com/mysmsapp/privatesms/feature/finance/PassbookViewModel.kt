@@ -1900,7 +1900,6 @@ class PassbookDerivedCache {
         )
     }
 
-    @Suppress("LongMethod")
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
         if (state.periodScope !is PassbookPeriodScope.Month) {
             return PassbookBudgetSummary()
@@ -1910,13 +1909,6 @@ class PassbookDerivedCache {
         val activeFilteredDismissals = key.filteredDismissedBudgetAlerts
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         budgetSummaryComputeCount.incrementAndGet()
-        val categoryTotals = computeCategoryTotals(state)
-        val netSpendPaise =
-            if (state.selectedAccountId != null) {
-                categoryTotals.totalSpendPaise
-            } else {
-                periodTotals(state).netSpendPaise
-            }
         val activeYm =
             monthMetadata(
                 summary = state.summary,
@@ -1924,6 +1916,37 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
             ).selectedYearMonth
         val activeYearMonth = activeYm?.toString().orEmpty()
+        val computed =
+            if (state.budgetConfigs.isEmpty()) {
+                PassbookBudgetSummary(activeYearMonth = activeYearMonth)
+            } else {
+                computePopulatedBudgetSummary(
+                    state = state,
+                    activeYm = activeYm,
+                    activeYearMonth = activeYearMonth,
+                    normalizedStartDay = normalizedStartDay,
+                    activeFilteredDismissals = activeFilteredDismissals,
+                )
+            }
+        cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
+        return computed
+    }
+
+    @Suppress("LongMethod")
+    private fun computePopulatedBudgetSummary(
+        state: PassbookUiState,
+        activeYm: YearMonth?,
+        activeYearMonth: String,
+        normalizedStartDay: Int,
+        activeFilteredDismissals: Set<FilteredBudgetAlertDismissalKey>,
+    ): PassbookBudgetSummary {
+        val categoryTotals = computeCategoryTotals(state)
+        val netSpendPaise =
+            if (state.selectedAccountId != null) {
+                categoryTotals.totalSpendPaise
+            } else {
+                periodTotals(state).netSpendPaise
+            }
         val rolloverHistory =
             if (activeYm == null) {
                 RolloverHistoryResult.EMPTY
@@ -1982,18 +2005,15 @@ class PassbookDerivedCache {
                 merchantTotalsByKeyPaise = merchantAggregation.totalsByKeyPaise,
                 merchantDisplayNamesByKey = merchantDisplayNames,
             )
-        val computed =
-            if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
-                applyFilteredAlertDismissals(
-                    summary = baseComputed,
-                    accountId = state.selectedAccountId,
-                    dismissals = activeFilteredDismissals,
-                )
-            } else {
-                baseComputed
-            }
-        cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
-        return computed
+        return if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
+            applyFilteredAlertDismissals(
+                summary = baseComputed,
+                accountId = state.selectedAccountId,
+                dismissals = activeFilteredDismissals,
+            )
+        } else {
+            baseComputed
+        }
     }
 
     private fun resolveCachedFullRolloverHistory(
