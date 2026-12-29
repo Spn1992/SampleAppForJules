@@ -31,6 +31,7 @@
     <string name="inbox_action_mute">Mute</string>
     <string name="inbox_action_unmute">Unmute</string>
     <string name="inbox_action_snooze">Snooze</string>
+    <string name="inbox_action_discard_draft">Discard draft</string>
     <string name="inbox_action_lock_to_vault">Lock to Vault</string>
     <string name="inbox_action_move_to_trash">Move to Trash</string>
     <string name="inbox_action_block">Block</string>
@@ -88,6 +89,14 @@
     <plurals name="inbox_block_senders_confirm_skipped_groups">
         <item quantity="one">1 group chat cannot be blocked and will be skipped.</item>
         <item quantity="other">%1$d group chats cannot be blocked and will be skipped.</item>
+    </plurals>
+    <plurals name="inbox_discard_draft_confirm_title">
+        <item quantity="one">Discard draft?</item>
+        <item quantity="other">Discard %1$d drafts?</item>
+    </plurals>
+    <plurals name="inbox_discard_draft_confirm_body">
+        <item quantity="one">This unsent draft and any attached draft files will be permanently removed. Sent and received messages will not be affected.</item>
+        <item quantity="other">These %1$d unsent drafts and any attached draft files will be permanently removed. Sent and received messages will not be affected.</item>
     </plurals>
 
     <!-- Inbox sorting status -->
@@ -245,6 +254,12 @@
         <item quantity="one">Cleared snooze for 1 conversation.</item>
         <item quantity="other">Cleared snooze for %1$d conversations.</item>
     </plurals>
+    <plurals name="inbox_feedback_discarded_drafts">
+        <item quantity="one">Discarded 1 draft.</item>
+        <item quantity="other">Discarded %1$d drafts.</item>
+    </plurals>
+    <string name="inbox_feedback_discard_draft_requires_role">Set as default SMS app to discard system SMS drafts.</string>
+    <string name="inbox_feedback_discard_draft_failed">Couldn\'t discard draft.</string>
     <plurals name="inbox_feedback_marked_read">
         <item quantity="one">Marked 1 conversation as read.</item>
         <item quantity="other">Marked %1$d conversations as read.</item>

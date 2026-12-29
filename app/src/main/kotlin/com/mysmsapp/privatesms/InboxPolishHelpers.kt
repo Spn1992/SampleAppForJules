@@ -5,8 +5,10 @@ package com.mysmsapp.privatesms
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.sortedForInbox
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.feature.inbox.InboxUnreadBadgeCalculator
 import com.mysmsapp.privatesms.feature.inbox.PREF_UNANSWERED_NUDGES_ENABLED
@@ -62,6 +64,108 @@ internal fun computeInboxTabUnreadCounts(
         byTab = counts.byTab,
         byCustomFolderLowercase = counts.byCustomFolder,
     )
+}
+
+internal data class InboxVisibleThreadsAndDraftCount(
+    val visibleThreads: List<InboxThreadSummary>,
+    val tabMatchingDraftCount: Int,
+)
+
+internal fun collectEffectiveCustomFolders(
+    customFolders: List<String>,
+    threads: List<InboxThreadSummary>,
+): List<String> {
+    if (customFolders.isEmpty() && threads.isEmpty()) return emptyList()
+    val seen = LinkedHashSet<String>(customFolders.size)
+    val result = mutableListOf<String>()
+    for (raw in customFolders) {
+        val trimmed = raw.trim()
+        if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) {
+            result += trimmed
+        }
+    }
+    for (thread in threads) {
+        val trimmed = thread.customFolderName?.trim().orEmpty()
+        if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) {
+            result += trimmed
+        }
+    }
+    return result
+}
+
+@Suppress("LongParameterList")
+internal fun computeVisibleThreadsAndDraftCount(
+    threads: List<InboxThreadSummary>,
+    selectedTab: InboxFilterTab,
+    selectedCustomFolder: String?,
+    unreadOnly: Boolean,
+    draftsOnly: Boolean,
+    starredMessageIndex: StarredMessageThreadIndex,
+    sortMode: InboxSortMode,
+): InboxVisibleThreadsAndDraftCount {
+    if (threads.isEmpty()) {
+        return InboxVisibleThreadsAndDraftCount(
+            visibleThreads = emptyList(),
+            tabMatchingDraftCount = 0,
+        )
+    }
+    val trimmedFolder = selectedCustomFolder?.trim()
+    val filtered = ArrayList<InboxThreadSummary>()
+    var draftCount = 0
+    for (thread in threads) {
+        val tabMatches =
+            if (trimmedFolder != null) {
+                !thread.isArchived && thread.customFolderName?.trim().equals(trimmedFolder, ignoreCase = true)
+            } else {
+                threadMatchesInboxFilter(
+                    thread = thread,
+                    tab = selectedTab,
+                    unreadOnly = false,
+                    starredMessageIndex = starredMessageIndex,
+                    draftsOnly = false,
+                )
+            }
+        if (!tabMatches) continue
+        if (thread.hasDraft) {
+            draftCount += 1
+        }
+        val matchesUnread = !unreadOnly || thread.isUnread
+        val matchesDraft = !draftsOnly || thread.hasDraft
+        if (matchesUnread && matchesDraft) {
+            filtered += thread
+        }
+    }
+    return InboxVisibleThreadsAndDraftCount(
+        visibleThreads = filtered.sortedForInbox(sortMode),
+        tabMatchingDraftCount = draftCount,
+    )
+}
+
+internal fun filterTabMatchingUnreadThreads(
+    threads: List<InboxThreadSummary>,
+    selectedTab: InboxFilterTab,
+    selectedCustomFolder: String?,
+    starredMessageIndex: StarredMessageThreadIndex,
+): List<InboxThreadSummary> {
+    if (threads.isEmpty()) return emptyList()
+    val trimmedFolder = selectedCustomFolder?.trim()
+    return if (trimmedFolder != null) {
+        threads.filter { thread ->
+            !thread.isArchived &&
+                thread.isUnread &&
+                thread.customFolderName?.trim().equals(trimmedFolder, ignoreCase = true)
+        }
+    } else {
+        threads.filter { thread ->
+            thread.isUnread &&
+                threadMatchesInboxFilter(
+                    thread = thread,
+                    tab = selectedTab,
+                    unreadOnly = false,
+                    starredMessageIndex = starredMessageIndex,
+                )
+        }
+    }
 }
 
 /**

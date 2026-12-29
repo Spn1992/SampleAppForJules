@@ -62,6 +62,23 @@ internal fun threadMatchesSimFilter(
 ): Boolean {
     if (selectedSimSubscriptionId == null) return true
     val selectedSim = availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId } ?: return false
+    return threadMatchesSelectedSim(thread = thread, selectedSim = selectedSim)
+}
+
+internal fun filterThreadsBySim(
+    threads: List<InboxThreadSummary>,
+    selectedSimSubscriptionId: Int?,
+    availableSims: List<ActiveSimSlot>,
+): List<InboxThreadSummary> {
+    if (selectedSimSubscriptionId == null || threads.isEmpty()) return threads
+    val selectedSim = availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId } ?: return emptyList()
+    return threads.filter { thread -> threadMatchesSelectedSim(thread = thread, selectedSim = selectedSim) }
+}
+
+private fun threadMatchesSelectedSim(
+    thread: InboxThreadSummary,
+    selectedSim: ActiveSimSlot,
+): Boolean {
     val label = thread.simBadgeLabel?.trim().orEmpty()
     if (label.isEmpty()) return false
     if (label.equals(selectedSim.chipLabel, ignoreCase = true)) return true

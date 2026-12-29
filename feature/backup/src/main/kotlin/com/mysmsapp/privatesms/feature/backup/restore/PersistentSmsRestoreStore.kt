@@ -8,7 +8,6 @@ import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
-import android.util.Base64
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -64,6 +63,8 @@ import com.mysmsapp.privatesms.core.database.Trai1909ReportEntity
 import com.mysmsapp.privatesms.core.database.Trai1909ReportStatus
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.UserTransactionOverrideEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -166,6 +167,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -744,8 +746,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             if (candidates.isEmpty()) return@withRestoreIoContext 0
             val db = databaseProvider.get()
             val vaultTrashDao = db.vaultTrashDao()
+            val vaultSnapshot = loadPinnedRestoreVaultSnapshotOrNull(db, vaultTrashDao) ?: return@withRestoreIoContext 0
             val lookupState = loadPinnedRestoreVaultLookup(vaultTrashDao, candidates)
-            val vaultedThreadIds = vaultTrashDao.getAllVaultedThreads().mapTo(HashSet()) { it.threadId }
+            val vaultedProviderThreadIds =
+                resolveVaultedProviderThreadIds(vaultSnapshot, resolveThreadIdByNormalizedAddress)
             val survivingCandidates =
                 candidates.filter { candidate ->
                     val key = candidate.protocol to candidate.providerId
@@ -753,23 +757,15 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 }
             if (survivingCandidates.isEmpty()) return@withRestoreIoContext 0
             val providerThreadIds = resolveProviderThreadIdsBatch(survivingCandidates)
-            val entitiesByCompositeKey = LinkedHashMap<Pair<Long, String>, PinnedMessageEntity>(survivingCandidates.size)
-            for (candidate in survivingCandidates) {
-                val entity =
-                    buildRestoredPinnedEntity(
-                        candidate = candidate,
-                        lookupState = lookupState,
-                        providerThreadId = providerThreadIds[candidate.protocol to candidate.providerId],
-                        resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
-                    ) ?: continue
-                if (entity.threadId in vaultedThreadIds) continue
-                val compositeKey = entity.threadId to entity.messageId
-                val existing = entitiesByCompositeKey[compositeKey]
-                if (existing == null || entity.pinnedAtEpochMillis >= existing.pinnedAtEpochMillis) {
-                    entitiesByCompositeKey[compositeKey] = entity
-                }
-            }
-            val entities = entitiesByCompositeKey.values.toList()
+            val entities =
+                collectNonVaultedRestoredPinnedEntities(
+                    survivingCandidates = survivingCandidates,
+                    lookupState = lookupState,
+                    providerThreadIds = providerThreadIds,
+                    vaultSnapshot = vaultSnapshot,
+                    vaultedProviderThreadIds = vaultedProviderThreadIds,
+                    resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                )
             if (entities.isEmpty()) return@withRestoreIoContext 0
             val dao = db.pinnedMessageDao()
             for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
@@ -778,6 +774,84 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             entities.size
         }
     }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadPinnedRestoreVaultSnapshotOrNull(
+        db: PrivateSmsDatabase,
+        vaultTrashDao: VaultTrashDao,
+    ): VaultMembershipSnapshot? =
+        try {
+            VaultMembershipResolver(
+                vaultTrashDao = vaultTrashDao,
+                appMetadataDao = db.appMetadataDao(),
+            ).loadSnapshot()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Fail closed on database or JSON decode errors so Vault pins are never restored.
+            null
+        }
+
+    private fun resolveVaultedProviderThreadIds(
+        vaultSnapshot: VaultMembershipSnapshot,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Set<Long> {
+        if (vaultSnapshot.vaultedNormalizedAddresses.isEmpty()) {
+            return vaultSnapshot.vaultedThreadIds
+        }
+        return buildSet(vaultSnapshot.vaultedThreadIds.size + vaultSnapshot.vaultedNormalizedAddresses.size) {
+            addAll(vaultSnapshot.vaultedThreadIds)
+            for (normalizedAddress in vaultSnapshot.vaultedNormalizedAddresses) {
+                resolveThreadIdByNormalizedAddress(normalizedAddress)
+                    ?.takeIf { it > 0L }
+                    ?.let(::add)
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun collectNonVaultedRestoredPinnedEntities(
+        survivingCandidates: List<ParsedPinnedRestoreCandidate>,
+        lookupState: PinnedRestoreVaultLookup,
+        providerThreadIds: Map<Pair<MessageProtocol, Long>, Long>,
+        vaultSnapshot: VaultMembershipSnapshot,
+        vaultedProviderThreadIds: Set<Long>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): List<PinnedMessageEntity> {
+        val entitiesByCompositeKey = LinkedHashMap<Pair<Long, String>, PinnedMessageEntity>(survivingCandidates.size)
+        for (candidate in survivingCandidates) {
+            val key = candidate.protocol to candidate.providerId
+            val entity =
+                buildRestoredPinnedEntity(
+                    candidate = candidate,
+                    lookupState = lookupState,
+                    providerThreadId = providerThreadIds[key],
+                    resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                ) ?: continue
+            if (isRestoredPinnedEntityVaulted(entity, candidate, lookupState, key, vaultSnapshot, vaultedProviderThreadIds)) {
+                continue
+            }
+            val compositeKey = entity.threadId to entity.messageId
+            val existing = entitiesByCompositeKey[compositeKey]
+            if (existing == null || entity.pinnedAtEpochMillis >= existing.pinnedAtEpochMillis) {
+                entitiesByCompositeKey[compositeKey] = entity
+            }
+        }
+        return entitiesByCompositeKey.values.toList()
+    }
+
+    @Suppress("LongParameterList")
+    private fun isRestoredPinnedEntityVaulted(
+        entity: PinnedMessageEntity,
+        candidate: ParsedPinnedRestoreCandidate,
+        lookupState: PinnedRestoreVaultLookup,
+        key: Pair<MessageProtocol, Long>,
+        vaultSnapshot: VaultMembershipSnapshot,
+        vaultedProviderThreadIds: Set<Long>,
+    ): Boolean =
+        entity.threadId in vaultedProviderThreadIds ||
+            vaultSnapshot.isVaulted(entity.threadId, candidate.record.normalizedAddressKey) ||
+            vaultSnapshot.isVaulted(entity.threadId, lookupState.metaNormalizedAddressByKey[key])
 
     private fun parsePinnedRestoreCandidates(
         items: List<PinnedMessageBackupRecord>,
@@ -813,6 +887,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val nonProviderBackedKeys = HashSet<Pair<MessageProtocol, Long>>()
         val providerBackedMetaKeys = HashSet<Pair<MessageProtocol, Long>>()
         val metaThreadIdByKey = HashMap<Pair<MessageProtocol, Long>, Long>()
+        val metaNormalizedAddressByKey = HashMap<Pair<MessageProtocol, Long>, String>()
 
         for ((protocol, providerIds) in providerIdsByProtocol) {
             for (tombstone in vaultTrashDao.findTombstonesByProviderIds(protocol, providerIds)) {
@@ -829,6 +904,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 if (meta.threadId > 0L && key !in metaThreadIdByKey) {
                     metaThreadIdByKey[key] = meta.threadId
                 }
+                val normalizedAddr = meta.normalizedAddress.ifBlank { SenderAddressNormalizer.DEFAULT.normalize(meta.address) }
+                if (normalizedAddr.isNotEmpty() && key !in metaNormalizedAddressByKey) {
+                    metaNormalizedAddressByKey[key] = normalizedAddr
+                }
             }
         }
         return PinnedRestoreVaultLookup(
@@ -836,6 +915,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             nonProviderBackedKeys = nonProviderBackedKeys,
             providerBackedMetaKeys = providerBackedMetaKeys,
             metaThreadIdByKey = metaThreadIdByKey,
+            metaNormalizedAddressByKey = metaNormalizedAddressByKey,
         )
     }
 
@@ -3961,8 +4041,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     private fun decodeAndVerifyReceiptBackupBytes(record: PassbookReceiptAttachmentBackupRecord): ByteArray? {
+        val normalizedBase64 = stripAsciiWhitespace(record.payloadBase64)
         val decodedBytes =
-            runCatching { Base64.decode(record.payloadBase64, Base64.DEFAULT) }.getOrNull() ?: return null
+            runCatching { Base64.getDecoder().decode(normalizedBase64) }.getOrNull() ?: return null
         if (decodedBytes.isEmpty() || decodedBytes.size > PassbookReceiptVaultCrypto.MAX_RECEIPT_FILE_BYTES) {
             return null
         }
@@ -3974,6 +4055,20 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
         return decodedBytes
     }
+
+    private fun stripAsciiWhitespace(input: String): String {
+        val hasWhitespace = input.any { isAsciiWhitespace(it) }
+        if (!hasWhitespace) return input
+        return buildString(input.length) {
+            for (ch in input) {
+                if (!isAsciiWhitespace(ch)) {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    private fun isAsciiWhitespace(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
 
     override suspend fun restorePassbookSmartRemindersBatch(
         reminders: List<PassbookSmartReminderBackupRecord>,
@@ -5094,6 +5189,7 @@ private data class PinnedRestoreVaultLookup(
     val nonProviderBackedKeys: Set<Pair<MessageProtocol, Long>>,
     val providerBackedMetaKeys: Set<Pair<MessageProtocol, Long>>,
     val metaThreadIdByKey: Map<Pair<MessageProtocol, Long>, Long>,
+    val metaNormalizedAddressByKey: Map<Pair<MessageProtocol, Long>, String> = emptyMap(),
 )
 
 private data class StagedPendingScheduledRecord(

@@ -379,6 +379,18 @@ class PlaintextMessageExporter(
         isRealVaultExportAuthorized: () -> Boolean = { true },
     ): Int {
         val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
+        if (threadId == null && threadKey == null) {
+            val lightweightCount =
+                dataSource.countPlaintextExportMessages(
+                    includeMms = format == PlaintextExportFormat.XML,
+                    includeVaultAndTrash = includeVaultAndTrash,
+                    dateRangeFilter = dateRangeFilter,
+                    isRealVaultExportAuthorized = isRealVaultExportAuthorized,
+                )
+            if (lightweightCount != null) {
+                return lightweightCount
+            }
+        }
         val filter =
             ConversationExportFilter.from(
                 threadId = threadId,

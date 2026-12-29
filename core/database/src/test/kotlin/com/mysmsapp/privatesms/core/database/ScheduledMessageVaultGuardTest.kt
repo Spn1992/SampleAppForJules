@@ -175,6 +175,47 @@ class ScheduledMessageVaultGuardTest {
             assertFalse(guard.isScheduleUuidVaulted("33333333-3333-4333-8333-333333333333"))
         }
 
+    @Test
+    fun vaultMembershipSnapshotFlowAndScheduleCheck_matchPreRegisteredContactsAndFailClosedOnCorruptedJson() =
+        runTest {
+            val now = 1_765_000_000_000L
+            val preRegisteredStore = VaultPreRegisteredContactsStore(db.appMetadataDao())
+            preRegisteredStore.registerContact(rawAddress = "+15550107777", nowMillis = now)
+
+            val preRegUuid = "44444444-4444-4444-8444-444444444444"
+            val publicUuid = "55555555-5555-4555-8555-555555555555"
+            seedMessage(preRegUuid, conversationId = 88L, recipientAddress = "+1 (555) 010-7777", now = now)
+            seedMessage(publicUuid, conversationId = 89L, recipientAddress = "+15550199999", now = now)
+
+            val resolver = VaultMembershipResolver(vaultTrashDao, preRegisteredStore)
+            val guard =
+                ScheduledMessageVaultGuard(
+                    ledgerDao = ledgerDao,
+                    vaultAuthSessionManager = null,
+                    vaultTrashDao = vaultTrashDao,
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                    vaultMembershipResolver = resolver,
+                )
+
+            val snapshot = guard.vaultMembershipSnapshotFlow.first()
+            assertTrue(snapshot != null && "+15550107777" in snapshot.vaultedNormalizedAddresses)
+            assertTrue(guard.isScheduleUuidVaulted(preRegUuid))
+            assertFalse(guard.isScheduleUuidVaulted(publicUuid))
+
+            // Corrupt pre-registered JSON -> snapshot flow must fail closed (emit null) and point check must throw
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    metadataValue = "{corrupted-json",
+                    createdAtEpochMillis = now + 1L,
+                    updatedAtEpochMillis = now + 1L,
+                ),
+            )
+            assertNull(guard.vaultMembershipSnapshotFlow.first())
+            val error = runCatching { guard.isScheduleUuidVaulted(publicUuid) }.exceptionOrNull()
+            assertTrue("Expected corrupted pre-registered JSON to throw fail-closed", error != null)
+        }
+
     private suspend fun seedMessage(
         scheduleUuid: String,
         conversationId: Long,

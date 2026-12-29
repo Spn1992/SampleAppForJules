@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.app.Application
-import android.util.Base64
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -61,6 +60,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
@@ -398,7 +398,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
         runBlocking {
             val restoreStore = createRestoreStore(targetDb, targetVaultCrypto)
             val validPayload = "%PDF-1.4\nhello\n%%EOF".encodeToByteArray()
-            val encoded = Base64.encodeToString(validPayload, Base64.NO_WRAP)
+            val encoded = Base64.getEncoder().encodeToString(validPayload)
 
             val restoredCount =
                 restoreStore.restorePassbookReceiptAttachmentsBatch(
@@ -573,7 +573,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
             val byId = exported.associateBy { it.attachmentId }
             assertArrayEquals(
                 activeCashBytes,
-                Base64.decode(byId.getValue("rcpt_active_cash").payloadBase64, Base64.NO_WRAP),
+                Base64.getDecoder().decode(byId.getValue("rcpt_active_cash").payloadBase64),
             )
             assertEquals(
                 PassbookReceiptVaultCrypto.computeSha256Hex(activeCashBytes),
@@ -581,7 +581,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
             )
             assertArrayEquals(
                 activeCsvBytes,
-                Base64.decode(byId.getValue("rcpt_active_csv").payloadBase64, Base64.NO_WRAP),
+                Base64.getDecoder().decode(byId.getValue("rcpt_active_csv").payloadBase64),
             )
             assertEquals(
                 PassbookReceiptVaultCrypto.computeSha256Hex(activeCsvBytes),
@@ -589,7 +589,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
             )
             assertArrayEquals(
                 smsBytes,
-                Base64.decode(byId.getValue("rcpt_active_sms").payloadBase64, Base64.NO_WRAP),
+                Base64.getDecoder().decode(byId.getValue("rcpt_active_sms").payloadBase64),
             )
             assertEquals(
                 PassbookReceiptVaultCrypto.computeSha256Hex(smsBytes),
@@ -637,7 +637,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
                     sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(payload),
                     createdAtEpochMillis = baseNowMs,
                     updatedAtEpochMillis = updatedAt,
-                    payloadBase64 = Base64.encodeToString(payload, Base64.NO_WRAP),
+                    payloadBase64 = Base64.getEncoder().encodeToString(payload),
                 )
             }
 
@@ -680,7 +680,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
                 sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(bytes),
                 createdAtEpochMillis = baseNowMs,
                 updatedAtEpochMillis = updatedAt,
-                payloadBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                payloadBase64 = Base64.getEncoder().encodeToString(bytes),
             )
 
             // v1 (t+100) accepted, v2 (t+200) overwrites v1, stale (t+50) rejected in-loop
@@ -759,7 +759,7 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
                     sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(payload),
                     createdAtEpochMillis = baseNowMs,
                     updatedAtEpochMillis = updatedAt,
-                    payloadBase64 = Base64.encodeToString(payload, Base64.NO_WRAP),
+                    payloadBase64 = Base64.getEncoder().encodeToString(payload),
                 )
             }
 
@@ -791,6 +791,57 @@ class WaveN904PassbookReceiptBackupRoundTripTest {
 
             // Failed update to pre-existing row did NOT delete its pre-existing file
             assertTrue(targetVaultCrypto.resolveSafeReceiptFile(existingStored.relativeFilePath).exists())
+        }
+
+    @Test
+    fun `restore decodes payloadBase64 with embedded ASCII whitespace and rejects invalid base64`() =
+        runBlocking {
+            val restoreStore = createRestoreStore(targetDb, targetVaultCrypto)
+            val validPayload = "%PDF-1.4\nwhitespace-tolerant-receipt\n%%EOF".encodeToByteArray()
+            val rawBase64 = Base64.getEncoder().encodeToString(validPayload)
+            val whitespaceWrapped =
+                "  \t${rawBase64.substring(0, 12)}\r\n${rawBase64.substring(12, 24)}\u000C${rawBase64.substring(24)} \n"
+
+            val restoredCount =
+                restoreStore.restorePassbookReceiptAttachmentsBatch(
+                    listOf(
+                        PassbookReceiptAttachmentBackupRecord(
+                            attachmentId = "rcpt_ws_valid",
+                            transactionId = "manual_ws_1",
+                            displayName = "ws-valid.pdf",
+                            mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                            plaintextByteSize = validPayload.size.toLong(),
+                            sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(validPayload),
+                            createdAtEpochMillis = baseNowMs,
+                            updatedAtEpochMillis = baseNowMs,
+                            payloadBase64 = whitespaceWrapped,
+                        ),
+                        PassbookReceiptAttachmentBackupRecord(
+                            attachmentId = "rcpt_invalid_b64",
+                            transactionId = "manual_ws_2",
+                            displayName = "bad.pdf",
+                            mimeType = PassbookReceiptVaultCrypto.MIME_APPLICATION_PDF,
+                            plaintextByteSize = validPayload.size.toLong(),
+                            sha256Hex = PassbookReceiptVaultCrypto.computeSha256Hex(validPayload),
+                            createdAtEpochMillis = baseNowMs,
+                            updatedAtEpochMillis = baseNowMs,
+                            payloadBase64 = "%%%not-valid-base64!!!",
+                        ),
+                    ),
+                )
+
+            assertEquals(1, restoredCount)
+            val validRow = targetDb.passbookReceiptAttachmentDao().getById("rcpt_ws_valid")
+            assertNotNull(validRow)
+            val decrypted =
+                targetVaultCrypto.decryptReceipt(
+                    relativeFilePath = validRow!!.relativeFilePath,
+                    attachmentId = validRow.attachmentId,
+                    mimeType = validRow.mimeType,
+                    expectedSha256Hex = validRow.sha256Hex,
+                )
+            assertArrayEquals(validPayload, decrypted)
+            assertEquals(null, targetDb.passbookReceiptAttachmentDao().getById("rcpt_invalid_b64"))
         }
 }
 

@@ -103,6 +103,9 @@ import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -802,6 +805,7 @@ class ComposeViewModel(
     private val recipientSignatureDebounceMs: Long = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -847,6 +851,7 @@ class ComposeViewModel(
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         customQuickRepliesStore: CustomQuickRepliesStore,
         draftMmsAttachmentStore: DraftMmsAttachmentStore,
+        vaultMembershipResolver: VaultMembershipResolver,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -871,6 +876,7 @@ class ComposeViewModel(
         recipientSignatureDebounceMs = COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS,
         customQuickRepliesStore = customQuickRepliesStore,
         draftMmsAttachmentStore = draftMmsAttachmentStore,
+        vaultMembershipResolver = vaultMembershipResolver,
     )
 
     private var contactSearchJob: Job? = null
@@ -1308,10 +1314,29 @@ class ComposeViewModel(
             }
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadVaultSnapshotForRecentsOrNull(): VaultMembershipSnapshot? =
+        try {
+            when {
+                vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
+                appMetadataDao != null -> {
+                    val preRegistered = VaultPreRegisteredContactsStore(appMetadataDao).getNormalizedAddressesStrict()
+                    VaultMembershipSnapshot(vaultedNormalizedAddresses = preRegistered)
+                }
+                else -> VaultMembershipSnapshot.EMPTY
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Fail closed on database or JSON decode errors so Vault contacts never surface in recents.
+            null
+        }
+
     private suspend fun extractRecentCandidateAddresses(): List<String> {
+        val vaultSnapshot = loadVaultSnapshotForRecentsOrNull() ?: return emptyList()
         val boundedDao = boundedMessageQueryDao
         if (boundedDao != null) {
-            return extractRecentCandidateAddressesBounded(boundedDao)
+            return extractRecentCandidateAddressesBounded(boundedDao, vaultSnapshot)
         }
         val fallbackDao = inboxThreadSummaryDao ?: return emptyList()
         val threads =
@@ -1320,11 +1345,14 @@ class ComposeViewModel(
                 .getOrDefault(emptyList())
         val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
-        appendRecentCandidateAddresses(threads, extracted, seenKeys)
+        appendRecentCandidateAddresses(threads, extracted, seenKeys, vaultSnapshot)
         return extracted
     }
 
-    private suspend fun extractRecentCandidateAddressesBounded(dao: BoundedMessageQueryDao): List<String> {
+    private suspend fun extractRecentCandidateAddressesBounded(
+        dao: BoundedMessageQueryDao,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): List<String> {
         val extracted = ArrayList<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         val seenKeys = HashSet<String>(COMPOSE_RECENT_CONTACTS_LIMIT)
         var cursorTimestamp: Long? = null
@@ -1340,7 +1368,7 @@ class ComposeViewModel(
                 }.onFailure { if (it is CancellationException) throw it }
                     .getOrDefault(emptyList())
             if (page.isEmpty()) return extracted
-            appendRecentCandidateAddresses(page, extracted, seenKeys)
+            appendRecentCandidateAddresses(page, extracted, seenKeys, vaultSnapshot)
             if (extracted.size >= COMPOSE_RECENT_CONTACTS_LIMIT || page.size < COMPOSE_RECENT_CONTACTS_PAGE_SIZE) {
                 return extracted
             }
@@ -1355,11 +1383,13 @@ class ComposeViewModel(
         threads: List<InboxThreadSummaryEntity>,
         extracted: MutableList<String>,
         seenKeys: MutableSet<String>,
+        vaultSnapshot: VaultMembershipSnapshot,
     ) {
         for (thread in threads) {
             if (thread.isOtp) continue
             val address = thread.senderAddress.trim()
             if (!AndroidContactsResolver.isPhoneLookupCandidate(address)) continue
+            if (vaultSnapshot.isVaulted(threadId = thread.threadId, address = address)) continue
             val normalizedKey = ComposeRecipientChipHelpers.normalizeKey(address)
             if (seenKeys.add(normalizedKey)) {
                 extracted += address

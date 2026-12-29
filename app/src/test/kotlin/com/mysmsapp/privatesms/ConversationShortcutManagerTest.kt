@@ -10,12 +10,15 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.TrashedThreadAddressProjection
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -355,6 +358,75 @@ class ConversationShortcutManagerTest {
                 runSync(isLocked = false)
                 assertEquals(2, syncIpcCalls.get())
                 assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun syncLauncherShortcutsExcludesPreRegisteredVaultContact() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                VaultPreRegisteredContactsStore(db.appMetadataDao()).registerContact("+15550099", "Vault PreReg", now)
+                val synced =
+                    syncLauncherShortcuts(
+                        context = context,
+                        threads =
+                            listOf(
+                                sampleThread(threadId = 10L, sender = "+15550010", title = "Alice", ts = now + 1000L),
+                                sampleThread(threadId = 99L, sender = "+1 (555) 0099", title = "Vault PreReg", ts = now + 5000L),
+                            ),
+                        isAppLockEnabled = false,
+                        isAuthStateHydrated = true,
+                        vaultTrashDaoProvider = { db.vaultTrashDao() },
+                        blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
+                        lastSyncedSignature = AtomicReference(null),
+                        vaultMembershipResolverProvider = { VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()) },
+                    )
+                assertTrue(synced)
+                val published = ShortcutManagerCompat.getDynamicShortcuts(context)
+                assertEquals(1, published.size)
+                assertEquals("Alice", published.single().shortLabel.toString())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun syncLauncherShortcutsFailsClosedOnCorruptedPreRegisteredMetadata() =
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java).allowMainThreadQueries().build()
+            try {
+                val now = 1_760_000_000_000L
+                db.appMetadataDao().upsert(
+                    AppMetadataEntity(
+                        metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                        metadataValue = "{not-valid-json",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now + 10_000L,
+                    ),
+                )
+                val clearCalls = AtomicInteger(0)
+                val synced =
+                    syncLauncherShortcuts(
+                        context = context,
+                        threads = listOf(sampleThread(threadId = 10L, sender = "+15550010", title = "Alice", ts = now + 1000L)),
+                        isAppLockEnabled = false,
+                        isAuthStateHydrated = true,
+                        vaultTrashDaoProvider = { db.vaultTrashDao() },
+                        blockRuleMatcherProvider = { BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()) },
+                        lastSyncedSignature = AtomicReference(null),
+                        onClearAllShortcuts = { ctx ->
+                            clearCalls.incrementAndGet()
+                            ConversationShortcutManager.clearAllShortcuts(ctx)
+                        },
+                        vaultMembershipResolverProvider = { VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao()) },
+                    )
+                assertFalse(synced)
+                assertEquals(1, clearCalls.get())
+                assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
             } finally {
                 db.close()
             }

@@ -173,6 +173,7 @@ class BackupSettingsViewModel
         private var activePlaintextExportJob: Job? = null
         private var activePlaintextPreviewCountJob: Job? = null
         private var activePlaintextPrecheckJob: Job? = null
+        private var lastValidatedPlaintextPreviewCount: PlaintextPreviewCountCache? = null
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
         private var restoreArchiveMetadataJob: Job? = null
@@ -1614,6 +1615,7 @@ class BackupSettingsViewModel
             }
 
         private fun reportPlaintextExportAuthRequired() {
+            lastValidatedPlaintextPreviewCount = null
             _uiState.update {
                 it.copy(
                     showPlaintextExportDialog = false,
@@ -1637,6 +1639,7 @@ class BackupSettingsViewModel
                 return
             }
             val realVaultAuthorized = canAccessRealVault()
+            lastValidatedPlaintextPreviewCount = null
             authGate.authorizePlaintextExport(
                 financeVerified = financeVerified,
                 realVaultAuthorized = realVaultAuthorized,
@@ -1650,8 +1653,10 @@ class BackupSettingsViewModel
             dateRange: ExportDateRangeFilter,
         ) {
             activePlaintextPreviewCountJob?.cancel()
+            lastValidatedPlaintextPreviewCount = null
             val effectiveIncludeVault =
                 includeVaultAndTrash && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            val normalizedBounds = dateRange.normalizedBounds
             _uiState.update {
                 it.copy(
                     isCountingPlaintextExportMatches = true,
@@ -1676,6 +1681,13 @@ class BackupSettingsViewModel
                                     )
                                 }
                             }
+                        lastValidatedPlaintextPreviewCount =
+                            PlaintextPreviewCountCache(
+                                format = format,
+                                effectiveIncludeVault = effectiveIncludeVault,
+                                normalizedBounds = normalizedBounds,
+                                count = count,
+                            )
                         _uiState.update {
                             it.copy(
                                 isCountingPlaintextExportMatches = false,
@@ -1685,6 +1697,7 @@ class BackupSettingsViewModel
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
+                        lastValidatedPlaintextPreviewCount = null
                         _uiState.update {
                             it.copy(
                                 isCountingPlaintextExportMatches = false,
@@ -1833,6 +1846,22 @@ class BackupSettingsViewModel
                 rejectPlaintextVaultExport()
                 return
             }
+            val cachedCount =
+                findReusablePlaintextPreviewCount(
+                    format = format,
+                    includeVaultAndTrash = includeVaultAndTrash,
+                    dateRange = dateRange,
+                )
+            if (cachedCount != null) {
+                activePlaintextPreviewCountJob?.cancel()
+                activePlaintextPrecheckJob?.cancel()
+                if (cachedCount == 0) {
+                    applyZeroMatchPlaintextExportNotice(updatePreviewCount = true)
+                } else if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
+                    onReadyToLaunchPicker()
+                }
+                return
+            }
             activePlaintextPreviewCountJob?.cancel()
             activePlaintextPrecheckJob?.cancel()
             _uiState.update { it.copy(isCountingPlaintextExportMatches = true) }
@@ -1864,12 +1893,30 @@ class BackupSettingsViewModel
                 }
         }
 
+        private fun findReusablePlaintextPreviewCount(
+            format: PlaintextExportFormat,
+            includeVaultAndTrash: Boolean,
+            dateRange: ExportDateRangeFilter,
+        ): Int? {
+            val cached = lastValidatedPlaintextPreviewCount ?: return null
+            val currentState = _uiState.value
+            if (currentState.isCountingPlaintextExportMatches || currentState.plaintextExportPreviewCount == null) {
+                return null
+            }
+            val matchesCriteria =
+                cached.format == format &&
+                    cached.effectiveIncludeVault == includeVaultAndTrash &&
+                    cached.normalizedBounds == dateRange.normalizedBounds
+            return if (matchesCriteria) cached.count else null
+        }
+
         fun onConfirmPlaintextExportForPicker(includeVaultAndTrash: Boolean): Boolean {
             if (includeVaultAndTrash && (!authGate.isRealVaultAuthorizedForPlaintextExport || !canAccessRealVault())) {
                 rejectPlaintextVaultExport()
                 return false
             }
             activePlaintextPreviewCountJob?.cancel()
+            lastValidatedPlaintextPreviewCount = null
             _uiState.update {
                 it.copy(
                     showPlaintextExportDialog = false,
@@ -1882,6 +1929,7 @@ class BackupSettingsViewModel
         fun onCancelPlaintextExportAuth() {
             activePlaintextPreviewCountJob?.cancel()
             activePlaintextPrecheckJob?.cancel()
+            lastValidatedPlaintextPreviewCount = null
             authGate.revokePlaintextExport()
             _uiState.update {
                 it.copy(
@@ -1896,6 +1944,7 @@ class BackupSettingsViewModel
             if (!show) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
+                lastValidatedPlaintextPreviewCount = null
                 _uiState.update {
                     it.copy(
                         showPlaintextExportDialog = false,
@@ -1956,6 +2005,7 @@ class BackupSettingsViewModel
             }
 
         private fun rejectPlaintextVaultExport() {
+            lastValidatedPlaintextPreviewCount = null
             authGate.revokePlaintextExport()
             _uiState.update {
                 it.copy(
@@ -4358,3 +4408,10 @@ private fun sanitizeRestoreSelectionForVaultLock(
         includeProtectedVault = false,
     )
 }
+
+private data class PlaintextPreviewCountCache(
+    val format: PlaintextExportFormat,
+    val effectiveIncludeVault: Boolean,
+    val normalizedBounds: Pair<Long?, Long?>,
+    val count: Int,
+)

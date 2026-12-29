@@ -7,11 +7,14 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -368,9 +371,63 @@ class SchedulerViewModelVaultIsolationTest {
             assertEquals(originalBefore.scheduledForEpochMillis, after.scheduledForEpochMillis)
         }
 
+    @Test
+    fun lockedVault_hidesPreRegisteredContactSchedulesAndFailsClosedOnCorruptedJson() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val preRegStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+            preRegStore.registerContact(rawAddress = "+15550108888", nowMillis = now)
+
+            insertScheduled(
+                scheduleUuid = "pre-reg-vault-schedule",
+                conversationId = 71L,
+                recipientAddress = "+1 (555) 010-8888",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+            insertScheduled(
+                scheduleUuid = "public-schedule",
+                conversationId = 72L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel =
+                buildViewModel(
+                    vaultAuthSessionManager = vaultAuth,
+                    vaultMembershipResolver = VaultMembershipResolver(database.vaultTrashDao(), preRegStore),
+                )
+
+            val state =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading }
+                }
+            assertEquals(listOf("public-schedule"), state.scheduledItems.map { it.scheduleUuid })
+
+            // Corrupt pre-registered JSON -> Scheduler must fail closed with empty list while locked
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    metadataValue = "not-valid-json",
+                    createdAtEpochMillis = now + 1L,
+                    updatedAtEpochMillis = now + 1L,
+                ),
+            )
+            val failClosedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading && it.scheduledItems.isEmpty() }
+                }
+            assertTrue(failClosedState.scheduledItems.isEmpty())
+        }
+
     private fun buildViewModel(
         ledgerDao: ScheduledMessageLedgerDao = database.scheduledMessageLedgerDao(),
         vaultAuthSessionManager: VaultAuthSessionManager,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
     ): SchedulerViewModel =
         SchedulerViewModel(
             appContext = appContext,
@@ -386,6 +443,7 @@ class SchedulerViewModelVaultIsolationTest {
                 },
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultTrashDao = database.vaultTrashDao(),
+            vaultMembershipResolver = vaultMembershipResolver,
         )
 
     private suspend fun insertScheduled(

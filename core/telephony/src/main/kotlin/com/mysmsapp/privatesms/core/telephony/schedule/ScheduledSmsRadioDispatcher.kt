@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
@@ -423,6 +424,7 @@ class ScheduledSmsRadioDispatcher(
     private val mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>? = null,
     private val vaultTrashDaoProvider: Provider<VaultTrashDao>? = null,
     private val outgoingSendModeCoordinator: OutgoingSendModeCoordinator? = null,
+    private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
 ) {
     @Inject
     constructor(
@@ -442,6 +444,7 @@ class ScheduledSmsRadioDispatcher(
         mmsProviderPersistenceAdapterProvider: Provider<MmsProviderPersistenceAdapter>,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
         outgoingSendModeCoordinator: OutgoingSendModeCoordinator,
+        vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -460,6 +463,7 @@ class ScheduledSmsRadioDispatcher(
         mmsProviderPersistenceAdapterProvider = mmsProviderPersistenceAdapterProvider,
         vaultTrashDaoProvider = vaultTrashDaoProvider,
         outgoingSendModeCoordinator = outgoingSendModeCoordinator,
+        vaultMembershipResolverProvider = vaultMembershipResolverProvider,
     )
 
     private class RefCountedMutex {
@@ -2690,29 +2694,54 @@ class ScheduledSmsRadioDispatcher(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun isMessageVaulted(
         dao: ScheduledMessageLedgerDao,
         message: ScheduledMessageEntity,
+    ): Boolean =
+        try {
+            val normalizedRecipientKeys =
+                ScheduledMessageVaultMatcher.extractNormalizedRecipientKeys(
+                    recipientAddress = message.recipientAddress,
+                    groupRecipientsJson = message.groupRecipientsJson,
+                )
+            val threadId = message.conversationId.takeIf { it > 0L }
+            if (threadId == null && normalizedRecipientKeys.isEmpty()) {
+                false
+            } else {
+                lookupVaultMembershipStrict(dao, threadId, normalizedRecipientKeys)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Fail closed on database or JSON decode errors so Vault messages are never dispatched
+            // or surfaced in public notifications.
+            true
+        }
+
+    private suspend fun lookupVaultMembershipStrict(
+        dao: ScheduledMessageLedgerDao,
+        threadId: Long?,
+        normalizedRecipientKeys: Collection<String>,
     ): Boolean {
-        val normalizedRecipientKeys =
-            ScheduledMessageVaultMatcher.extractNormalizedRecipientKeys(
-                recipientAddress = message.recipientAddress,
-                groupRecipientsJson = message.groupRecipientsJson,
-            )
-        val threadId = message.conversationId.takeIf { it > 0L }
-        if (threadId == null && normalizedRecipientKeys.isEmpty()) return false
-        val vaultTrashDao = vaultTrashDaoProvider?.get()
-        return if (vaultTrashDao != null) {
-            vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
-                threadId = threadId,
-                normalizedAddressKeys = normalizedRecipientKeys,
-            )
-        } else {
-            dao.isThreadOrNormalizedAddressesVaulted(
+        val vaultMembershipResolver = vaultMembershipResolverProvider?.get()
+        if (vaultMembershipResolver != null) {
+            return vaultMembershipResolver.isThreadOrNormalizedAddressesVaultedStrict(
                 threadId = threadId,
                 normalizedAddressKeys = normalizedRecipientKeys,
             )
         }
+        val vaultTrashDao = vaultTrashDaoProvider?.get()
+        if (vaultTrashDao != null) {
+            return vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
+                threadId = threadId,
+                normalizedAddressKeys = normalizedRecipientKeys,
+            )
+        }
+        return dao.isThreadOrNormalizedAddressesVaulted(
+            threadId = threadId,
+            normalizedAddressKeys = normalizedRecipientKeys,
+        )
     }
 
     private suspend fun suppressVaultedDispatchTriggerLocked(

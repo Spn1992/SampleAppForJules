@@ -398,6 +398,47 @@ class PinnedMessageVaultIsolationDaoTest {
         assertNull(pinnedDao.getPinnedMessage(threadId))
     }
 
+    @Test
+    fun visiblePinnedQueries_excludePreRegisteredVaultNormalizedAddressesWhileKeepingPublicPin() =
+        runTest {
+            val now = 1_765_800_000_000L
+            // Pre-registered Vault contact has thread 810 (no vaulted_thread_rule row!)
+            insertProviderBackedMeta(threadId = 810L, providerId = 8101L, protocol = MessageProtocol.SMS, now = now)
+            pinnedDao.pinMessage(samplePin(threadId = 810L, messageId = "sms:8101", now = now, preview = "Secret pre-reg pin"))
+
+            // Public contact has thread 811
+            insertProviderBackedMeta(threadId = 811L, providerId = 8111L, protocol = MessageProtocol.SMS, now = now)
+            pinnedDao.pinMessage(samplePin(threadId = 811L, messageId = "sms:8111", now = now, preview = "Public pin"))
+
+            val excluded = listOf("+155501000810")
+            assertTrue(
+                pinnedDao
+                    .getVisiblePinnedMessages(
+                        threadId = 810L,
+                        hasExcludedVaultAddresses = true,
+                        excludedVaultAddresses = excluded,
+                    ).isEmpty(),
+            )
+            assertTrue(
+                pinnedDao
+                    .observeVisiblePinnedMessages(
+                        threadId = 810L,
+                        hasExcludedVaultAddresses = true,
+                        excludedVaultAddresses = excluded,
+                    ).first()
+                    .isEmpty(),
+            )
+            assertEquals(
+                listOf("sms:8111"),
+                pinnedDao
+                    .getVisiblePinnedMessages(
+                        threadId = 811L,
+                        hasExcludedVaultAddresses = true,
+                        excludedVaultAddresses = excluded,
+                    ).map { it.messageId },
+            )
+        }
+
     private suspend fun insertProviderBackedMeta(
         threadId: Long,
         providerId: Long,

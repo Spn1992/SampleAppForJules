@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.LocalOffer
@@ -174,6 +175,7 @@ import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
@@ -217,7 +219,6 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
-import com.mysmsapp.privatesms.core.model.sortedForInbox
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -247,6 +248,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -451,6 +453,10 @@ object InboxTestTags {
     const val SELECTION_STAR_BUTTON = "inbox_action_star"
     const val SELECTION_MUTE_BUTTON = "inbox_action_mute"
     const val SELECTION_SNOOZE_BUTTON = "inbox_action_snooze"
+    const val SELECTION_DISCARD_DRAFT_BUTTON = "inbox_action_discard_draft"
+    const val DISCARD_DRAFT_CONFIRM_DIALOG = "inbox_discard_draft_confirm_dialog"
+    const val DISCARD_DRAFT_CONFIRM_BUTTON = "inbox_discard_draft_confirm_btn"
+    const val DISCARD_DRAFT_CANCEL_BUTTON = "inbox_discard_draft_cancel_btn"
     const val SELECTION_ARCHIVE_BUTTON = "inbox_action_archive"
     const val SELECTION_MARK_READ_BUTTON = "inbox_action_mark_read"
     const val SELECTION_MOVE_TO_BUTTON = "inbox_action_move_to"
@@ -867,6 +873,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var mmsTransportCoordinator: Lazy<MmsTransportCoordinator>
+
+    @Inject
+    lateinit var draftMmsAttachmentStore: Lazy<DraftMmsAttachmentStore>
 
     @Inject
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
@@ -1893,11 +1902,13 @@ class MainActivity : FragmentActivity() {
                                             baseAction = swipePrefs.rightSwipeAction,
                                             overrideOption = experiencePrefs.rightSwipeOverride,
                                         )
+                                    var draftHydrationRevision by remember { mutableIntStateOf(0) }
                                     val hydratedThreads by
                                         rememberHydratedThreadDraftPreviews(
                                             threads = threads,
                                             draftsByThreadKey = draftsByThreadKey,
                                             isRoleHeld = isRoleHeld,
+                                            draftHydrationRevision = draftHydrationRevision,
                                             hydrateFallback = ::hydrateThreadDraftPreviews,
                                         )
                                     LaunchedEffect(threads) {
@@ -2863,6 +2874,62 @@ class MainActivity : FragmentActivity() {
                                                 feedbackPluralsRes = R.plurals.inbox_feedback_unsnoozed_conversations,
                                             ) {
                                                 clearSnoozeThreads(targetThreads)
+                                            }
+                                        },
+                                        onDiscardDraftThreads = { targetThreads ->
+                                            if (targetThreads.isNotEmpty()) {
+                                                val providerDraftKeys = draftsByThreadKey.keys.toSet()
+                                                resumeScope.launch(Dispatchers.IO) {
+                                                    val result =
+                                                        runSuspendCatching {
+                                                            discardInboxThreadDrafts(
+                                                                threads = targetThreads,
+                                                                appMetadataDao = privateSmsDatabase.get().appMetadataDao(),
+                                                                draftMmsAttachmentStore = draftMmsAttachmentStore.get(),
+                                                                appPackageName = packageName,
+                                                                isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
+                                                                providerDraftThreadKeys = providerDraftKeys,
+                                                                clearProviderDraft = { threadId, fallbackAddress ->
+                                                                    telephonyThreadRepository.get().clearDraft(
+                                                                        threadId = threadId,
+                                                                        fallbackAddress = fallbackAddress,
+                                                                    )
+                                                                },
+                                                            ).also {
+                                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                            }
+                                                        }
+                                                    withContext(Dispatchers.Main) {
+                                                        val discardResult = result.getOrNull()
+                                                        if (discardResult == null) {
+                                                            showInboxStatus(
+                                                                message = getString(R.string.inbox_feedback_discard_draft_failed),
+                                                                isError = true,
+                                                            )
+                                                        } else {
+                                                            draftHydrationRevision += 1
+                                                            if (discardResult.hasRemainingProviderDrafts) {
+                                                                showInboxStatus(
+                                                                    message =
+                                                                        getString(
+                                                                            R.string.inbox_feedback_discard_draft_requires_role,
+                                                                        ),
+                                                                    actionLabel = getString(R.string.action_set_default_sms),
+                                                                    action = ::requestDefaultSmsRoleInline,
+                                                                )
+                                                            } else {
+                                                                showInboxStatus(
+                                                                    message =
+                                                                        resources.getQuantityString(
+                                                                            R.plurals.inbox_feedback_discarded_drafts,
+                                                                            targetThreads.size,
+                                                                            targetThreads.size,
+                                                                        ),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         },
                                         onToggleReadThreads = { targetThreads, markRead ->
@@ -4000,6 +4067,10 @@ class MainActivity : FragmentActivity() {
             vaultTrashDaoProvider = { privateSmsDatabase.get().vaultTrashDao() },
             blockRuleMatcherProvider = { blockRuleMatcher.get() },
             lastSyncedSignature = lastSyncedShortcutSignature,
+            vaultMembershipResolverProvider = {
+                val db = privateSmsDatabase.get()
+                VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+            },
         )
     }
 
@@ -4056,17 +4127,19 @@ private data class ShortcutFilterInputs(
 private suspend fun loadShortcutFilterInputs(
     vaultTrashDaoProvider: () -> VaultTrashDao,
     blockRuleMatcherProvider: () -> BlockRuleMatcher,
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
 ): ShortcutFilterInputs? {
     val vaultTrashDao = runCatchingNonCancellation { vaultTrashDaoProvider() }.getOrNull() ?: return null
-    val vaultedThreads = runCatchingNonCancellation { vaultTrashDao.getAllVaultedThreads() }.getOrNull() ?: return null
+    val vaultSnapshot =
+        runCatchingNonCancellation {
+            val resolver =
+                vaultMembershipResolverProvider?.invoke()
+                    ?: VaultMembershipResolver(vaultTrashDao = vaultTrashDao, appMetadataDao = null)
+            resolver.loadSnapshot()
+        }.getOrNull() ?: return null
     val trashedMessages = runCatchingNonCancellation { vaultTrashDao.getDistinctTrashedThreadAddresses() }.getOrNull() ?: return null
     val matcher = runCatchingNonCancellation { blockRuleMatcherProvider() }.getOrNull() ?: return null
     val blockSnapshot = runCatchingNonCancellation { matcher.loadCompiledSnapshot() }.getOrNull() ?: return null
-    val vaultedIds = vaultedThreads.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
-    val vaultedAddresses =
-        vaultedThreads
-            .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
-            .toHashSet()
     val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
     val trashedAddresses =
         trashedMessages
@@ -4075,8 +4148,8 @@ private suspend fun loadShortcutFilterInputs(
     return ShortcutFilterInputs(
         matcher = matcher,
         blockSnapshot = blockSnapshot,
-        vaultedIds = vaultedIds,
-        vaultedAddresses = vaultedAddresses,
+        vaultedIds = vaultSnapshot.vaultedThreadIds,
+        vaultedAddresses = vaultSnapshot.vaultedNormalizedAddresses,
         trashedIds = trashedIds,
         trashedAddresses = trashedAddresses,
     )
@@ -4130,6 +4203,7 @@ internal suspend fun syncLauncherShortcuts(
             revokedSenderAddresses = revokedSenders,
         )
     },
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
 ): Boolean {
     fun failClosed(): Boolean {
         lastSyncedSignature.set(null)
@@ -4137,7 +4211,12 @@ internal suspend fun syncLauncherShortcuts(
         return false
     }
     if (!isAuthStateHydrated || isAppLockEnabled) return failClosed()
-    val inputs = loadShortcutFilterInputs(vaultTrashDaoProvider, blockRuleMatcherProvider) ?: return failClosed()
+    val inputs =
+        loadShortcutFilterInputs(
+            vaultTrashDaoProvider = vaultTrashDaoProvider,
+            blockRuleMatcherProvider = blockRuleMatcherProvider,
+            vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+        ) ?: return failClosed()
     val candidates =
         ConversationShortcutManager.selectCandidates(
             threads = threads,
@@ -4595,6 +4674,7 @@ internal fun MainWorkspaceShell(
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onSnoozeThreads: (List<InboxThreadSummary>, ChatSnoozePreset) -> Unit = { _, _ -> },
     onClearSnoozeThreads: (List<InboxThreadSummary>) -> Unit = {},
+    onDiscardDraftThreads: (List<InboxThreadSummary>) -> Unit = {},
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
@@ -4699,6 +4779,7 @@ internal fun MainWorkspaceShell(
                                 onToggleMuteThreads = onToggleMuteThreads,
                                 onSnoozeThreads = onSnoozeThreads,
                                 onClearSnoozeThreads = onClearSnoozeThreads,
+                                onDiscardDraftThreads = onDiscardDraftThreads,
                                 onToggleReadThreads = onToggleReadThreads,
                                 onMarkAllRead = onMarkAllRead,
                                 onMoveThreadsToCategory = onMoveThreadsToCategory,
@@ -4837,6 +4918,7 @@ fun InboxHomeScreen(
     onToggleMuteThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onSnoozeThreads: (List<InboxThreadSummary>, ChatSnoozePreset) -> Unit = { _, _ -> },
     onClearSnoozeThreads: (List<InboxThreadSummary>) -> Unit = {},
+    onDiscardDraftThreads: (List<InboxThreadSummary>) -> Unit = {},
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
@@ -4910,6 +4992,8 @@ fun InboxHomeScreen(
     var snoozeSheetThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var pendingVaultLockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var clearSelectionOnVaultLockConfirm by remember { mutableStateOf(false) }
+    var pendingDiscardDraftConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
+    var clearSelectionOnDiscardDraftConfirm by remember { mutableStateOf(false) }
     var pendingBlockConfirmThreads by remember { mutableStateOf<List<InboxThreadSummary>>(emptyList()) }
     var localOtpCopiedBanner by remember { mutableStateOf<String?>(null) }
     var localPendingUnstarredMessageIds by remember { mutableStateOf(emptySet<String>()) }
@@ -4939,15 +5023,10 @@ fun InboxHomeScreen(
         }
     val effectiveCustomFolders =
         remember(customFolders, unblockedThreads) {
-            val seen = LinkedHashSet<String>()
-            val result = mutableListOf<String>()
-            (customFolders + unblockedThreads.mapNotNull { it.customFolderName }).forEach { raw ->
-                val trimmed = raw.trim()
-                if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) {
-                    result += trimmed
-                }
-            }
-            result
+            collectEffectiveCustomFolders(
+                customFolders = customFolders,
+                threads = unblockedThreads,
+            )
         }
 
     LaunchedEffect(effectiveCustomFolders) {
@@ -4961,51 +5040,11 @@ fun InboxHomeScreen(
 
     val simFilteredThreads =
         remember(unblockedThreads, activeSimFilterId, availableSims) {
-            unblockedThreads.filter {
-                threadMatchesSimFilter(
-                    thread = it,
-                    selectedSimSubscriptionId = activeSimFilterId,
-                    availableSims = availableSims,
-                )
-            }
-        }
-    val tabMatchingUnreadThreads =
-        remember(simFilteredThreads, selectedTab, selectedCustomFolder, starredMessageIndex) {
-            val folder = selectedCustomFolder
-            if (folder != null) {
-                simFilteredThreads.filter {
-                    !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread
-                }
-            } else {
-                simFilteredThreads.filter {
-                    threadMatchesInboxFilter(
-                        thread = it,
-                        tab = selectedTab,
-                        unreadOnly = true,
-                        starredMessageIndex = starredMessageIndex,
-                    )
-                }
-            }
-        }
-    val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
-    val tabMatchingDraftCount =
-        remember(simFilteredThreads, selectedTab, selectedCustomFolder, starredMessageIndex) {
-            val folder = selectedCustomFolder
-            if (folder != null) {
-                simFilteredThreads.count {
-                    !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.hasDraft
-                }
-            } else {
-                simFilteredThreads.count {
-                    threadMatchesInboxFilter(
-                        thread = it,
-                        tab = selectedTab,
-                        unreadOnly = false,
-                        starredMessageIndex = starredMessageIndex,
-                        draftsOnly = true,
-                    )
-                }
-            }
+            filterThreadsBySim(
+                threads = unblockedThreads,
+                selectedSimSubscriptionId = activeSimFilterId,
+                availableSims = availableSims,
+            )
         }
     val tabUnreadCounts =
         remember(simFilteredThreads, starredMessageIndex) {
@@ -5014,8 +5053,11 @@ fun InboxHomeScreen(
                 starredMessageIndex = starredMessageIndex,
             )
         }
+    val tabMatchingUnreadCount =
+        selectedCustomFolder?.let(tabUnreadCounts::countForCustomFolder)
+            ?: tabUnreadCounts.countForTab(selectedTab)
     var activeSortMode by remember(sortMode) { mutableStateOf(sortMode) }
-    val visibleThreads =
+    val visibleThreadsAndDraftCount =
         remember(
             simFilteredThreads,
             selectedTab,
@@ -5025,28 +5067,18 @@ fun InboxHomeScreen(
             starredMessageIndex,
             activeSortMode,
         ) {
-            val folder = selectedCustomFolder
-            val filtered =
-                if (folder != null) {
-                    simFilteredThreads.filter {
-                        !it.isArchived &&
-                            it.customFolderName.equals(folder, ignoreCase = true) &&
-                            (!unreadOnly || it.isUnread) &&
-                            (!draftsOnly || it.hasDraft)
-                    }
-                } else {
-                    simFilteredThreads.filter {
-                        threadMatchesInboxFilter(
-                            thread = it,
-                            tab = selectedTab,
-                            unreadOnly = unreadOnly,
-                            starredMessageIndex = starredMessageIndex,
-                            draftsOnly = draftsOnly,
-                        )
-                    }
-                }
-            filtered.sortedForInbox(activeSortMode)
+            computeVisibleThreadsAndDraftCount(
+                threads = simFilteredThreads,
+                selectedTab = selectedTab,
+                selectedCustomFolder = selectedCustomFolder,
+                unreadOnly = unreadOnly,
+                draftsOnly = draftsOnly,
+                starredMessageIndex = starredMessageIndex,
+                sortMode = activeSortMode,
+            )
         }
+    val visibleThreads = visibleThreadsAndDraftCount.visibleThreads
+    val tabMatchingDraftCount = visibleThreadsAndDraftCount.tabMatchingDraftCount
     val isStarredTabActive = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED
     val latestOnStarredTabActiveChange by rememberUpdatedState(onStarredTabActiveChange)
     LaunchedEffect(isStarredTabActive) {
@@ -5109,10 +5141,6 @@ fun InboxHomeScreen(
                     visibleStarredMessages = visibleStarredMessages,
                 )
             }
-        }
-    val threadsByKey =
-        remember(unblockedThreads) {
-            unblockedThreads.associateBy { it.threadKey }
         }
     val displayedThreads = if (isStarredTabActive) fallbackStarredThreads else visibleThreads
     val isEmptyList =
@@ -5188,10 +5216,18 @@ fun InboxHomeScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             if (isSelectionModeState.value) {
+                val threadsByKey =
+                    remember(unblockedThreads) {
+                        unblockedThreads.associateBy { it.threadKey }
+                    }
                 val selectedKeys = selectedThreadKeysState.value
                 val selectedThreads =
                     remember(threadsByKey, selectedKeys) {
                         selectedKeys.mapNotNull { threadsByKey[it] }
+                    }
+                val draftSelectedThreads =
+                    remember(selectedThreads) {
+                        selectedThreads.filter { it.hasDraft }
                     }
                 val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
                 val allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned }
@@ -5440,6 +5476,31 @@ fun InboxHomeScreen(
                                 )
                             }
 
+                            if (draftSelectedThreads.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        pendingDiscardDraftConfirmThreads = draftSelectedThreads
+                                        clearSelectionOnDiscardDraftConfirm = true
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(contentColor = selectionContentColor),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(InboxTestTags.SELECTION_DISCARD_DRAFT_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.inbox_action_discard_draft),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        modifier = Modifier.padding(start = 4.dp),
+                                    )
+                                }
+                            }
+
                             TextButton(
                                 enabled = canBlockSelected,
                                 onClick = {
@@ -5564,10 +5625,21 @@ fun InboxHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            if (tabMatchingUnreadThreads.isNotEmpty()) {
+                            if (tabMatchingUnreadCount > 0) {
                                 IconButton(
                                     enabled = isSmsRoleHeld,
-                                    onClick = { onMarkAllRead(tabMatchingUnreadThreads) },
+                                    onClick = {
+                                        val unreadTargets =
+                                            filterTabMatchingUnreadThreads(
+                                                threads = simFilteredThreads,
+                                                selectedTab = selectedTab,
+                                                selectedCustomFolder = selectedCustomFolder,
+                                                starredMessageIndex = starredMessageIndex,
+                                            )
+                                        if (unreadTargets.isNotEmpty()) {
+                                            onMarkAllRead(unreadTargets)
+                                        }
+                                    },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -6006,6 +6078,10 @@ fun InboxHomeScreen(
                                             onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMuted) },
                                             onSnooze = { snoozeSheetThreads = listOf(thread) },
                                             onMoveTo = { moveToSheetThreads = listOf(thread) },
+                                            onDiscardDraft = {
+                                                pendingDiscardDraftConfirmThreads = listOf(thread)
+                                                clearSelectionOnDiscardDraftConfirm = false
+                                            },
                                             onLockToVault = { requestLockThreadsToVault(listOf(thread), false) },
                                             onMoveToTrash = { onMoveThreadsToTrash(listOf(thread)) },
                                         )
@@ -6123,6 +6199,34 @@ fun InboxHomeScreen(
                 onClearSnoozeThreads(targets)
             },
             onDismiss = { snoozeSheetThreads = emptyList() },
+        )
+    }
+
+    if (pendingDiscardDraftConfirmThreads.isNotEmpty()) {
+        val draftCount = pendingDiscardDraftConfirmThreads.size
+        InboxConfirmationDialog(
+            title = pluralStringResource(R.plurals.inbox_discard_draft_confirm_title, draftCount, draftCount),
+            body = pluralStringResource(R.plurals.inbox_discard_draft_confirm_body, draftCount, draftCount),
+            confirmLabel = stringResource(R.string.inbox_action_discard_draft),
+            cancelLabel = stringResource(R.string.action_cancel),
+            dialogTestTag = InboxTestTags.DISCARD_DRAFT_CONFIRM_DIALOG,
+            cancelTestTag = InboxTestTags.DISCARD_DRAFT_CANCEL_BUTTON,
+            confirmTestTag = InboxTestTags.DISCARD_DRAFT_CONFIRM_BUTTON,
+            isDestructive = true,
+            onConfirm = {
+                val targets = pendingDiscardDraftConfirmThreads
+                val shouldClearSelection = clearSelectionOnDiscardDraftConfirm
+                pendingDiscardDraftConfirmThreads = emptyList()
+                clearSelectionOnDiscardDraftConfirm = false
+                if (shouldClearSelection) {
+                    selectedThreadKeysState.value = emptySet()
+                }
+                onDiscardDraftThreads(targets)
+            },
+            onDismiss = {
+                pendingDiscardDraftConfirmThreads = emptyList()
+                clearSelectionOnDiscardDraftConfirm = false
+            },
         )
     }
 

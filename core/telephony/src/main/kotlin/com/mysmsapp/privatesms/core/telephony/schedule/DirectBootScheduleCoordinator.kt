@@ -25,6 +25,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.DeliveryTitleNormalizer
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
@@ -46,6 +47,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -259,6 +261,7 @@ class DirectBootScheduleCoordinator(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
+    private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
 ) {
     @Inject
     constructor(
@@ -272,6 +275,7 @@ class DirectBootScheduleCoordinator(
         ledgerDaoProvider: Provider<ScheduledMessageLedgerDao>,
         radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
+        vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
     ) : this(
         context = context,
         directBootIndexStore = directBootIndexStore,
@@ -285,6 +289,7 @@ class DirectBootScheduleCoordinator(
         ioDispatcher = Dispatchers.IO,
         zoneIdProvider = ZoneId::systemDefault,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
+        vaultMembershipResolverProvider = vaultMembershipResolverProvider,
     )
 
     constructor(
@@ -3195,6 +3200,7 @@ class DirectBootScheduleCoordinator(
      *   `DISPATCHED_TO_RADIO` so `SmsManager` `PendingIntent` delivery updates completed segments
      *   to `SENT` instead of flagging `NEEDS_ATTENTION`.
      */
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun reconcileInFlightRadioMessages(
         ledgerDao: ScheduledMessageLedgerDao,
         reason: ReconcileReason,
@@ -3204,7 +3210,20 @@ class DirectBootScheduleCoordinator(
             reason == ReconcileReason.BOOT_COMPLETED || reason == ReconcileReason.USER_UNLOCKED
         val inFlightMessages = ledgerDao.getInFlightSendingMessagesWithParts()
         if (inFlightMessages.isEmpty()) return
-        val vaultedThreads = ledgerDao.getAllVaultedThreads()
+        val vaultSnapshot =
+            try {
+                vaultMembershipResolverProvider?.get()?.loadSnapshot()
+                    ?: VaultMembershipResolver.buildSnapshot(
+                        vaultedThreads = ledgerDao.getAllVaultedThreads(),
+                        preRegisteredAddresses = emptyList(),
+                    )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Fail closed on database or JSON decode errors so public failure notifications
+                // are suppressed when Vault membership cannot be verified.
+                null
+            }
         for (bundle in inFlightMessages) {
             val inFlightParts =
                 bundle.orderedParts.filter {
@@ -3218,10 +3237,11 @@ class DirectBootScheduleCoordinator(
                 }
             if (isRebootOrUnlockRecovery || isStale) {
                 val isVaultedConversation =
-                    ScheduledMessageVaultMatcher.isVaulted(
-                        message = bundle.message,
-                        vaultedThreads = vaultedThreads,
-                    )
+                    vaultSnapshot == null ||
+                        ScheduledMessageVaultMatcher.isVaulted(
+                            message = bundle.message,
+                            snapshot = vaultSnapshot,
+                        )
                 reconcileInterruptedInFlightBundle(
                     ledgerDao = ledgerDao,
                     bundle = bundle,

@@ -95,6 +95,13 @@ internal fun extractLiteralPrefixFromLikePattern(prefixPattern: String): String?
     return candidate.takeIf { isSimpleLiteralPrefix }
 }
 
+data class MetadataPrefixAggregate(
+    @ColumnInfo(name = "row_count")
+    val rowCount: Int,
+    @ColumnInfo(name = "max_updated_at")
+    val maxUpdatedAt: Long,
+)
+
 @Dao
 @Suppress("TooManyFunctions")
 interface AppMetadataDao {
@@ -122,6 +129,17 @@ interface AppMetadataDao {
         prefixStart: String,
         prefixEnd: String,
     ): List<AppMetadataEntity> = emptyList()
+
+    suspend fun getAggregateByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): MetadataPrefixAggregate {
+        val rows = getByKeyPrefixRange(prefixStart = prefixStart, prefixEnd = prefixEnd)
+        return MetadataPrefixAggregate(
+            rowCount = rows.size,
+            maxUpdatedAt = rows.maxOfOrNull { it.updatedAtEpochMillis } ?: 0L,
+        )
+    }
 
     fun observeByKeyPrefixRange(
         prefixStart: String,
@@ -258,6 +276,18 @@ internal interface RoomAppMetadataDao : AppMetadataDao {
 
     @Query(
         """
+        SELECT COUNT(*) AS row_count, COALESCE(MAX(updated_at_epoch_millis), 0) AS max_updated_at
+        FROM app_metadata
+        WHERE metadata_key >= :prefixStart AND metadata_key < :prefixEnd
+        """,
+    )
+    abstract override suspend fun getAggregateByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): MetadataPrefixAggregate
+
+    @Query(
+        """
         SELECT * FROM app_metadata
         WHERE metadata_key = :exactKey
            OR (metadata_key >= :prefix1Start AND metadata_key < :prefix1End)
@@ -324,6 +354,11 @@ private class DeduplicatingAppMetadataDao(
         prefixStart: String,
         prefixEnd: String,
     ): List<AppMetadataEntity> = delegate.getByKeyPrefixRange(prefixStart, prefixEnd)
+
+    override suspend fun getAggregateByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): MetadataPrefixAggregate = delegate.getAggregateByKeyPrefixRange(prefixStart, prefixEnd)
 
     override suspend fun getByKeyAndTwoPrefixRanges(
         exactKey: String,
