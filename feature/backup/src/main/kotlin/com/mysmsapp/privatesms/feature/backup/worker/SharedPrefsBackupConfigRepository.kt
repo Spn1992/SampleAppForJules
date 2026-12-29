@@ -1,13 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
-import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.provider.Telephony
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -25,14 +21,21 @@ import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.PendingDriveOAuthRequestSnapshot
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.ui.sanitizeBackupErrorMessage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -184,6 +187,25 @@ class SharedPrefsBackupConfigRepository(
         }
     }
 
+    override fun getLastSafBackupWatermark(): String? = getLastBackupWatermark()
+
+    override fun updateLastSafBackupWatermark(watermark: String?) {
+        updateLastBackupWatermark(watermark)
+    }
+
+    override fun getLastDriveBackupWatermark(): String? =
+        resolvedPrefs.getString(KEY_LAST_DRIVE_BACKUP_WATERMARK, null)?.takeIf { it.isNotBlank() }
+
+    override fun updateLastDriveBackupWatermark(watermark: String?) {
+        resolvedPrefs.edit {
+            if (watermark.isNullOrBlank()) {
+                remove(KEY_LAST_DRIVE_BACKUP_WATERMARK)
+            } else {
+                putString(KEY_LAST_DRIVE_BACKUP_WATERMARK, watermark)
+            }
+        }
+    }
+
     @Suppress("TooGenericExceptionCaught")
     override suspend fun computePreExportChangeWatermark(
         nowEpochMs: Long,
@@ -210,119 +232,15 @@ class SharedPrefsBackupConfigRepository(
     private suspend fun computeDefaultPreExportWatermark(
         nowEpochMs: Long,
         contentSelection: BackupContentSelection,
-    ): String? {
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update("selection:".toByteArray(Charsets.UTF_8))
-        digest.update(json.encodeToString(contentSelection).toByteArray(Charsets.UTF_8))
-
-        val useTelephonyCursor = payloadProvider is DeviceBackupPayloadProvider
-        if (useTelephonyCursor) {
-            val smsSummary =
-                queryTelephonyMetadata(Telephony.Sms.CONTENT_URI, Telephony.Sms._ID, Telephony.Sms.DATE)
-                    ?: return null
-            val mmsSummary =
-                queryTelephonyMetadata(Telephony.Mms.CONTENT_URI, Telephony.Mms._ID, Telephony.Mms.DATE)
-                    ?: return null
-            digest.update("|sms:$smsSummary|mms:$mmsSummary".toByteArray(Charsets.UTF_8))
-        }
-
+    ): String =
         openStreamingBackupSource(nowEpochMs).use { dataSource ->
-            val allowedSettings = BackupSettingsAllowlist.filterAllowed(dataSource.loadSettings())
-            digest.update("|settings:".toByteArray(Charsets.UTF_8))
-            for ((key, value) in allowedSettings.toSortedMap()) {
-                digest.update("$key=$value;".toByteArray(Charsets.UTF_8))
-            }
-            if (!useTelephonyCursor) {
-                appendStreamingMessageSummary(digest, dataSource)
-            }
-            appendRoomMetadataSummary(digest, dataSource)
+            StreamingBackupWatermarkHasher.compute(
+                dataSource = dataSource,
+                json = json,
+                nowEpochMs = nowEpochMs,
+                contentSelection = contentSelection,
+            )
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun queryTelephonyMetadata(
-        uri: android.net.Uri,
-        idColumn: String,
-        dateColumn: String,
-    ): String? {
-        val hasReadSms =
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
-                PackageManager.PERMISSION_GRANTED
-        if (!hasReadSms) return null
-        val cursor = context.contentResolver.query(uri, arrayOf(idColumn, dateColumn), null, null, null) ?: return null
-        cursor.use {
-            var count = 0
-            var maxId = 0L
-            var maxDate = 0L
-            val idIdx = it.getColumnIndex(idColumn)
-            val dateIdx = it.getColumnIndex(dateColumn)
-            while (it.moveToNext()) {
-                count++
-                if (idIdx >= 0) maxId = maxOf(maxId, it.getLong(idIdx))
-                if (dateIdx >= 0) maxDate = maxOf(maxDate, it.getLong(dateIdx))
-            }
-            return "$count:$maxId:$maxDate"
-        }
-    }
-
-    private suspend fun appendStreamingMessageSummary(
-        digest: MessageDigest,
-        dataSource: StreamingBackupDataSource,
-    ) {
-        var smsCount = 0
-        var smsMaxId = 0L
-        var smsMaxDate = 0L
-        dataSource.smsMessages().collect { msg ->
-            smsCount++
-            smsMaxId = maxOf(smsMaxId, msg.providerMessageId ?: 0L)
-            smsMaxDate = maxOf(smsMaxDate, msg.timestampEpochMs)
-        }
-        var mmsCount = 0
-        var mmsMaxId = 0L
-        var mmsMaxDate = 0L
-        dataSource.mmsMessages().collect { msg ->
-            mmsCount++
-            mmsMaxId = maxOf(mmsMaxId, msg.providerMessageId ?: 0L)
-            mmsMaxDate = maxOf(mmsMaxDate, msg.timestampEpochMs)
-        }
-        digest.update("|sms:$smsCount:$smsMaxId:$smsMaxDate|mms:$mmsCount:$mmsMaxId:$mmsMaxDate".toByteArray(Charsets.UTF_8))
-    }
-
-    private suspend fun appendRoomMetadataSummary(
-        digest: MessageDigest,
-        dataSource: StreamingBackupDataSource,
-    ) {
-        var ruleCount = 0
-        dataSource.senderRules().collect { ruleCount++ }
-        var reminderCount = 0
-        var reminderMaxTs = 0L
-        dataSource.reminders().collect { r ->
-            reminderCount++
-            reminderMaxTs = maxOf(reminderMaxTs, r.dueEpochMs)
-        }
-        var financeCount = 0
-        var financeMaxTs = 0L
-        dataSource.financeTransactions().collect { tx ->
-            financeCount++
-            financeMaxTs = maxOf(financeMaxTs, tx.timestampEpochMs)
-        }
-        var triageCount = 0
-        var triageMaxTs = 0L
-        dataSource.threadTriageStates().collect { t ->
-            triageCount++
-            triageMaxTs = maxOf(triageMaxTs, t.updatedAtMillis)
-        }
-        var customCount = 0
-        var customMaxTs = 0L
-        dataSource.threadCustomizations().collect { c ->
-            customCount++
-            customMaxTs = maxOf(customMaxTs, c.updatedAtEpochMillis)
-        }
-        digest.update(
-            "|room:$ruleCount:$reminderCount:$reminderMaxTs:$financeCount:$financeMaxTs:$triageCount:$triageMaxTs:$customCount:$customMaxTs"
-                .toByteArray(Charsets.UTF_8),
-        )
-    }
 
     override fun getPassphraseChars(): CharArray {
         migrateLegacySecretsIfNeeded()
@@ -488,6 +406,7 @@ class SharedPrefsBackupConfigRepository(
         private const val KEY_CONTENT_SELECTION = "backup_content_selection"
         internal const val KEY_BACKUP_RUN_HISTORY = "backup_run_history"
         internal const val KEY_LAST_BACKUP_WATERMARK = "last_backup_watermark"
+        internal const val KEY_LAST_DRIVE_BACKUP_WATERMARK = "last_drive_backup_watermark"
         const val MAX_BACKUP_RUN_HISTORY_ENTRIES = 20
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"
@@ -544,4 +463,397 @@ class SharedPrefsBackupConfigRepository(
             }
         }
     }
+}
+
+private object StreamingBackupWatermarkHasher {
+    private const val STREAM_BUFFER_BYTES = 8 * 1024
+
+    suspend fun compute(
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        nowEpochMs: Long,
+        contentSelection: BackupContentSelection,
+    ): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val streamBuffer = ByteArray(STREAM_BUFFER_BYTES)
+        val scopeFilter = contentSelection.resolveScopeFilter(nowEpochMs)
+        digest.updateField("watermark-v2")
+        digest.updateField("selection")
+        digest.updateField(json.encodeToString(contentSelection))
+        hashHeaderDatasets(digest, dataSource, json, contentSelection)
+        hashMessages(digest, dataSource, json, scopeFilter, contentSelection.includeMmsAttachments, streamBuffer)
+        if (contentSelection.includeRules) {
+            hashRulesAndOrganization(digest, dataSource, json)
+        }
+        hashConversationMetadata(digest, dataSource, json, contentSelection.includeMmsAttachments, streamBuffer)
+        if (contentSelection.includeReminders) {
+            hashReminders(digest, dataSource, json)
+        }
+        if (contentSelection.includeFinance) {
+            PassbookBackupWatermarkHasher.hashPassbookDatasets(digest, dataSource, json)
+        }
+        VaultBackupWatermarkHasher.hashVaultAndTrash(
+            digest = digest,
+            dataSource = dataSource,
+            json = json,
+            scopeFilter = scopeFilter,
+            includeMmsAttachments = contentSelection.includeMmsAttachments,
+            streamBuffer = streamBuffer,
+        )
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private suspend fun hashHeaderDatasets(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        contentSelection: BackupContentSelection,
+    ) {
+        digest.updateField("settings")
+        if (contentSelection.includeSettings || contentSelection.includeFinance) {
+            val filteredSettings =
+                BackupSettingsAllowlist
+                    .filterAllowed(dataSource.loadSettings())
+                    .filterKeys { key ->
+                        if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
+                            contentSelection.includeFinance
+                        } else {
+                            contentSelection.includeSettings
+                        }
+                    }
+            for ((key, value) in filteredSettings.toSortedMap()) {
+                digest.updateField(key)
+                digest.updateField(value)
+            }
+        }
+        digest.updateField("simSubscriptions")
+        for (subscription in dataSource.loadSimSubscriptions()) {
+            digest.updateField(json.encodeToString(subscription))
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun hashMessages(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        scopeFilter: BackupScopeFilter,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.updateField("sms")
+        dataSource.smsMessages().collect { sms ->
+            currentCoroutineContext().ensureActive()
+            val providerId = sms.providerMessageId
+            val threadId = providerId?.let { dataSource.smsThreadId(it) }
+            if (!scopeFilter.matchesMessage(sms.timestampEpochMs, threadId)) return@collect
+            digest.updateField(json.encodeToString(sms))
+            digest.updateField(threadId?.toString().orEmpty())
+            digest.updateField(providerId?.let { dataSource.smsCustomFolderName(it) }.orEmpty())
+        }
+        digest.updateField("mms")
+        dataSource.mmsMessages().collect { mms ->
+            currentCoroutineContext().ensureActive()
+            if (!scopeFilter.matchesMessage(mms.timestampEpochMs, mms.threadId)) return@collect
+            hashMmsMessage(digest, json, mms, includeMmsAttachments, streamBuffer)
+        }
+    }
+
+    private fun hashMmsMessage(
+        digest: MessageDigest,
+        json: Json,
+        mms: MmsMessageBackupSource,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.updateField(mms.timestampEpochMs.toString())
+        digest.updateField(mms.messageBox.toString())
+        digest.updateField(mms.messageId.orEmpty())
+        digest.updateField(mms.subject.orEmpty())
+        digest.updateField(json.encodeToString(mms.addresses))
+        digest.updateField(mms.simSlot.toString())
+        digest.updateField(mms.isStarred.toString())
+        digest.updateField(mms.category)
+        digest.updateField(json.encodeToString(mms.labels))
+        digest.updateField(mms.providerMessageId?.toString().orEmpty())
+        digest.updateField(mms.threadId?.toString().orEmpty())
+        digest.updateField("parts")
+        for (part in mms.parts) {
+            val streamOpener = part.openBinaryStream
+            if (streamOpener != null && !includeMmsAttachments) continue
+            digest.updateField(part.seq.toString())
+            digest.updateField(part.contentType)
+            digest.updateField(part.fileName)
+            digest.updateField(part.inlineText.orEmpty())
+            if (streamOpener != null) {
+                streamOpener().use { input -> digest.updateStream(input, streamBuffer) }
+            }
+        }
+    }
+
+    private suspend fun hashRulesAndOrganization(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+    ) {
+        digest.updateField("scopedSenderRules")
+        var emittedScoped = false
+        dataSource.scopedSenderRules().collect { rule ->
+            currentCoroutineContext().ensureActive()
+            emittedScoped = true
+            digest.updateField(json.encodeToString(rule))
+        }
+        digest.updateField("senderRules")
+        if (!emittedScoped) {
+            dataSource.senderRules().collect { rule ->
+                currentCoroutineContext().ensureActive()
+                digest.updateField(json.encodeToString(rule))
+            }
+        }
+        digest.hashSerializedFlow("blockRules", dataSource.blockRules(), json)
+        digest.hashSerializedFlow("keywordSortingRules", dataSource.keywordSortingRules(), json)
+        digest.hashSerializedFlow("customFolders", dataSource.customFolders(), json)
+        digest.hashSerializedFlow("trustedSenders", dataSource.trustedSenders(), json)
+        digest.hashSerializedFlow("trai1909Reports", dataSource.trai1909Reports(), json)
+    }
+
+    private suspend fun hashConversationMetadata(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.hashSerializedFlow("starredMessages", dataSource.starredMessages(), json)
+        digest.updateField("pinnedMessages")
+        dataSource.pinnedMessages().collect { pinned ->
+            currentCoroutineContext().ensureActive()
+            digest.updateField(json.encodeToString(pinned))
+            digest.updateField(dataSource.resolveThreadNormalizedAddressKey(pinned.threadId).orEmpty())
+        }
+        digest.hashSerializedFlow("singleMessageOverrides", dataSource.singleMessageOverrides(), json)
+        digest.hashSerializedFlow("threadTriageStates", dataSource.threadTriageStates(), json)
+        digest.hashSerializedFlow(
+            "conversationNotificationPreferences",
+            dataSource.conversationNotificationPreferences(),
+            json,
+        )
+        digest.hashSerializedFlow("threadCustomizations", dataSource.threadCustomizations(), json)
+        digest.hashSerializedFlow("threadAutoDeleteTimers", dataSource.threadAutoDeleteTimers(), json)
+        hashPendingScheduledSms(digest, dataSource, json, includeMmsAttachments, streamBuffer)
+        digest.hashSerializedFlow("savedOfferBookmarks", dataSource.savedOfferBookmarks(), json)
+    }
+
+    private suspend fun hashPendingScheduledSms(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.updateField("pendingScheduledSms")
+        val attachmentOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
+        dataSource.pendingScheduledSms().collect { record ->
+            currentCoroutineContext().ensureActive()
+            digest.updateField(json.encodeToString(record))
+            if (includeMmsAttachments && attachmentOpener != null) {
+                for (att in record.attachments) {
+                    if (att.blobSha256.isNullOrBlank()) {
+                        attachmentOpener
+                            .openScheduledMmsAttachmentStream(record.scheduleUuid, att.sortOrder)
+                            ?.invoke()
+                            ?.use { input -> digest.updateStream(input, streamBuffer) }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun hashReminders(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+    ) {
+        digest.updateField("reminders")
+        dataSource.reminders().collect { reminder ->
+            currentCoroutineContext().ensureActive()
+            digest.updateField(json.encodeToString(reminder))
+            digest.updateField(dataSource.reminderSourceMessageId(reminder.id)?.toString().orEmpty())
+            val lifecycle = dataSource.reminderLifecycleMetadata(reminder.id)
+            digest.updateField(lifecycle?.userModifiedAtEpochMillis?.toString().orEmpty())
+            digest.updateField(lifecycle?.createdAtEpochMillis?.toString().orEmpty())
+            digest.updateField(lifecycle?.updatedAtEpochMillis?.toString().orEmpty())
+        }
+    }
+}
+
+private object PassbookBackupWatermarkHasher {
+    suspend fun hashPassbookDatasets(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+    ) {
+        hashCorePassbookTables(digest, dataSource, json)
+        hashExtendedPassbookTables(digest, dataSource, json)
+    }
+
+    private suspend fun hashCorePassbookTables(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+    ) {
+        digest.hashSerializedFlow("financeTransactions", dataSource.financeTransactions(), json)
+        digest.hashSerializedFlow("passbookTransactionOverrides", dataSource.passbookTransactionOverrides(), json)
+        digest.hashSerializedFlow("passbookCategoryOverrides", dataSource.passbookCategoryOverrides(), json)
+        digest.hashSerializedFlow("passbookMonthlyBudgets", dataSource.passbookMonthlyBudgets(), json)
+        digest.hashSerializedFlow("passbookManualCashExpenses", dataSource.passbookManualCashExpenses(), json)
+        digest.hashSerializedFlow("passbookTransactionAnnotations", dataSource.passbookTransactionAnnotations(), json)
+        digest.hashSerializedFlow("passbookHiddenAccounts", dataSource.passbookHiddenAccounts(), json)
+        digest.hashSerializedFlow("passbookAccountNicknames", dataSource.passbookAccountNicknames(), json)
+        if (dataSource is PassbookRefundLinkBackupDataSource) {
+            digest.hashSerializedFlow("passbookRefundLinks", dataSource.passbookRefundLinks(), json)
+        }
+        digest.hashSerializedFlow("passbookRecurringCommitments", dataSource.passbookRecurringCommitments(), json)
+    }
+
+    private suspend fun hashExtendedPassbookTables(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+    ) {
+        digest.hashSerializedFlow(
+            "passbookManualRecurringTemplates",
+            dataSource.passbookManualRecurringTemplates(),
+            json,
+        )
+        digest.hashSerializedFlow(
+            "passbookManualRecurringOccurrences",
+            dataSource.passbookManualRecurringOccurrences(),
+            json,
+        )
+        digest.hashSerializedFlow("passbookSavingsGoals", dataSource.passbookSavingsGoals(), json)
+        digest.hashSerializedFlow(
+            "passbookSavingsGoalContributions",
+            dataSource.passbookSavingsGoalContributions(),
+            json,
+        )
+        digest.hashSerializedFlow("passbookIouEntries", dataSource.passbookIouEntries(), json)
+        digest.hashSerializedFlow("passbookIouSettlementLinks", dataSource.passbookIouSettlementLinks(), json)
+        digest.hashSerializedFlow("passbookManualAccounts", dataSource.passbookManualAccounts(), json)
+        digest.hashSerializedFlow("passbookNetWorthSnapshots", dataSource.passbookNetWorthSnapshots(), json)
+        digest.hashSerializedFlow("passbookCsvImportBatches", dataSource.passbookCsvImportBatches(), json)
+        digest.hashSerializedFlow("passbookCsvImportedTransactions", dataSource.passbookCsvImportedTransactions(), json)
+        digest.hashSerializedFlow("passbookReceiptAttachments", dataSource.passbookReceiptAttachments(), json)
+        digest.hashSerializedFlow("passbookSmartReminders", dataSource.passbookSmartReminders(), json)
+    }
+}
+
+private object VaultBackupWatermarkHasher {
+    @Suppress("LongParameterList")
+    suspend fun hashVaultAndTrash(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        scopeFilter: BackupScopeFilter,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.updateField("vaultTrashSms")
+        dataSource.vaultTrashSmsMessages().collect { vaultSms ->
+            currentCoroutineContext().ensureActive()
+            val effectiveThreadId = vaultSms.originalThreadId.takeIf { it > 0L } ?: vaultSms.threadId
+            if (!scopeFilter.matchesMessage(vaultSms.timestampMillis, effectiveThreadId)) return@collect
+            digest.updateField(json.encodeToString(vaultSms))
+        }
+        digest.updateField("vaultTrashMms")
+        dataSource.vaultTrashMmsMessages().collect { vaultMms ->
+            currentCoroutineContext().ensureActive()
+            val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
+            if (!scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)) return@collect
+            hashVaultTrashMms(digest, json, vaultMms, includeMmsAttachments, streamBuffer)
+        }
+        digest.hashSerializedFlow("vaultedThreads", dataSource.vaultedThreads(), json)
+        digest.hashSerializedFlow("suppressionTombstones", dataSource.suppressionTombstones(), json)
+    }
+
+    private fun hashVaultTrashMms(
+        digest: MessageDigest,
+        json: Json,
+        vaultMms: VaultTrashMmsBackupSource,
+        includeMmsAttachments: Boolean,
+        streamBuffer: ByteArray,
+    ) {
+        digest.updateField(vaultMms.originalMessageMetaId.toString())
+        digest.updateField(vaultMms.threadId.toString())
+        digest.updateField(vaultMms.address)
+        digest.updateField(vaultMms.storageState)
+        digest.updateField(vaultMms.originBeforeTrash.orEmpty())
+        digest.updateField(vaultMms.timestampMillis.toString())
+        digest.updateField(vaultMms.isRead.toString())
+        digest.updateField(vaultMms.displayTitle)
+        digest.updateField(vaultMms.previewSummary)
+        digest.updateField(vaultMms.attachmentCount.toString())
+        digest.updateField(vaultMms.mmsPhotoCount.toString())
+        digest.updateField(vaultMms.trashedAtMillis?.toString().orEmpty())
+        digest.updateField(vaultMms.purgeEligibleAtMillis?.toString().orEmpty())
+        digest.updateField(vaultMms.createdAtMillis.toString())
+        digest.updateField(vaultMms.updatedAtMillis.toString())
+        digest.updateField(vaultMms.subscriptionId?.toString().orEmpty())
+        digest.updateField(vaultMms.simSlot?.toString().orEmpty())
+        digest.updateField(json.encodeToString(vaultMms.pdu))
+        digest.updateField(json.encodeToString(vaultMms.addresses))
+        digest.updateField("vaultParts")
+        for (part in vaultMms.parts) {
+            digest.updateField(part.seqOrder.toString())
+            digest.updateField(part.seq.toString())
+            digest.updateField(part.contentType)
+            digest.updateField(part.name.orEmpty())
+            digest.updateField(part.charset?.toString().orEmpty())
+            digest.updateField(part.contentDisposition.orEmpty())
+            digest.updateField(part.fileName.orEmpty())
+            digest.updateField(part.contentId.orEmpty())
+            digest.updateField(part.contentLocation.orEmpty())
+            digest.updateField(part.contentTransferEncoding.orEmpty())
+            digest.updateField(part.textContent.orEmpty())
+            digest.updateField(part.originalPartId?.toString().orEmpty())
+            digest.updateField(part.expectedPlaintextSha256.orEmpty())
+            digest.updateField(part.expectedPlaintextByteSize?.toString().orEmpty())
+            digest.updateField(part.associatedData.orEmpty())
+            val streamOpener = part.openBinaryStream
+            if (includeMmsAttachments && part.expectedPlaintextSha256.isNullOrBlank() && streamOpener != null) {
+                streamOpener().use { input -> digest.updateStream(input, streamBuffer) }
+            }
+        }
+    }
+}
+
+private suspend inline fun <reified T> MessageDigest.hashSerializedFlow(
+    sectionTag: String,
+    flow: Flow<T>,
+    json: Json,
+) {
+    updateField(sectionTag)
+    flow.collect { record ->
+        currentCoroutineContext().ensureActive()
+        updateField(json.encodeToString(record))
+    }
+}
+
+private fun MessageDigest.updateField(value: String) {
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    update("${bytes.size}:".toByteArray(Charsets.UTF_8))
+    update(bytes)
+}
+
+private fun MessageDigest.updateStream(
+    input: InputStream,
+    buffer: ByteArray,
+) {
+    updateField("stream")
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        update(buffer, 0, read)
+    }
+    updateField("streamEnd")
 }

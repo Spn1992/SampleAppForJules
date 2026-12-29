@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
+import com.mysmsapp.privatesms.feature.backup.ExtractedManifestBlobs
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
@@ -28,6 +29,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.buildReferencedBlobStorageIds
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
@@ -48,6 +50,7 @@ import kotlinx.serialization.Serializable
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
+import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 @Serializable
 enum class BackupRunTrigger {
@@ -106,6 +109,14 @@ interface BackupConfigRepository {
     fun getLastBackupWatermark(): String? = null
 
     fun updateLastBackupWatermark(watermark: String?) {}
+
+    fun getLastSafBackupWatermark(): String? = getLastBackupWatermark()
+
+    fun updateLastSafBackupWatermark(watermark: String?) = updateLastBackupWatermark(watermark)
+
+    fun getLastDriveBackupWatermark(): String? = null
+
+    fun updateLastDriveBackupWatermark(watermark: String?) {}
 
     suspend fun computePreExportChangeWatermark(
         nowEpochMs: Long,
@@ -264,11 +275,29 @@ class BackupOrchestrator
                                 safConfig = safConfig,
                                 contentSelection = contentSelection,
                                 driveSyncEnabled = driveSyncEnabled,
+                                driveStatus = driveStatus,
                                 nowEpochMs = nowEpochMs,
                             )
                         preExportWatermark = skipCheck.computedWatermark
                         if (skipCheck.skippedReport != null) {
                             return@withContext skipCheck.skippedReport
+                        }
+                        if (skipCheck.driveCatchUpOnly) {
+                            val catchUpReport =
+                                tryRunDriveCatchUpOnly(
+                                    safConfig = safConfig,
+                                    schedule = schedule,
+                                    driveStatus = driveStatus,
+                                    passphrase = passphrase,
+                                    recoveryKey = recoveryKey,
+                                    existingArchiveCount = skipCheck.existingArchiveCount,
+                                    computedWatermark = skipCheck.computedWatermark,
+                                    nowEpochMs = nowEpochMs,
+                                    trigger = trigger,
+                                )
+                            if (catchUpReport != null) {
+                                return@withContext catchUpReport
+                            }
                         }
                     }
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
@@ -1156,7 +1185,7 @@ class BackupOrchestrator
                                 contentSelection,
                             )
                     if (!watermarkToPersist.isNullOrBlank()) {
-                        configRepository.updateLastBackupWatermark(watermarkToPersist)
+                        configRepository.updateLastSafBackupWatermark(watermarkToPersist)
                     }
 
                     if (!driveSyncEnabled) {
@@ -1228,6 +1257,9 @@ class BackupOrchestrator
                                     financeRecordCount = financeRecordCount,
                                 ),
                         )
+                    if (report.driveMirrored && !watermarkToPersist.isNullOrBlank()) {
+                        configRepository.updateLastDriveBackupWatermark(watermarkToPersist)
+                    }
                     recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = report)
                     report
                 } catch (e: CancellationException) {
@@ -1298,6 +1330,75 @@ class BackupOrchestrator
                     SecretMemory.zeroize(passphrase)
                 }
             }
+
+        @Suppress("LongParameterList")
+        private suspend fun tryRunDriveCatchUpOnly(
+            safConfig: SafFolderConfig,
+            schedule: BackupScheduleConfig,
+            driveStatus: DriveSyncStatus,
+            passphrase: CharArray,
+            recoveryKey: RecoveryKey,
+            existingArchiveCount: Int,
+            computedWatermark: String?,
+            nowEpochMs: Long,
+            trigger: BackupRunTrigger,
+        ): BackupExecutionReport? {
+            val verifiedLocal =
+                DriveCatchUpMirrorHelper.verifyLatestArchiveForDriveCatchUp(
+                    safStorage = safStorage,
+                    logger = logger,
+                    treeUri = safConfig.treeUri,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    existingArchiveCount = existingArchiveCount,
+                ) ?: return null
+
+            val networkReady =
+                if (schedule.wifiOnlyForDriveMirror) {
+                    configRepository.isUnmeteredWifiConnected()
+                } else {
+                    configRepository.isNetworkAvailable()
+                }
+            if (!networkReady) {
+                logger.info("drive_mirror_deferred_offline")
+                configRepository.updateDriveSyncStatus(
+                    driveStatus.copy(lastErrorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE),
+                )
+                val deferredReport =
+                    BackupExecutionReport(
+                        safResult = verifiedLocal.safResult,
+                        driveMirrored = false,
+                        driveError = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    )
+                recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = deferredReport)
+                return deferredReport
+            }
+
+            val report =
+                mirrorBackupToDrive(
+                    configRepository = configRepository,
+                    safStorage = safStorage,
+                    driveSyncClient = driveSyncClient,
+                    driveOAuthClient = driveOAuthClient,
+                    logger = logger,
+                    maxConcurrentDriveBlobUploads = maxConcurrentDriveBlobUploads,
+                    safConfig = safConfig,
+                    schedule = schedule,
+                    driveStatus = driveStatus,
+                    safResult = verifiedLocal.safResult,
+                    referencedBlobTable = verifiedLocal.referencedBlobTable,
+                    blobIndex = safStorage.openBlobIndex(safConfig.treeUri),
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    nowEpochMs = nowEpochMs,
+                    counts = BackupExecutionCounts(0, 0, 0, 0, 0),
+                )
+            if (report.driveMirrored && !computedWatermark.isNullOrBlank()) {
+                configRepository.updateLastDriveBackupWatermark(computedWatermark)
+            }
+            recordCompletedBackupRun(nowEpochMs, trigger, driveSyncEnabled = true, report = report)
+            return report
+        }
 
         private fun recordBackupRunFailure(
             nowEpochMs: Long,
@@ -1452,10 +1553,107 @@ class BackupOrchestrator
         }
     }
 
+private object DriveCatchUpMirrorHelper {
+    data class VerifiedLocalArchive(
+        val safResult: SafWriteAndVerifyResult,
+        val referencedBlobTable: Map<String, SidecarBlobReference>,
+    )
+
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    fun verifyLatestArchiveForDriveCatchUp(
+        safStorage: SafBackupStorage,
+        logger: PrivacySafeLogger,
+        treeUri: String,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        existingArchiveCount: Int,
+    ): VerifiedLocalArchive? =
+        try {
+            val verification = safStorage.verifyLatestBackup(treeUri, passphrase, recoveryKey)
+            val referencedBlobTable =
+                if (verification.verifiedBlobCount == 0) {
+                    emptyMap()
+                } else {
+                    val extracted =
+                        extractManifestBlobsPreferSlot2(
+                            safStorage = safStorage,
+                            treeUri = treeUri,
+                            archiveUri = verification.verifiedEntry.uriString,
+                            passphrase = passphrase,
+                            recoveryKey = recoveryKey,
+                        )
+                    buildVerifiedBlobTable(extracted)
+                }
+            VerifiedLocalArchive(
+                safResult =
+                    SafWriteAndVerifyResult(
+                        writtenEntry = verification.verifiedEntry,
+                        verifiedPayloadSha256 = verification.verifiedPayloadSha256,
+                        rotatedOutCount = 0,
+                        retainedArchiveCount = existingArchiveCount.coerceAtLeast(1),
+                        prunedBlobCount = 0,
+                    ),
+                referencedBlobTable = referencedBlobTable,
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            logger.warn("drive_catchup_local_archive_verification_failed_fallback_full")
+            null
+        }
+
+    private fun extractManifestBlobsPreferSlot2(
+        safStorage: SafBackupStorage,
+        treeUri: String,
+        archiveUri: String,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+    ): ExtractedManifestBlobs {
+        val engine = StreamingBackupEngine()
+        return try {
+            safStorage.openBackupStream(treeUri, archiveUri).use { raw ->
+                engine.readAuthenticatedStream(
+                    encryptedInputStream = raw,
+                    credential = StreamingUnlockCredential.PrintableRecoveryKey(recoveryKey),
+                ) { decrypted, _ ->
+                    BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                }
+            }
+        } catch (_: GeneralSecurityException) {
+            val passphraseCopy = passphrase.copyOf()
+            try {
+                safStorage.openBackupStream(treeUri, archiveUri).use { retryRaw ->
+                    engine.readAuthenticatedStream(
+                        encryptedInputStream = retryRaw,
+                        credential = StreamingUnlockCredential.Passphrase(passphraseCopy),
+                    ) { decrypted, _ ->
+                        BackupArchiveNdjsonCodec.extractManifestBlobs(decrypted)
+                    }
+                }
+            } finally {
+                SecretMemory.zeroize(passphraseCopy)
+            }
+        }
+    }
+
+    private fun buildVerifiedBlobTable(extracted: ExtractedManifestBlobs): Map<String, SidecarBlobReference> {
+        val table = LinkedHashMap<String, SidecarBlobReference>(extracted.referencedBlobShas.size)
+        for (sha in extracted.referencedBlobShas) {
+            val ref =
+                extracted.blobReferencesBySha[sha]
+                    ?: throw GeneralSecurityException("Drive catch-up archive missing blob key reference")
+            table[sha] = ref
+        }
+        return table
+    }
+}
+
 private object ScheduledBackupSkipWatermarkHelper {
     data class SkipCheckResult(
         val computedWatermark: String?,
         val skippedReport: BackupExecutionReport?,
+        val driveCatchUpOnly: Boolean = false,
+        val existingArchiveCount: Int = 0,
     )
 
     @Suppress("TooGenericExceptionCaught")
@@ -1484,15 +1682,16 @@ private object ScheduledBackupSkipWatermarkHelper {
         safConfig: SafFolderConfig,
         contentSelection: BackupContentSelection,
         driveSyncEnabled: Boolean,
+        driveStatus: DriveSyncStatus,
         nowEpochMs: Long,
     ): SkipCheckResult {
         val computedWatermark =
             computeWatermarkFailOpen(configRepository, logger, nowEpochMs, contentSelection)
                 ?: return SkipCheckResult(computedWatermark = null, skippedReport = null)
-        val savedWatermark =
-            configRepository.getLastBackupWatermark()?.takeIf { it.isNotBlank() }
+        val savedSafWatermark =
+            configRepository.getLastSafBackupWatermark()?.takeIf { it.isNotBlank() }
                 ?: return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
-        if (safConfig.lastVerifiedEpochMs == null || computedWatermark != savedWatermark) {
+        if (safConfig.lastVerifiedEpochMs == null || computedWatermark != savedSafWatermark) {
             return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
         }
         val existingArchives =
@@ -1507,12 +1706,45 @@ private object ScheduledBackupSkipWatermarkHelper {
         val latestArchive =
             existingArchives.firstOrNull()
                 ?: return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = null)
-        val destination =
-            if (driveSyncEnabled) {
-                BackupRunDestination.SAF_AND_DRIVE
-            } else {
-                BackupRunDestination.SAF
-            }
+        if (driveSyncEnabled && !isDriveUpToDate(configRepository, driveStatus, computedWatermark)) {
+            return SkipCheckResult(
+                computedWatermark = computedWatermark,
+                skippedReport = null,
+                driveCatchUpOnly = true,
+                existingArchiveCount = existingArchives.size,
+            )
+        }
+        val skippedReport =
+            recordSkippedUnchangedRun(
+                configRepository = configRepository,
+                logger = logger,
+                latestArchive = latestArchive,
+                retainedArchiveCount = existingArchives.size,
+                driveSyncEnabled = driveSyncEnabled,
+                nowEpochMs = nowEpochMs,
+            )
+        return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = skippedReport)
+    }
+
+    private fun isDriveUpToDate(
+        configRepository: BackupConfigRepository,
+        driveStatus: DriveSyncStatus,
+        computedWatermark: String,
+    ): Boolean {
+        val savedDriveWatermark = configRepository.getLastDriveBackupWatermark()?.takeIf { it.isNotBlank() }
+        return savedDriveWatermark == computedWatermark && driveStatus.lastErrorType == DriveOAuthErrorType.NONE
+    }
+
+    @Suppress("LongParameterList")
+    private fun recordSkippedUnchangedRun(
+        configRepository: BackupConfigRepository,
+        logger: PrivacySafeLogger,
+        latestArchive: com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry,
+        retainedArchiveCount: Int,
+        driveSyncEnabled: Boolean,
+        nowEpochMs: Long,
+    ): BackupExecutionReport {
+        val destination = if (driveSyncEnabled) BackupRunDestination.SAF_AND_DRIVE else BackupRunDestination.SAF
         configRepository.appendBackupRunHistoryEntry(
             BackupRunHistoryEntry(
                 timestampEpochMs = nowEpochMs,
@@ -1526,20 +1758,18 @@ private object ScheduledBackupSkipWatermarkHelper {
             ),
         )
         logger.info("scheduled_backup_skipped_unchanged")
-        val skippedReport =
-            BackupExecutionReport(
-                safResult =
-                    SafWriteAndVerifyResult(
-                        writtenEntry = latestArchive,
-                        verifiedPayloadSha256 = "",
-                        rotatedOutCount = 0,
-                        retainedArchiveCount = existingArchives.size,
-                        prunedBlobCount = 0,
-                    ),
-                driveMirrored = false,
-                skippedUnchanged = true,
-            )
-        return SkipCheckResult(computedWatermark = computedWatermark, skippedReport = skippedReport)
+        return BackupExecutionReport(
+            safResult =
+                SafWriteAndVerifyResult(
+                    writtenEntry = latestArchive,
+                    verifiedPayloadSha256 = "",
+                    rotatedOutCount = 0,
+                    retainedArchiveCount = retainedArchiveCount,
+                    prunedBlobCount = 0,
+                ),
+            driveMirrored = false,
+            skippedUnchanged = true,
+        )
     }
 }
 
