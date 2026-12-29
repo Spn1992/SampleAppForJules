@@ -9,12 +9,14 @@ import org.junit.Test
 class PassbookDebtPayoffEngineTest {
     private val now = 1_796_500_000_000L
 
+    @Suppress("LongParameterList")
     private fun liability(
         id: String,
         name: String,
         balancePaise: Long,
         aprBps: Int?,
         minPaymentPaise: Long?,
+        currencyCode: String = "INR",
     ): PassbookManualAccount =
         PassbookManualAccount(
             accountId = id,
@@ -22,6 +24,7 @@ class PassbookDebtPayoffEngineTest {
             side = PassbookManualAccountSide.LIABILITY,
             category = PassbookManualAccountCategory.PERSONAL_LOAN,
             currentBalancePaise = balancePaise,
+            currencyCode = currencyCode,
             aprBps = aprBps,
             minimumMonthlyPaymentPaise = minPaymentPaise,
             isHidden = false,
@@ -207,5 +210,190 @@ class PassbookDebtPayoffEngineTest {
         val persisted = store.manualAccounts.value.first { it.accountId == createdAccount.accountId }
         assertNull(persisted.aprBps)
         assertNull(persisted.minimumMonthlyPaymentPaise)
+    }
+
+    @Test
+    fun `availableCurrencyCodes orders INR first then alphabetically and includes INR for active card dues`() {
+        val usd = liability("l-usd", "USD Card", 100_000L, aprBps = 2_000, minPaymentPaise = 10_000L, currencyCode = " usd ")
+        val eur = liability("l-eur", "EUR Loan", 200_000L, aprBps = 900, minPaymentPaise = 15_000L, currencyCode = "eur")
+        val inr = liability("l-inr", "INR Loan", 300_000L, aprBps = 1_200, minPaymentPaise = 20_000L, currencyCode = "INR")
+        val cardDue =
+            CardBillDueSummary(
+                accountId = "card-1",
+                reminderId = "rem-1",
+                totalDuePaise = 150_000L,
+                minimumDuePaise = 15_000L,
+                dueEpochMillis = now + 86_400_000L,
+                providerName = "HDFC Card",
+                maskedLast4 = "4321",
+            )
+
+        assertEquals(
+            listOf("INR", "EUR", "USD"),
+            PassbookDebtPayoffEngine.availableCurrencyCodes(listOf(usd, eur, inr)),
+        )
+        assertEquals(
+            listOf("EUR", "USD"),
+            PassbookDebtPayoffEngine.availableCurrencyCodes(listOf(usd, eur)),
+        )
+        assertEquals(
+            listOf("INR", "EUR", "USD"),
+            PassbookDebtPayoffEngine.availableCurrencyCodes(listOf(usd, eur), mapOf("card-1" to cardDue)),
+        )
+    }
+
+    @Test
+    fun `compareStrategies scopes mixed INR and USD liabilities to one currency and preserves all incomplete liabilities`() {
+        val inrLoan = liability("l-inr", "INR Loan", 5_000_000L, aprBps = 1_200, minPaymentPaise = 250_000L, currencyCode = "INR")
+        val usdLoan = liability("l-usd", "USD Loan", 100_000L, aprBps = 1_800, minPaymentPaise = 10_000L, currencyCode = "usd")
+        val incompleteEur = liability("l-eur-inc", "EUR Incomplete", 50_000L, aprBps = null, minPaymentPaise = null, currencyCode = "EUR")
+
+        val inrComparison =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(inrLoan, usdLoan, incompleteEur),
+                extraMonthlyPaymentPaise = 50_000L,
+                referenceTimeMillis = now,
+                currencyCode = "INR",
+            )
+        assertEquals("INR", inrComparison.currencyCode)
+        assertEquals("INR", inrComparison.avalanche.currencyCode)
+        assertEquals("INR", inrComparison.snowball.currencyCode)
+        assertEquals(listOf("l-inr"), inrComparison.simulatedAccounts.map { it.accountId })
+        assertEquals(5_000_000L, inrComparison.avalanche.totalPrincipalPaise)
+        assertEquals(listOf("INR"), inrComparison.avalanche.accountSchedules.map { it.currencyCode })
+        assertEquals(listOf("l-eur-inc"), inrComparison.incompleteLiabilities.map { it.accountId })
+
+        val usdComparison =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(inrLoan, usdLoan, incompleteEur),
+                extraMonthlyPaymentPaise = 5_000L,
+                referenceTimeMillis = now,
+                currencyCode = "USD",
+            )
+        assertEquals("USD", usdComparison.currencyCode)
+        assertEquals("USD", usdComparison.avalanche.currencyCode)
+        assertEquals("USD", usdComparison.snowball.currencyCode)
+        assertEquals(listOf("l-usd"), usdComparison.simulatedAccounts.map { it.accountId })
+        assertEquals(100_000L, usdComparison.avalanche.totalPrincipalPaise)
+        assertEquals(listOf("USD"), usdComparison.avalanche.accountSchedules.map { it.currencyCode })
+        assertEquals(listOf("l-eur-inc"), usdComparison.incompleteLiabilities.map { it.accountId })
+    }
+
+    @Test
+    fun `compareStrategies handles non-INR-only liabilities and zero-decimal JPY currency`() {
+        val usdOnly = liability("l-usd", "USD Loan", 200_000L, aprBps = 1_200, minPaymentPaise = 20_000L, currencyCode = "USD")
+        val usdComparison =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(usdOnly),
+                extraMonthlyPaymentPaise = 10_000L,
+                referenceTimeMillis = now,
+            )
+        assertEquals("USD", usdComparison.currencyCode)
+        assertEquals("USD", usdComparison.avalanche.currencyCode)
+        assertEquals(listOf("l-usd"), usdComparison.simulatedAccounts.map { it.accountId })
+        assertEquals(listOf("USD"), usdComparison.avalanche.accountSchedules.map { it.currencyCode })
+
+        val jpyLoan = liability("l-jpy", "Tokyo Loan", 100_000L, aprBps = 1_200, minPaymentPaise = 10_000L, currencyCode = "jpy")
+        val jpyComparison =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(jpyLoan),
+                extraMonthlyPaymentPaise = 5_000L,
+                referenceTimeMillis = now,
+                currencyCode = "JPY",
+            )
+        assertEquals("JPY", jpyComparison.currencyCode)
+        assertEquals("JPY", jpyComparison.avalanche.currencyCode)
+        assertEquals(100_000L, jpyComparison.avalanche.totalPrincipalPaise)
+        assertNotNull(jpyComparison.avalanche.monthsToDebtFree)
+        assertEquals(listOf("JPY"), jpyComparison.avalanche.accountSchedules.map { it.currencyCode })
+        assertTrue(jpyComparison.avalanche.interestSavedVsMinimumPaise > 0L)
+    }
+
+    @Test
+    fun `compareStrategies excludes INR card bill dues when simulating non-INR currency`() {
+        val usdLoan = liability("l-usd", "USD Loan", 150_000L, aprBps = 1_500, minPaymentPaise = 15_000L, currencyCode = "USD")
+        val cardDue =
+            CardBillDueSummary(
+                accountId = "card-1",
+                reminderId = "rem-1",
+                totalDuePaise = 500_000L,
+                minimumDuePaise = 25_000L,
+                dueEpochMillis = now + 86_400_000L,
+                providerName = "HDFC Card",
+                maskedLast4 = "4321",
+            )
+
+        val usdPlan =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(usdLoan),
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+                includeCardBills = true,
+                cardBillDues = mapOf("card-1" to cardDue),
+                currencyCode = "USD",
+            )
+        assertEquals("USD", usdPlan.currencyCode)
+        assertEquals(listOf("l-usd"), usdPlan.simulatedAccounts.map { it.accountId })
+        assertTrue(usdPlan.simulatedAccounts.none { it.source == DebtAccountSource.CREDIT_CARD_BILL })
+
+        val inrCardPlan =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(usdLoan),
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+                includeCardBills = true,
+                cardBillDues = mapOf("card-1" to cardDue),
+                currencyCode = "INR",
+            )
+        assertEquals("INR", inrCardPlan.currencyCode)
+        assertEquals(listOf("card_bill_card-1"), inrCardPlan.simulatedAccounts.map { it.accountId })
+        assertEquals(listOf("INR"), inrCardPlan.avalanche.accountSchedules.map { it.currencyCode })
+    }
+
+    @Test
+    fun `direct simulate filters mixed-currency inputs to one normalized currency`() {
+        val usdInput =
+            DebtPayoffAccountInput(
+                accountId = "usd-1",
+                name = "USD Debt",
+                balancePaise = 100_000L,
+                aprBps = 1_800,
+                minimumMonthlyPaymentPaise = 10_000L,
+                currencyCode = " usd ",
+            )
+        val inrInput =
+            DebtPayoffAccountInput(
+                accountId = "inr-1",
+                name = "INR Debt",
+                balancePaise = 5_000_000L,
+                aprBps = 1_200,
+                minimumMonthlyPaymentPaise = 250_000L,
+                currencyCode = "inr",
+            )
+
+        val defaultResult =
+            PassbookDebtPayoffEngine.simulate(
+                accounts = listOf(usdInput, inrInput),
+                strategy = DebtPayoffStrategy.AVALANCHE,
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+            )
+        assertEquals("INR", defaultResult.currencyCode)
+        assertEquals(5_000_000L, defaultResult.totalPrincipalPaise)
+        assertEquals(listOf("inr-1"), defaultResult.accountSchedules.map { it.accountId })
+        assertEquals(listOf("INR"), defaultResult.accountSchedules.map { it.currencyCode })
+
+        val usdResult =
+            PassbookDebtPayoffEngine.simulate(
+                accounts = listOf(usdInput, inrInput),
+                strategy = DebtPayoffStrategy.AVALANCHE,
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+                currencyCode = "usd",
+            )
+        assertEquals("USD", usdResult.currencyCode)
+        assertEquals(100_000L, usdResult.totalPrincipalPaise)
+        assertEquals(listOf("usd-1"), usdResult.accountSchedules.map { it.accountId })
+        assertEquals(listOf("USD"), usdResult.accountSchedules.map { it.currencyCode })
     }
 }

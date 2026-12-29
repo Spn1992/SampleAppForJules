@@ -53,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
 class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
@@ -616,5 +617,134 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
                 .config
                 .getOrNull(SemanticsProperties.Error) != null
         assertFalse("Blank card APR should be valid and fall back to default 36%", hasErrorAfterClear)
+    }
+
+    private fun sampleMultiCurrencyLiabilities(): List<PassbookManualAccount> =
+        listOf(
+            PassbookManualAccount(
+                accountId = "l-inr",
+                name = "Rupee Car Loan",
+                side = PassbookManualAccountSide.LIABILITY,
+                category = PassbookManualAccountCategory.CAR_LOAN,
+                currentBalancePaise = 2_000_000L,
+                currencyCode = "INR",
+                aprBps = 1_200,
+                minimumMonthlyPaymentPaise = 200_000L,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+            PassbookManualAccount(
+                accountId = "l-usd",
+                name = "US Credit Card",
+                side = PassbookManualAccountSide.LIABILITY,
+                category = PassbookManualAccountCategory.PERSONAL_LOAN,
+                currentBalancePaise = 200_000L, // $2,000.00
+                currencyCode = "USD",
+                aprBps = 2_400,
+                minimumMonthlyPaymentPaise = 20_000L, // $200.00
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+
+    private fun assertPayoffRowShowsTexts(
+        debtId: String,
+        vararg expectedSubstrings: String,
+    ) {
+        val row = composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow(debtId))
+        row.performScrollTo().assertIsDisplayed()
+        expectedSubstrings.forEach { expected ->
+            row.onChildren().filterToOne(hasText(expected, substring = true)).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `debt payoff planner switches currencies, formats non-INR amounts, and hides INR card switch outside INR`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = sampleMultiCurrencyLiabilities(),
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR"))
+            .assertContentDescriptionEquals("Simulate debts in INR")
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD"))
+            .assertContentDescriptionEquals("Simulate debts in USD")
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("₹", substring = true)
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-inr")).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd")).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("$", substring = true)
+        assertPayoffRowShowsTexts("l-usd", "$2,000.00", "Interest: $")
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-inr")).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT).performScrollTo().performTextInput("100")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INTEREST_SAVED_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("$", substring = true)
+    }
+
+    @Test
+    fun `debt payoff planner hides currency selector and card switch for single zero-decimal currency`() {
+        val jpyLoan =
+            PassbookManualAccount(
+                accountId = "l-jpy",
+                name = "Tokyo Auto Loan",
+                side = PassbookManualAccountSide.LIABILITY,
+                category = PassbookManualAccountCategory.CAR_LOAN,
+                currentBalancePaise = 100_000L, // ¥100,000
+                currencyCode = "JPY",
+                aprBps = 1_200,
+                minimumMonthlyPaymentPaise = 10_000L, // ¥10,000
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = listOf(jpyLoan),
+                    cardBillDues = emptyMap(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("¥", substring = true)
+        assertPayoffRowShowsTexts("l-jpy", "¥100,000", "Interest: ¥")
     }
 }

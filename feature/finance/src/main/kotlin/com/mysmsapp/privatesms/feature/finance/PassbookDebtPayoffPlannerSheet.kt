@@ -28,10 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
@@ -53,6 +55,7 @@ import java.util.Locale
 
 object PassbookDebtPayoffPlannerTestTags {
     const val SHEET = "passbook_debt_payoff_planner_sheet"
+    const val CURRENCY_SELECTOR = "passbook_debt_planner_currency_selector"
     const val STRATEGY_SNOWBALL = "passbook_debt_planner_strategy_snowball"
     const val STRATEGY_AVALANCHE = "passbook_debt_planner_strategy_avalanche"
     const val EXTRA_PAYMENT_INPUT = "passbook_debt_planner_extra_payment_input"
@@ -70,6 +73,8 @@ object PassbookDebtPayoffPlannerTestTags {
     const val EMPTY_STATE = "passbook_debt_planner_empty_state"
     const val ADD_LIABILITY_BUTTON = "passbook_debt_planner_add_liability_button"
     const val CLOSE_BUTTON = "passbook_debt_planner_close_button"
+
+    fun currencyChip(currencyCode: String): String = "passbook_debt_planner_currency_$currencyCode"
 
     fun payoffRow(debtId: String): String = "passbook_debt_planner_row_$debtId"
 
@@ -90,6 +95,15 @@ internal fun PassbookDebtPayoffPlannerSheet(
     onAddLiabilityClick: () -> Unit,
     onEditLiabilityClick: (PassbookManualAccount) -> Unit,
 ) {
+    val availableCurrencyCodes =
+        remember(manualAccounts, cardBillDues) {
+            PassbookDebtPayoffEngine.availableCurrencyCodes(
+                manualAccounts = manualAccounts,
+                cardBillDues = cardBillDues,
+            )
+        }
+    val (activeCurrencyCode, setSelectedCurrencyCode) = rememberDebtPlannerCurrencySelection(availableCurrencyCodes)
+
     var selectedStrategy by remember { mutableStateOf(DebtPayoffStrategy.AVALANCHE) }
     var includeCardDues by remember { mutableStateOf(false) }
     var cardAprInput by remember { mutableStateOf("36") }
@@ -98,6 +112,7 @@ internal fun PassbookDebtPayoffPlannerSheet(
             savedPaise = null,
             hideBalances = hideBalances,
             allowZero = true,
+            currencyCode = activeCurrencyCode,
         )
 
     val extraPaymentPaise =
@@ -119,16 +134,28 @@ internal fun PassbookDebtPayoffPlannerSheet(
         remember(cardBillDues) {
             cardBillDues.values.count { ((it.remainingDuePaise ?: it.totalDuePaise) ?: 0L) > 0L }
         }
+    val showCardDuesToggle =
+        activeCardDuesCount > 0 && activeCurrencyCode == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
 
     val comparison =
-        remember(manualAccounts, extraPaymentPaise, referenceTimeMillis, includeCardDues, cardBillDues, cardAprBps) {
+        remember(
+            manualAccounts,
+            extraPaymentPaise,
+            referenceTimeMillis,
+            includeCardDues,
+            showCardDuesToggle,
+            cardBillDues,
+            cardAprBps,
+            activeCurrencyCode,
+        ) {
             PassbookDebtPayoffEngine.compareStrategies(
                 manualAccounts = manualAccounts,
                 extraMonthlyPaymentPaise = extraPaymentPaise,
                 referenceTimeMillis = referenceTimeMillis,
-                includeCardBills = includeCardDues,
+                includeCardBills = includeCardDues && showCardDuesToggle,
                 cardBillDues = cardBillDues,
                 cardBillSimulationAprBps = cardAprBps,
+                currencyCode = activeCurrencyCode,
             )
         }
     val activeSchedule =
@@ -166,9 +193,13 @@ internal fun PassbookDebtPayoffPlannerSheet(
             )
 
             DebtPlannerControlsSection(
+                availableCurrencyCodes = availableCurrencyCodes,
+                selectedCurrencyCode = activeCurrencyCode,
+                onSelectCurrencyCode = setSelectedCurrencyCode,
                 selectedStrategy = selectedStrategy,
                 onSelectStrategy = { selectedStrategy = it },
                 extraPaymentState = extraPaymentState,
+                showCardDuesToggle = showCardDuesToggle,
                 activeCardDuesCount = activeCardDuesCount,
                 includeCardDues = includeCardDues,
                 onIncludeCardDuesChange = { includeCardDues = it },
@@ -232,12 +263,35 @@ internal fun PassbookDebtPayoffPlannerSheet(
     }
 }
 
+@Composable
+private fun rememberDebtPlannerCurrencySelection(availableCurrencyCodes: List<String>): Pair<String, (String) -> Unit> {
+    val defaultCurrencyCode =
+        availableCurrencyCodes.firstOrNull() ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+    var selectedCurrencyCode by remember { mutableStateOf(defaultCurrencyCode) }
+    val activeCurrencyCode =
+        when {
+            availableCurrencyCodes.isEmpty() -> InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+            selectedCurrencyCode in availableCurrencyCodes -> selectedCurrencyCode
+            else -> availableCurrencyCodes.first()
+        }
+    LaunchedEffect(activeCurrencyCode) {
+        if (selectedCurrencyCode != activeCurrencyCode) {
+            selectedCurrencyCode = activeCurrencyCode
+        }
+    }
+    return activeCurrencyCode to { selectedCurrencyCode = it }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun DebtPlannerControlsSection(
+    availableCurrencyCodes: List<String>,
+    selectedCurrencyCode: String,
+    onSelectCurrencyCode: (String) -> Unit,
     selectedStrategy: DebtPayoffStrategy,
     onSelectStrategy: (DebtPayoffStrategy) -> Unit,
     extraPaymentState: PassbookPrivacyAmountState,
+    showCardDuesToggle: Boolean,
     activeCardDuesCount: Int,
     includeCardDues: Boolean,
     onIncludeCardDuesChange: (Boolean) -> Unit,
@@ -245,6 +299,14 @@ private fun DebtPlannerControlsSection(
     cardAprHasError: Boolean,
     onCardAprInputChange: (String) -> Unit,
 ) {
+    if (availableCurrencyCodes.size > 1) {
+        DebtPlannerCurrencySelector(
+            currencyCodes = availableCurrencyCodes,
+            selectedCurrencyCode = selectedCurrencyCode,
+            onSelectCurrencyCode = onSelectCurrencyCode,
+        )
+    }
+
     Text(
         text = stringResource(R.string.passbook_debt_planner_strategy_label),
         style = MaterialTheme.typography.labelMedium,
@@ -281,7 +343,7 @@ private fun DebtPlannerControlsSection(
         modifier = Modifier.fillMaxWidth(),
     )
 
-    if (activeCardDuesCount > 0) {
+    if (showCardDuesToggle) {
         PrivateSmsToggleRow(
             title = stringResource(R.string.passbook_debt_planner_include_cards_label),
             subtitle = stringResource(R.string.passbook_debt_planner_include_cards_subtitle, activeCardDuesCount),
@@ -312,6 +374,48 @@ private fun DebtPlannerControlsSection(
     }
 }
 
+@Composable
+private fun DebtPlannerCurrencySelector(
+    currencyCodes: List<String>,
+    selectedCurrencyCode: String,
+    onSelectCurrencyCode: (String) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_debt_planner_currency_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
+        ) {
+            currencyCodes.forEach { code ->
+                val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                val chipCd = stringResource(R.string.passbook_debt_planner_currency_option_cd, code)
+                RadioChip(
+                    selected = isSelected,
+                    onClick = { onSelectCurrencyCode(code) },
+                    label = { Text(code) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = chipCd
+                            }.testTag(PassbookDebtPayoffPlannerTestTags.currencyChip(code)),
+                )
+            }
+        }
+    }
+}
+
 @Suppress("LongMethod")
 @Composable
 private fun DebtPlannerProjectionSummaryCard(
@@ -333,8 +437,18 @@ private fun DebtPlannerProjectionSummaryCard(
                 formattedMonth,
             )
         }
-    val totalInterestDisplay = passbookMaskedAmountDisplay(schedule.totalInterestPaidPaise, hideBalances)
-    val interestSavedDisplay = passbookMaskedAmountDisplay(schedule.interestSavedVsMinimumPaise, hideBalances)
+    val totalInterestDisplay =
+        passbookMaskedAmountDisplay(
+            paise = schedule.totalInterestPaidPaise,
+            hideBalances = hideBalances,
+            currencyCode = schedule.currencyCode,
+        )
+    val interestSavedDisplay =
+        passbookMaskedAmountDisplay(
+            paise = schedule.interestSavedVsMinimumPaise,
+            hideBalances = hideBalances,
+            currencyCode = schedule.currencyCode,
+        )
     val liveProjectionSummary =
         stringResource(
             R.string.passbook_debt_planner_projection_announcement,
@@ -432,6 +546,7 @@ private fun DebtPlannerProjectionSummaryCard(
                     PassbookMaskedAmountText(
                         paise = schedule.totalInterestPaidPaise,
                         hideBalances = hideBalances,
+                        currencyCode = schedule.currencyCode,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color =
                             if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
@@ -451,6 +566,7 @@ private fun DebtPlannerProjectionSummaryCard(
                     PassbookMaskedAmountText(
                         paise = schedule.interestSavedVsMinimumPaise,
                         hideBalances = hideBalances,
+                        currencyCode = schedule.currencyCode,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         color =
                             if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
@@ -477,6 +593,7 @@ private fun DebtPlannerStrategyComparisonNote(
         passbookMaskedAmountDisplay(
             paise = kotlin.math.abs(diff),
             hideBalances = hideBalances,
+            currencyCode = comparison.currencyCode,
         )
     val comparisonVisual =
         when {
@@ -552,7 +669,12 @@ private fun DebtPlannerPayoffOrderSection(
             } else {
                 stringResource(R.string.passbook_debt_planner_debt_row_capped, aprText)
             }
-        val interestDisplay = passbookMaskedAmountDisplay(item.totalInterestPaidPaise, hideBalances)
+        val interestDisplay =
+            passbookMaskedAmountDisplay(
+                paise = item.totalInterestPaidPaise,
+                hideBalances = hideBalances,
+                currencyCode = item.currencyCode,
+            )
 
         AdaptiveKeyValueRow(
             modifier =
@@ -593,6 +715,7 @@ private fun DebtPlannerPayoffOrderSection(
                 PassbookMaskedAmountText(
                     paise = item.startingBalancePaise,
                     hideBalances = hideBalances,
+                    currencyCode = item.currencyCode,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
