@@ -582,6 +582,7 @@ data class ConversationMoveUiState(
     val threadAutoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val recycleBinRetentionWindow: RecycleBinRetentionWindow = RecycleBinRetentionWindow.DAYS_30,
     val showIphoneReactionsAsEmoji: Boolean = true,
+    val recentReactionEmojis: List<String> = emptyList(),
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
     val isVaultOwnedThread: Boolean = false,
@@ -3200,27 +3201,13 @@ fun ConversationMoveRuleScreen(
                 showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
                 showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
                 showLocalSelectTextSheet = showLocalSelectTextSheet,
-                reactionDetailRecords =
-                    localReactionDetailMessageId?.let { messageListState.reactionRecordsByMessageId[it] }
-                        ?: selectedItem?.sms?.messageId?.let { messageListState.reactionRecordsByMessageId[it] }
-                        ?: emptyList(),
-                showLocalReactionsSheet = localReactionDetailMessageId != null,
+                reactionRecordsByMessageId = messageListState.reactionRecordsByMessageId,
+                localReactionDetailMessageId = localReactionDetailMessageId,
                 effectiveCustomGroupName = effectiveCustomGroupName,
                 onOpenRenameGroup = {
                     handleDismissSheet()
                     showGroupRenameDialog = true
                 },
-                onSendQuickReaction =
-                    if (state.isSmsRoleHeld && (!state.isGroupMmsThread || state.isGroupMmsSupportedByCarrier)) {
-                        state.actionBridge?.onSendQuickReaction?.let { callback ->
-                            { targetMsg, emoji ->
-                                handleDismissSheet()
-                                callback(targetMsg, emoji)
-                            }
-                        }
-                    } else {
-                        null
-                    },
                 onDismissSheet = handleDismissSheet,
                 onOpenMessageDetails = handleOpenMessageDetails,
                 onOpenSelectText = handleOpenSelectText,
@@ -4201,11 +4188,10 @@ private fun ConversationModalSheetOverlay(
     showLocalGroupParticipantsSheet: Boolean = false,
     showLocalMessageDetailsSheet: Boolean = false,
     showLocalSelectTextSheet: Boolean = false,
-    reactionDetailRecords: List<SmsReactionRecord> = emptyList(),
-    showLocalReactionsSheet: Boolean = false,
+    reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>> = emptyMap(),
+    localReactionDetailMessageId: String? = null,
     effectiveCustomGroupName: String? = null,
     onOpenRenameGroup: (() -> Unit)? = null,
-    onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
     onDismissSheet: () -> Unit,
     onOpenMessageDetails: () -> Unit = {},
     onOpenSelectText: () -> Unit = {},
@@ -4227,13 +4213,32 @@ private fun ConversationModalSheetOverlay(
     onRemindMeForMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit = {},
 ) {
+    var customEmojiPickerTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
+    val onSendQuickReaction = resolveQuickReactionDispatcher(state = state, onDismissSheet = onDismissSheet)
+    val pickerTarget = customEmojiPickerTargetMessage
+    if (pickerTarget != null) {
+        val pickerSelectedSelfEmojis =
+            remember(reactionRecordsByMessageId, pickerTarget.sms.messageId) {
+                resolveSelfReactionEmojis(reactionRecordsByMessageId, pickerTarget.sms.messageId)
+            }
+        ConversationCustomEmojiPickerSheet(
+            recentEmojis = state.recentReactionEmojis,
+            selectedSelfEmojis = pickerSelectedSelfEmojis,
+            onSelectEmoji = { chosenEmoji ->
+                customEmojiPickerTargetMessage = null
+                onSendQuickReaction?.invoke(pickerTarget, chosenEmoji)
+            },
+            onDismiss = { customEmojiPickerTargetMessage = null },
+        )
+        return
+    }
     val effectiveSheetMode =
         resolveEffectiveModalSheetMode(
             activeSheetMode = state.activeSheetMode,
             showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
             showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
             showLocalSelectTextSheet = showLocalSelectTextSheet,
-            showLocalReactionsSheet = showLocalReactionsSheet,
+            showLocalReactionsSheet = localReactionDetailMessageId != null,
             hasSelectedItem = selectedItem != null,
         ) ?: return
     val colors = MaterialTheme.colorScheme
@@ -4259,72 +4264,48 @@ private fun ConversationModalSheetOverlay(
             }
 
             ActiveSheetMode.MESSAGE_REACTIONS -> {
-                MessageReactionsDetailBottomSheetContent(
-                    reactions = reactionDetailRecords,
+                ConversationMessageReactionsSheetHost(
+                    state = state,
+                    selectedItem = selectedItem,
+                    localReactionDetailMessageId = localReactionDetailMessageId,
+                    reactionRecordsByMessageId = reactionRecordsByMessageId,
+                    onSendQuickReaction = onSendQuickReaction,
                 )
             }
 
             ActiveSheetMode.MESSAGE_ACTIONS -> {
-                val item = checkNotNull(selectedItem)
-                val detectedOtp =
-                    remember(item.sms.body) {
-                        OtpCodeExtractor.extractOtpCode(item.sms.body)
-                    }
-                val groupSenderAddress = resolveSingleSenderActionAddress(state, item)
-                MessageActionsBottomSheetContent(
-                    detectedOtp = detectedOtp,
-                    selectedCustomFolderName = state.selectedCustomFolderName,
-                    showBlockAndReportActions = !state.isGroupMmsThread || groupSenderAddress != null,
-                    onQuickReactionClick = onSendQuickReaction?.let { callback -> { emoji -> callback(item, emoji) } },
-                    onCopyOtp = { detectedOtp?.let(onCopyOtp) },
-                    onCopyMessage = { onCopyMessage(item.sms.body) },
-                    onSelectTextClick = if (item.sms.body.isNotBlank()) onOpenSelectText else null,
-                    onMessageDetailsClick = onOpenMessageDetails,
-                    onRemindMeClick = onRemindMeForMessage?.let { callback -> { callback(item) } },
-                    onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
-                    onBlockSenderClick = {
-                        onDismissSheet()
-                        invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onBlockSenderAddress, onBlockSender)
-                    },
-                    onReportSpam1909Click = {
-                        onDismissSheet()
-                        invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onReportSpam1909Address, onReportSpam1909)
-                    },
-                    onMoveToTrashClick = {
-                        onDismissSheet()
-                        onMoveConversationToTrash()
-                    },
+                ConversationMessageActionsSheetHost(
+                    state = state,
+                    item = checkNotNull(selectedItem),
+                    reactionRecordsByMessageId = reactionRecordsByMessageId,
+                    onSendQuickReaction = onSendQuickReaction,
+                    onOpenCustomEmojiPicker =
+                        onSendQuickReaction?.let {
+                            { targetMsg ->
+                                onDismissSheet()
+                                customEmojiPickerTargetMessage = targetMsg
+                            }
+                        },
+                    onDismissSheet = onDismissSheet,
+                    onOpenSelectText = onOpenSelectText,
+                    onOpenMessageDetails = onOpenMessageDetails,
+                    onCopyOtp = onCopyOtp,
+                    onCopyMessage = onCopyMessage,
+                    onRemindMeForMessage = onRemindMeForMessage,
+                    onOpenMoveAndSetRuleFromActions = onOpenMoveAndSetRuleFromActions,
+                    onBlockSender = onBlockSender,
+                    onReportSpam1909 = onReportSpam1909,
+                    onBlockSenderAddress = onBlockSenderAddress,
+                    onReportSpam1909Address = onReportSpam1909Address,
+                    onMoveConversationToTrash = onMoveConversationToTrash,
                 )
             }
 
             ActiveSheetMode.MESSAGE_DETAILS -> {
-                val item = checkNotNull(selectedItem)
-                val detailsContext = LocalContext.current
-                val detailsLocale = LocalLocale.current.platformLocale
-                val details =
-                    remember(
-                        item,
-                        state.outboundMetaByMessageId,
-                        state.mmsMetaByMessageId,
-                        state.messageSimLabelByMessageId,
-                        state.threadHeader.rawSender,
-                        detailsContext,
-                        detailsLocale,
-                    ) {
-                        MessageDetailsFormatter.build(
-                            item = item,
-                            metadata =
-                                MessageDetailsMetadata(
-                                    outboundMeta = state.outboundMetaByMessageId[item.sms.messageId],
-                                    mmsMeta = state.mmsMetaByMessageId[item.sms.messageId],
-                                    resolvedSimLabel = state.messageSimLabelByMessageId[item.sms.messageId],
-                                    fallbackAddress = state.threadHeader.rawSender,
-                                ),
-                            formatConfig = MessageDetailsFormatConfig(locale = detailsLocale),
-                            context = detailsContext,
-                        )
-                    }
-                MessageDetailsBottomSheetContent(details = details)
+                ConversationMessageDetailsSheetHost(
+                    state = state,
+                    item = checkNotNull(selectedItem),
+                )
             }
 
             ActiveSheetMode.SELECT_TEXT -> {
@@ -4367,6 +4348,148 @@ private fun ConversationModalSheetOverlay(
             -> Unit
         }
     }
+}
+
+private fun resolveQuickReactionDispatcher(
+    state: ConversationMoveUiState,
+    onDismissSheet: () -> Unit,
+): ((EvaluatedSmsMessage, String) -> Unit)? {
+    if (!state.isSmsRoleHeld || (state.isGroupMmsThread && !state.isGroupMmsSupportedByCarrier)) {
+        return null
+    }
+    val callback = state.actionBridge?.onSendQuickReaction ?: return null
+    return { targetMsg, emoji ->
+        onDismissSheet()
+        callback(targetMsg, emoji)
+    }
+}
+
+private fun resolveSelfReactionEmojis(
+    reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>>,
+    messageId: String,
+): Set<String> =
+    reactionRecordsByMessageId[messageId]
+        .orEmpty()
+        .filter { it.isFromSelf }
+        .mapTo(HashSet()) { it.emoji }
+
+@Composable
+private fun ConversationMessageReactionsSheetHost(
+    state: ConversationMoveUiState,
+    selectedItem: EvaluatedSmsMessage?,
+    localReactionDetailMessageId: String?,
+    reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>>,
+    onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)?,
+) {
+    val targetMessageId = localReactionDetailMessageId ?: selectedItem?.sms?.messageId
+    val reactionDetailRecords = targetMessageId?.let { reactionRecordsByMessageId[it] }.orEmpty()
+    val targetMessage =
+        localReactionDetailMessageId?.let { id -> state.messages.firstOrNull { it.sms.messageId == id } }
+            ?: selectedItem
+    val removeCallback =
+        if (onSendQuickReaction != null && targetMessage != null) {
+            { record: SmsReactionRecord ->
+                if (record.isFromSelf) {
+                    onSendQuickReaction(targetMessage, record.emoji)
+                }
+            }
+        } else {
+            null
+        }
+    MessageReactionsDetailBottomSheetContent(
+        reactions = reactionDetailRecords,
+        onRemoveSelfReaction = removeCallback,
+    )
+}
+
+@Composable
+private fun ConversationMessageActionsSheetHost(
+    state: ConversationMoveUiState,
+    item: EvaluatedSmsMessage,
+    reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>>,
+    onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)?,
+    onOpenCustomEmojiPicker: ((EvaluatedSmsMessage) -> Unit)?,
+    onDismissSheet: () -> Unit,
+    onOpenSelectText: () -> Unit,
+    onOpenMessageDetails: () -> Unit,
+    onCopyOtp: (String) -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onRemindMeForMessage: ((EvaluatedSmsMessage) -> Unit)?,
+    onOpenMoveAndSetRuleFromActions: () -> Unit,
+    onBlockSender: () -> Unit,
+    onReportSpam1909: () -> Unit,
+    onBlockSenderAddress: ((String) -> Unit)?,
+    onReportSpam1909Address: ((String) -> Unit)?,
+    onMoveConversationToTrash: () -> Unit,
+) {
+    val detectedOtp =
+        remember(item.sms.body) {
+            OtpCodeExtractor.extractOtpCode(item.sms.body)
+        }
+    val selectedSelfEmojis =
+        remember(reactionRecordsByMessageId, item.sms.messageId) {
+            resolveSelfReactionEmojis(reactionRecordsByMessageId, item.sms.messageId)
+        }
+    val groupSenderAddress = resolveSingleSenderActionAddress(state, item)
+    MessageActionsBottomSheetContent(
+        detectedOtp = detectedOtp,
+        selectedCustomFolderName = state.selectedCustomFolderName,
+        showBlockAndReportActions = !state.isGroupMmsThread || groupSenderAddress != null,
+        onQuickReactionClick = onSendQuickReaction?.let { callback -> { emoji -> callback(item, emoji) } },
+        selectedSelfEmojis = selectedSelfEmojis,
+        onOpenCustomEmojiPicker = onOpenCustomEmojiPicker?.let { callback -> { callback(item) } },
+        onCopyOtp = { detectedOtp?.let(onCopyOtp) },
+        onCopyMessage = { onCopyMessage(item.sms.body) },
+        onSelectTextClick = if (item.sms.body.isNotBlank()) onOpenSelectText else null,
+        onMessageDetailsClick = onOpenMessageDetails,
+        onRemindMeClick = onRemindMeForMessage?.let { callback -> { callback(item) } },
+        onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
+        onBlockSenderClick = {
+            onDismissSheet()
+            invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onBlockSenderAddress, onBlockSender)
+        },
+        onReportSpam1909Click = {
+            onDismissSheet()
+            invokeScopedSenderAction(state.isGroupMmsThread, groupSenderAddress, onReportSpam1909Address, onReportSpam1909)
+        },
+        onMoveToTrashClick = {
+            onDismissSheet()
+            onMoveConversationToTrash()
+        },
+    )
+}
+
+@Composable
+private fun ConversationMessageDetailsSheetHost(
+    state: ConversationMoveUiState,
+    item: EvaluatedSmsMessage,
+) {
+    val detailsContext = LocalContext.current
+    val detailsLocale = LocalLocale.current.platformLocale
+    val details =
+        remember(
+            item,
+            state.outboundMetaByMessageId,
+            state.mmsMetaByMessageId,
+            state.messageSimLabelByMessageId,
+            state.threadHeader.rawSender,
+            detailsContext,
+            detailsLocale,
+        ) {
+            MessageDetailsFormatter.build(
+                item = item,
+                metadata =
+                    MessageDetailsMetadata(
+                        outboundMeta = state.outboundMetaByMessageId[item.sms.messageId],
+                        mmsMeta = state.mmsMetaByMessageId[item.sms.messageId],
+                        resolvedSimLabel = state.messageSimLabelByMessageId[item.sms.messageId],
+                        fallbackAddress = state.threadHeader.rawSender,
+                    ),
+                formatConfig = MessageDetailsFormatConfig(locale = detailsLocale),
+                context = detailsContext,
+            )
+        }
+    MessageDetailsBottomSheetContent(details = details)
 }
 
 @Composable
@@ -8549,6 +8672,8 @@ fun MessageActionsBottomSheetContent(
     onMessageDetailsClick: (() -> Unit)? = null,
     onRemindMeClick: (() -> Unit)? = null,
     onQuickReactionClick: ((String) -> Unit)? = null,
+    selectedSelfEmojis: Set<String> = emptySet(),
+    onOpenCustomEmojiPicker: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -8594,6 +8719,8 @@ fun MessageActionsBottomSheetContent(
         if (onQuickReactionClick != null) {
             QuickReactionBar(
                 onSelectEmoji = onQuickReactionClick,
+                selectedSelfEmojis = selectedSelfEmojis,
+                onOpenCustomEmojiPicker = onOpenCustomEmojiPicker,
                 modifier = Modifier.padding(bottom = 12.dp),
             )
         }

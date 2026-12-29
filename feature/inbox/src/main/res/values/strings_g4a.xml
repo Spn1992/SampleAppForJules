@@ -1,6 +1,8 @@
 <resources>
     <!-- Feature 1: SMS tapback reactions -->
     <string name="inbox_reaction_quick_button_cd">React with %1$s</string>
+    <string name="inbox_reaction_quick_remove_button_cd">Remove %1$s reaction</string>
+    <string name="inbox_reaction_more_emojis_cd">More reactions</string>
     <plurals name="inbox_reaction_chip_cd">
         <item quantity="one">%1$s reaction, 1 person. Tap to view details</item>
         <item quantity="other">%1$s reaction, %2$d people. Tap to view details</item>
@@ -12,7 +14,24 @@
     </plurals>
     <string name="inbox_reactions_you">You</string>
     <string name="inbox_reactions_empty">No reactions on this message yet.</string>
+    <string name="inbox_reactions_tap_to_remove">Tap to remove</string>
+    <string name="inbox_reactions_remove_row_cd">Remove %1$s reaction</string>
     <string name="inbox_feedback_reaction_sent">Reaction sent</string>
+    <string name="inbox_feedback_reaction_removed">Reaction removed</string>
+    <string name="inbox_emoji_picker_title">Choose a reaction</string>
+    <string name="inbox_emoji_picker_search_label">Search emojis</string>
+    <string name="inbox_emoji_picker_search_placeholder">Search by name or keyword</string>
+    <string name="inbox_emoji_picker_search_clear_cd">Clear emoji search</string>
+    <string name="inbox_emoji_picker_recent_title">Recently used</string>
+    <string name="inbox_emoji_picker_no_results">No matching emojis</string>
+    <string name="inbox_emoji_picker_category_smileys">Smileys</string>
+    <string name="inbox_emoji_picker_category_gestures">Gestures</string>
+    <string name="inbox_emoji_picker_category_hearts">Hearts</string>
+    <string name="inbox_emoji_picker_category_celebration">Celebration</string>
+    <string name="inbox_emoji_picker_category_objects">Objects</string>
+    <string name="inbox_emoji_picker_category_symbols">Symbols</string>
+    <string name="inbox_emoji_picker_item_cd">React with %1$s, %2$s</string>
+    <string name="inbox_emoji_picker_item_remove_cd">Remove %1$s reaction, %2$s</string>
 
     <!-- Feature 2: Unanswered message nudges -->
     <string name="inbox_nudge_reply_title">Time to reply?</string>

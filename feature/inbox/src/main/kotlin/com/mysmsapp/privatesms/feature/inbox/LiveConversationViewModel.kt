@@ -630,6 +630,12 @@ class LiveConversationViewModel(
     private var hasUserToggledSimpleCharacters: Boolean = false
     private var hasUserAdjustedChatFontScale: Boolean = false
 
+    private enum class QuickReactionDispatchMode {
+        NONE,
+        ADD,
+        REMOVE,
+    }
+
     private data class MessageEvalSignature(
         val sender: String,
         val body: String,
@@ -682,6 +688,7 @@ class LiveConversationViewModel(
         observeDoubleTapMessageActionSetting()
         observeRecycleBinRetentionSetting()
         observeOutgoingSendModeSetting()
+        observeRecentReactionEmojis()
         observeCustomQuickReplies()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
@@ -763,6 +770,21 @@ class LiveConversationViewModel(
                 .collect { window ->
                     _uiState.update { current ->
                         current.copy(recycleBinRetentionWindow = window)
+                    }
+                }
+        }
+    }
+
+    private fun observeRecentReactionEmojis() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(PREF_RECENT_REACTION_EMOJIS)
+                .map { entity -> RecentReactionEmojiStore.parse(entity?.metadataValue) }
+                .distinctUntilChanged()
+                .collect { recents ->
+                    _uiState.update { current ->
+                        current.copy(recentReactionEmojis = recents)
                     }
                 }
         }
@@ -6045,7 +6067,7 @@ class LiveConversationViewModel(
         draft: String,
         bodyToSend: String = draft,
         subId: Int,
-        isQuickReaction: Boolean = false,
+        quickReactionMode: QuickReactionDispatchMode = QuickReactionDispatchMode.NONE,
     ) {
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
@@ -6066,7 +6088,7 @@ class LiveConversationViewModel(
                     )
                 }
 
-            applySmsSendOutcome(sendResult, recipient, draft, isQuickReaction = isQuickReaction)
+            applySmsSendOutcome(sendResult, recipient, draft, quickReactionMode = quickReactionMode)
             val resolvedTid = resolveBoundOrLookupThreadId(recipient)
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
@@ -6254,8 +6276,9 @@ class LiveConversationViewModel(
         sendResult: OutboundSmsResult,
         recipient: String,
         draft: String,
-        isQuickReaction: Boolean = false,
+        quickReactionMode: QuickReactionDispatchMode = QuickReactionDispatchMode.NONE,
     ) {
+        val isQuickReaction = quickReactionMode != QuickReactionDispatchMode.NONE
         when (sendResult) {
             is OutboundSmsResult.Sent -> {
                 val resolvedTid = resolveBoundOrLookupThreadId(recipient)
@@ -6266,8 +6289,7 @@ class LiveConversationViewModel(
                         it.copy(
                             mmsStatusMessage = null,
                             canRetryReplySend = false,
-                            actionFeedbackMessage =
-                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                            actionFeedbackMessage = resolveQuickReactionFeedback(quickReactionMode),
                         )
                     }
                     return
@@ -6343,9 +6365,10 @@ class LiveConversationViewModel(
         attachments: List<DraftMmsAttachment>,
         subId: Int,
         isGroupMms: Boolean,
-        isQuickReaction: Boolean = false,
+        quickReactionMode: QuickReactionDispatchMode = QuickReactionDispatchMode.NONE,
         subject: String? = null,
     ) {
+        val isQuickReaction = quickReactionMode != QuickReactionDispatchMode.NONE
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val coordinator = validateMmsSendPreconditions(attachments) ?: return
         val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
@@ -6384,7 +6407,7 @@ class LiveConversationViewModel(
                     }
                     return@launch
                 }
-            handleMmsSubmissionResult(result, primaryRecipient, isQuickReaction = isQuickReaction)
+            handleMmsSubmissionResult(result, primaryRecipient, quickReactionMode = quickReactionMode)
         }
     }
 
@@ -6514,8 +6537,9 @@ class LiveConversationViewModel(
     private suspend fun handleMmsSubmissionResult(
         result: MmsSubmissionResult?,
         primaryRecipient: String,
-        isQuickReaction: Boolean = false,
+        quickReactionMode: QuickReactionDispatchMode = QuickReactionDispatchMode.NONE,
     ) {
+        val isQuickReaction = quickReactionMode != QuickReactionDispatchMode.NONE
         when (result) {
             null -> {
                 _uiState.update {
@@ -6537,7 +6561,7 @@ class LiveConversationViewModel(
                 applyInFlightMmsUiUpdate(
                     threadId = resolvedTid,
                     primaryRecipient = primaryRecipient,
-                    isQuickReaction = isQuickReaction,
+                    quickReactionMode = quickReactionMode,
                 )
                 refreshThreadFromTelephony(primaryRecipient, resolvedTid)
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -6557,16 +6581,21 @@ class LiveConversationViewModel(
     private suspend fun applyInFlightMmsUiUpdate(
         threadId: Long,
         primaryRecipient: String,
-        isQuickReaction: Boolean,
+        quickReactionMode: QuickReactionDispatchMode,
     ) {
-        if (isQuickReaction) {
+        if (quickReactionMode != QuickReactionDispatchMode.NONE) {
+            val feedbackText =
+                if (quickReactionMode == QuickReactionDispatchMode.REMOVE) {
+                    resolveText(R.string.inbox_feedback_reaction_removed, "Reaction removed")
+                } else {
+                    resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent")
+                }
             _uiState.update {
                 it.copy(
                     isSendingReply = false,
                     mmsStatusMessage = null,
                     canRetryReplySend = false,
-                    actionFeedbackMessage =
-                        resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                    actionFeedbackMessage = feedbackText,
                 )
             }
             return
@@ -8535,18 +8564,20 @@ class LiveConversationViewModel(
         emoji: String,
     ) {
         val current = _uiState.value
-        if (!current.isSmsRoleHeld || current.isSendingReply) return
-        val hasAttachment = !current.mmsMetaByMessageId[targetMessage.sms.messageId]?.parts.isNullOrEmpty()
-        val reactionText =
-            formatFallbackReactionSms(
-                emoji = emoji,
-                targetBody = targetMessage.sms.body,
-                hasAttachment = hasAttachment,
+        val normalizedEmoji = normalizeReactionEmoji(emoji)
+        if (!current.isSmsRoleHeld || current.isSendingReply || normalizedEmoji.isEmpty()) return
+        val (dispatchMode, reactionText) =
+            resolveQuickReactionPayload(
+                current = current,
+                targetMessage = targetMessage,
+                normalizedEmoji = normalizedEmoji,
             )
+        val isRemoval = dispatchMode == QuickReactionDispatchMode.REMOVE
         val subId = current.selectedSubscriptionId
         if (current.isGroupMmsThread) {
             val groupRecipients = resolveGroupReplyRecipients(current)
             if (groupRecipients.isEmpty()) return
+            recordRecentReactionIfAdded(isRemoval = isRemoval, normalizedEmoji = normalizedEmoji)
             _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
             sendMmsReply(
                 recipients = groupRecipients,
@@ -8554,20 +8585,92 @@ class LiveConversationViewModel(
                 attachments = emptyList(),
                 subId = subId,
                 isGroupMms = true,
-                isQuickReaction = true,
+                quickReactionMode = dispatchMode,
             )
             return
         }
         val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
         if (recipient.isEmpty()) return
+        recordRecentReactionIfAdded(isRemoval = isRemoval, normalizedEmoji = normalizedEmoji)
         _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
         sendSmsReply(
             recipient = recipient,
             draft = "",
             bodyToSend = reactionText,
             subId = subId,
-            isQuickReaction = true,
+            quickReactionMode = dispatchMode,
         )
+    }
+
+    private fun resolveQuickReactionFeedback(quickReactionMode: QuickReactionDispatchMode): String =
+        if (quickReactionMode == QuickReactionDispatchMode.REMOVE) {
+            resolveText(R.string.inbox_feedback_reaction_removed, "Reaction removed")
+        } else {
+            resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent")
+        }
+
+    private fun resolveQuickReactionPayload(
+        current: ConversationMoveUiState,
+        targetMessage: EvaluatedSmsMessage,
+        normalizedEmoji: String,
+    ): Pair<QuickReactionDispatchMode, String> {
+        val folded =
+            foldSmsTapbackReactions(
+                messages = current.messages,
+                outboundMetaByMessageId = current.outboundMetaByMessageId,
+                mmsMetaByMessageId = current.mmsMetaByMessageId,
+                senderDisplayNamesByAddress = current.senderDisplayNamesByAddress,
+                enabled = true,
+            )
+        val isRemoval =
+            folded.reactionRecordsByMessageId[targetMessage.sms.messageId]
+                .orEmpty()
+                .any { it.isFromSelf && normalizeReactionEmoji(it.emoji) == normalizedEmoji }
+        val hasAttachment = !current.mmsMetaByMessageId[targetMessage.sms.messageId]?.parts.isNullOrEmpty()
+        val reactionText =
+            if (isRemoval) {
+                formatFallbackReactionRemovalSms(
+                    emoji = normalizedEmoji,
+                    targetBody = targetMessage.sms.body,
+                    hasAttachment = hasAttachment,
+                )
+            } else {
+                formatFallbackReactionSms(
+                    emoji = normalizedEmoji,
+                    targetBody = targetMessage.sms.body,
+                    hasAttachment = hasAttachment,
+                )
+            }
+        val dispatchMode =
+            if (isRemoval) QuickReactionDispatchMode.REMOVE else QuickReactionDispatchMode.ADD
+        return dispatchMode to reactionText
+    }
+
+    private fun recordRecentReactionIfAdded(
+        isRemoval: Boolean,
+        normalizedEmoji: String,
+    ) {
+        if (isRemoval || normalizedEmoji.isEmpty()) return
+        _uiState.update { current ->
+            current.copy(
+                recentReactionEmojis =
+                    RecentReactionEmojiStore.record(
+                        existing = current.recentReactionEmojis,
+                        emoji = normalizedEmoji,
+                    ),
+            )
+        }
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch(ioDispatcher) {
+            runCatching {
+                RecentReactionEmojiStore.persist(
+                    appMetadataDao = dao,
+                    emoji = normalizedEmoji,
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }
+        }
     }
 
     fun dismissUnansweredNudge(nowMillis: Long = System.currentTimeMillis()) {
