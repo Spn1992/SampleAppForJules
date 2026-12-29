@@ -3486,9 +3486,8 @@ private fun rememberConversationChatExportHandle(
     LaunchedEffect(state.threadHeader.rawSender, state.isVaultOwnedThread) {
         exportState.selectedExportDelivery = ChatExportDelivery.SAVE_TO_DEVICE
     }
-    remember(state.threadHeader.rawSender, state.messages) {
+    LaunchedEffect(state.threadHeader.rawSender, state.messages) {
         exportState.cachedFullExportMessages = null
-        Unit
     }
     val feedbackStrings =
         ChatExportFeedbackStrings(
