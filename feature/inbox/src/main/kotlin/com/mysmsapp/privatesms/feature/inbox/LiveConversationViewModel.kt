@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
@@ -504,6 +505,9 @@ class LiveConversationViewModel(
     private val evaluationMutex = Mutex()
     private val bindGeneration = AtomicLong(0L)
     private var nextSubjectRemovalUndoId: Long = 1L
+    private val bulkUnpinUndoEventIdGenerator = AtomicLong(0L)
+    private var hasJumpedToActivePinnedMessage: Boolean = false
+    private var lastJumpedPinnedMessageId: String? = null
     private val evaluatedCacheByMessageId =
         LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
     private val resolvedGroupContactCache = LinkedHashMap<String, ContactSummary?>()
@@ -550,6 +554,7 @@ class LiveConversationViewModel(
             onApplyThreadSearchCustomDateRange = { startMs, endMs ->
                 onApplyThreadSearchCustomDateRange(startMs, endMs)
             },
+            onClearThreadSearchFilters = { clearThreadSearchFilters() },
             onSetQuotedReply = { target -> onSetQuotedReply(target) },
             onClearQuotedReply = { onClearQuotedReply() },
             onSelectScheduleRecurrenceRule = { recurrenceRule -> onSelectScheduleRecurrenceRule(recurrenceRule) },
@@ -593,6 +598,8 @@ class LiveConversationViewModel(
             onUnpinMessage = { unpinMessage() },
             onUnpinPinnedMessageById = { messageId -> unpinMessage(messageId) },
             onUnpinAllPinnedMessages = { unpinAllMessages() },
+            onUndoUnpinAllPinnedMessages = { event -> onUndoUnpinAllMessages(event) },
+            onConsumeBulkUnpinUndoEvent = { eventId -> onConsumeBulkUnpinUndoEvent(eventId) },
             onJumpToPinnedMessage = { jumpToPinnedMessage() },
             onJumpToPinnedMessageById = { messageId ->
                 jumpToPinnedMessage(messageId = messageId, cycleAfterJump = false)
@@ -1306,6 +1313,8 @@ class LiveConversationViewModel(
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         pendingJumpTarget = null
+        hasJumpedToActivePinnedMessage = false
+        lastJumpedPinnedMessageId = null
         nextThreadSearchScanCursor = null
         nextIndexedThreadSearchScanCursor = null
         threadSearchMatchTimestampsById.clear()
@@ -1743,6 +1752,11 @@ class LiveConversationViewModel(
                 }
             }
         if (bindGeneration.get() != expectedGeneration) return
+        val currentPinIds = _uiState.value.pinnedMessages.map { it.messageId }
+        if (resolved.map { it.messageId } != currentPinIds) {
+            hasJumpedToActivePinnedMessage = false
+            lastJumpedPinnedMessageId = null
+        }
         _uiState.update { current ->
             current.copy(
                 pinnedMessages = resolved,
@@ -4276,11 +4290,12 @@ class LiveConversationViewModel(
             return
         }
         val targetEpochMillis =
-            ScheduleSendTimeCalculator.computePresetEpochMillis(
-                preset = snapshot.selectedSchedulePreset,
-                nowEpochMillis = nowEpochMillis,
-                customEpochMillis = snapshot.customScheduledEpochMillis,
-            )
+            ScheduleSendPresetResolver
+                .resolvePreset(
+                    preset = snapshot.selectedSchedulePreset,
+                    nowEpochMillis = nowEpochMillis,
+                    customEpochMillis = snapshot.customScheduledEpochMillis,
+                ).epochMillis
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, nowEpochMillis)) {
             _uiState.update {
                 it.copy(
@@ -4812,6 +4827,12 @@ class LiveConversationViewModel(
                 )
             }
         restartThreadSearch(query = current.threadSearchQuery, filter = nextFilter)
+    }
+
+    fun clearThreadSearchFilters() {
+        val current = _uiState.value
+        if (!current.threadSearchFilter.hasActiveFilters) return
+        restartThreadSearch(query = current.threadSearchQuery, filter = ThreadSearchFilterState())
     }
 
     fun onThreadSearchQueryChange(query: String) {
@@ -5373,12 +5394,15 @@ class LiveConversationViewModel(
                 pinnedAtEpochMillis = pinnedAtEpochMillis,
             )
         val feedback = resolveText(R.string.inbox_feedback_message_pinned, "Message pinned")
+        hasJumpedToActivePinnedMessage = false
+        lastJumpedPinnedMessageId = null
         _uiState.update { current ->
             val updatedPins =
                 listOf(pinnedUiModel) + current.pinnedMessages.filterNot { it.messageId == pinnedUiModel.messageId }
             current.copy(
                 pinnedMessages = updatedPins,
                 activePinnedMessageIndex = 0,
+                bulkUnpinUndoEvent = null,
                 activeSheetMode = ActiveSheetMode.NONE,
                 actionFeedbackMessage = feedback,
             )
@@ -5405,6 +5429,8 @@ class LiveConversationViewModel(
             pendingJumpTarget = null
         }
         val feedback = resolveText(R.string.inbox_feedback_message_unpinned, "Message unpinned")
+        hasJumpedToActivePinnedMessage = false
+        lastJumpedPinnedMessageId = null
         _uiState.update { current ->
             val updatedPins = current.pinnedMessages.filterNot { it.messageId == targetId }
             current.copy(
@@ -5433,23 +5459,31 @@ class LiveConversationViewModel(
     }
 
     fun unpinAllMessages() {
-        if (_uiState.value.pinnedMessages.isEmpty()) return
+        val snapshot = _uiState.value
+        val previousPins = snapshot.pinnedMessages
+        if (previousPins.isEmpty()) return
         if (pendingJumpTarget is PendingJumpTarget.PinnedMessage) {
             pendingJumpTarget = null
         }
-        val feedback =
-            resolveText(R.string.inbox_feedback_all_messages_unpinned, "All pinned messages cleared")
+        hasJumpedToActivePinnedMessage = false
+        lastJumpedPinnedMessageId = null
+        val undoEvent =
+            BulkUnpinUndoEvent(
+                id = bulkUnpinUndoEventIdGenerator.incrementAndGet(),
+                removedPins = previousPins,
+                previousActiveIndex = snapshot.activePinnedMessageIndex.coerceIn(0, previousPins.lastIndex),
+            )
         _uiState.update { current ->
             current.copy(
                 pinnedMessages = emptyList(),
                 activePinnedMessageIndex = 0,
+                bulkUnpinUndoEvent = undoEvent,
                 activeSheetMode =
                     if (current.activeSheetMode == ActiveSheetMode.MESSAGE_ACTION_BAR) {
                         ActiveSheetMode.NONE
                     } else {
                         current.activeSheetMode
                     },
-                actionFeedbackMessage = feedback,
             )
         }
         val dao = pinnedMessageDao ?: return
@@ -5457,6 +5491,52 @@ class LiveConversationViewModel(
         if (threadId <= 0L) return
         viewModelScope.launch(ioDispatcher) {
             dao.unpinThread(threadId)
+        }
+    }
+
+    fun onUndoUnpinAllMessages(event: BulkUnpinUndoEvent? = null) {
+        val targetEvent = event ?: _uiState.value.bulkUnpinUndoEvent ?: return
+        if (targetEvent.removedPins.isEmpty()) {
+            onConsumeBulkUnpinUndoEvent(targetEvent.id)
+            return
+        }
+        hasJumpedToActivePinnedMessage = false
+        lastJumpedPinnedMessageId = null
+        val restoredPins = targetEvent.removedPins
+        val restoredIndex = targetEvent.previousActiveIndex.coerceIn(0, restoredPins.lastIndex)
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessages = restoredPins,
+                activePinnedMessageIndex = restoredIndex,
+                bulkUnpinUndoEvent = null,
+            )
+        }
+        val dao = pinnedMessageDao ?: return
+        val threadId = boundThreadId
+        if (threadId <= 0L) return
+        val entities =
+            restoredPins.map { pin ->
+                PinnedMessageEntity(
+                    threadId = threadId,
+                    messageId = pin.messageId,
+                    previewText = pin.previewText,
+                    messageTimestampEpochMillis = pin.messageTimestampEpochMillis,
+                    pinnedAtEpochMillis = pin.pinnedAtEpochMillis,
+                )
+            }
+        viewModelScope.launch(ioDispatcher) {
+            dao.pinMessages(entities)
+        }
+    }
+
+    fun onConsumeBulkUnpinUndoEvent(eventId: Long? = null) {
+        _uiState.update { current ->
+            val currentEvent = current.bulkUnpinUndoEvent
+            if (currentEvent == null || (eventId != null && currentEvent.id != eventId)) {
+                current
+            } else {
+                current.copy(bulkUnpinUndoEvent = null)
+            }
         }
     }
 
@@ -5471,22 +5551,25 @@ class LiveConversationViewModel(
             if (messageId != null) {
                 pins.indexOfFirst { it.messageId == messageId }.takeIf { it >= 0 } ?: return
             } else {
-                snapshot.activePinnedMessageIndex.coerceIn(0, pins.lastIndex)
+                val currentIndex = snapshot.activePinnedMessageIndex.coerceIn(0, pins.lastIndex)
+                val currentPin = pins[currentIndex]
+                val shouldAdvanceFirst =
+                    cycleAfterJump &&
+                        pins.size > 1 &&
+                        hasJumpedToActivePinnedMessage &&
+                        lastJumpedPinnedMessageId == currentPin.messageId
+                if (shouldAdvanceFirst) (currentIndex + 1) % pins.size else currentIndex
             }
         val pinned = pins[targetIndex]
         val targetId = pinned.messageId
-        val nextIndex =
-            if (messageId == null && cycleAfterJump && pins.size > 1) {
-                (targetIndex + 1) % pins.size
-            } else {
-                targetIndex
-            }
-        if (nextIndex != snapshot.activePinnedMessageIndex) {
+        hasJumpedToActivePinnedMessage = true
+        lastJumpedPinnedMessageId = targetId
+        if (targetIndex != snapshot.activePinnedMessageIndex) {
             _uiState.update { current ->
                 if (current.pinnedMessages.isEmpty()) {
                     current.copy(activePinnedMessageIndex = 0)
                 } else {
-                    current.copy(activePinnedMessageIndex = nextIndex.coerceIn(0, current.pinnedMessages.lastIndex))
+                    current.copy(activePinnedMessageIndex = targetIndex.coerceIn(0, current.pinnedMessages.lastIndex))
                 }
             }
         }

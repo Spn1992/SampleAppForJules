@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -45,7 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -335,10 +338,6 @@ fun ScheduleSendBottomSheet(
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = stringResource(R.string.schedule_send_title),
-    laterTodayLabel: String = stringResource(R.string.schedule_send_preset_later_today),
-    laterTodayTimeText: String = stringResource(R.string.schedule_send_preset_later_today_time),
-    tomorrowMorningLabel: String = stringResource(R.string.schedule_send_preset_tomorrow_morning),
-    tomorrowMorningTimeText: String = stringResource(R.string.schedule_send_preset_tomorrow_morning_time),
     confirmButtonText: String = stringResource(R.string.schedule_send_confirm_default),
     validationError: String? = null,
     confirmEnabled: Boolean = true,
@@ -359,13 +358,31 @@ fun ScheduleSendBottomSheet(
     selectedRecurrenceMaxOccurrences: Int? = null,
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     BackHandler(enabled = handleBackPress, onBack = onCancelClick)
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val zoneId = remember { ZoneId.systemDefault() }
+    val resolvedPresets =
+        remember(nowEpochMillis, zoneId, locale, is24Hour) {
+            ScheduleSendPresetResolver.resolvePresets(
+                nowEpochMillis = nowEpochMillis,
+                zoneId = zoneId,
+                locale = locale,
+                is24Hour = is24Hour,
+            )
+        }
     val fallbackCustomMillis =
-        remember {
-            ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
+        remember(nowEpochMillis, zoneId) {
+            ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = ScheduleSendPreset.CUSTOM,
+                nowEpochMillis = nowEpochMillis,
+                zoneId = zoneId,
+            )
         }
     val baseCustomMillis = customScheduledEpochMillis ?: fallbackCustomMillis
 
@@ -467,25 +484,23 @@ fun ScheduleSendBottomSheet(
                     modifier = Modifier.selectableGroup(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ScheduleSendPresetRow(
-                        icon = Icons.Outlined.Schedule,
-                        label = laterTodayLabel,
-                        trailingTime = laterTodayTimeText,
-                        selected = selectedPreset == ScheduleSendPreset.LATER_TODAY,
-                        showChevron = false,
-                        onClick = { onSelectPreset(ScheduleSendPreset.LATER_TODAY) },
-                        testTag = testTags.presetLaterToday,
-                    )
-
-                    ScheduleSendPresetRow(
-                        icon = Icons.Outlined.Schedule,
-                        label = tomorrowMorningLabel,
-                        trailingTime = tomorrowMorningTimeText,
-                        selected = selectedPreset == ScheduleSendPreset.TOMORROW_MORNING,
-                        showChevron = false,
-                        onClick = { onSelectPreset(ScheduleSendPreset.TOMORROW_MORNING) },
-                        testTag = testTags.presetTomorrowMorning,
-                    )
+                    resolvedPresets.forEach { resolved ->
+                        val presetTag =
+                            if (resolved.preset == ScheduleSendPreset.LATER_TODAY) {
+                                testTags.presetLaterToday
+                            } else {
+                                testTags.presetTomorrowMorning
+                            }
+                        ScheduleSendPresetRow(
+                            icon = Icons.Outlined.Schedule,
+                            label = stringResource(resolved.labelRes),
+                            trailingTime = resolved.formattedTime,
+                            selected = selectedPreset == resolved.preset,
+                            showChevron = false,
+                            onClick = { onSelectPreset(resolved.preset) },
+                            testTag = presetTag,
+                        )
+                    }
 
                     val customSummary =
                         if (
@@ -664,10 +679,6 @@ fun ScheduleSendModalBottomSheet(
     onCancelClick: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = stringResource(R.string.schedule_send_title),
-    laterTodayLabel: String = stringResource(R.string.schedule_send_preset_later_today),
-    laterTodayTimeText: String = stringResource(R.string.schedule_send_preset_later_today_time),
-    tomorrowMorningLabel: String = stringResource(R.string.schedule_send_preset_tomorrow_morning),
-    tomorrowMorningTimeText: String = stringResource(R.string.schedule_send_preset_tomorrow_morning_time),
     confirmButtonText: String = stringResource(R.string.schedule_send_confirm_default),
     validationError: String? = null,
     confirmEnabled: Boolean = true,
@@ -690,6 +701,7 @@ fun ScheduleSendModalBottomSheet(
     selectedRecurrenceMaxOccurrences: Int? = null,
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onCancelClick,
@@ -711,10 +723,6 @@ fun ScheduleSendModalBottomSheet(
             onCancelClick = onCancelClick,
             modifier = modifier,
             title = title,
-            laterTodayLabel = laterTodayLabel,
-            laterTodayTimeText = laterTodayTimeText,
-            tomorrowMorningLabel = tomorrowMorningLabel,
-            tomorrowMorningTimeText = tomorrowMorningTimeText,
             confirmButtonText = confirmButtonText,
             validationError = validationError,
             confirmEnabled = confirmEnabled,
@@ -735,6 +743,7 @@ fun ScheduleSendModalBottomSheet(
             selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
             onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
             onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
+            nowEpochMillis = nowEpochMillis,
         )
     }
 }

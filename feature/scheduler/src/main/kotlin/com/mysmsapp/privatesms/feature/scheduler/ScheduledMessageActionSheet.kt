@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -64,6 +66,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceEndSelector
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenceOption
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -71,7 +75,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
 
 object ScheduledMessageActionSheetTestTags {
@@ -1209,6 +1212,20 @@ private fun ReschedulePresetAndMinuteControls(
     onOpenDatePicker: () -> Unit,
     onOpenTimePicker: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val zoneId = remember { ZoneId.systemDefault() }
+    val tomorrowMorningTime =
+        remember(zoneId, locale, is24Hour) {
+            ScheduleSendPresetResolver
+                .resolvePreset(
+                    preset = ScheduleSendPreset.TOMORROW_MORNING,
+                    zoneId = zoneId,
+                    locale = locale,
+                    is24Hour = is24Hour,
+                ).formattedTime
+        }
     PrivateSmsChipFlowRow(
         modifier = Modifier.testTag("scheduled_edit_presets_row"),
         selectableGroup = true,
@@ -1234,7 +1251,7 @@ private fun ReschedulePresetAndMinuteControls(
         SchedulerOptionFilterChip(
             selected = selectedPreset == ReschedulePreset.TOMORROW_MORNING,
             onClick = { onSelectPreset(ReschedulePreset.TOMORROW_MORNING) },
-            label = stringResource(R.string.scheduler_sheet_edit_preset_tomorrow),
+            label = stringResource(R.string.scheduler_sheet_edit_preset_tomorrow_format, tomorrowMorningTime),
             testTag = ScheduledMessageActionSheetTestTags.PRESET_TOMORROW,
         )
     }
@@ -1281,20 +1298,12 @@ private fun resolveRescheduleEpochMillis(
             }
         ReschedulePreset.PLUS_15_MIN -> nowEpochMillis + FIFTEEN_MINUTES_MILLIS
         ReschedulePreset.PLUS_1_HOUR -> nowEpochMillis + ONE_HOUR_MILLIS
-        ReschedulePreset.TOMORROW_MORNING -> {
-            val zone = ZoneId.systemDefault()
-            val tomorrow =
-                Instant
-                    .ofEpochMilli(nowEpochMillis)
-                    .atZone(zone)
-                    .toLocalDate()
-                    .plusDays(1)
-            tomorrow
-                .atTime(LocalTime.of(8, 30))
-                .atZone(zone)
-                .toInstant()
-                .toEpochMilli()
-        }
+        ReschedulePreset.TOMORROW_MORNING ->
+            ScheduleSendPresetResolver
+                .resolvePreset(
+                    preset = ScheduleSendPreset.TOMORROW_MORNING,
+                    nowEpochMillis = nowEpochMillis,
+                ).epochMillis
         ReschedulePreset.CUSTOM ->
             customEpochMillis ?: (nowEpochMillis + FIFTEEN_MINUTES_MILLIS)
     }

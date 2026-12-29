@@ -82,6 +82,7 @@ class MultiPinnedMessagesTest {
         db.close()
     }
 
+    @Suppress("LongMethod")
     @Test
     fun `pinning three messages stores all three, cycles newest-first, and unpins individually or all`() =
         runBlocking {
@@ -119,26 +120,31 @@ class MultiPinnedMessagesTest {
             )
             assertEquals(0, vm.uiState.value.activePinnedMessageIndex)
 
-            // Tapping the banner jumps to the shown pin and cycles 0 -> 1 -> 2 -> 0.
+            // Tapping the banner first jumps to the shown pin without advancing prematurely,
+            // then subsequent taps advance 0 -> 1 -> 2 -> 0 while keeping banner and highlight synced.
             vm.jumpToPinnedMessage()
             assertEquals("sms:103", vm.uiState.value.highlightedMessageId)
-            assertEquals(1, vm.uiState.value.activePinnedMessageIndex)
+            assertEquals(0, vm.uiState.value.activePinnedMessageIndex)
 
             vm.jumpToPinnedMessage()
             assertEquals("sms:102", vm.uiState.value.highlightedMessageId)
-            assertEquals(2, vm.uiState.value.activePinnedMessageIndex)
+            assertEquals(1, vm.uiState.value.activePinnedMessageIndex)
 
             vm.jumpToPinnedMessage()
             assertEquals("sms:101", vm.uiState.value.highlightedMessageId)
+            assertEquals(2, vm.uiState.value.activePinnedMessageIndex)
+
+            vm.jumpToPinnedMessage()
+            assertEquals("sms:103", vm.uiState.value.highlightedMessageId)
             assertEquals(0, vm.uiState.value.activePinnedMessageIndex)
 
-            // Direct jump from sheet focuses target without cycling past it.
+            // Direct jump from sheet focuses target and marks it jumped so next banner tap advances.
             vm.jumpToPinnedMessage(messageId = "sms:102", cycleAfterJump = false)
             assertEquals("sms:102", vm.uiState.value.highlightedMessageId)
             assertEquals(1, vm.uiState.value.activePinnedMessageIndex)
 
-            // Unpinning a single message removes only that (thread_id, message_id) row.
-            vm.unpinMessage("sms:102")
+            // Banner unpin immediately after jump removes the exact highlighted message (sms:102).
+            vm.unpinMessage()
             assertEquals(listOf("sms:103", "sms:101"), db.pinnedMessageDao().getPinnedMessages(threadId).map { it.messageId })
             assertEquals(
                 listOf("sms:103", "sms:101"),
@@ -146,12 +152,26 @@ class MultiPinnedMessagesTest {
                     .map { it.messageId },
             )
 
-            // Unpinning all clears every pin in the thread.
+            // Unpinning all clears every pin and emits an Undo snapshot that restores original order & timestamps.
+            val beforeUnpinAll = vm.uiState.value.pinnedMessages
             vm.unpinAllMessages()
             assertTrue(db.pinnedMessageDao().getPinnedMessages(threadId).isEmpty())
             assertTrue(
                 vm.uiState.value.pinnedMessages
                     .isEmpty(),
+            )
+            val undoEvent = vm.uiState.value.bulkUnpinUndoEvent
+            assertEquals(beforeUnpinAll, undoEvent?.removedPins)
+
+            vm.onUndoUnpinAllMessages(undoEvent)
+            assertEquals(
+                beforeUnpinAll.map { it.messageId to it.pinnedAtEpochMillis },
+                vm.uiState.value.pinnedMessages
+                    .map { it.messageId to it.pinnedAtEpochMillis },
+            )
+            assertEquals(
+                beforeUnpinAll.map { it.messageId to it.pinnedAtEpochMillis },
+                db.pinnedMessageDao().getPinnedMessages(threadId).map { it.messageId to it.pinnedAtEpochMillis },
             )
         }
 
@@ -186,6 +206,12 @@ class MultiPinnedMessagesTest {
 
         composeRule.onNodeWithTag("conversation_pinned_banner_list").performClick()
         composeRule.onNodeWithTag("conversation_pinned_sheet_unpin_all").performClick()
+        composeRule.onNodeWithTag("conversation_pinned_unpin_all_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_pinned_unpin_all_cancel_button").performClick()
+        assertEquals(listOf("sms:3", "sms:1"), harness.pins.map { it.messageId })
+
+        composeRule.onNodeWithTag("conversation_pinned_sheet_unpin_all").performClick()
+        composeRule.onNodeWithTag("conversation_pinned_unpin_all_confirm_button").performClick()
         assertTrue(harness.pins.isEmpty())
     }
 
@@ -234,6 +260,9 @@ class MultiPinnedMessagesTest {
         )
 
         unpinAllNode.performClick()
+        assertFalse(unpinAllClicked)
+        composeRule.onNodeWithTag("conversation_pinned_unpin_all_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_pinned_unpin_all_confirm_button").performClick()
         assertTrue(unpinAllClicked)
     }
 

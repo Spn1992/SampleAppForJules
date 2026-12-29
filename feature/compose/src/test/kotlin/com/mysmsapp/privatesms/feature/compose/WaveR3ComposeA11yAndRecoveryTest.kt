@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import org.junit.Assert.assertEquals
@@ -49,10 +50,10 @@ class WaveR3ComposeA11yAndRecoveryTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun schedulePresetCalculator_formatScheduleTimeRespectsProvidedLocale() {
+    fun scheduleSendTimeCalculator_formatDateTimeRespectsProvidedLocale() {
         val sampleMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
-        val usFormatted = SchedulePresetCalculator.formatScheduleTime(sampleMillis, ZoneOffset.UTC, Locale.US)
-        val frFormatted = SchedulePresetCalculator.formatScheduleTime(sampleMillis, ZoneOffset.UTC, Locale.FRANCE)
+        val usFormatted = ScheduleSendTimeCalculator.formatDateTime(sampleMillis, ZoneOffset.UTC, Locale.US)
+        val frFormatted = ScheduleSendTimeCalculator.formatDateTime(sampleMillis, ZoneOffset.UTC, Locale.FRANCE)
         assertNotEquals(usFormatted, frFormatted)
     }
 

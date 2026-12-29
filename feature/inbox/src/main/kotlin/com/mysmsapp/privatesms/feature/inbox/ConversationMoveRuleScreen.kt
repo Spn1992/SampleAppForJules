@@ -427,6 +427,7 @@ class ConversationActionBridge(
     val onSelectThreadSearchSenderFilter: ((ThreadSearchSenderFilter) -> Unit)? = null,
     val onSelectThreadSearchDateRangePreset: ((ThreadSearchDateRangePreset) -> Unit)? = null,
     val onApplyThreadSearchCustomDateRange: ((Long?, Long?) -> Unit)? = null,
+    val onClearThreadSearchFilters: (() -> Unit)? = null,
     val onSetQuotedReply: ((QuotedReplyTarget) -> Unit)? = null,
     val onClearQuotedReply: (() -> Unit)? = null,
     val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
@@ -440,6 +441,8 @@ class ConversationActionBridge(
     val onUnpinMessage: (() -> Unit)? = null,
     val onUnpinPinnedMessageById: ((String) -> Unit)? = null,
     val onUnpinAllPinnedMessages: (() -> Unit)? = null,
+    val onUndoUnpinAllPinnedMessages: ((BulkUnpinUndoEvent) -> Unit)? = null,
+    val onConsumeBulkUnpinUndoEvent: ((Long) -> Unit)? = null,
     val onJumpToPinnedMessage: (() -> Unit)? = null,
     val onJumpToPinnedMessageById: ((String) -> Unit)? = null,
     val onJumpToDateEpochDay: ((Long) -> Unit)? = null,
@@ -526,6 +529,7 @@ data class ConversationMoveUiState(
     val activeQuotedReply: QuotedReplyTarget? = null,
     val isSubjectFieldVisible: Boolean = false,
     val subjectRemovalUndoEvent: SubjectRemovalUndoEvent? = null,
+    val bulkUnpinUndoEvent: BulkUnpinUndoEvent? = null,
     val outgoingSendMode: OutgoingSendModeSnapshot = OutgoingSendModeSnapshot(),
     val forceSmsForLongDraft: Boolean = false,
     val isDraftSaved: Boolean = false,
@@ -978,6 +982,7 @@ fun ConversationMoveRuleScreen(
                 localDateHighlightedMessageId = targetId
                 highlightJumpNonce += 1
             },
+            snackbarHostState = snackbarHostState,
         )
     val effectivePinnedMessages = pinnedController.effectivePinnedMessages
     val effectivePinnedMessage = pinnedController.effectivePinnedMessage
@@ -3024,6 +3029,7 @@ fun ConversationMoveRuleScreen(
                     hasActiveFilters = searchController.filter.hasActiveFilters,
                     isSearchingFullHistory = state.isSearchingThreadHistory,
                     onSelectResult = searchController.onSelectResult,
+                    onClearFilters = searchController.onClearFilters,
                     modifier =
                         Modifier
                             .weight(1f)

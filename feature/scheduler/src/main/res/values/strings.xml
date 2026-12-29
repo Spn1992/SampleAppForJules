@@ -13,7 +13,7 @@
     <string name="scheduler_sheet_edit_preset_keep">Keep current time</string>
     <string name="scheduler_sheet_edit_preset_15m">+15 min</string>
     <string name="scheduler_sheet_edit_preset_1h">+1 hour</string>
-    <string name="scheduler_sheet_edit_preset_tomorrow">Tomorrow, 8:30 AM</string>
+    <string name="scheduler_sheet_edit_preset_tomorrow_format">Tomorrow, %1$s</string>
     <string name="scheduler_sheet_edit_partial_warning">Already sent parts (%1$d) will not be sent again.</string>
     <string name="scheduler_sheet_edit_save_cta">Save changes</string>
     <string name="scheduler_sheet_edit_back_cta">Back</string>

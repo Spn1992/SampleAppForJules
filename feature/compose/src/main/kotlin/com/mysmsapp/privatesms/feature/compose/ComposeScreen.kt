@@ -114,6 +114,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerBott
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
@@ -189,7 +190,6 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
-import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -346,41 +346,6 @@ enum class SchedulePresetOption {
     TONIGHT,
     TOMORROW_MORNING,
     CUSTOM,
-}
-
-object SchedulePresetCalculator {
-    private const val TONIGHT_HOUR = 20
-    private const val TONIGHT_MINUTE = 0
-    private const val TOMORROW_HOUR = 8
-    private const val TOMORROW_MINUTE = 30
-
-    fun computePresetEpochMillis(
-        preset: SchedulePresetOption,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-        customEpochMillis: Long? = null,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long =
-        ScheduleSendTimeCalculator.computePresetEpochMillis(
-            preset = preset.toSharedPreset(),
-            nowEpochMillis = nowEpochMillis,
-            customEpochMillis = customEpochMillis,
-            zoneId = zoneId,
-            laterTodayHour = TONIGHT_HOUR,
-            laterTodayMinute = TONIGHT_MINUTE,
-            tomorrowHour = TOMORROW_HOUR,
-            tomorrowMinute = TOMORROW_MINUTE,
-        )
-
-    fun formatScheduleTime(
-        epochMillis: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-        locale: Locale = Locale.getDefault(),
-    ): String =
-        ScheduleSendTimeCalculator.formatDateTime(
-            epochMillis = epochMillis,
-            zoneId = zoneId,
-            locale = locale,
-        )
 }
 
 enum class ComposeRetryAction {
@@ -2981,7 +2946,9 @@ class ComposeViewModel(
         val canExact = effectiveCapabilityCoordinator.snapshot.value.canScheduleExactAlarms
         val defaultCustom =
             snapshot.customScheduledEpochMillis
-                ?: SchedulePresetCalculator.computePresetEpochMillis(SchedulePresetOption.CUSTOM)
+                ?: ScheduleSendPresetResolver
+                    .resolvePreset(ScheduleSendPreset.CUSTOM)
+                    .epochMillis
         _uiState.update {
             it.copy(
                 showScheduleSheet = true,
@@ -3123,10 +3090,7 @@ class ComposeViewModel(
             return
         }
         val recipientList = snapshot.parsedRecipients
-        if (snapshot.isScheduleInputBlocked(recipientList)) {
-            return
-        }
-        if (validateRecipients && hasInvalidScheduleRecipients(recipientList)) {
+        if (snapshot.isScheduleInputBlocked(recipientList) || (validateRecipients && hasInvalidScheduleRecipients(recipientList))) {
             return
         }
         val dispatcher = scheduledSmsRadioDispatcher
@@ -3138,11 +3102,12 @@ class ComposeViewModel(
         }
         val targetScheduledEpochMillis =
             scheduledEpochMillis
-                ?: SchedulePresetCalculator.computePresetEpochMillis(
-                    preset = snapshot.selectedPreset,
-                    nowEpochMillis = nowEpochMillis,
-                    customEpochMillis = snapshot.customScheduledEpochMillis,
-                )
+                ?: ScheduleSendPresetResolver
+                    .resolvePreset(
+                        preset = snapshot.selectedPreset.toSharedPreset(),
+                        nowEpochMillis = nowEpochMillis,
+                        customEpochMillis = snapshot.customScheduledEpochMillis,
+                    ).epochMillis
         if (!ScheduleSendTimeCalculator.isFutureTimestamp(targetScheduledEpochMillis, nowEpochMillis)) {
             _uiState.update {
                 it.copy(
@@ -3954,7 +3919,7 @@ internal object ComposeViewModelHelpers {
         errorMessage: String? = null,
     ): ComposeUiState =
         if (succeeded) {
-            val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
+            val formatted = ScheduleSendTimeCalculator.formatDateTime(scheduledEpochMillis)
             val confirmation =
                 ComposeUiText.Resource(
                     resId =
@@ -5533,10 +5498,6 @@ fun ComposeScreen(
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
                 onConfirmClick = onConfirmScheduleClick,
                 onCancelClick = onDismissScheduleSheet,
-                laterTodayLabel = stringResource(R.string.compose_schedule_tonight_label),
-                laterTodayTimeText = "",
-                tomorrowMorningLabel = stringResource(R.string.compose_schedule_tomorrow_label),
-                tomorrowMorningTimeText = "",
                 confirmButtonText =
                     stringResource(
                         if (uiState.isEditingScheduledSms) {
