@@ -1746,6 +1746,18 @@ object ScheduledMessageVaultMatcher {
 
     fun isVaulted(
         message: ScheduledMessageEntity,
+        snapshot: VaultMembershipSnapshot,
+    ): Boolean {
+        if (snapshot.isEmpty) return false
+        return matchesVaultedTargets(
+            message = message,
+            vaultedThreadIds = snapshot.vaultedThreadIds,
+            vaultedNormalizedAddresses = snapshot.vaultedNormalizedAddresses,
+        )
+    }
+
+    fun isVaulted(
+        message: ScheduledMessageEntity,
         vaultedThreads: Collection<VaultedThreadEntity>,
     ): Boolean {
         if (vaultedThreads.isEmpty()) return false
@@ -1793,6 +1805,20 @@ object ScheduledMessageVaultMatcher {
 
     fun filterNonVaulted(
         messages: List<ScheduledMessageWithParts>,
+        snapshot: VaultMembershipSnapshot,
+    ): List<ScheduledMessageWithParts> {
+        if (messages.isEmpty() || snapshot.isEmpty) return messages
+        return messages.filterNot { bundle ->
+            matchesVaultedTargets(
+                message = bundle.message,
+                vaultedThreadIds = snapshot.vaultedThreadIds,
+                vaultedNormalizedAddresses = snapshot.vaultedNormalizedAddresses,
+            )
+        }
+    }
+
+    fun filterNonVaulted(
+        messages: List<ScheduledMessageWithParts>,
         vaultedThreads: Collection<VaultedThreadEntity>,
     ): List<ScheduledMessageWithParts> {
         if (messages.isEmpty() || vaultedThreads.isEmpty()) return messages
@@ -1827,6 +1853,7 @@ class ScheduledMessageVaultGuard(
     private val vaultAuthSessionManager: VaultAuthSessionManager?,
     private val vaultTrashDao: VaultTrashDao?,
     private val ioDispatcher: CoroutineDispatcher,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) {
     val isVaultLockedFlow: Flow<Boolean> =
         vaultAuthSessionManager
@@ -1851,9 +1878,38 @@ class ScheduledMessageVaultGuard(
                 emit(null)
             }
 
+    /**
+     * Reactive fail-closed union of `vaulted_thread_rule` and pre-registered Private Vault
+     * contacts from [VaultMembershipResolver]. Emits `null` on database or JSON decode errors so
+     * callers hide scheduled messages while Private Vault is locked.
+     */
+    val vaultMembershipSnapshotFlow: Flow<VaultMembershipSnapshot?> =
+        if (vaultMembershipResolver != null) {
+            vaultMembershipResolver
+                .observeSnapshot(
+                    ledgerDao
+                        .observeAllVaultedThreads()
+                        .map { fromLedger ->
+                            vaultTrashDao?.getAllVaultedThreads() ?: fromLedger
+                        },
+                ).map<VaultMembershipSnapshot, VaultMembershipSnapshot?> { it }
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    emit(null)
+                }
+        } else {
+            vaultedThreadsFlow.map { threads ->
+                threads?.let { VaultMembershipResolver.buildSnapshot(it, emptyList()) }
+            }
+        }
+
     fun isVaultLocked(): Boolean = vaultAuthSessionManager?.isUnlocked?.value != true
 
     suspend fun loadVaultedThreads(): List<VaultedThreadEntity> = vaultTrashDao?.getAllVaultedThreads() ?: ledgerDao.getAllVaultedThreads()
+
+    suspend fun loadVaultMembershipSnapshot(): VaultMembershipSnapshot =
+        vaultMembershipResolver?.loadSnapshot()
+            ?: VaultMembershipResolver.buildSnapshot(loadVaultedThreads(), emptyList())
 
     suspend fun isScheduleUuidVaulted(scheduleUuid: String): Boolean =
         withContext(ioDispatcher) {
@@ -1861,7 +1917,7 @@ class ScheduledMessageVaultGuard(
                 runCatching { UUID.fromString(scheduleUuid).toString().lowercase() }
                     .getOrElse { scheduleUuid }
             val bundle = ledgerDao.getWithParts(canonicalUuid) ?: return@withContext false
-            val vaultedThreads = loadVaultedThreads()
-            ScheduledMessageVaultMatcher.isVaulted(bundle.message, vaultedThreads)
+            val snapshot = loadVaultMembershipSnapshot()
+            ScheduledMessageVaultMatcher.isVaulted(bundle.message, snapshot)
         }
 }

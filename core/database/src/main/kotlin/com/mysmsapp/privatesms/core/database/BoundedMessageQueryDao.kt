@@ -246,6 +246,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -267,6 +269,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -289,6 +293,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -310,6 +316,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -333,6 +341,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -357,6 +367,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -380,6 +392,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -401,6 +415,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -423,6 +439,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -444,6 +462,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -467,6 +487,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -491,6 +513,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -514,6 +538,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -538,6 +564,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -569,6 +597,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -594,6 +624,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -618,6 +650,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -642,6 +676,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -667,6 +703,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -689,6 +727,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -703,7 +743,7 @@ interface BoundedMessageQueryDao {
     ): List<ProviderBackedSearchRow> =
         executeChunkedThreadBatchQuery(
             threadIds = threadIds,
-            fallbackSubIdsSize = fallbackSubIds.size,
+            extraBindArgsSize = fallbackSubIds.size + excludedVaultAddresses.size,
             ascending = false,
             limit = limit,
         ) { chunk, chunkLimit ->
@@ -715,6 +755,8 @@ interface BoundedMessageQueryDao {
                 simSlot = simSlot,
                 hasFallbackSubIds = hasFallbackSubIds,
                 fallbackSubIds = fallbackSubIds,
+                hasExcludedVaultAddresses = hasExcludedVaultAddresses,
+                excludedVaultAddresses = excludedVaultAddresses,
                 attachmentsOnly = attachmentsOnly,
                 imagesOnly = imagesOnly,
                 unreadOnly = unreadOnly,
@@ -739,6 +781,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -761,6 +805,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -775,7 +821,7 @@ interface BoundedMessageQueryDao {
     ): List<ProviderBackedSearchRow> =
         executeChunkedThreadBatchQuery(
             threadIds = threadIds,
-            fallbackSubIdsSize = fallbackSubIds.size,
+            extraBindArgsSize = fallbackSubIds.size + excludedVaultAddresses.size,
             ascending = true,
             limit = limit,
         ) { chunk, chunkLimit ->
@@ -787,6 +833,8 @@ interface BoundedMessageQueryDao {
                 simSlot = simSlot,
                 hasFallbackSubIds = hasFallbackSubIds,
                 fallbackSubIds = fallbackSubIds,
+                hasExcludedVaultAddresses = hasExcludedVaultAddresses,
+                excludedVaultAddresses = excludedVaultAddresses,
                 attachmentsOnly = attachmentsOnly,
                 imagesOnly = imagesOnly,
                 unreadOnly = unreadOnly,
@@ -810,6 +858,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -831,6 +881,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -845,7 +897,7 @@ interface BoundedMessageQueryDao {
     ): List<ProviderBackedSearchRow> =
         executeChunkedThreadBatchQuery(
             threadIds = threadIds,
-            fallbackSubIdsSize = fallbackSubIds.size,
+            extraBindArgsSize = fallbackSubIds.size + excludedVaultAddresses.size,
             ascending = false,
             limit = limit,
         ) { chunk, chunkLimit ->
@@ -856,6 +908,8 @@ interface BoundedMessageQueryDao {
                 simSlot = simSlot,
                 hasFallbackSubIds = hasFallbackSubIds,
                 fallbackSubIds = fallbackSubIds,
+                hasExcludedVaultAddresses = hasExcludedVaultAddresses,
+                excludedVaultAddresses = excludedVaultAddresses,
                 attachmentsOnly = attachmentsOnly,
                 imagesOnly = imagesOnly,
                 unreadOnly = unreadOnly,
@@ -879,6 +933,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -900,6 +956,8 @@ interface BoundedMessageQueryDao {
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
         attachmentsOnly: Boolean = false,
         imagesOnly: Boolean = false,
         unreadOnly: Boolean = false,
@@ -914,7 +972,7 @@ interface BoundedMessageQueryDao {
     ): List<ProviderBackedSearchRow> =
         executeChunkedThreadBatchQuery(
             threadIds = threadIds,
-            fallbackSubIdsSize = fallbackSubIds.size,
+            extraBindArgsSize = fallbackSubIds.size + excludedVaultAddresses.size,
             ascending = true,
             limit = limit,
         ) { chunk, chunkLimit ->
@@ -925,6 +983,8 @@ interface BoundedMessageQueryDao {
                 simSlot = simSlot,
                 hasFallbackSubIds = hasFallbackSubIds,
                 fallbackSubIds = fallbackSubIds,
+                hasExcludedVaultAddresses = hasExcludedVaultAddresses,
+                excludedVaultAddresses = excludedVaultAddresses,
                 attachmentsOnly = attachmentsOnly,
                 imagesOnly = imagesOnly,
                 unreadOnly = unreadOnly,
@@ -1113,22 +1173,27 @@ interface BoundedMessageQueryDao {
         private const val SQLITE_IN_CHUNK_SIZE = 500
         private const val SQLITE_MAX_BIND_PARAMS = 999
         private const val FIXED_THREAD_BATCH_BIND_PARAM_COUNT = 32
+        const val MAX_SQL_EXCLUDED_VAULT_ADDRESSES = 200
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
+        val EMPTY_VAULT_ADDRESS_SENTINEL: List<String> = listOf("__no_excluded_vault_address__")
 
-        internal fun threadBatchChunkSize(fallbackSubIdsSize: Int): Int =
-            (SQLITE_MAX_BIND_PARAMS - FIXED_THREAD_BATCH_BIND_PARAM_COUNT - fallbackSubIdsSize)
+        internal fun threadBatchChunkSize(
+            fallbackSubIdsSize: Int,
+            excludedVaultAddressesSize: Int = 0,
+        ): Int =
+            (SQLITE_MAX_BIND_PARAMS - FIXED_THREAD_BATCH_BIND_PARAM_COUNT - fallbackSubIdsSize - excludedVaultAddressesSize)
                 .coerceIn(1, SQLITE_IN_CHUNK_SIZE)
 
         private suspend inline fun executeChunkedThreadBatchQuery(
             threadIds: List<Long>,
-            fallbackSubIdsSize: Int,
+            extraBindArgsSize: Int,
             ascending: Boolean,
             limit: Int,
             queryChunk: suspend (List<Long>, Int) -> List<ProviderBackedSearchRow>,
         ): List<ProviderBackedSearchRow> {
             if (threadIds.isEmpty() || limit <= 0) return emptyList()
             val distinctIds = threadIds.distinct()
-            val maxChunkSize = threadBatchChunkSize(fallbackSubIdsSize)
+            val maxChunkSize = threadBatchChunkSize(extraBindArgsSize)
             if (distinctIds.size <= maxChunkSize) {
                 return queryChunk(distinctIds, limit)
             }
@@ -1351,6 +1416,11 @@ interface BoundedMessageQueryDao {
               SELECT 1 FROM vaulted_thread_rule AS vtr
               WHERE m.normalized_address != ''
                 AND vtr.normalized_address_key = m.normalized_address
+          )
+          AND (
+              COALESCE(:hasExcludedVaultAddresses, 0) = 0
+              OR m.normalized_address = ''
+              OR m.normalized_address NOT IN (:excludedVaultAddresses)
           )
             """
 

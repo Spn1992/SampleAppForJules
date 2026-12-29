@@ -2,6 +2,10 @@ package com.mysmsapp.privatesms.core.database
 
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -175,6 +179,56 @@ class VaultMembershipResolver private constructor(
         return normalized in preRegistered
     }
 
+    @Suppress("ReturnCount")
+    suspend fun isThreadOrNormalizedAddressesVaultedStrict(
+        threadId: Long?,
+        normalizedAddressKeys: Collection<String>,
+    ): Boolean {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        val candidateKeys = LinkedHashSet<String>(normalizedAddressKeys.size * 2)
+        val canonicalNormalized = LinkedHashSet<String>(normalizedAddressKeys.size)
+        for (rawKey in normalizedAddressKeys) {
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(rawKey)
+            if (normalized.isNotEmpty()) {
+                canonicalNormalized += normalized
+                candidateKeys += normalized
+            }
+            val trimmed = rawKey.trim()
+            if (trimmed.isNotEmpty()) {
+                candidateKeys += trimmed
+            }
+        }
+        if (validThreadId == null && candidateKeys.isEmpty()) return false
+        if (
+            vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
+                threadId = validThreadId,
+                normalizedAddressKeys = candidateKeys.toList(),
+            )
+        ) {
+            return true
+        }
+        if (canonicalNormalized.isEmpty() || preRegisteredContactsStore == null) {
+            return false
+        }
+        val preRegistered = preRegisteredContactsStore.getNormalizedAddressesStrict()
+        return canonicalNormalized.any { it in preRegistered }
+    }
+
+    /**
+     * Combines an upstream `vaulted_thread_rule` flow with strict pre-registered Private Vault
+     * contact observations into a reactive [VaultMembershipSnapshot] stream.
+     */
+    fun observeSnapshot(vaultedThreadsFlow: Flow<List<VaultedThreadEntity>>): Flow<VaultMembershipSnapshot> =
+        combine(
+            vaultedThreadsFlow,
+            preRegisteredContactsStore?.observeNormalizedAddressesStrict() ?: flowOf(emptySet()),
+        ) { vaultedThreads, preRegisteredAddresses ->
+            buildSnapshot(
+                vaultedThreads = vaultedThreads,
+                preRegisteredAddresses = preRegisteredAddresses,
+            )
+        }.distinctUntilChanged()
+
     /**
      * Loads both `vaulted_thread_rule` and [VaultPreRegisteredContactsStore] once for a batch
      * evaluation pass. Throws on database or JSON decode errors so callers can fail closed.
@@ -257,7 +311,7 @@ class VaultMembershipResolver private constructor(
                 internalMarker = 0,
             )
 
-        internal fun buildSnapshot(
+        fun buildSnapshot(
             vaultedThreads: List<VaultedThreadEntity>,
             preRegisteredAddresses: Collection<String>,
         ): VaultMembershipSnapshot {

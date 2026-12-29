@@ -25,6 +25,7 @@ data class GroupedFilterQuerySpec(
     val category: String? = null,
     val customFolderName: String? = null,
     val starredOnly: Boolean = false,
+    val excludedVaultAddresses: List<String> = emptyList(),
 ) {
     val requiresBodyJoin: Boolean
         get() = amountOnly || linksOnly
@@ -120,7 +121,7 @@ object GroupedFilterSearchSqlBuilder {
             sql.append("AND $alias.is_outbound = ? ")
             args += if (spec.isOutbound) 1 else 0
         }
-        appendVaultExclusion(sql, alias)
+        appendVaultExclusion(sql, args, alias, spec)
         appendMetadataFilters(sql, args, alias, spec)
         if (spec.requiresBodyJoin) {
             appendBodyFilters(sql, alias, ftsAlias, spec)
@@ -130,7 +131,9 @@ object GroupedFilterSearchSqlBuilder {
 
     private fun appendVaultExclusion(
         sql: StringBuilder,
+        args: MutableList<Any>,
         alias: String,
+        spec: GroupedFilterQuerySpec,
     ) {
         sql.append(
             "AND NOT EXISTS (" +
@@ -142,6 +145,16 @@ object GroupedFilterSearchSqlBuilder {
                 "WHERE $alias.normalized_address != '' AND vtr.normalized_address_key = $alias.normalized_address" +
                 ") ",
         )
+        val excluded = spec.excludedVaultAddresses
+        if (excluded.isNotEmpty()) {
+            sql.append("AND ($alias.normalized_address = '' OR $alias.normalized_address NOT IN (")
+            excluded.forEachIndexed { index, address ->
+                if (index > 0) sql.append(", ")
+                sql.append("?")
+                args += address
+            }
+            sql.append(")) ")
+        }
     }
 
     private fun appendMetadataFilters(

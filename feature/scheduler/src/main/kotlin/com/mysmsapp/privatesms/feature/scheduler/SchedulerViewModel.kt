@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
@@ -83,6 +84,7 @@ class SchedulerViewModel(
             durationNanos: Long,
         ) -> Unit
     )? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -96,6 +98,7 @@ class SchedulerViewModel(
         activeSimProvider: ActiveSimProvider,
         vaultAuthSessionManager: VaultAuthSessionManager,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
+        vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
     ) : this(
         ledgerDao = ledgerDao,
         coordinator = coordinator,
@@ -107,6 +110,7 @@ class SchedulerViewModel(
         activeSimProvider = activeSimProvider,
         vaultAuthSessionManager = vaultAuthSessionManager,
         vaultTrashDao = vaultTrashDaoProvider.get(),
+        vaultMembershipResolver = vaultMembershipResolverProvider.get(),
     )
 
     private data class SchedulerErrorBannerState(
@@ -170,6 +174,7 @@ class SchedulerViewModel(
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultTrashDao = vaultTrashDao,
             ioDispatcher = dispatcherProvider.io,
+            vaultMembershipResolver = vaultMembershipResolver,
         )
 
     private val observedMessages: Flow<ObservedMessagesState> =
@@ -213,8 +218,8 @@ class SchedulerViewModel(
             coordinator.canScheduleExactAlarms,
             contactsPermissionTracker.refreshTrigger,
             vaultGuard.isVaultLockedFlow,
-            vaultGuard.vaultedThreadsFlow,
-        ) { streamState, canExact, _, isVaultLocked, vaultedThreads ->
+            vaultGuard.vaultMembershipSnapshotFlow,
+        ) { streamState, canExact, _, isVaultLocked, vaultSnapshot ->
             contactsPermissionTracker.recordCurrentPermission()
             val (rawMessages, isLoading, hasLoadError) =
                 when (streamState) {
@@ -225,12 +230,12 @@ class SchedulerViewModel(
             val messages =
                 when {
                     !isVaultLocked -> rawMessages
-                    vaultedThreads == null -> emptyList()
+                    vaultSnapshot == null -> emptyList()
                     rawMessages.isEmpty() -> rawMessages
                     else ->
                         ScheduledMessageVaultMatcher.filterNonVaulted(
                             messages = rawMessages,
-                            vaultedThreads = vaultedThreads,
+                            snapshot = vaultSnapshot,
                         )
                 }
             buildSchedulerResolvedSnapshot(

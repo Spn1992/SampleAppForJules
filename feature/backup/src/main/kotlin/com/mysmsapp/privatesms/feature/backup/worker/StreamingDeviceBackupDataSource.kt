@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
@@ -390,26 +391,40 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
+    @Suppress("TooGenericExceptionCaught")
     override fun pinnedMessages(): Flow<PinnedMessageBackupRecord> =
         flow {
             val entities = database.pinnedMessageDao().getAllPinnedMessages()
             if (entities.isEmpty()) return@flow
             val vaultTrashDao = database.vaultTrashDao()
-            val vaultedThreadIds = vaultTrashDao.getAllVaultedThreads().mapTo(HashSet()) { it.threadId }
+            val vaultSnapshot =
+                try {
+                    VaultMembershipResolver(
+                        vaultTrashDao = vaultTrashDao,
+                        appMetadataDao = database.appMetadataDao(),
+                    ).loadSnapshot()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    // Fail closed on database or JSON decode errors so Vault pins are never exported.
+                    return@flow
+                }
             val nonVaultedEntities =
-                if (vaultedThreadIds.isEmpty()) {
+                if (vaultSnapshot.vaultedThreadIds.isEmpty()) {
                     entities
                 } else {
-                    entities.filterNot { it.threadId in vaultedThreadIds }
+                    entities.filterNot { it.threadId in vaultSnapshot.vaultedThreadIds }
                 }
             if (nonVaultedEntities.isEmpty()) return@flow
             val candidates = nonVaultedEntities.mapNotNull(::parsePinnedBackupCandidate)
             if (candidates.isEmpty()) return@flow
-            val excludedKeys = loadExcludedPinnedMessageKeys(vaultTrashDao, candidates)
+            val excludedKeys = loadExcludedPinnedMessageKeys(vaultTrashDao, candidates, vaultSnapshot.vaultedNormalizedAddresses)
             val activeCandidates = candidates.filterNot { (it.protocol to it.providerId) in excludedKeys }
             if (activeCandidates.isEmpty()) return@flow
             val addressByThreadId =
-                if (cachedSmsAddressByThreadId != null && cachedMmsAddressByThreadId != null) {
+                if (vaultSnapshot.vaultedNormalizedAddresses.isNotEmpty() ||
+                    (cachedSmsAddressByThreadId != null && cachedMmsAddressByThreadId != null)
+                ) {
                     getOrLoadNormalizedAddressByThreadId()
                 } else {
                     null
@@ -417,6 +432,10 @@ internal class StreamingDeviceBackupDataSource(
             for (candidate in activeCandidates) {
                 currentCoroutineContext().ensureActive()
                 val entity = candidate.entity
+                val threadNormalizedAddress = addressByThreadId?.get(entity.threadId)
+                if (vaultSnapshot.isVaulted(entity.threadId, threadNormalizedAddress)) {
+                    continue
+                }
                 emit(
                     PinnedMessageBackupRecord(
                         threadId = entity.threadId,
@@ -424,7 +443,7 @@ internal class StreamingDeviceBackupDataSource(
                         previewText = entity.previewText,
                         messageTimestampEpochMillis = entity.messageTimestampEpochMillis,
                         pinnedAtEpochMillis = entity.pinnedAtEpochMillis,
-                        normalizedAddressKey = addressByThreadId?.get(entity.threadId),
+                        normalizedAddressKey = threadNormalizedAddress,
                     ),
                 )
             }
@@ -450,6 +469,7 @@ internal class StreamingDeviceBackupDataSource(
     private suspend fun loadExcludedPinnedMessageKeys(
         vaultTrashDao: VaultTrashDao,
         candidates: List<ParsedPinnedBackupCandidate>,
+        vaultedNormalizedAddresses: Set<String> = emptySet(),
     ): Set<Pair<MessageProtocol, Long>> {
         val providerIdsByProtocol =
             candidates
@@ -463,7 +483,11 @@ internal class StreamingDeviceBackupDataSource(
             }
             for (meta in vaultTrashDao.findByProviderMessages(protocol, providerIds)) {
                 val providerId = meta.providerMessageId ?: continue
-                if (meta.storageState != MessageStorageState.PROVIDER_BACKED) {
+                val metaNormalizedAddress =
+                    meta.normalizedAddress.ifBlank { SenderAddressNormalizer.DEFAULT.normalize(meta.address) }
+                if (meta.storageState != MessageStorageState.PROVIDER_BACKED ||
+                    (metaNormalizedAddress.isNotEmpty() && metaNormalizedAddress in vaultedNormalizedAddresses)
+                ) {
                     excluded.add(protocol to providerId)
                 }
             }

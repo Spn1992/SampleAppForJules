@@ -16,6 +16,9 @@ import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -597,6 +600,7 @@ class MessageSearchRepository private constructor(
     )
 
     private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
+    private val vaultMembershipResolver: VaultMembershipResolver = VaultMembershipResolver(dao, appMetadataDao)
 
     /**
      * Emits a conflated signal whenever any Room table backing offline search results is
@@ -633,13 +637,19 @@ class MessageSearchRepository private constructor(
             } else {
                 null
             }
+        val vaultPreRegisteredFlow: Flow<Unit>? =
+            if (metadataDao != null) {
+                observePreRegisteredVaultInvalidations(metadataDao)
+            } else {
+                null
+            }
         val triageFlow: Flow<Unit>? =
             if (db == null && threadTriageStateDao != null) {
                 observeArchivedTriageInvalidations(threadTriageStateDao)
             } else {
                 null
             }
-        val flows = listOfNotNull(baseFlow, draftFlow, triageFlow)
+        val flows = listOfNotNull(baseFlow, draftFlow, vaultPreRegisteredFlow, triageFlow)
         return when (flows.size) {
             0 -> emptyFlow()
             1 -> flows.first().conflate()
@@ -668,6 +678,35 @@ class MessageSearchRepository private constructor(
             .drop(1)
             .map { }
 
+    private fun observePreRegisteredVaultInvalidations(metadataDao: AppMetadataDao): Flow<Unit> =
+        metadataDao
+            .observeByKey(VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS)
+            .map { it?.metadataValue }
+            .distinctUntilChanged()
+            .drop(1)
+            .map { }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadVaultSnapshotOrNull(): VaultMembershipSnapshot? =
+        try {
+            vaultMembershipResolver.loadSnapshot()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+
+    private fun isExcludedByVault(
+        entity: MessageMetaEntity,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): Boolean {
+        if (vaultSnapshot.isEmpty) return false
+        if (entity.normalizedAddress.isNotEmpty() && entity.normalizedAddress in vaultSnapshot.vaultedNormalizedAddresses) {
+            return true
+        }
+        return vaultSnapshot.isVaulted(threadId = entity.threadId, address = entity.address)
+    }
+
     @Suppress("LongMethod", "CyclomaticComplexMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
         rawQuery: String,
@@ -689,6 +728,7 @@ class MessageSearchRepository private constructor(
         if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
             return SearchQueryResults(emptyList())
         }
+        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return SearchQueryResults(emptyList())
         val draftThreadIndex = resolveDraftThreadIndexOrNull(normalizedFilters.draftsOnly) ?: return SearchQueryResults(emptyList())
         val archivedThreadIndex = loadArchivedThreadIndex()
         if (normalizedFilters.archiveFilter == SearchArchiveFilter.ARCHIVED_ONLY && archivedThreadIndex.isEmpty()) {
@@ -719,6 +759,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = effectiveCursorMetaId,
@@ -734,6 +775,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = effectiveCursorMetaId,
@@ -749,6 +791,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
                     initialCursorTimestampMillis = cursorTimestampMillis,
                     initialCursorThreadId = effectiveCursorThreadId,
@@ -763,6 +806,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
                     initialCursorTimestampMillis = cursorTimestampMillis,
                     initialCursorMessageMetaId = effectiveCursorMetaId,
@@ -789,6 +833,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = effectivePageSize,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = effectiveCursorMetaId,
@@ -812,52 +857,88 @@ class MessageSearchRepository private constructor(
         if (!canExecuteSearch(trimmed, normalizedFilters)) return SearchQueryResults(emptyList())
         val ftsMatchExpression = if (trimmed.isNotEmpty()) buildFtsMatchExpression(trimmed) else null
         if (trimmed.isNotEmpty() && ftsMatchExpression == null) return SearchQueryResults(emptyList())
+        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return SearchQueryResults(emptyList())
+        if (threadId > 0L && threadId in vaultSnapshot.vaultedThreadIds) return SearchQueryResults(emptyList())
         val draftThreadIndex = resolveDraftThreadIndexOrNull(normalizedFilters.draftsOnly) ?: return SearchQueryResults(emptyList())
         val archivedThreadIndex =
             resolveArchivedThreadIndexOrNull(normalizedFilters.archiveFilter) ?: return SearchQueryResults(emptyList())
         val effectivePageSize = pageSize.coerceAtLeast(1)
-        val effectiveMaxScannedPages = maxScannedPages.coerceAtLeast(1)
         val slotBySubId = activeSimProvider.getActiveSims().associate { it.subscriptionId to it.slotNumber }
         val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(normalizedFilters, nowMillis)
         val effectiveCursorMetaId =
             if (cursorTimestampMillis == null) defaultCursorId(normalizedFilters.sortOrder) else cursorMessageMetaId
+        return executeThreadSearch(
+            threadId = threadId,
+            ftsMatchExpression = ftsMatchExpression,
+            filters = normalizedFilters,
+            minTimestampMillis = minTimestampMillis,
+            maxTimestampMillis = maxTimestampMillis,
+            slotBySubId = slotBySubId,
+            draftThreadIndex = draftThreadIndex,
+            archivedThreadIndex = archivedThreadIndex,
+            vaultSnapshot = vaultSnapshot,
+            pageSize = effectivePageSize,
+            cursorTimestampMillis = cursorTimestampMillis,
+            cursorMessageMetaId = effectiveCursorMetaId,
+            maxScannedPages = maxScannedPages.coerceAtLeast(1),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun executeThreadSearch(
+        threadId: Long,
+        ftsMatchExpression: String?,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
+        archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot,
+        pageSize: Int,
+        cursorTimestampMillis: Long?,
+        cursorMessageMetaId: Long,
+        maxScannedPages: Int,
+    ): SearchQueryResults {
         val boundedDao = boundedQueryDao
         return if (boundedDao != null) {
             executeBoundedRowSearch(
-                filters = normalizedFilters,
+                filters = filters,
                 minTimestampMillis = minTimestampMillis,
                 maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
                 draftThreadIndex = draftThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
-                pageSize = effectivePageSize,
+                vaultSnapshot = vaultSnapshot,
+                pageSize = pageSize,
                 initialCursorTimestampMillis = cursorTimestampMillis,
-                initialCursorMessageMetaId = effectiveCursorMetaId,
-                maxScannedPages = effectiveMaxScannedPages,
+                initialCursorMessageMetaId = cursorMessageMetaId,
+                maxScannedPages = maxScannedPages,
             ) { params, cursorTimestamp, cursorMetaId ->
                 fetchBoundedThreadPage(
                     boundedDao = boundedDao,
                     threadId = threadId,
                     ftsMatchExpression = ftsMatchExpression,
                     params = params,
-                    sortOrder = normalizedFilters.sortOrder,
+                    sortOrder = filters.sortOrder,
                     cursorTimestamp = cursorTimestamp,
                     cursorMetaId = cursorMetaId,
-                    pageSize = effectivePageSize,
+                    pageSize = pageSize,
                 )
             }
         } else {
             executeUnboundedSearch(
                 ftsMatchExpression = ftsMatchExpression,
-                filters = normalizedFilters,
+                filters = filters,
                 minTimestampMillis = minTimestampMillis,
                 maxTimestampMillis = maxTimestampMillis,
                 slotBySubId = slotBySubId,
                 draftThreadIndex = draftThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
-                pageSize = effectivePageSize,
+                vaultSnapshot = vaultSnapshot,
+                pageSize = pageSize,
                 cursorTimestampMillis = cursorTimestampMillis,
-                cursorMessageMetaId = effectiveCursorMetaId,
+                cursorMessageMetaId = cursorMessageMetaId,
                 threadId = threadId,
             )
         }
@@ -912,6 +993,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
@@ -922,16 +1004,16 @@ class MessageSearchRepository private constructor(
             if (filters.starredOnly) starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty() else emptySet()
         if (filters.starredOnly && preloadedStarredIds.isEmpty()) return SearchQueryResults(emptyList())
 
-        val rawEntities = fetchUnboundedRawEntities(ftsMatchExpression, filters, preloadedStarredIds)
         val isGrouped = threadId == null && filters.resultGrouping == SearchResultGrouping.CONVERSATIONS
         val baseResults =
             filterUnboundedBaseResults(
-                rawEntities = rawEntities,
+                rawEntities = fetchUnboundedRawEntities(ftsMatchExpression, filters, preloadedStarredIds),
                 threadId = threadId,
                 isGrouped = isGrouped,
                 cursorTimestampMillis = cursorTimestampMillis,
                 cursorMessageMetaId = cursorMessageMetaId,
                 sortOrder = filters.sortOrder,
+                vaultSnapshot = vaultSnapshot,
             )
         if (baseResults.isEmpty()) return SearchQueryResults(emptyList())
 
@@ -1007,11 +1089,15 @@ class MessageSearchRepository private constructor(
         cursorTimestampMillis: Long?,
         cursorMessageMetaId: Long,
         sortOrder: SearchSortOrder,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): List<MessageMetaRecord> =
         rawEntities
             .asSequence()
-            .filter { it.storageState == MessageStorageState.PROVIDER_BACKED && (threadId == null || it.threadId == threadId) }
             .filter {
+                it.storageState == MessageStorageState.PROVIDER_BACKED &&
+                    (threadId == null || it.threadId == threadId) &&
+                    !isExcludedByVault(it, vaultSnapshot)
+            }.filter {
                 isGrouped ||
                     matchesSearchCursor(
                         timestampMillis = it.timestampMillis,
@@ -1166,6 +1252,8 @@ class MessageSearchRepository private constructor(
         val simSlot: Int?,
         val hasFallbackSubIds: Boolean,
         val fallbackSubIds: List<Int>,
+        val hasExcludedVaultAddresses: Boolean,
+        val excludedVaultAddresses: List<String>,
         val attachmentsOnly: Boolean,
         val imagesOnly: Boolean,
         val unreadOnly: Boolean,
@@ -1183,51 +1271,28 @@ class MessageSearchRepository private constructor(
         minTimestampMillis: Long?,
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): BoundedSqlFilterParams {
-        val sqlSimSlot =
-            when (filters.simFilter) {
-                SearchSimFilter.ANY -> null
-                SearchSimFilter.SIM_1 -> 1
-                SearchSimFilter.SIM_2 -> 2
-            }
-        val matchingFallbackSubIds =
-            if (sqlSimSlot != null) {
-                slotBySubId
-                    .asSequence()
-                    .filter { (subId, slot) -> subId >= 0 && slot == sqlSimSlot }
-                    .map { (subId, _) -> subId }
-                    .toList()
-            } else {
-                emptyList()
-            }
-        val hasFallbackSubIds = matchingFallbackSubIds.isNotEmpty()
-        val trimmedContact = filters.contactFilter.trim()
-        val sqlContactPattern =
-            if (trimmedContact.isNotEmpty() && trimmedContact.all { it.code < ASCII_MAX_CODE }) {
-                "%${escapeSqlLikeLiteral(trimmedContact)}%"
-            } else {
-                null
-            }
+        val sqlSimSlot = resolveSqlSimSlot(filters.simFilter)
+        val matchingFallbackSubIds = resolveMatchingFallbackSubIds(sqlSimSlot, slotBySubId)
+        val sqlExcludedVaultAddresses = resolveSqlExcludedVaultAddresses(vaultSnapshot)
         val normalizedFilters = filters.normalizedDestination()
         return BoundedSqlFilterParams(
             minTimestampMillis = minTimestampMillis,
             maxTimestampMillis = maxTimestampMillis,
             simSlot = sqlSimSlot,
-            hasFallbackSubIds = hasFallbackSubIds,
-            fallbackSubIds = if (hasFallbackSubIds) matchingFallbackSubIds else BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL,
+            hasFallbackSubIds = matchingFallbackSubIds.isNotEmpty(),
+            fallbackSubIds = matchingFallbackSubIds.ifEmpty { BoundedMessageQueryDao.EMPTY_SUB_ID_SENTINEL },
+            hasExcludedVaultAddresses = sqlExcludedVaultAddresses.isNotEmpty(),
+            excludedVaultAddresses = sqlExcludedVaultAddresses.ifEmpty { BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL },
             attachmentsOnly =
                 normalizedFilters.attachmentsOnly ||
                     normalizedFilters.mediaFilter == SearchMediaFilter.ATTACHMENTS ||
                     normalizedFilters.mediaFilter == SearchMediaFilter.VIDEOS,
             imagesOnly = normalizedFilters.mediaFilter == SearchMediaFilter.IMAGES,
             unreadOnly = normalizedFilters.unreadOnly,
-            contactFilterPattern = sqlContactPattern,
-            isOutbound =
-                when (normalizedFilters.directionFilter) {
-                    SearchDirectionFilter.ANY -> null
-                    SearchDirectionFilter.SENT -> true
-                    SearchDirectionFilter.RECEIVED -> false
-                },
+            contactFilterPattern = buildAsciiSqlContactPattern(filters.contactFilter),
+            isOutbound = resolveSqlOutboundFlag(normalizedFilters.directionFilter),
             amountOnly = normalizedFilters.amountOnly,
             linksOnly = normalizedFilters.linksOnly,
             category = normalizedFilters.category?.name,
@@ -1235,6 +1300,48 @@ class MessageSearchRepository private constructor(
             starredOnly = normalizedFilters.starredOnly,
         )
     }
+
+    private fun resolveSqlSimSlot(simFilter: SearchSimFilter): Int? =
+        when (simFilter) {
+            SearchSimFilter.ANY -> null
+            SearchSimFilter.SIM_1 -> 1
+            SearchSimFilter.SIM_2 -> 2
+        }
+
+    private fun resolveMatchingFallbackSubIds(
+        sqlSimSlot: Int?,
+        slotBySubId: Map<Int, Int>,
+    ): List<Int> {
+        if (sqlSimSlot == null) return emptyList()
+        return slotBySubId
+            .asSequence()
+            .filter { (subId, slot) -> subId >= 0 && slot == sqlSimSlot }
+            .map { it.key }
+            .toList()
+    }
+
+    private fun resolveSqlExcludedVaultAddresses(vaultSnapshot: VaultMembershipSnapshot): List<String> =
+        vaultSnapshot.vaultedNormalizedAddresses
+            .asSequence()
+            .filter { it.isNotEmpty() }
+            .take(BoundedMessageQueryDao.MAX_SQL_EXCLUDED_VAULT_ADDRESSES)
+            .toList()
+
+    private fun buildAsciiSqlContactPattern(rawContactFilter: String): String? {
+        val trimmedContact = rawContactFilter.trim()
+        return if (trimmedContact.isNotEmpty() && trimmedContact.all { it.code < ASCII_MAX_CODE }) {
+            "%${escapeSqlLikeLiteral(trimmedContact)}%"
+        } else {
+            null
+        }
+    }
+
+    private fun resolveSqlOutboundFlag(directionFilter: SearchDirectionFilter): Boolean? =
+        when (directionFilter) {
+            SearchDirectionFilter.ANY -> null
+            SearchDirectionFilter.SENT -> true
+            SearchDirectionFilter.RECEIVED -> false
+        }
 
     private suspend fun fetchBoundedSearchPage(
         boundedDao: BoundedMessageQueryDao,
@@ -1513,6 +1620,7 @@ class MessageSearchRepository private constructor(
             category = category,
             customFolderName = customFolderName,
             starredOnly = starredOnly,
+            excludedVaultAddresses = if (hasExcludedVaultAddresses) excludedVaultAddresses else emptyList(),
         )
 
     private fun sortGroupedCandidates(
@@ -1556,13 +1664,16 @@ class MessageSearchRepository private constructor(
     ): List<ProviderBackedSearchRow> {
         val isAsc = sortOrder == SearchSortOrder.OLDEST_FIRST
         return if (ftsMatchExpression != null) {
-            val query =
-                if (isAsc) {
-                    boundedDao::searchProviderBackedThreadFtsWithBodyPageAsc
-                } else {
-                    boundedDao::searchProviderBackedThreadFtsWithBodyPageDesc
-                }
-            invokeThreadFtsWithBodyQuery(query, threadId, ftsMatchExpression, params, cursorTimestamp, cursorMetaId, pageSize)
+            invokeThreadFtsWithBodyQuery(
+                boundedDao = boundedDao,
+                isAsc = isAsc,
+                threadId = threadId,
+                ftsQuery = ftsMatchExpression,
+                params = params,
+                cursorTimestamp = cursorTimestamp,
+                cursorMetaId = cursorMetaId,
+                limit = pageSize,
+            )
         } else {
             val query =
                 if (isAsc) {
@@ -1617,6 +1728,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1645,6 +1758,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1675,6 +1790,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1700,6 +1817,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1728,6 +1847,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1755,6 +1876,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1771,7 +1894,8 @@ class MessageSearchRepository private constructor(
         )
 
     private suspend fun invokeThreadFtsWithBodyQuery(
-        query: ThreadFtsWithBodyPageQuery,
+        boundedDao: BoundedMessageQueryDao,
+        isAsc: Boolean,
         threadId: Long,
         ftsQuery: String,
         params: BoundedSqlFilterParams,
@@ -1779,28 +1903,57 @@ class MessageSearchRepository private constructor(
         cursorMetaId: Long,
         limit: Int,
     ): List<ProviderBackedSearchRow> =
-        query(
-            threadId,
-            ftsQuery,
-            params.minTimestampMillis,
-            params.maxTimestampMillis,
-            params.simSlot,
-            params.hasFallbackSubIds,
-            params.fallbackSubIds,
-            params.attachmentsOnly,
-            params.imagesOnly,
-            params.unreadOnly,
-            params.contactFilterPattern,
-            params.isOutbound,
-            params.amountOnly,
-            params.linksOnly,
-            params.category,
-            params.customFolderName,
-            params.starredOnly,
-            cursorTimestamp,
-            cursorMetaId,
-            limit,
-        )
+        if (isAsc) {
+            boundedDao.searchProviderBackedThreadFtsWithBodyPageAsc(
+                threadId = threadId,
+                ftsQuery = ftsQuery,
+                minTimestampMillis = params.minTimestampMillis,
+                maxTimestampMillis = params.maxTimestampMillis,
+                simSlot = params.simSlot,
+                hasFallbackSubIds = params.hasFallbackSubIds,
+                fallbackSubIds = params.fallbackSubIds,
+                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
+                excludedVaultAddresses = params.excludedVaultAddresses,
+                attachmentsOnly = params.attachmentsOnly,
+                imagesOnly = params.imagesOnly,
+                unreadOnly = params.unreadOnly,
+                contactFilterPattern = params.contactFilterPattern,
+                isOutbound = params.isOutbound,
+                amountOnly = params.amountOnly,
+                linksOnly = params.linksOnly,
+                category = params.category,
+                customFolderName = params.customFolderName,
+                starredOnly = params.starredOnly,
+                cursorTimestampMillis = cursorTimestamp,
+                cursorMessageMetaId = cursorMetaId,
+                limit = limit,
+            )
+        } else {
+            boundedDao.searchProviderBackedThreadFtsWithBodyPageDesc(
+                threadId = threadId,
+                ftsQuery = ftsQuery,
+                minTimestampMillis = params.minTimestampMillis,
+                maxTimestampMillis = params.maxTimestampMillis,
+                simSlot = params.simSlot,
+                hasFallbackSubIds = params.hasFallbackSubIds,
+                fallbackSubIds = params.fallbackSubIds,
+                hasExcludedVaultAddresses = params.hasExcludedVaultAddresses,
+                excludedVaultAddresses = params.excludedVaultAddresses,
+                attachmentsOnly = params.attachmentsOnly,
+                imagesOnly = params.imagesOnly,
+                unreadOnly = params.unreadOnly,
+                contactFilterPattern = params.contactFilterPattern,
+                isOutbound = params.isOutbound,
+                amountOnly = params.amountOnly,
+                linksOnly = params.linksOnly,
+                category = params.category,
+                customFolderName = params.customFolderName,
+                starredOnly = params.starredOnly,
+                cursorTimestampMillis = cursorTimestamp,
+                cursorMessageMetaId = cursorMetaId,
+                limit = limit,
+            )
+        }
 
     private suspend fun invokeThreadFilteredWithBodyQuery(
         query: ThreadFilteredWithBodyPageQuery,
@@ -1817,6 +1970,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1847,6 +2002,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1873,6 +2030,8 @@ class MessageSearchRepository private constructor(
             params.simSlot,
             params.hasFallbackSubIds,
             params.fallbackSubIds,
+            params.hasExcludedVaultAddresses,
+            params.excludedVaultAddresses,
             params.attachmentsOnly,
             params.imagesOnly,
             params.unreadOnly,
@@ -1972,6 +2131,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         initialCursorTimestampMillis: Long?,
         initialCursorMessageMetaId: Long,
@@ -1982,7 +2142,7 @@ class MessageSearchRepository private constructor(
             cursorMetaId: Long,
         ) -> List<ProviderBackedSearchRow>,
     ): SearchQueryResults {
-        val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId)
+        val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId, vaultSnapshot)
         val collected = ArrayList<MessageMetaRecord>(pageSize)
         val savedStatusCache = HashMap<String, Boolean>()
         val scanState = BoundedScanCursorState(initialCursorTimestampMillis, initialCursorMessageMetaId)
@@ -2004,6 +2164,7 @@ class MessageSearchRepository private constructor(
                     savedStatusByAddress = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = pageSize,
                     collected = collected,
                 )
@@ -2036,13 +2197,15 @@ class MessageSearchRepository private constructor(
     private fun requiresGroupedKotlinReconciliation(
         filters: SearchFilterCriteria,
         params: BoundedSqlFilterParams,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): Boolean =
         filters.amountOnly ||
             filters.linksOnly ||
             filters.mediaFilter == SearchMediaFilter.VIDEOS ||
             filters.senderTypeFilter != SearchSenderTypeFilter.ANY ||
             filters.draftsOnly ||
-            (filters.contactFilter.isNotBlank() && params.contactFilterPattern == null)
+            (filters.contactFilter.isNotBlank() && params.contactFilterPattern == null) ||
+            vaultSnapshot.vaultedNormalizedAddresses.size > BoundedMessageQueryDao.MAX_SQL_EXCLUDED_VAULT_ADDRESSES
 
     @Suppress("LongMethod")
     private suspend fun executeBoundedGroupedSearch(
@@ -2054,13 +2217,14 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         initialCursorTimestampMillis: Long?,
         initialCursorThreadId: Long,
         maxScannedPages: Int,
     ): SearchQueryResults {
-        val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId)
-        val needsReconciliation = requiresGroupedKotlinReconciliation(filters, params)
+        val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId, vaultSnapshot)
+        val needsReconciliation = requiresGroupedKotlinReconciliation(filters, params, vaultSnapshot)
         val collected = ArrayList<ConversationSearchGroup>(pageSize)
         val savedStatusCache = HashMap<String, Boolean>()
         val scanState = BoundedScanCursorState(initialCursorTimestampMillis, initialCursorThreadId)
@@ -2097,6 +2261,7 @@ class MessageSearchRepository private constructor(
                     savedStatusCache = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                     pageSize = pageSize,
                     collected = collected,
                 )
@@ -2149,6 +2314,7 @@ class MessageSearchRepository private constructor(
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         collected: MutableList<ConversationSearchGroup>,
     ): Int {
@@ -2163,6 +2329,7 @@ class MessageSearchRepository private constructor(
                     savedStatusCache = savedStatusCache,
                     draftThreadIndex = draftThreadIndex,
                     archivedThreadIndex = archivedThreadIndex,
+                    vaultSnapshot = vaultSnapshot,
                 )
             } else {
                 emptyMap()
@@ -2172,6 +2339,7 @@ class MessageSearchRepository private constructor(
             lastProcessedIndex = index
             val row = rawPage[index]
             if (row.representative.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            if (isExcludedByVault(row.representative, vaultSnapshot)) continue
             val threadId = row.representative.threadId
             if (isExcludedByArchiveFilter(filters.archiveFilter, threadId, row.representative.address, archivedThreadIndex)) {
                 continue
@@ -2199,6 +2367,7 @@ class MessageSearchRepository private constructor(
                             savedStatusCache = savedStatusCache,
                             draftThreadIndex = draftThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
+                            vaultSnapshot = vaultSnapshot,
                             accumulator = accumulator,
                         )
                         accumulator.toGroupOrNull(threadId)
@@ -2215,6 +2384,7 @@ class MessageSearchRepository private constructor(
                             savedStatusCache = savedStatusCache,
                             draftThreadIndex = draftThreadIndex,
                             archivedThreadIndex = archivedThreadIndex,
+                            vaultSnapshot = vaultSnapshot,
                         )
                     }
                 }
@@ -2231,6 +2401,7 @@ class MessageSearchRepository private constructor(
         filters: SearchFilterCriteria,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): List<List<Long>> {
         val chunks = ArrayList<List<Long>>()
         var currentChunk = ArrayList<Long>()
@@ -2238,7 +2409,7 @@ class MessageSearchRepository private constructor(
         val seenThreadIds = HashSet<Long>(rawPage.size)
 
         for (row in rawPage) {
-            if (!isEligibleForBatchedReconciliation(row, seenThreadIds, filters, draftThreadIndex, archivedThreadIndex)) {
+            if (!isEligibleForBatchedReconciliation(row, seenThreadIds, filters, draftThreadIndex, archivedThreadIndex, vaultSnapshot)) {
                 continue
             }
             val threadId = row.representative.threadId
@@ -2263,8 +2434,10 @@ class MessageSearchRepository private constructor(
         filters: SearchFilterCriteria,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): Boolean {
         if (row.representative.storageState != MessageStorageState.PROVIDER_BACKED) return false
+        if (isExcludedByVault(row.representative, vaultSnapshot)) return false
         val threadId = row.representative.threadId
         if (!seenThreadIds.add(threadId)) return false
         if (isExcludedByArchiveFilter(filters.archiveFilter, threadId, row.representative.address, archivedThreadIndex)) return false
@@ -2281,8 +2454,9 @@ class MessageSearchRepository private constructor(
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): Map<Long, List<ProviderBackedSearchRow>> {
-        val threadChunks = buildBatchedCandidateThreadChunks(rawPage, filters, draftThreadIndex, archivedThreadIndex)
+        val threadChunks = buildBatchedCandidateThreadChunks(rawPage, filters, draftThreadIndex, archivedThreadIndex, vaultSnapshot)
         if (threadChunks.isEmpty()) return emptyMap()
 
         val completedRowsByThreadId = HashMap<Long, MutableList<ProviderBackedSearchRow>>()
@@ -2342,10 +2516,12 @@ class MessageSearchRepository private constructor(
         savedStatusCache: Map<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         accumulator: ReconciledThreadAccumulator,
     ) {
         for (row in rows) {
             if (row.meta.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            if (isExcludedByVault(row.meta, vaultSnapshot)) continue
             val record = row.meta.toDomainModel()
             val candidateBody = row.searchableBody ?: record.previewSummary
             val matched =
@@ -2390,6 +2566,7 @@ class MessageSearchRepository private constructor(
         savedStatusCache: MutableMap<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): ConversationSearchGroup? {
         if (isExcludedByDraftOnlyFilter(filters, threadId, draftThreadIndex)) {
             return null
@@ -2423,6 +2600,7 @@ class MessageSearchRepository private constructor(
                 savedStatusCache = savedStatusCache,
                 draftThreadIndex = draftThreadIndex,
                 archivedThreadIndex = archivedThreadIndex,
+                vaultSnapshot = vaultSnapshot,
                 accumulator = accumulator,
             )
             if (threadPage.size < BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) break
@@ -2468,6 +2646,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
@@ -2483,6 +2662,7 @@ class MessageSearchRepository private constructor(
             slotBySubId = slotBySubId,
             draftThreadIndex = draftThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
+            vaultSnapshot = vaultSnapshot,
             pageSize = pageSize,
             cursorTimestampMillis = cursorTimestampMillis,
             cursorMessageMetaId = cursorMessageMetaId,
@@ -2522,6 +2702,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
@@ -2538,6 +2719,7 @@ class MessageSearchRepository private constructor(
             slotBySubId = slotBySubId,
             draftThreadIndex = draftThreadIndex,
             archivedThreadIndex = archivedThreadIndex,
+            vaultSnapshot = vaultSnapshot,
             pageSize = pageSize,
             cursorTimestampMillis = cursorTimestampMillis,
             cursorMessageMetaId = cursorMessageMetaId,
@@ -2556,6 +2738,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = defaultCursorId(filters.sortOrder),
@@ -2571,13 +2754,16 @@ class MessageSearchRepository private constructor(
         val rows =
             fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters), filters.sortOrder)
                 .filter {
-                    isGrouped ||
-                        matchesSearchCursor(
-                            timestampMillis = it.meta.timestampMillis,
-                            tieBreakerId = it.meta.messageMetaId,
-                            cursorTimestampMillis = cursorTimestampMillis,
-                            cursorTieBreakerId = cursorMessageMetaId,
-                            sortOrder = filters.sortOrder,
+                    !isExcludedByVault(it.meta, vaultSnapshot) &&
+                        (
+                            isGrouped ||
+                                matchesSearchCursor(
+                                    timestampMillis = it.meta.timestampMillis,
+                                    tieBreakerId = it.meta.messageMetaId,
+                                    cursorTimestampMillis = cursorTimestampMillis,
+                                    cursorTieBreakerId = cursorMessageMetaId,
+                                    sortOrder = filters.sortOrder,
+                                )
                         )
                 }
         if (rows.isEmpty()) return SearchQueryResults(emptyList())
@@ -2722,6 +2908,7 @@ class MessageSearchRepository private constructor(
         savedStatusByAddress: Map<String, Boolean>,
         draftThreadIndex: DraftThreadIndex,
         archivedThreadIndex: ArchivedThreadIndex,
+        vaultSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
         pageSize: Int,
         collected: MutableList<MessageMetaRecord>,
     ): Int {
@@ -2731,6 +2918,7 @@ class MessageSearchRepository private constructor(
             val row = rawPage[index]
             val entity = row.meta
             if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
+            if (isExcludedByVault(entity, vaultSnapshot)) continue
             val record = entity.toDomainModel()
             val candidateBody = row.searchableBody ?: record.previewSummary
             val matched =
@@ -3374,6 +3562,7 @@ class MessageSearchRepository private constructor(
                 "single_message_overrides",
                 "classification_audit_records",
                 "thread_triage_state",
+                "vaulted_thread_rule",
             )
         private const val APP_METADATA_TABLE = "app_metadata"
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
@@ -3413,6 +3602,8 @@ private typealias FtsMetadataPageQuery =
         Boolean,
         List<Int>,
         Boolean,
+        List<String>,
+        Boolean,
         Boolean,
         Boolean,
         String?,
@@ -3433,6 +3624,8 @@ private typealias FtsWithBodyPageQuery<T> =
         Int?,
         Boolean,
         List<Int>,
+        Boolean,
+        List<String>,
         Boolean,
         Boolean,
         Boolean,
@@ -3457,6 +3650,8 @@ private typealias OutboundMetadataPageQuery<T> =
         Boolean,
         List<Int>,
         Boolean,
+        List<String>,
+        Boolean,
         Boolean,
         Boolean,
         String?,
@@ -3475,6 +3670,8 @@ private typealias FilteredMetadataPageQuery<T> =
         Int?,
         Boolean,
         List<Int>,
+        Boolean,
+        List<String>,
         Boolean,
         Boolean,
         Boolean,
@@ -3497,6 +3694,8 @@ private typealias OutboundWithBodyPageQuery<T> =
         Boolean,
         List<Int>,
         Boolean,
+        List<String>,
+        Boolean,
         Boolean,
         Boolean,
         String?,
@@ -3518,6 +3717,8 @@ private typealias FilteredWithBodyPageQuery<T> =
         Boolean,
         List<Int>,
         Boolean,
+        List<String>,
+        Boolean,
         Boolean,
         Boolean,
         String?,
@@ -3532,30 +3733,6 @@ private typealias FilteredWithBodyPageQuery<T> =
         Int,
     ) -> List<T>
 
-private typealias ThreadFtsWithBodyPageQuery =
-    suspend (
-        Long,
-        String,
-        Long?,
-        Long?,
-        Int?,
-        Boolean,
-        List<Int>,
-        Boolean,
-        Boolean,
-        Boolean,
-        String?,
-        Boolean?,
-        Boolean,
-        Boolean,
-        String?,
-        String?,
-        Boolean,
-        Long?,
-        Long,
-        Int,
-    ) -> List<ProviderBackedSearchRow>
-
 private typealias ThreadFilteredWithBodyPageQuery =
     suspend (
         Long,
@@ -3564,6 +3741,8 @@ private typealias ThreadFilteredWithBodyPageQuery =
         Int?,
         Boolean,
         List<Int>,
+        Boolean,
+        List<String>,
         Boolean,
         Boolean,
         Boolean,
@@ -3589,6 +3768,8 @@ private typealias ThreadsBatchFtsWithBodyQuery =
         Boolean,
         List<Int>,
         Boolean,
+        List<String>,
+        Boolean,
         Boolean,
         Boolean,
         String?,
@@ -3609,6 +3790,8 @@ private typealias ThreadsBatchFilteredWithBodyQuery =
         Int?,
         Boolean,
         List<Int>,
+        Boolean,
+        List<String>,
         Boolean,
         Boolean,
         Boolean,

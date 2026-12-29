@@ -93,6 +93,16 @@ class VaultPreRegisteredContactsStore
                 .map { entity -> decodeContacts(entity?.metadataValue) }
                 .distinctUntilChanged()
 
+        /**
+         * Observes normalized addresses for all pre-registered Private Vault contacts using strict
+         * JSON decoding so fail-closed privacy/security observers detect malformed metadata.
+         */
+        fun observeNormalizedAddressesStrict(): Flow<Set<String>> =
+            appMetadataDao
+                .observeByKey(KEY_VAULT_PRE_REGISTERED_CONTACTS)
+                .map { entity -> decodeNormalizedAddressesStrict(entity?.metadataValue) }
+                .distinctUntilChanged()
+
         suspend fun getContacts(): List<VaultPreRegisteredContact> =
             decodeContacts(appMetadataDao.getByKey(KEY_VAULT_PRE_REGISTERED_CONTACTS)?.metadataValue)
 
