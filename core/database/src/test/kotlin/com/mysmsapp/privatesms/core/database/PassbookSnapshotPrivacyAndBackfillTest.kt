@@ -142,6 +142,12 @@ class PassbookSnapshotPrivacyAndBackfillTest {
             assertEquals(listOf("sms:201"), repository.getAllMessagesSnapshot().map { it.smsId })
             assertEquals(listOf("sms:201"), repository.getRecentMessagesSnapshot(10).map { it.smsId })
             assertEquals(listOf("sms:201"), repository.getFinancialEligibleMessagesSnapshot().map { it.smsId })
+            assertEquals(
+                listOf("sms:201"),
+                repository
+                    .getFinancialEligibleMessagesByIds(listOf("sms:201", "sms:202", "sms:203"))
+                    .map { it.smsId },
+            )
             assertEquals(listOf("AD-HDFCBK-T"), repository.getDistinctSenderAddresses())
             assertEquals(
                 listOf("sms:201"),
@@ -173,6 +179,7 @@ class PassbookSnapshotPrivacyAndBackfillTest {
             assertTrue(repository.getAllMessagesSnapshot().isEmpty())
             assertTrue(repository.getRecentMessagesSnapshot(25).isEmpty())
             assertTrue(repository.getFinancialEligibleMessagesSnapshot().isEmpty())
+            assertTrue(repository.getFinancialEligibleMessagesByIds(listOf("sms:301")).isEmpty())
             assertTrue(repository.getDistinctSenderAddresses().isEmpty())
             assertTrue(repository.getMessagesBySenders(listOf("AD-HDFCBK-T")).isEmpty())
 

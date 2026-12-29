@@ -755,83 +755,83 @@ class BoundedMessageQueryDaoTest {
 
             // Mid-word numeric substring
             val numericHits =
-                dao.searchProviderBackedSubstringForThreadIdPage(
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
                     likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567"),
                     threadId = targetThreadId,
                     limit = 50,
                 )
-            assertEquals(listOf(101L), numericHits.map { it.providerMessageId })
-            assertTrue(numericHits.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+            assertEquals(listOf(101L), numericHits.map { it.meta.providerMessageId })
+            assertTrue(numericHits.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
 
             // Currency symbols
             assertEquals(
                 listOf(101L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("$50"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
             assertEquals(
                 listOf(102L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("₹500"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
 
             // Escaped SQL wildcards: %, _, \
             assertEquals(
                 listOf(103L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("50%"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
             assertEquals(
                 listOf(105L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("user_id"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
             assertEquals(
                 listOf(107L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("C:\\temp"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
 
             // Searches full searchable_body even when preview_summary is truncated
             assertEquals(
                 listOf(109L),
                 dao
-                    .searchProviderBackedSubstringForThreadIdPage(
+                    .searchProviderBackedFilteredSubstringForThreadIdPage(
                         likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("9876"),
                         threadId = targetThreadId,
                         limit = 50,
-                    ).map { it.providerMessageId },
+                    ).map { it.meta.providerMessageId },
             )
 
             // Address-only thread lookup (threadId <= 0) with normalized address
             val addressOnlyHits =
-                dao.searchProviderBackedSubstringForAddressPage(
+                dao.searchProviderBackedFilteredSubstringForAddressPage(
                     likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567"),
                     normalizedAddress = "+15552345678",
                     limit = 50,
                 )
-            assertEquals(listOf(101L), addressOnlyHits.map { it.providerMessageId })
-            assertTrue(addressOnlyHits.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+            assertEquals(listOf(101L), addressOnlyHits.map { it.meta.providerMessageId })
+            assertTrue(addressOnlyHits.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
         }
 
     @Test
@@ -877,36 +877,40 @@ class BoundedMessageQueryDaoTest {
             val dao = db.boundedMessageQueryDao()
             val pattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567")
 
-            val page1 = dao.searchProviderBackedSubstringForThreadIdPage(likePattern = pattern, threadId = threadId, limit = 2)
-            assertEquals(listOf(5L, 4L), page1.map { it.providerMessageId })
+            val page1 = dao.searchProviderBackedFilteredSubstringForThreadIdPage(likePattern = pattern, threadId = threadId, limit = 2)
+            assertEquals(listOf(5L, 4L), page1.map { it.meta.providerMessageId })
 
             val page2 =
-                dao.searchProviderBackedSubstringForThreadIdPage(
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
                     likePattern = pattern,
                     threadId = threadId,
-                    cursorTimestampMillis = page1.last().timestampMillis,
-                    cursorMessageMetaId = page1.last().messageMetaId,
+                    cursorTimestampMillis = page1.last().meta.timestampMillis,
+                    cursorMessageMetaId = page1.last().meta.messageMetaId,
                     limit = 2,
                 )
-            assertEquals(listOf(3L, 2L), page2.map { it.providerMessageId })
+            assertEquals(listOf(3L, 2L), page2.map { it.meta.providerMessageId })
 
             val page3 =
-                dao.searchProviderBackedSubstringForThreadIdPage(
+                dao.searchProviderBackedFilteredSubstringForThreadIdPage(
                     likePattern = pattern,
                     threadId = threadId,
-                    cursorTimestampMillis = page2.last().timestampMillis,
-                    cursorMessageMetaId = page2.last().messageMetaId,
+                    cursorTimestampMillis = page2.last().meta.timestampMillis,
+                    cursorMessageMetaId = page2.last().meta.messageMetaId,
                     limit = 2,
                 )
-            assertEquals(listOf(1L), page3.map { it.providerMessageId })
+            assertEquals(listOf(1L), page3.map { it.meta.providerMessageId })
 
             // Verify EXPLAIN QUERY PLAN uses (thread_id, storage_state) index without full table scan
             val sqliteDb = db.openHelper.readableDatabase
             val explainSql =
                 "EXPLAIN QUERY PLAN " +
-                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL
+                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL
                         .replace(":threadId", "55")
                         .replace(":likePattern", "'%4567%'")
+                        .replace(":isOutbound", "NULL")
+                        .replace(":senderNormalizedAddress", "NULL")
+                        .replace(":minTimestampMillis", "NULL")
+                        .replace(":maxTimestampMillis", "NULL")
                         .replace(":cursorTimestampMillis", "NULL")
                         .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
                         .replace(":limit", "200")

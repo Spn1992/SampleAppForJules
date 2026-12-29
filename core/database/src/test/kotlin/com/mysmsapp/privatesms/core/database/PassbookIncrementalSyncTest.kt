@@ -13,8 +13,10 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -616,6 +618,111 @@ class PassbookIncrementalSyncTest {
             assertEquals("Existing account balance must be preserved", 500_000L, persisted.reportedBalancePaise)
             assertEquals("Existing account lastSmsTimestampMillis must not regress", t2, persisted.lastSmsTimestampMillis)
             assertEquals("Existing account lastSmsId must be preserved", "sms:2", persisted.lastSmsId)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `applyAddedEligibleSms with wired VaultMembershipResolver ignores vaulted senders without tombstones and persists public SMS`() =
+        runTest {
+            val baseTime = 1_764_500_000_000L
+            val vaultResolver =
+                VaultMembershipResolver(
+                    vaultTrashDao = database.vaultTrashDao(),
+                    appMetadataDao = database.appMetadataDao(),
+                )
+            val vaultAwareRepo =
+                OfflinePassbookRepository(
+                    dao = database.passbookDao(),
+                    vaultMembershipResolver = vaultResolver,
+                )
+            val coordinator =
+                PassbookIncrementalDeltaCoordinator(
+                    passbookRepository = vaultAwareRepo,
+                    ledgerEngine = PassbookLedgerEngine(),
+                )
+
+            val vaultedThreadSender = "+91 98765 43210"
+            val preRegVaultSender = "+91 91234 56789"
+            val publicBankSender = "AD-HDFCBK-T"
+
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:501",
+                        senderAddress = vaultedThreadSender,
+                        previewBody = "Rs. 900.00 debited from HDFC Bank A/c XX4321 to MerchantA Ref 532100005001",
+                        timestampEpochMillis = baseTime + 1_000L,
+                        simSlot = 0,
+                        category = "TRANSACTIONS",
+                        createdAt = baseTime + 1_000L,
+                        updatedAt = baseTime + 1_000L,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:502",
+                        senderAddress = preRegVaultSender,
+                        previewBody = "Rs. 750.00 debited from HDFC Bank A/c XX6789 to MerchantB Ref 532100005002",
+                        timestampEpochMillis = baseTime + 2_000L,
+                        simSlot = 0,
+                        category = "TRANSACTIONS",
+                        createdAt = baseTime + 2_000L,
+                        updatedAt = baseTime + 2_000L,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:503",
+                        senderAddress = publicBankSender,
+                        previewBody = "Rs. 500.00 debited from HDFC Bank A/c XX1234 to StoreC Ref 532100005003",
+                        timestampEpochMillis = baseTime + 3_000L,
+                        simSlot = 0,
+                        category = "TRANSACTIONS",
+                        createdAt = baseTime + 3_000L,
+                        updatedAt = baseTime + 3_000L,
+                    ),
+                ),
+            )
+            database.classificationAuditDao().upsertAll(
+                listOf(
+                    auditRecord("sms:501", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("sms:502", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                    auditRecord("sms:503", passbookEligible = true, phishingFlagged = false, evaluatedAt = baseTime),
+                ),
+            )
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize(vaultedThreadSender),
+                    lockedAtMillis = baseTime,
+                ),
+            )
+            val preRegStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+            assertTrue(
+                preRegStore
+                    .registerContact(
+                        rawAddress = preRegVaultSender,
+                        displayName = "Vault Contact",
+                        nowMillis = baseTime,
+                    ).isSuccess,
+            )
+
+            // Vaulted-only batch without tombstones must return NoOp and persist nothing.
+            val vaultedOnlyResult =
+                coordinator.applyAddedEligibleSms(
+                    addedSmsIds = listOf("sms:501", "sms:502"),
+                    existingAccounts = emptyList(),
+                    nowMs = baseTime + 10_000L,
+                )
+            assertEquals(PassbookIncrementalDeltaResult.NoOp, vaultedOnlyResult)
+            assertTrue(database.passbookDao().getTransactionsSnapshot().isEmpty())
+
+            // Mixed batch must ignore both vaulted senders while persisting the public financial SMS.
+            val mixedResult =
+                coordinator.applyAddedEligibleSms(
+                    addedSmsIds = listOf("sms:501", "sms:502", "sms:503"),
+                    existingAccounts = emptyList(),
+                    nowMs = baseTime + 20_000L,
+                )
+            assertTrue("Expected Applied result for mixed batch, got $mixedResult", mixedResult is PassbookIncrementalDeltaResult.Applied)
+            val persistedTxns = database.passbookDao().getTransactionsSnapshot()
+            assertEquals(listOf("sms:503"), persistedTxns.map { it.sourceSmsId })
         }
 
     private fun smsMeta(

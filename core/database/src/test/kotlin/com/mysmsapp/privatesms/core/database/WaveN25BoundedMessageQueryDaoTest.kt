@@ -107,15 +107,21 @@ class WaveN25BoundedMessageQueryDaoTest {
             )
 
             // Reconcile mms 101 after deleting its last binary attachment (caption remains)
-            dao.updateProviderBackedMmsMetaAndFts(
-                messageMetaId = mmsWithAttachmentId,
-                attachmentCount = 0,
-                mmsPhotoCount = 0,
-                previewSummary = "Updated caption invoice",
-                senderAddress = "+15551112222",
-                displayTitle = "Alice",
-                searchableBody = "Updated caption invoice",
-                updatedAtMillis = now + 5_000L,
+            dao.reconcileProviderBackedMmsBatch(
+                deletedMessageMetaIds = emptyList(),
+                retainedUpdates =
+                    listOf(
+                        ProviderBackedMmsReconciliationUpdate(
+                            messageMetaId = mmsWithAttachmentId,
+                            attachmentCount = 0,
+                            mmsPhotoCount = 0,
+                            previewSummary = "Updated caption invoice",
+                            senderAddress = "+15551112222",
+                            displayTitle = "Alice",
+                            searchableBody = "Updated caption invoice",
+                            updatedAtMillis = now + 5_000L,
+                        ),
+                    ),
             )
             assertTrue(dao.queryProviderBackedFilteredPage(attachmentsOnly = true, limit = 50).isEmpty())
             val updatedRow =
@@ -125,7 +131,10 @@ class WaveN25BoundedMessageQueryDaoTest {
             assertEquals("Updated caption invoice", updatedRow.previewSummary)
 
             // Prune deleted empty parent MMS row (102)
-            dao.deleteProviderBackedMmsMetaAndFts(mmsWithoutAttachmentId)
+            dao.reconcileProviderBackedMmsBatch(
+                deletedMessageMetaIds = listOf(mmsWithoutAttachmentId),
+                retainedUpdates = emptyList(),
+            )
             val remainingFts = dao.searchProviderBackedFtsPage(ftsQuery = "invoice*", limit = 50)
             assertEquals(listOf(101L), remainingFts.map { it.providerMessageId })
         }

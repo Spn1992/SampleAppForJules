@@ -130,9 +130,13 @@ class NormalizedAddressMigration34To35Test {
             val substringPlan =
                 explainQueryPlan(
                     sqliteDb,
-                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL
+                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL
                         .replace(":normalizedAddress", "'+919876543210'")
                         .replace(":likePattern", "'%invoice%'")
+                        .replace(":isOutbound", "NULL")
+                        .replace(":senderNormalizedAddress", "NULL")
+                        .replace(":minTimestampMillis", "NULL")
+                        .replace(":maxTimestampMillis", "NULL")
                         .replace(":cursorTimestampMillis", "NULL")
                         .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
                         .replace(":limit", "50"),
@@ -149,11 +153,11 @@ class NormalizedAddressMigration34To35Test {
             )
 
             assertTrue(
-                "SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL must use $COMPOSITE_INDEX_NAME:\n$substringPlan",
+                "SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL must use $COMPOSITE_INDEX_NAME:\n$substringPlan",
                 substringPlan.contains(COMPOSITE_INDEX_NAME, ignoreCase = true),
             )
             assertFalse(
-                "SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL must not scan message_meta or use temp B-tree:\n$substringPlan",
+                "SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_ADDRESS_PAGE_SQL must not scan message_meta or use temp B-tree:\n$substringPlan",
                 substringPlan.contains("SCAN m", ignoreCase = true) ||
                     substringPlan.contains("SCAN message_meta", ignoreCase = true) ||
                     substringPlan.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true),
@@ -225,29 +229,29 @@ class NormalizedAddressMigration34To35Test {
 
             val pattern = BoundedMessageQueryDao.buildEscapedLikePattern("invoice")
             val page1 =
-                dao.searchProviderBackedSubstringForAddressPage(
+                dao.searchProviderBackedFilteredSubstringForAddressPage(
                     likePattern = pattern,
                     normalizedAddress = targetNormalized,
                     limit = 2,
                 )
-            assertEquals(listOf(103L, 102L), page1.map { it.providerMessageId })
-            assertTrue(page1.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+            assertEquals(listOf(103L, 102L), page1.map { it.meta.providerMessageId })
+            assertTrue(page1.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
 
             val page2 =
-                dao.searchProviderBackedSubstringForAddressPage(
+                dao.searchProviderBackedFilteredSubstringForAddressPage(
                     likePattern = pattern,
                     normalizedAddress = targetNormalized,
-                    cursorTimestampMillis = page1.last().timestampMillis,
-                    cursorMessageMetaId = page1.last().messageMetaId,
+                    cursorTimestampMillis = page1.last().meta.timestampMillis,
+                    cursorMessageMetaId = page1.last().meta.messageMetaId,
                     limit = 2,
                 )
-            assertEquals(listOf(101L), page2.map { it.providerMessageId })
-            assertTrue(page2.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+            assertEquals(listOf(101L), page2.map { it.meta.providerMessageId })
+            assertTrue(page2.all { it.meta.storageState == MessageStorageState.PROVIDER_BACKED })
 
             // Empty normalizedAddress must return empty and false even if placeholder rows exist.
             assertTrue(
                 dao
-                    .searchProviderBackedSubstringForAddressPage(
+                    .searchProviderBackedFilteredSubstringForAddressPage(
                         likePattern = pattern,
                         normalizedAddress = "",
                         limit = 10,

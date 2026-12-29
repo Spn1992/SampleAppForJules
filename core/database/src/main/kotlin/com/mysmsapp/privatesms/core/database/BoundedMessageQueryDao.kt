@@ -69,25 +69,6 @@ data class ProviderBackedMmsReconciliationUpdate(
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface BoundedMessageQueryDao {
-    @Query(SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
-    suspend fun searchProviderBackedSubstringForThreadIdPage(
-        likePattern: String,
-        threadId: Long,
-        cursorTimestampMillis: Long? = null,
-        cursorMessageMetaId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<MessageMetaEntity>
-
-    @Query(SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL)
-    @Suppress("LongParameterList")
-    suspend fun searchProviderBackedSubstringForAddressPage(
-        likePattern: String,
-        normalizedAddress: String,
-        cursorTimestampMillis: Long? = null,
-        cursorMessageMetaId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<MessageMetaEntity>
-
     @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
@@ -153,16 +134,10 @@ interface BoundedMessageQueryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFtsEntries(entries: List<MessageSearchFtsEntity>)
 
-    @Query("DELETE FROM message_meta WHERE message_meta_id = :messageMetaId AND storage_state = 'PROVIDER_BACKED'")
-    suspend fun deleteProviderBackedMessageMetaById(messageMetaId: Long)
-
     @Query(
         "DELETE FROM message_meta WHERE message_meta_id IN (:messageMetaIds) AND storage_state = 'PROVIDER_BACKED'",
     )
     suspend fun deleteProviderBackedMessageMetaByIdsChunk(messageMetaIds: List<Long>)
-
-    @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
-    suspend fun deleteFtsEntryById(messageMetaId: Long)
 
     @Query("DELETE FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
     suspend fun deleteFtsEntriesByIdsChunk(messageMetaIds: List<Long>)
@@ -200,41 +175,6 @@ interface BoundedMessageQueryDao {
             }
             upsertFtsEntries(ftsEntries)
         }
-    }
-
-    @Transaction
-    @Suppress("LongParameterList")
-    suspend fun updateProviderBackedMmsMetaAndFts(
-        messageMetaId: Long,
-        attachmentCount: Int,
-        mmsPhotoCount: Int,
-        previewSummary: String,
-        senderAddress: String,
-        displayTitle: String,
-        searchableBody: String,
-        updatedAtMillis: Long,
-    ) {
-        updateProviderBackedMmsMetadata(
-            messageMetaId = messageMetaId,
-            attachmentCount = attachmentCount,
-            mmsPhotoCount = mmsPhotoCount,
-            previewSummary = previewSummary,
-            updatedAtMillis = updatedAtMillis,
-        )
-        upsertFtsEntry(
-            MessageSearchFtsEntity(
-                rowId = messageMetaId,
-                senderAddress = senderAddress,
-                displayTitle = displayTitle,
-                searchableBody = searchableBody,
-            ),
-        )
-    }
-
-    @Transaction
-    suspend fun deleteProviderBackedMmsMetaAndFts(messageMetaId: Long) {
-        deleteProviderBackedMessageMetaById(messageMetaId)
-        deleteFtsEntryById(messageMetaId)
     }
 
     @Query(SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL)
@@ -1426,41 +1366,6 @@ interface BoundedMessageQueryDao {
               AND :normalizedAddress != ''
               AND timestamp_millis < :beforeTimestampMillis
         )
-        """
-
-        internal const val SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL =
-            """
-        SELECT m.*
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.thread_id = :threadId
-          AND m.storage_state = 'PROVIDER_BACKED'
-          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
-          AND (
-              :cursorTimestampMillis IS NULL
-              OR m.timestamp_millis < :cursorTimestampMillis
-              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
-          )
-        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
-        LIMIT :limit
-        """
-
-        internal const val SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_ADDRESS_PAGE_SQL =
-            """
-        SELECT m.*
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.normalized_address = :normalizedAddress
-          AND :normalizedAddress != ''
-          AND COALESCE(fts.searchable_body, m.preview_summary) LIKE :likePattern ESCAPE '\' COLLATE NOCASE
-          AND (
-              :cursorTimestampMillis IS NULL
-              OR m.timestamp_millis < :cursorTimestampMillis
-              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
-          )
-        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
-        LIMIT :limit
         """
 
         internal const val SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL =

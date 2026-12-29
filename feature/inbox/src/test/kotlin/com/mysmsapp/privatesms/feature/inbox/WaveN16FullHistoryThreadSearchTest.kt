@@ -1395,46 +1395,6 @@ class WaveN16FullHistoryThreadSearchTest {
         var olderCheckCalls: Int = 0
             private set
 
-        override suspend fun searchProviderBackedSubstringForThreadIdPage(
-            likePattern: String,
-            threadId: Long,
-            cursorTimestampMillis: Long?,
-            cursorMessageMetaId: Long,
-            limit: Int,
-        ): List<MessageMetaEntity> {
-            threadFtsQueryCalls++
-            val result =
-                delegate.searchProviderBackedSubstringForThreadIdPage(
-                    likePattern = likePattern,
-                    threadId = threadId,
-                    cursorTimestampMillis = cursorTimestampMillis,
-                    cursorMessageMetaId = cursorMessageMetaId,
-                    limit = limit,
-                )
-            threadFtsRowsFetched += result.size
-            return result
-        }
-
-        override suspend fun searchProviderBackedSubstringForAddressPage(
-            likePattern: String,
-            normalizedAddress: String,
-            cursorTimestampMillis: Long?,
-            cursorMessageMetaId: Long,
-            limit: Int,
-        ): List<MessageMetaEntity> {
-            threadFtsQueryCalls++
-            val result =
-                delegate.searchProviderBackedSubstringForAddressPage(
-                    likePattern = likePattern,
-                    normalizedAddress = normalizedAddress,
-                    cursorTimestampMillis = cursorTimestampMillis,
-                    cursorMessageMetaId = cursorMessageMetaId,
-                    limit = limit,
-                )
-            threadFtsRowsFetched += result.size
-            return result
-        }
-
         override suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
             likePattern: String?,
             threadId: Long,

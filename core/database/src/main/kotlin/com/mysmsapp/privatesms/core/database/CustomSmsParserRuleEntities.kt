@@ -187,15 +187,6 @@ interface CustomSmsParserRuleDao {
     @Query(
         """
         SELECT * FROM custom_sms_parser_rules
-        WHERE enabled = 1
-        ORDER BY updated_at_epoch_millis DESC, rule_id ASC
-        """,
-    )
-    fun observeEnabled(): Flow<List<CustomSmsParserRuleEntity>>
-
-    @Query(
-        """
-        SELECT * FROM custom_sms_parser_rules
         ORDER BY updated_at_epoch_millis DESC, rule_id ASC
         """,
     )
@@ -279,9 +270,6 @@ class CustomSmsParserRuleRepository {
 
     fun observeAllRules(): Flow<List<CustomSmsParserRule>> =
         dao.observeAll().distinctUntilChanged().map { list -> list.map { it.toDomain() } }
-
-    fun observeEnabledRules(): Flow<List<CustomSmsParserRule>> =
-        dao.observeEnabled().distinctUntilChanged().map { list -> list.map { it.toDomain() } }
 
     suspend fun getAllRulesSnapshot(): List<CustomSmsParserRule> = dao.getAllSnapshot().map { it.toDomain() }
 

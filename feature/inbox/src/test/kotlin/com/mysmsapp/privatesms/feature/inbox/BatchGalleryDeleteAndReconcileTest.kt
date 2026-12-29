@@ -498,7 +498,10 @@ class BatchGalleryDeleteAndReconcileTest {
         for (i in 0 until count) {
             ipcCalls.incrementAndGet() // part delete
             ipcCalls.incrementAndGet() // orphaned parent delete
-            db.boundedMessageQueryDao().deleteProviderBackedMmsMetaAndFts(metaIds[i])
+            db.boundedMessageQueryDao().reconcileProviderBackedMmsBatch(
+                deletedMessageMetaIds = listOf(metaIds[i]),
+                retainedUpdates = emptyList(),
+            )
         }
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
         return BenchmarkStats(
