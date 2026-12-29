@@ -6,6 +6,9 @@ import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -458,7 +462,17 @@ class PrivateVaultThreadGalleryTest {
         composeRule.onNodeWithTag("vault_gallery_search_field").performTextInput("does-not-exist")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_gallery_filter_count").assertTextContains("0 of 2", substring = true)
-        composeRule.onNodeWithTag("vault_gallery_filtered_empty").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("vault_gallery_filtered_empty")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        composeRule
+            .onNodeWithText("No matching items")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("vault_gallery_clear_search_btn")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
 
         composeRule.onNodeWithTag("vault_gallery_clear_search_btn").performClick()
         composeRule.waitForIdle()
