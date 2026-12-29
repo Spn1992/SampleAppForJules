@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -46,6 +44,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 
@@ -155,14 +154,7 @@ fun DefaultSmsRoleBanner(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = toggleLabel,
-                                    onClick = { isExpanded = !isExpanded },
-                                ),
+                        modifier = Modifier.heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -205,6 +197,7 @@ fun DefaultSmsRoleBanner(
                             modifier =
                                 Modifier
                                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .disclosureState(isExpanded)
                                     .testTag("role_banner_offboarding_toggle_btn"),
                         ) {
                             Icon(

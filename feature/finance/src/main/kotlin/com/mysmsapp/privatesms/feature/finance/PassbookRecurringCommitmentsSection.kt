@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlin.math.abs
 
@@ -185,6 +186,7 @@ internal fun PassbookRecurringBillsCard(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
+                                    .disclosureState(isExpanded)
                                     .testTag(PassbookAnalyticsTestTags.RECURRING_BILLS_EXPAND_TOGGLE),
                         ) {
                             Text(

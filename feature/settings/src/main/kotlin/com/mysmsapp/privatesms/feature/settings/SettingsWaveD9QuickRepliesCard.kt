@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerContent
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerCopy
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerTags
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 /**
@@ -171,6 +172,7 @@ internal fun SettingsCustomQuickRepliesCard(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .disclosureState(isManagerExpanded)
                             .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_MANAGE_BUTTON),
                     shape = CircleShape,
                 ) {

@@ -1053,6 +1053,7 @@ private fun PassbookSavingsGoalContributionHistorySection(
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
+                        .disclosureState(showAllContributions)
                         .testTag(PassbookSavingsGoalsTestTags.CONTRIBUTION_HISTORY_TOGGLE),
             ) {
                 Text(

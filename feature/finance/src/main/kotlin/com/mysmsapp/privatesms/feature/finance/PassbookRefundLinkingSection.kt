@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 
@@ -448,6 +449,7 @@ private fun ManualRefundPickerBlock(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .disclosureState(expanded)
                 .testTag(PassbookRefundLinkingTestTags.MANUAL_PICKER_TOGGLE),
     ) {
         Text(
