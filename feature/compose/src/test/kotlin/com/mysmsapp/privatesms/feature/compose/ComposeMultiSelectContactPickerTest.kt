@@ -1,10 +1,18 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.ContactsContract
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -25,6 +33,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -41,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -303,9 +313,194 @@ class ComposeMultiSelectContactPickerTest {
         )
     }
 
+    @Test
+    fun composeRoute_permissionDenied_systemPickerLaunchesPhoneContentTypeAndInsertsRecipient() {
+        val pickedPhoneUri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, "501")
+        val viewModel =
+            createViewModel(
+                granted = false,
+                contacts = emptyList(),
+                pickedUriResolver = { uri ->
+                    if (uri == pickedPhoneUri) {
+                        listOf(ContactSummary("Meera Nair", "+91 98112 77320", phoneTypeLabel = "Mobile", lookupKey = "k-meera"))
+                    } else {
+                        emptyList()
+                    }
+                },
+            )
+        var launchedIntent: Intent? = null
+        var pendingRequestCode: Int? = null
+        val registry =
+            object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    launchedIntent = contract.createIntent(ApplicationProvider.getApplicationContext(), input)
+                    pendingRequestCode = requestCode
+                }
+            }
+        val registryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                MySmsTheme {
+                    ComposeRoute(viewModel = viewModel, onBackClick = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(Intent.ACTION_PICK, launchedIntent?.action)
+        assertEquals(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE, launchedIntent?.type)
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertDoesNotExist()
+
+        val parsedUri = PickPhoneDataUriContract().parseResult(Activity.RESULT_OK, Intent().setData(pickedPhoneUri))
+        assertEquals(pickedPhoneUri, parsedUri)
+        registry.dispatchResult(requireNotNull(pendingRequestCode), parsedUri)
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf("+91 98112 77320"),
+            viewModel.uiState.value.selectedRecipients
+                .map { it.phoneNumber },
+        )
+        assertEquals(
+            listOf("Meera Nair"),
+            viewModel.uiState.value.selectedRecipients
+                .map { it.displayName },
+        )
+        assertNull(viewModel.uiState.value.statusText)
+    }
+
+    @Test
+    fun composeRoute_systemPickerFallback_cancelAndActivityNotFound_failSafely() {
+        val viewModel = createViewModel(granted = false, contacts = emptyList())
+        var throwActivityNotFound = false
+        var pendingRequestCode: Int? = null
+        val registry =
+            object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    if (throwActivityNotFound) {
+                        throw ActivityNotFoundException("No contacts picker installed")
+                    }
+                    pendingRequestCode = requestCode
+                }
+            }
+        val registryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                MySmsTheme {
+                    ComposeRoute(viewModel = viewModel, onBackClick = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON).performClick()
+        composeRule.waitForIdle()
+        val cancelledUri =
+            PickPhoneDataUriContract().parseResult(
+                Activity.RESULT_CANCELED,
+                Intent().setData(Uri.parse("content://ignored")),
+            )
+        assertNull(cancelledUri)
+        registry.dispatchResult(requireNotNull(pendingRequestCode), cancelledUri)
+        composeRule.waitForIdle()
+        assertTrue(
+            viewModel.uiState.value.selectedRecipients
+                .isEmpty(),
+        )
+        assertNull(viewModel.uiState.value.statusText)
+
+        throwActivityNotFound = true
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertDoesNotExist()
+        assertTrue(
+            viewModel.uiState.value.selectedRecipients
+                .isEmpty(),
+        )
+        assertNull(viewModel.uiState.value.statusText)
+    }
+
+    @Test
+    fun composeRoute_midSessionPermissionRevocation_keepsSystemPickerFallbackVisible() {
+        var permissionGranted = true
+        val viewModel =
+            createViewModel(
+                granted = true,
+                contacts = emptyList(),
+                hasReadContactsPermissionProvider = { permissionGranted },
+            )
+        var launchedIntent: Intent? = null
+        val registry =
+            object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    launchedIntent = contract.createIntent(ApplicationProvider.getApplicationContext(), input)
+                }
+            }
+        val registryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                MySmsTheme {
+                    ComposeRoute(viewModel = viewModel, onBackClick = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(viewModel.uiState.value.hasReadContactsPermission)
+
+        // Revoke READ_CONTACTS mid-session while uiState still reflects the stale granted flag
+        permissionGranted = false
+        composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_PERMISSION_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(Intent.ACTION_PICK, launchedIntent?.action)
+        assertEquals(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE, launchedIntent?.type)
+    }
+
     private fun createViewModel(
         granted: Boolean,
         contacts: List<ContactSummary>,
+        hasReadContactsPermissionProvider: () -> Boolean = { granted },
+        pickedUriResolver: (Uri) -> List<ContactSummary> = { emptyList() },
     ): ComposeViewModel {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val custody =
@@ -367,18 +562,19 @@ class ComposeMultiSelectContactPickerTest {
             )
         val resolver =
             object : ContactsResolver {
-                override fun hasReadContactsPermission(): Boolean = granted
+                override fun hasReadContactsPermission(): Boolean = hasReadContactsPermissionProvider()
 
                 override fun lookupByPhoneNumber(address: String): ContactSummary? = null
 
                 override fun searchContacts(
                     query: String,
                     limit: Int,
-                ): List<ContactSummary> = if (granted) contacts.take(limit) else emptyList()
+                ): List<ContactSummary> = if (hasReadContactsPermission()) contacts.take(limit) else emptyList()
 
-                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = pickedUriResolver(contactUri)
 
-                override fun listAllContacts(limit: Int): List<ContactSummary> = if (granted) contacts.take(limit) else emptyList()
+                override fun listAllContacts(limit: Int): List<ContactSummary> =
+                    if (hasReadContactsPermission()) contacts.take(limit) else emptyList()
             }
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),

@@ -247,6 +247,44 @@ class ContactsResolverTest {
     }
 
     @Test
+    fun `resolveContactFromPickedUri resolves direct phone data URI without READ_CONTACTS permission`() {
+        shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
+        contactsProvider.phoneRows +=
+            listOf(
+                FakeContactRow(
+                    contactId = "301",
+                    displayName = "Meera Nair",
+                    number = "+91 98112 77320",
+                    photoUri = "content://photo/301",
+                    type = ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                    lookupKey = "k-301",
+                    dataId = "501",
+                ),
+                FakeContactRow(
+                    contactId = "301",
+                    displayName = "Meera Nair",
+                    number = "+91 98112 00099",
+                    photoUri = "content://photo/301",
+                    type = ContactsContract.CommonDataKinds.Phone.TYPE_WORK,
+                    lookupKey = "k-301",
+                    dataId = "502",
+                ),
+            )
+
+        val phoneDataUri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, "501")
+        val resolved = resolver.resolveContactFromPickedUri(phoneDataUri)
+        assertEquals(1, resolved.size)
+        assertEquals("Meera Nair", resolved.single().displayName)
+        assertEquals("+91 98112 77320", resolved.single().phoneNumber)
+        assertEquals("content://photo/301", resolved.single().photoThumbnailUri)
+        assertEquals("k-301", resolved.single().lookupKey)
+
+        // Contact-level URI still returns empty when READ_CONTACTS is denied
+        val contactUri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, "301")
+        assertTrue(resolver.resolveContactFromPickedUri(contactUri).isEmpty())
+    }
+
+    @Test
     fun `ContactSummary formatAsPlainText formats display name and number and handles blank names`() {
         assertEquals(
             "Ananya Sharma: +91 98201 44510",
@@ -381,6 +419,7 @@ class ContactsResolverTest {
         val photoUri: String?,
         val type: Int,
         val lookupKey: String,
+        val dataId: String? = null,
     )
 
     data class FakeGroupRow(
@@ -423,7 +462,7 @@ class ContactsResolverTest {
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI
                         .toString(),
                 ) ->
-                    queryPhoneData(selection, selectionArgs)
+                    queryPhoneData(uri, selection, selectionArgs)
                 uriStr.startsWith(ContactsContract.Data.CONTENT_URI.toString()) ->
                     queryGroupMembershipData(selectionArgs)
                 uriStr.startsWith(ContactsContract.Contacts.CONTENT_URI.toString()) ->
@@ -495,6 +534,7 @@ class ContactsResolverTest {
         }
 
         private fun queryPhoneData(
+            uri: Uri,
             selection: String?,
             selectionArgs: Array<out String>?,
         ): Cursor {
@@ -510,8 +550,10 @@ class ContactsResolverTest {
                         ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
                     ),
                 )
+            val itemDataId = uri.lastPathSegment.takeIf { uri != ContactsContract.CommonDataKinds.Phone.CONTENT_URI }
             val filtered =
                 when {
+                    itemDataId != null -> phoneRows.filter { it.dataId == itemDataId }
                     selection?.contains(ContactsContract.CommonDataKinds.Phone.CONTACT_ID) == true &&
                         !selectionArgs.isNullOrEmpty() -> {
                         val targetIds = selectionArgs.toSet()
