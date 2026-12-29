@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms
 
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.PassbookIncrementalDeltaCoordinator
+import com.mysmsapp.privatesms.core.database.PassbookIncrementalDeltaResult
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
-import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
-import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -35,7 +35,6 @@ import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.time.ZoneId
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -102,6 +101,12 @@ class SqlCipherTelephonySmsBatchIngestor(
         zoneIdProvider = ZoneId::systemDefault,
     )
 
+    private val passbookDeltaCoordinator =
+        PassbookIncrementalDeltaCoordinator(
+            passbookRepository = offlinePassbookRepository,
+            ledgerEngine = ledgerEngine,
+            passbookDao = passbookDao,
+        )
     private val passbookDirty = AtomicBoolean(false)
     private val hasCompletedInitialSnapshot = AtomicBoolean(false)
     private val fullRebuildRequired = AtomicBoolean(false)
@@ -458,82 +463,24 @@ class SqlCipherTelephonySmsBatchIngestor(
         existingAccounts: List<com.mysmsapp.privatesms.core.model.FinancialAccountRef>,
         nowMs: Long,
     ) {
-        val newMessages = offlinePassbookRepository.getFinancialEligibleMessagesByIds(dirtySmsIds)
-        if (newMessages.isEmpty()) return
-
-        val extraction = ledgerEngine.extractDeltaCandidates(newMessages = newMessages, alreadyGated = true)
-        if (extraction.extractedTransactions.isEmpty()) return
-
-        val maxExistingAccountTs = existingAccounts.maxOfOrNull { it.lastSmsTimestampMillis } ?: 0L
-        val maxPersistedTransactionTs =
-            offlinePassbookRepository.getMaxPersistedTransactionTimestampMillis(
-                excludeSourceSmsIds = dirtySmsIds,
-            )
-        if (
-            ledgerEngine.requiresFullRebuildForOutOfOrderDelta(
-                extractedTransactions = extraction.extractedTransactions,
-                persistedAccounts = existingAccounts,
-                maxPersistedTransactionTimestampMillis = maxPersistedTransactionTs,
-            )
+        when (
+            val result =
+                passbookDeltaCoordinator.applyAddedEligibleSms(
+                    addedSmsIds = dirtySmsIds,
+                    existingAccounts = existingAccounts,
+                    nowMs = nowMs,
+                )
         ) {
-            evaluateBudgetAlertsIfApplicable(nowMs, runFullPassbookRebuild(nowMs), dirtySmsIds)
-            return
-        }
-
-        val dirtySmsIdSet = dirtySmsIds.toHashSet()
-        val candidates =
-            loadIncrementalReconciliationCandidates(
-                repository = offlinePassbookRepository,
-                passbookDao = passbookDao,
-                extraction = extraction,
-            ).filter { it.sourceSmsId !in dirtySmsIdSet }
-        val existingAccountTransactions =
-            offlinePassbookRepository
-                .getTransactionsByAccountIds(collectAffectedAccountIds(extraction, candidates))
-                .filter { it.sourceSmsId !in dirtySmsIdSet }
-        val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
-        val referenceTime =
-            computeIncrementalReferenceTime(
-                newMessages = newMessages,
-                maxExistingAccountTs = maxOf(maxExistingAccountTs, maxPersistedTransactionTs),
-                reconciliationCandidates = candidates,
-                existingAccountTransactions = existingAccountTransactions,
-                fallbackNowMs = nowMs,
-            )
-
-        val delta =
-            ledgerEngine.reconcileIncrementalDelta(
-                extractedTransactions = extraction.extractedTransactions,
-                reconciliationCandidates = candidates,
-                existingAccountTransactions = existingAccountTransactions,
-                existingAccounts = existingAccounts,
-                userOverrides = overrides,
-                referenceTimeEpochMillis = referenceTime,
-            )
-        commitIncrementalDeltaOrRebuild(extraction, delta, maxPersistedTransactionTs, dirtySmsIds, nowMs)
-    }
-
-    private suspend fun commitIncrementalDeltaOrRebuild(
-        extraction: com.mysmsapp.privatesms.intelligence.extractors.PassbookDeltaExtraction,
-        delta: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerDelta,
-        maxPersistedTransactionTs: Long,
-        dirtySmsIds: List<String>,
-        nowMs: Long,
-    ) {
-        if (
-            hasUnpairedOutOfOrderBankTransferConflict(
-                extraction = extraction,
-                delta = delta,
-                maxPersistedTransactionTs = maxPersistedTransactionTs,
-                repository = offlinePassbookRepository,
-            )
-        ) {
-            evaluateBudgetAlertsIfApplicable(nowMs, runFullPassbookRebuild(nowMs), dirtySmsIds)
-            return
-        }
-        if (!delta.isEmpty) {
-            persistIncrementalDeltaAndReconcile(delta = delta, nowMs = nowMs)
-            evaluateBudgetAlertsIfApplicable(nowMs, delta.upsertedTransactions, dirtySmsIds)
+            PassbookIncrementalDeltaResult.NoOp -> Unit
+            PassbookIncrementalDeltaResult.RequiresFullRebuild ->
+                evaluateBudgetAlertsIfApplicable(nowMs, runFullPassbookRebuild(nowMs), dirtySmsIds)
+            is PassbookIncrementalDeltaResult.Applied -> {
+                reconcilePaidBillReminders(
+                    settledTransactions = result.delta.upsertedTransactions,
+                    nowMs = nowMs,
+                )
+                evaluateBudgetAlertsIfApplicable(nowMs, result.delta.upsertedTransactions, dirtySmsIds)
+            }
         }
     }
 
@@ -553,26 +500,6 @@ class SqlCipherTelephonySmsBatchIngestor(
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
         }
-    }
-
-    private suspend fun persistIncrementalDeltaAndReconcile(
-        delta: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerDelta,
-        nowMs: Long,
-    ) {
-        offlinePassbookRepository.persistDerivedLedgerDelta(
-            accounts = delta.upsertedAccounts,
-            transactions = delta.upsertedTransactions,
-            reminders = delta.upsertedReminders,
-            deletedTransactionIds = delta.deletedTransactionIds,
-            deletedAccountIds = delta.deletedAccountIds,
-            obsoleteReminderLinkedTransactionIds = delta.obsoleteReminderLinkedTransactionIds,
-            nowMillis = nowMs,
-            pruneHiddenSuppressed = false,
-        )
-        reconcilePaidBillReminders(
-            settledTransactions = delta.upsertedTransactions,
-            nowMs = nowMs,
-        )
     }
 
     private suspend fun reconcilePaidBillReminders(
@@ -712,177 +639,11 @@ private fun resolveCandidateThreadKeysForMessage(msg: IngestedTelephonyMessage):
         includeLowercaseRawSender = false,
     )
 
-private suspend fun loadIncrementalReconciliationCandidates(
-    repository: OfflinePassbookRepository,
-    passbookDao: PassbookDao?,
-    extraction: com.mysmsapp.privatesms.intelligence.extractors.PassbookDeltaExtraction,
-): List<com.mysmsapp.privatesms.core.model.FinancialTransaction> {
-    val rrnCandidates =
-        if (extraction.rrns.isNotEmpty()) {
-            repository.getTransactionsByRrns(extraction.rrns)
-        } else {
-            emptyList()
-        }
-    val transferCandidates =
-        if (extraction.cardBillReceiptTimestampsMillis.isNotEmpty()) {
-            repository.getInternalTransferBankCandidates(
-                deltaTimestampsMillis = extraction.cardBillReceiptTimestampsMillis,
-                counterpartyLast4Values = extraction.cardBillReceiptLast4Values,
-            )
-        } else {
-            emptyList()
-        }
-    val bankSelfTransferCandidates =
-        loadBankSelfTransferWindowCandidates(
-            repository = repository,
-            passbookDao = passbookDao,
-            timestampsMillis = extraction.bankSelfTransferTimestampsMillis,
-        )
-    val reconcilableMandates = repository.getReconcilableUpcomingMandates()
-    return (rrnCandidates + transferCandidates + bankSelfTransferCandidates + reconcilableMandates).distinctBy { it.id }
-}
-
-private suspend fun loadBankSelfTransferWindowCandidates(
-    repository: OfflinePassbookRepository,
-    passbookDao: PassbookDao?,
-    timestampsMillis: List<Long>,
-): List<FinancialTransaction> {
-    if (timestampsMillis.isEmpty()) return emptyList()
-    val windows = mergeCandidateTimeWindows(timestampsMillis, PassbookLedgerEngine.TWENTY_FOUR_HOURS_MS)
-    val byId = LinkedHashMap<String, FinancialTransaction>()
-    for ((minTs, maxTs) in windows) {
-        val rows =
-            if (passbookDao != null) {
-                passbookDao
-                    .getBankSelfTransferCandidatesInWindow(minTs, maxTs)
-                    .map { it.toDomain() }
-            } else {
-                val endExclusive = if (maxTs == Long.MAX_VALUE) Long.MAX_VALUE else maxTs + 1L
-                repository
-                    .observeTransactionsInWindow(minTs, endExclusive)
-                    .first()
-                    .filter { txn ->
-                        txn.state == FinancialTransactionState.POSTED_EXPENSE &&
-                            txn.accountKind == AccountKind.BANK_ACCOUNT &&
-                            txn.pairedSourceSmsId == null
-                    }
-            }
-        for (txn in rows) {
-            byId[txn.id] = txn
-        }
-    }
-    return byId.values.toList()
-}
-
-private suspend fun hasUnpairedOutOfOrderBankTransferConflict(
-    extraction: com.mysmsapp.privatesms.intelligence.extractors.PassbookDeltaExtraction,
-    delta: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerDelta,
-    maxPersistedTransactionTs: Long,
-    repository: OfflinePassbookRepository,
-): Boolean {
-    if (maxPersistedTransactionTs <= 0L || extraction.bankSelfTransferTimestampsMillis.isEmpty()) return false
-    val upsertedById = delta.upsertedTransactions.associateBy { it.id }
-    val unpairedOutOfOrder =
-        extraction.extractedTransactions.filter { txn ->
-            txn.accountKind == AccountKind.BANK_ACCOUNT &&
-                txn.occurredAtEpochMillis <= maxPersistedTransactionTs &&
-                txn.id !in delta.deletedTransactionIds &&
-                (upsertedById[txn.id]?.state ?: txn.state) == FinancialTransactionState.POSTED_EXPENSE
-        }
-    if (unpairedOutOfOrder.isEmpty()) return false
-    val existingPairedTransfers =
-        repository.getInternalTransferBankCandidates(
-            deltaTimestampsMillis = unpairedOutOfOrder.map { it.occurredAtEpochMillis },
-            windowMillis = PassbookLedgerEngine.TWENTY_FOUR_HOURS_MS,
-        )
-    if (existingPairedTransfers.isEmpty()) return false
-    return hasPairedBankTransferConflict(
-        unpairedOutOfOrder = unpairedOutOfOrder,
-        existingPairedTransfers = existingPairedTransfers,
-    )
-}
-
-private data class PairedTransferConflictKey(
-    val amountPaise: Long,
-    val normalizedCurrencyCode: String,
-)
-
 internal fun hasPairedBankTransferConflict(
     unpairedOutOfOrder: List<FinancialTransaction>,
     existingPairedTransfers: List<FinancialTransaction>,
-): Boolean {
-    if (unpairedOutOfOrder.isEmpty() || existingPairedTransfers.isEmpty()) return false
-    val accountIdByKey = buildPairedTransferAccountIndex(existingPairedTransfers)
-    if (accountIdByKey.isEmpty()) return false
-    return unpairedOutOfOrder.any { incoming ->
-        val key = PairedTransferConflictKey(incoming.amountPaise, incoming.currencyCode.uppercase(Locale.ROOT))
-        if (!accountIdByKey.containsKey(key)) {
-            false
-        } else {
-            val storedAccountId = accountIdByKey[key]
-            storedAccountId == null || storedAccountId != incoming.accountId
-        }
-    }
-}
-
-private fun buildPairedTransferAccountIndex(existingPairedTransfers: List<FinancialTransaction>): Map<PairedTransferConflictKey, String?> {
-    val accountIdByKey = HashMap<PairedTransferConflictKey, String?>()
-    for (existing in existingPairedTransfers) {
-        if (existing.pairedSourceSmsId == null) continue
-        val key = PairedTransferConflictKey(existing.amountPaise, existing.currencyCode.uppercase(Locale.ROOT))
-        if (!accountIdByKey.containsKey(key)) {
-            accountIdByKey[key] = existing.accountId
-        } else if (accountIdByKey[key] != existing.accountId) {
-            accountIdByKey[key] = null
-        }
-    }
-    return accountIdByKey
-}
-
-private fun mergeCandidateTimeWindows(
-    timestampsMillis: List<Long>,
-    windowMillis: Long,
-): List<Pair<Long, Long>> {
-    if (timestampsMillis.isEmpty()) return emptyList()
-    val sorted = timestampsMillis.sorted()
-    val merged = ArrayList<Pair<Long, Long>>()
-    for (ts in sorted) {
-        val minTs = if (ts < Long.MIN_VALUE + windowMillis) Long.MIN_VALUE else ts - windowMillis
-        val maxTs = if (ts > Long.MAX_VALUE - windowMillis) Long.MAX_VALUE else ts + windowMillis
-        if (merged.isEmpty() || minTs > merged.last().second) {
-            merged.add(minTs to maxTs)
-        } else {
-            val prev = merged.removeAt(merged.lastIndex)
-            merged.add(prev.first to maxOf(prev.second, maxTs))
-        }
-    }
-    return merged
-}
-
-private fun collectAffectedAccountIds(
-    extraction: com.mysmsapp.privatesms.intelligence.extractors.PassbookDeltaExtraction,
-    candidates: List<com.mysmsapp.privatesms.core.model.FinancialTransaction>,
-): Set<String> {
-    val accountIds = LinkedHashSet<String>(extraction.affectedAccountIds)
-    for (candidate in candidates) {
-        if (candidate.accountId.isNotBlank()) {
-            accountIds.add(candidate.accountId)
-        }
-        candidate.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(accountIds::add)
-    }
-    return accountIds
-}
-
-private fun computeIncrementalReferenceTime(
-    newMessages: List<com.mysmsapp.privatesms.core.model.PassbookSmsRecord>,
-    maxExistingAccountTs: Long,
-    reconciliationCandidates: List<com.mysmsapp.privatesms.core.model.FinancialTransaction>,
-    existingAccountTransactions: List<com.mysmsapp.privatesms.core.model.FinancialTransaction>,
-    fallbackNowMs: Long,
-): Long =
-    maxOf(
-        newMessages.maxOfOrNull { it.timestampEpochMillis } ?: 0L,
-        maxExistingAccountTs,
-        reconciliationCandidates.maxOfOrNull { it.occurredAtEpochMillis } ?: 0L,
-        existingAccountTransactions.maxOfOrNull { it.occurredAtEpochMillis } ?: 0L,
-    ).takeIf { it > 0L } ?: fallbackNowMs
+): Boolean =
+    PassbookIncrementalDeltaCoordinator.hasPairedBankTransferConflict(
+        unpairedOutOfOrder = unpairedOutOfOrder,
+        existingPairedTransfers = existingPairedTransfers,
+    )

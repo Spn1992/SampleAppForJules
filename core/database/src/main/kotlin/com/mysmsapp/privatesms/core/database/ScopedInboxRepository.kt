@@ -95,6 +95,12 @@ class ScopedInboxRepository(
         ),
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
+    private val passbookDeltaCoordinator =
+        PassbookIncrementalDeltaCoordinator(
+            passbookRepository = passbookRepository,
+            ledgerEngine = passbookLedgerEngine,
+        )
+
     @Suppress("LongParameterList")
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
@@ -399,7 +405,7 @@ class ScopedInboxRepository(
                     database.classificationAuditDao().upsertAll(anchorAudits)
                 }
             }
-            val anchorPassbookDirty =
+            val anchorPassbookDelta =
                 syncDerivedArtifactsForDecisions(
                     decisions = anchorDecisions,
                     existingAudits = existingAudits,
@@ -410,7 +416,7 @@ class ScopedInboxRepository(
             rematerializeEffectiveCategoriesInternal(
                 targetNormalizedSenders = setOf(rule.normalizedSender),
                 nowEpochMs = nowEpochMs,
-                initialPassbookDirty = anchorPassbookDirty,
+                initialPassbookDelta = anchorPassbookDelta,
             )
             rule
         }
@@ -467,7 +473,7 @@ class ScopedInboxRepository(
                     database.classificationAuditDao().upsertAll(anchorAudits)
                 }
             }
-            val anchorPassbookDirty =
+            val anchorPassbookDelta =
                 syncDerivedArtifactsForDecisions(
                     decisions = anchorDecisions,
                     existingAudits = existingAudits,
@@ -478,7 +484,7 @@ class ScopedInboxRepository(
             rematerializeEffectiveCategoriesInternal(
                 targetNormalizedSenders = rules.mapTo(HashSet()) { it.normalizedSender },
                 nowEpochMs = nowEpochMs,
-                initialPassbookDirty = anchorPassbookDirty,
+                initialPassbookDelta = anchorPassbookDelta,
             )
             rules
         }
@@ -792,7 +798,7 @@ class ScopedInboxRepository(
                 targetWinningRuleIds = targetWinningRuleIds,
                 targetKeywordSpecs = targetKeywordSpecs,
                 nowEpochMs = nowEpochMs,
-                initialPassbookDirty = false,
+                initialPassbookDelta = PassbookEligibilityDelta.EMPTY,
             )
         }
 
@@ -853,7 +859,7 @@ class ScopedInboxRepository(
         targetWinningRuleIds: Set<String>? = null,
         targetKeywordSpecs: List<KeywordRematerializationSpec>? = null,
         nowEpochMs: Long = System.currentTimeMillis(),
-        initialPassbookDirty: Boolean = false,
+        initialPassbookDelta: PassbookEligibilityDelta = PassbookEligibilityDelta.EMPTY,
     ): Int {
         val filter =
             buildRematerializationFilter(
@@ -872,7 +878,9 @@ class ScopedInboxRepository(
                 keywordRules = keywordRules,
                 suppressedSmsIds = suppressedSmsIds,
                 nowEpochMs = nowEpochMs,
-                passbookDirty = initialPassbookDirty,
+                isBroad = filter.isBroad,
+                addedEligibleSmsIds = LinkedHashSet(initialPassbookDelta.addedEligibleSmsIds),
+                removedEligibleSmsIds = LinkedHashSet(initialPassbookDelta.removedEligibleSmsIds),
                 processedMessageIds = if (filter.isBroad) null else HashSet(),
             )
         if (!filter.isBroad) {
@@ -892,8 +900,13 @@ class ScopedInboxRepository(
             rematerializeFromPassbookMeta(filter, state)
             rematerializeFromProviderBackedMeta(filter, state)
         }
-        if (state.passbookDirty) {
-            rebuildPassbookDerivedLedger(nowEpochMs)
+        val eligibilityDelta = state.toPassbookEligibilityDelta()
+        if (!eligibilityDelta.isEmpty) {
+            syncPassbookDerivedLedger(
+                delta = eligibilityDelta,
+                nowEpochMs = nowEpochMs,
+                forceFullRebuild = filter.isBroad,
+            )
         }
         return state.updatedCount
     }
@@ -1016,9 +1029,9 @@ class ScopedInboxRepository(
         previouslyFinancialIds: Set<String>,
         nowEpochMs: Long,
         rebuildPassbookImmediately: Boolean,
-    ): Boolean {
+    ): PassbookEligibilityDelta {
         val canonicalDecisions = decisions.filterNot { (sms, _) -> isSyntheticOrBlankMessageId(sms.messageId) }
-        if (canonicalDecisions.isEmpty()) return false
+        if (canonicalDecisions.isEmpty()) return PassbookEligibilityDelta.EMPTY
         val suppressedSmsIds = passbookRepository.getSuppressedPassbookSmsIds()
         upsertPassbookSmsMeta(
             decisions = canonicalDecisions,
@@ -1030,33 +1043,70 @@ class ScopedInboxRepository(
             nowEpochMs = nowEpochMs,
             suppressedSmsIds = suppressedSmsIds,
         )
-        val passbookChanged =
-            hasPassbookEligibilityChange(
+        val eligibilityDelta =
+            collectPassbookEligibilityDelta(
                 decisions = canonicalDecisions,
                 existingAudits = existingAudits,
                 previouslyFinancialIds = previouslyFinancialIds,
                 suppressedSmsIds = suppressedSmsIds,
             )
-        if (passbookChanged && rebuildPassbookImmediately) {
-            rebuildPassbookDerivedLedger(nowEpochMs)
+        if (!eligibilityDelta.isEmpty && rebuildPassbookImmediately) {
+            syncPassbookDerivedLedger(
+                delta = eligibilityDelta,
+                nowEpochMs = nowEpochMs,
+                forceFullRebuild = false,
+            )
         }
-        return passbookChanged
+        return eligibilityDelta
     }
 
-    private fun hasPassbookEligibilityChange(
+    private fun collectPassbookEligibilityDelta(
         decisions: List<Pair<IncomingSms, ClassificationDecision>>,
         existingAudits: Map<String, ClassificationAuditEntity>,
         previouslyFinancialIds: Set<String>,
         suppressedSmsIds: Set<String>,
-    ): Boolean =
-        decisions.any { (sms, decision) ->
+    ): PassbookEligibilityDelta {
+        val addedEligibleSmsIds = LinkedHashSet<String>()
+        val removedEligibleSmsIds = LinkedHashSet<String>()
+        for ((sms, decision) in decisions) {
             val wasEligible =
                 isPassbookEligibleAudit(existingAudits[sms.messageId]) ||
                     sms.messageId in previouslyFinancialIds
             val nowEligible =
                 sms.messageId !in suppressedSmsIds && isPassbookEligibleDecision(decision)
-            wasEligible != nowEligible
+            when {
+                !wasEligible && nowEligible -> {
+                    addedEligibleSmsIds.add(sms.messageId)
+                    removedEligibleSmsIds.remove(sms.messageId)
+                }
+                wasEligible && !nowEligible -> {
+                    removedEligibleSmsIds.add(sms.messageId)
+                    addedEligibleSmsIds.remove(sms.messageId)
+                }
+            }
         }
+        return PassbookEligibilityDelta(
+            addedEligibleSmsIds = addedEligibleSmsIds,
+            removedEligibleSmsIds = removedEligibleSmsIds,
+        )
+    }
+
+    private suspend fun syncPassbookDerivedLedger(
+        delta: PassbookEligibilityDelta,
+        nowEpochMs: Long,
+        forceFullRebuild: Boolean,
+    ) {
+        if (delta.isEmpty) return
+        val result =
+            passbookDeltaCoordinator.syncEligibilityDelta(
+                delta = delta,
+                nowMs = nowEpochMs,
+                forceFullRebuild = forceFullRebuild,
+            )
+        if (result == PassbookIncrementalDeltaResult.RequiresFullRebuild) {
+            rebuildPassbookDerivedLedger(nowEpochMs)
+        }
+    }
 
     private suspend fun rebuildPassbookDerivedLedger(nowEpochMs: Long) {
         passbookRepository.pruneHiddenSuppressedMessages()
@@ -1447,9 +1497,11 @@ class ScopedInboxRepository(
         nonEligibleChangedIds: List<String>,
         state: RematerializationState,
     ) {
-        if (!state.passbookDirty && nonEligibleChangedIds.isNotEmpty()) {
-            if (findPersistedPassbookDerivedSmsIds(nonEligibleChangedIds).isNotEmpty()) {
-                state.passbookDirty = true
+        if (nonEligibleChangedIds.isNotEmpty() && !state.shouldSkipNonEligibleDerivedProbe()) {
+            val persistedDerivedIds = findPersistedPassbookDerivedSmsIds(nonEligibleChangedIds)
+            for (smsId in persistedDerivedIds) {
+                state.removedEligibleSmsIds.add(smsId)
+                state.addedEligibleSmsIds.remove(smsId)
             }
         }
         database.classificationAuditDao().upsertAll(auditsToUpsert)
@@ -1473,13 +1525,22 @@ class ScopedInboxRepository(
         state: RematerializationState,
         nonEligibleChangedIds: MutableList<String>,
     ) {
+        if (isSyntheticOrBlankMessageId(sms.messageId)) return
         val wasEligible = isPassbookEligibleAudit(existing)
         val nowEligible =
             sms.messageId !in state.suppressedSmsIds && isPassbookEligibleDecision(enriched)
-        if (wasEligible != nowEligible) {
-            state.passbookDirty = true
-        } else if (!state.passbookDirty && !nowEligible && !isSyntheticOrBlankMessageId(sms.messageId)) {
-            nonEligibleChangedIds += sms.messageId
+        when {
+            !wasEligible && nowEligible -> {
+                state.addedEligibleSmsIds.add(sms.messageId)
+                state.removedEligibleSmsIds.remove(sms.messageId)
+            }
+            wasEligible && !nowEligible -> {
+                state.removedEligibleSmsIds.add(sms.messageId)
+                state.addedEligibleSmsIds.remove(sms.messageId)
+            }
+            !nowEligible && !state.shouldSkipNonEligibleDerivedProbe() -> {
+                nonEligibleChangedIds += sms.messageId
+            }
         }
     }
 
@@ -1499,10 +1560,24 @@ class ScopedInboxRepository(
         val keywordRules: List<KeywordRuleMatchSpec>,
         val suppressedSmsIds: Set<String>,
         val nowEpochMs: Long,
+        val isBroad: Boolean = false,
         var updatedCount: Int = 0,
-        var passbookDirty: Boolean = false,
+        val addedEligibleSmsIds: MutableSet<String> = LinkedHashSet(),
+        val removedEligibleSmsIds: MutableSet<String> = LinkedHashSet(),
         val processedMessageIds: MutableSet<String>? = null,
-    )
+    ) {
+        fun shouldSkipNonEligibleDerivedProbe(): Boolean {
+            val totalChanged = addedEligibleSmsIds.size + removedEligibleSmsIds.size
+            if (totalChanged == 0) return false
+            return isBroad || totalChanged > PassbookIncrementalDeltaCoordinator.MAX_INCREMENTAL_DELTA_SMS
+        }
+
+        fun toPassbookEligibilityDelta(): PassbookEligibilityDelta =
+            PassbookEligibilityDelta(
+                addedEligibleSmsIds = addedEligibleSmsIds.toSet(),
+                removedEligibleSmsIds = removedEligibleSmsIds.toSet(),
+            )
+    }
 
     private suspend fun loadAuditRecordsForMessages(messages: List<IncomingSms>): Map<String, ClassificationAuditEntity> {
         val ids = messages.map { it.messageId }.filter { it.isNotBlank() }.distinct()
