@@ -129,7 +129,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 )
 
             val firstOutcome =
-                manager.importSmsBackupRestoreXml(
+                manager.importMessageBackupStream(
                     inputStream = ByteArrayInputStream(xml.toByteArray(StandardCharsets.UTF_8)),
                     stagingDirectory = tempFolder.newFolder("staging-first"),
                 )
@@ -154,7 +154,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
 
             // Re-importing the same XML must skip the duplicate MMS and insert zero duplicate attachments.
             val secondOutcome =
-                manager.importSmsBackupRestoreXml(
+                manager.importMessageBackupStream(
                     inputStream = ByteArrayInputStream(xml.toByteArray(StandardCharsets.UTF_8)),
                     stagingDirectory = tempFolder.newFolder("staging-second"),
                 )
@@ -180,7 +180,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                         """.trimIndent(),
                 )
             val thirdOutcome =
-                manager.importSmsBackupRestoreXml(
+                manager.importMessageBackupStream(
                     inputStream = ByteArrayInputStream(differentPayloadXml.toByteArray(StandardCharsets.UTF_8)),
                     stagingDirectory = tempFolder.newFolder("staging-third"),
                 )
@@ -213,7 +213,7 @@ class WaveN240XmlImportMmsMediaAndRoleGuardTest {
                 )
 
             val outcome =
-                manager.importSmsBackupRestoreXml(
+                manager.importMessageBackupStream(
                     inputStream = ByteArrayInputStream(xml.toByteArray(StandardCharsets.UTF_8)),
                 )
 

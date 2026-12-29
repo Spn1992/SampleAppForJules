@@ -85,7 +85,6 @@ import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.Trai1909ReportBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.evaluateSimRemapping
-import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.export.importUnifiedMessageBackupStream
@@ -939,51 +938,6 @@ class BackupRestoreManager(
     private val simMetadataProvider: BackupSimMetadataProvider = BackupSimMetadataProvider { emptyList() },
 ) {
     fun canWriteSmsToDevice(): Boolean = store.canWriteSmsToDevice()
-
-    /**
-     * Streams Pass 1 preview metadata (per-conversation summaries, date bounds, and counts) from
-     * a *SMS Backup & Restore* `.xml` file without writing any records or decoding binary payloads.
-     */
-    suspend fun previewSmsBackupRestoreXml(inputStream: InputStream): XmlPreviewOutcome =
-        withContext(dispatcherProvider.io) {
-            if (!store.canWriteSmsToDevice()) {
-                logger.warn(event = "xml_preview_blocked_not_default_role")
-                return@withContext XmlPreviewOutcome.RoleRequired()
-            }
-            val preview = SmsBackupRestoreXmlImporter().scanPreview(inputStream)
-            XmlPreviewOutcome.Ready(preview)
-        }
-
-    /**
-     * Streams a standard *SMS Backup & Restore* `.xml` file (`<sms>` and `<mms>` elements) into
-     * [store] with [RestoreFingerprinter] deduplication so existing messages are never duplicated
-     * or overwritten unless [overwriteExisting] is explicitly true.
-     *
-     * Checks [SmsRestoreStore.canWriteSmsToDevice] before parsing and returns
-     * [XmlImportOutcome.RoleRequired] with zero writes when the Default SMS role is not held.
-     */
-    suspend fun importSmsBackupRestoreXml(
-        inputStream: InputStream,
-        overwriteExisting: Boolean = false,
-        stagingDirectory: File? = null,
-        onProgress: ((XmlImportProgress) -> Unit)? = null,
-        contentSelection: RestoreContentSelection = RestoreContentSelection(),
-    ): XmlImportOutcome =
-        withContext(dispatcherProvider.io) {
-            if (!store.canWriteSmsToDevice()) {
-                logger.warn(event = "xml_import_blocked_not_default_role")
-                return@withContext XmlImportOutcome.RoleRequired()
-            }
-            val report =
-                SmsBackupRestoreXmlImporter(stagingDirectory = stagingDirectory).importStream(
-                    inputStream = inputStream,
-                    restoreStore = store,
-                    overwriteExisting = overwriteExisting,
-                    onProgress = onProgress,
-                    contentSelection = contentSelection,
-                )
-            XmlImportOutcome.Completed(report)
-        }
 
     /** Streams Pass 1 preview metadata from XML or JSON (Fossify / `mysmsapp_plaintext_v1`) backups. */
     suspend fun previewMessageBackupStream(inputStream: InputStream): XmlPreviewOutcome =

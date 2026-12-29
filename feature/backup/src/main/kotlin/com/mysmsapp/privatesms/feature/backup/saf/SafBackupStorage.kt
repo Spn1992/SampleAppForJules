@@ -420,7 +420,6 @@ data class SafWriteAndVerifyResult(
     val rotatedOutCount: Int,
     val retainedArchiveCount: Int,
     val prunedBlobCount: Int = 0,
-    val confirmedReferencedBlobShas: Set<String>? = null,
 )
 
 data class SafArchiveVerificationResult(
@@ -568,7 +567,7 @@ class SafBackupStorage(
             return 0 to reason
         }
         val existingBlobs = gateway.listBlobs(treeUri)
-        val (pruned, confirmedRefs) =
+        val (pruned, verified) =
             markAndSweepSidecarBlobs(
                 treeUri = treeUri,
                 retainedArchives = remainingArchives,
@@ -576,7 +575,7 @@ class SafBackupStorage(
                 passphrase = passphrase,
                 recoveryKey = recoveryKey,
             )
-        if (existingBlobs.isNotEmpty() && confirmedRefs == null) {
+        if (existingBlobs.isNotEmpty() && !verified) {
             val reason =
                 resources?.getString(R.string.backup_saf_delete_some_remaining_skipped)
                     ?: "Some remaining local backups could not be verified; local attachments were kept safely."
@@ -767,7 +766,6 @@ class SafBackupStorage(
         passphrase: CharArray,
         recoveryKey: RecoveryKey,
         blobIndex: SafBlobIndex? = null,
-        retainedOlderArchiveLimit: Int = Int.MAX_VALUE,
         retentionPolicy: BackupRetentionPolicy? = null,
         nowEpochMs: Long? = null,
     ): RetainedArchiveBlobScan {
@@ -780,10 +778,9 @@ class SafBackupStorage(
         val referencedShasByArchiveUri = LinkedHashMap<String, Set<String>>()
         val unauthenticatedArchiveUris = LinkedHashSet<String>()
         val archivesToScan = filterArchivesForPreScan(gateway.listArchives(treeUri), retentionPolicy, nowEpochMs)
-        val earlyExitLimit = if (retentionPolicy != null) 0 else retainedOlderArchiveLimit
 
-        for ((index, archive) in archivesToScan.withIndex()) {
-            if (index >= earlyExitLimit && knownRefs.size >= existingOnDisk.size) {
+        for (archive in archivesToScan) {
+            if (retentionPolicy != null && knownRefs.size >= existingOnDisk.size) {
                 break
             }
             try {
@@ -909,7 +906,7 @@ class SafBackupStorage(
 
         val rotatedCount = rotateStaleArchives(treeUri, retentionPolicy, nowEpochMs)
         val retainedArchives = gateway.listArchives(treeUri)
-        val (prunedBlobCount, confirmedReferencedShas) =
+        val (prunedBlobCount, _) =
             markAndSweepSidecarBlobs(
                 treeUri = treeUri,
                 retainedArchives = retainedArchives,
@@ -929,7 +926,6 @@ class SafBackupStorage(
             rotatedOutCount = rotatedCount,
             retainedArchiveCount = retainedArchives.size,
             prunedBlobCount = prunedBlobCount,
-            confirmedReferencedBlobShas = confirmedReferencedShas,
         )
     }
 
@@ -1031,15 +1027,15 @@ class SafBackupStorage(
         blobIndex: SafBlobIndex? = null,
         preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
         newArchiveReferencedBlobShas: Set<String>? = null,
-    ): Pair<Int, Set<String>?> {
+    ): Pair<Int, Boolean> {
         val existingBlobs = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
         if (existingBlobs.isEmpty()) {
-            return 0 to null
+            return 0 to true
         }
         if (newArchiveReferencedBlobShas != null &&
             existingBlobs.all { it in newArchiveReferencedBlobShas }
         ) {
-            return 0 to null
+            return 0 to true
         }
 
         val referencedBlobs =
@@ -1051,7 +1047,7 @@ class SafBackupStorage(
                 recoveryKey = recoveryKey,
                 preScannedArchiveBlobs = preScannedArchiveBlobs,
                 newArchiveReferencedBlobShas = newArchiveReferencedBlobShas,
-            ) ?: return 0 to null
+            ) ?: return 0 to false
 
         var prunedCount = 0
         for (blobSha in existingBlobs) {
@@ -1062,7 +1058,7 @@ class SafBackupStorage(
                 }
             }
         }
-        return prunedCount to referencedBlobs
+        return prunedCount to true
     }
 
     @Suppress("LongParameterList", "TooGenericExceptionCaught")

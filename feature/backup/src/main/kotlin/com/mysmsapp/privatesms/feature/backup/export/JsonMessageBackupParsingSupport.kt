@@ -233,9 +233,39 @@ internal object JsonBackupFieldReader {
         )
     }
 
-    fun readFossifyAddressList(
+    suspend inline fun readPlaintextMessagesEnvelope(
         reader: JsonReader,
-        target: MutableList<MmsAddressRecord>,
+        onMessagesArray: () -> Unit,
+    ) {
+        var sawMessages = false
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "format" -> {
+                    val format = readNullableString(reader)
+                    if (format != null && format != PLAINTEXT_JSON_FORMAT_V1) {
+                        throw IOException("Unsupported JSON backup format: $format")
+                    }
+                }
+                "messages" -> {
+                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
+                        throw IOException("JSON backup 'messages' field must be an array.")
+                    }
+                    sawMessages = true
+                    onMessagesArray()
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        if (!sawMessages) {
+            throw IOException("JSON backup is missing 'messages' array.")
+        }
+    }
+
+    inline fun forEachJsonObjectInArray(
+        reader: JsonReader,
+        onObject: () -> Unit,
     ) {
         if (reader.peek() != JsonToken.BEGIN_ARRAY) {
             reader.skipValue()
@@ -247,6 +277,16 @@ internal object JsonBackupFieldReader {
                 reader.skipValue()
                 continue
             }
+            onObject()
+        }
+        reader.endArray()
+    }
+
+    inline fun forEachFossifyAddress(
+        reader: JsonReader,
+        onAddress: (type: Int, address: String) -> Unit,
+    ) {
+        forEachJsonObjectInArray(reader) {
             var addr = ""
             var addrType = MmsAddressRole.TYPE_FROM
             reader.beginObject()
@@ -259,9 +299,17 @@ internal object JsonBackupFieldReader {
             }
             reader.endObject()
             if (addr.isNotEmpty() && !addr.equals("insert-address-token", ignoreCase = true)) {
-                target += MmsAddressRecord(type = addrType, address = addr)
+                onAddress(addrType, addr)
             }
         }
-        reader.endArray()
+    }
+
+    fun readFossifyAddressList(
+        reader: JsonReader,
+        target: MutableList<MmsAddressRecord>,
+    ) {
+        forEachFossifyAddress(reader) { addrType, addr ->
+            target += MmsAddressRecord(type = addrType, address = addr)
+        }
     }
 }

@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.backup.export
 import android.provider.Telephony
 import android.util.JsonReader
 import android.util.JsonToken
-import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
@@ -29,7 +28,10 @@ internal object JsonMessageBackupPreviewScanner {
 
         when (reader.peek()) {
             JsonToken.BEGIN_ARRAY -> scanFossifyArray(reader, accumulator, counters)
-            JsonToken.BEGIN_OBJECT -> scanPlaintextObject(reader, accumulator, counters)
+            JsonToken.BEGIN_OBJECT ->
+                JsonBackupFieldReader.readPlaintextMessagesEnvelope(reader) {
+                    scanPlaintextMessagesArray(reader, accumulator, counters)
+                }
             else -> throw IOException("Unsupported JSON backup root element. Expected array or object.")
         }
 
@@ -125,68 +127,21 @@ internal object JsonMessageBackupPreviewScanner {
                 }
                 "addresses" -> {
                     state.hasMmsFields = true
-                    readFossifyAddressesPreview(reader, state)
+                    JsonBackupFieldReader.forEachFossifyAddress(reader) { addrType, addr ->
+                        state.addresses += addrType to addr
+                    }
                 }
                 "parts" -> {
                     state.hasMmsFields = true
-                    readFossifyPartsPreview(reader, state)
+                    JsonBackupFieldReader.forEachJsonObjectInArray(reader) {
+                        scanSingleMmsPartPreview(reader, state)
+                    }
                 }
                 else -> reader.skipValue()
             }
         }
         reader.endObject()
         return state
-    }
-
-    private fun readFossifyAddressesPreview(
-        reader: JsonReader,
-        state: FossifyRecordPreviewState,
-    ) {
-        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-            reader.skipValue()
-            return
-        }
-        reader.beginArray()
-        while (reader.hasNext()) {
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-                reader.skipValue()
-                continue
-            }
-            var addr = ""
-            var addrType = MmsAddressRole.TYPE_FROM
-            reader.beginObject()
-            while (reader.hasNext()) {
-                when (reader.nextName()) {
-                    "address" -> addr = JsonBackupFieldReader.readNullableString(reader)?.trim().orEmpty()
-                    "type" -> addrType = JsonBackupFieldReader.readNullableInt(reader) ?: MmsAddressRole.TYPE_FROM
-                    else -> reader.skipValue()
-                }
-            }
-            reader.endObject()
-            if (addr.isNotEmpty() && !addr.equals("insert-address-token", ignoreCase = true)) {
-                state.addresses += addrType to addr
-            }
-        }
-        reader.endArray()
-    }
-
-    private fun readFossifyPartsPreview(
-        reader: JsonReader,
-        state: FossifyRecordPreviewState,
-    ) {
-        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-            reader.skipValue()
-            return
-        }
-        reader.beginArray()
-        while (reader.hasNext()) {
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-                reader.skipValue()
-                continue
-            }
-            scanSingleMmsPartPreview(reader, state)
-        }
-        reader.endArray()
     }
 
     private fun scanSingleMmsPartPreview(
@@ -248,38 +203,6 @@ internal object JsonMessageBackupPreviewScanner {
             rawSnippet = state.body,
         )
         counters.smsCount++
-    }
-
-    private suspend fun scanPlaintextObject(
-        reader: JsonReader,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
-    ) {
-        var format: String? = null
-        var sawMessages = false
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "format" -> {
-                    format = JsonBackupFieldReader.readNullableString(reader)
-                    if (format != null && format != PLAINTEXT_JSON_FORMAT_V1) {
-                        throw IOException("Unsupported JSON backup format: $format")
-                    }
-                }
-                "messages" -> {
-                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-                        throw IOException("JSON backup 'messages' field must be an array.")
-                    }
-                    sawMessages = true
-                    scanPlaintextMessagesArray(reader, accumulator, counters)
-                }
-                else -> reader.skipValue()
-            }
-        }
-        reader.endObject()
-        if (!sawMessages) {
-            throw IOException("JSON backup is missing 'messages' array.")
-        }
     }
 
     private suspend fun scanPlaintextMessagesArray(
