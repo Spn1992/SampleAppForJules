@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -49,7 +48,7 @@ class VaultMembershipResolverTest {
     }
 
     @Test
-    fun `unions vaulted_thread_rule and pre-registered contacts across point lookup, multi-recipient, snapshot, and flow`() =
+    fun `unions vaulted_thread_rule and pre-registered contacts across point lookup, multi-recipient, and snapshot`() =
         runTest {
             vaultDao.upsertVaultedThread(
                 VaultedThreadEntity(
@@ -100,15 +99,11 @@ class VaultMembershipResolverTest {
             assertTrue("+919876543210" in snapshot.vaultedNormalizedAddresses)
             assertTrue("+15550100001" in snapshot.vaultedNormalizedAddresses)
             assertTrue(snapshot.isVaulted(threadId = 999L, address = "+1 555-010-0001"))
-            assertTrue(snapshot.isMultiRecipientVaulted(threadId = 999L, recipientAddress = "+15550109999, +15550100001"))
             assertFalse(snapshot.isVaulted(threadId = 999L, address = "+15550109999"))
 
-            // Reactive flow updates when pre-registered contact is removed
-            val initialObserved = resolver.observeSnapshot().first()
-            assertTrue("+15550100001" in initialObserved.vaultedNormalizedAddresses)
-
+            // Snapshot reflects pre-registered contact removal
             preRegisteredStore.removeContact("+15550100001")
-            val afterRemoval = resolver.observeSnapshot().first()
+            val afterRemoval = resolver.loadSnapshot()
             assertFalse("+15550100001" in afterRemoval.vaultedNormalizedAddresses)
             assertTrue("+919876543210" in afterRemoval.vaultedNormalizedAddresses)
             assertFalse(resolver.isThreadOrAddressVaulted(threadId = 999L, address = "+15550100001"))

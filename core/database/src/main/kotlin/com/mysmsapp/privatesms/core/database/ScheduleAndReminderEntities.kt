@@ -814,26 +814,6 @@ interface ReminderScheduleDao {
         return updated
     }
 
-    @Query(
-        """
-        SELECT r.* FROM reminders r
-        WHERE r.status = 'ACTIVE'
-          AND r.reminder_type = 'BILL'
-          AND r.amount_paise IS NOT NULL
-          AND r.amount_paise > 0
-          AND $REMINDER_NOT_SUPPRESSED_SQL
-        UNION ALL
-        SELECT r.* FROM reminders r
-        WHERE r.status = 'SUGGESTED'
-          AND r.reminder_type = 'BILL'
-          AND r.amount_paise IS NOT NULL
-          AND r.amount_paise > 0
-          AND $REMINDER_NOT_SUPPRESSED_SQL
-        ORDER BY event_epoch_millis ASC
-        """,
-    )
-    suspend fun getOpenBillReminders(): List<ReminderEntity>
-
     @Transaction
     @Query(
         """

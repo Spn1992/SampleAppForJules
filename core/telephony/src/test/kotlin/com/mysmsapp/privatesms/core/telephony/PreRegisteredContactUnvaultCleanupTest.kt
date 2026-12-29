@@ -105,7 +105,7 @@ class PreRegisteredContactUnvaultCleanupTest {
             clockMillis += 5_000L
             stateMachine.unvaultToInbox(vaultedIds)
 
-            assertFalse("+919876543210" in preRegisteredStore.getNormalizedAddresses())
+            assertFalse("+919876543210" in preRegisteredStore.getNormalizedAddressesStrict())
             assertTrue(dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
 
             val futureReplyId = provider.seedSms(address = "+919876543210", body = "Future reply stays public")
@@ -136,13 +136,13 @@ class PreRegisteredContactUnvaultCleanupTest {
             clockMillis += 1_000L
             stateMachine.unvaultToInbox(listOf(vaultedIds.first()))
 
-            assertTrue("+919876543210" in preRegisteredStore.getNormalizedAddresses())
+            assertTrue("+919876543210" in preRegisteredStore.getNormalizedAddressesStrict())
             assertEquals(1, dao.getMessagesByState(MessageStorageState.VAULT_OWNED).size)
 
             clockMillis += 1_000L
             stateMachine.unvaultToInbox(listOf(vaultedIds.last()))
 
-            assertFalse("+919876543210" in preRegisteredStore.getNormalizedAddresses())
+            assertFalse("+919876543210" in preRegisteredStore.getNormalizedAddressesStrict())
             assertTrue(dao.getMessagesByState(MessageStorageState.VAULT_OWNED).isEmpty())
         }
 
@@ -160,7 +160,7 @@ class PreRegisteredContactUnvaultCleanupTest {
 
             stateMachine.unvaultToInbox(aliceVaultedIds)
 
-            val remaining = preRegisteredStore.getNormalizedAddresses()
+            val remaining = preRegisteredStore.getNormalizedAddressesStrict()
             assertFalse("+919876543210" in remaining)
             assertTrue("+919000011111" in remaining)
         }
@@ -186,7 +186,7 @@ class PreRegisteredContactUnvaultCleanupTest {
             assertEquals(1, outcome.restoredMessageCount)
             assertEquals(1, addressesSeenBySyncHook.size)
             assertFalse("+919876543210" in addressesSeenBySyncHook.single())
-            assertTrue("+919000011111" in preRegisteredStore.getNormalizedAddresses())
+            assertTrue("+919000011111" in preRegisteredStore.getNormalizedAddressesStrict())
 
             val restoredMeta = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED).single()
             val restoredProviderId = requireNotNull(restoredMeta.providerMessageId)
@@ -244,7 +244,7 @@ class PreRegisteredContactUnvaultCleanupTest {
                 clockMillis = { clockMillis },
                 providerRestoreSyncHook =
                     ProviderRestoreSyncHook { restoredRecords ->
-                        addressesSeenBySyncHook += runBlocking { preRegisteredStore.getNormalizedAddresses() }
+                        addressesSeenBySyncHook += runBlocking { preRegisteredStore.getNormalizedAddressesStrict() }
                         hookedReconciler.registerRestoredProviderMessages(restoredRecords)
                     },
                 preRegisteredContactsStore = preRegisteredStore,
