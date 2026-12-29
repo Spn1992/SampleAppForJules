@@ -56,6 +56,12 @@ interface ThreadTriageStateDao {
     @Query("SELECT * FROM thread_triage_state")
     suspend fun getAll(): List<ThreadTriageStateEntity>
 
+    @Query("SELECT COUNT(*) FROM thread_triage_state")
+    suspend fun countAll(): Int
+
+    @Query("SELECT COALESCE(MAX(updated_at_millis), 0) FROM thread_triage_state")
+    suspend fun getMaxUpdatedAt(): Long
+
     @Query("SELECT * FROM thread_triage_state WHERE is_muted = 1")
     suspend fun getMutedStates(): List<ThreadTriageStateEntity>
 

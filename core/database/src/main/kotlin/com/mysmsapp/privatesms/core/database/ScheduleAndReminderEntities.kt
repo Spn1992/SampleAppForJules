@@ -560,6 +560,12 @@ interface ReminderScheduleDao {
     @Query("SELECT * FROM reminder_schedules WHERE reminder_id IN (:reminderIds)")
     suspend fun getSchedulesByReminderIds(reminderIds: List<String>): List<ReminderScheduleEntity>
 
+    @Query("SELECT COUNT(*) FROM reminders")
+    suspend fun countAll(): Int
+
+    @Query("SELECT COALESCE(MAX(updated_at_epoch_millis), 0) FROM reminders")
+    suspend fun getMaxUpdatedAt(): Long
+
     @Query("DELETE FROM reminder_schedules WHERE schedule_id IN (:scheduleIds)")
     suspend fun deleteSchedulesByIds(scheduleIds: List<String>)
 

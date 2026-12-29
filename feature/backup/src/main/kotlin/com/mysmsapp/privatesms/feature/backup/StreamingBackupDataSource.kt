@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.BackupPayload
@@ -15,6 +16,7 @@ import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -210,6 +212,15 @@ interface StreamingBackupDataSource : AutoCloseable {
     fun vaultedThreads(): Flow<VaultedThreadRecord> = emptyFlow()
 
     fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> = emptyFlow()
+
+    suspend fun countPlaintextExportMessages(
+        includeMms: Boolean,
+        includeVaultAndTrash: Boolean,
+        dateRangeFilter: ExportDateRangeFilter? = null,
+        isRealVaultExportAuthorized: () -> Boolean = { true },
+    ): Int? = null
+
+    suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? = null
 
     override fun close() = Unit
 
