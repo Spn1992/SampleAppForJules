@@ -258,13 +258,11 @@ object PassbookBudgetAlertEvaluationSupport {
                     add(txn)
                 }
             }
-            if (MANUAL_CASH_ACCOUNT_ID !in localMeta.hiddenAccountIds) {
-                for (expense in localMeta.expenses) {
-                    if (expense.occurredAtEpochMillis in window) {
-                        val txn = expense.toFinancialTransaction()
-                        if (txn.accountId !in localMeta.hiddenAccountIds) {
-                            add(txn)
-                        }
+            for (expense in localMeta.expenses) {
+                if (expense.occurredAtEpochMillis in window) {
+                    val txn = expense.toFinancialTransaction()
+                    if (txn.accountId !in localMeta.hiddenAccountIds) {
+                        add(txn)
                     }
                 }
             }

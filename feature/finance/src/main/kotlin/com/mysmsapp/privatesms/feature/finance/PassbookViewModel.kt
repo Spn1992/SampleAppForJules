@@ -6471,8 +6471,73 @@ class PassbookViewModel(
     }
 
     fun upsertManualCashExpense(expense: ManualCashExpense) {
-        categoryOverrideStore.setCategoryKeyOverride(expense.id, null)
-        localMetadataStore.upsertManualCashExpense(expense)
+        val normalizedId = normalizeManualCashExpenseId(expense.id)
+        val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
+        val normalizedExpense =
+            expense.copy(
+                id = normalizedId,
+                adjustsManualNetWorthBalance =
+                    resolveEffectiveManualNetWorthAdjustmentFlag(
+                        requested = expense.adjustsManualNetWorthBalance,
+                        previousEntry = previousEntry,
+                    ),
+            )
+        categoryOverrideStore.setCategoryKeyOverride(normalizedId, null)
+        localMetadataStore.upsertManualCashExpense(normalizedExpense)
+        val persistedEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
+        reconcileManualNetWorthBalances(previousEntry = previousEntry, nextEntry = persistedEntry)
+    }
+
+    private fun resolveEffectiveManualNetWorthAdjustmentFlag(
+        requested: Boolean,
+        previousEntry: ManualCashExpense?,
+    ): Boolean =
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) {
+            previousEntry?.adjustsManualNetWorthBalance ?: false
+        } else {
+            requested
+        }
+
+    private fun reconcileManualNetWorthBalances(
+        previousEntry: ManualCashExpense?,
+        nextEntry: ManualCashExpense?,
+    ) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        val manualAccounts = netWorthStore.manualAccounts.value
+        if (manualAccounts.isEmpty()) return
+        val deltasByAccountId =
+            computeManualEntryNetWorthReconciliationDeltasPaise(
+                manualAccounts = manualAccounts,
+                previousEntry = previousEntry,
+                nextEntry = nextEntry,
+            )
+        if (deltasByAccountId.isEmpty()) return
+        val nowMillis = _uiState.value.referenceTimeMillis
+        var anyUpdated = false
+        for (account in manualAccounts) {
+            val deltaPaise = deltasByAccountId[account.accountId] ?: continue
+            val adjusted =
+                account.withAdjustedBalance(
+                    deltaPaise = deltaPaise,
+                    updatedAtEpochMillis = nowMillis,
+                )
+            val updated =
+                netWorthStore.updateManualAccount(
+                    accountId = account.accountId,
+                    name = adjusted.name,
+                    side = adjusted.side,
+                    category = adjusted.category,
+                    currentBalancePaise = adjusted.currentBalancePaise,
+                    currencyCode = adjusted.currencyCode,
+                    note = adjusted.note,
+                )
+            if (updated) {
+                anyUpdated = true
+            }
+        }
+        if (anyUpdated) {
+            syncNetWorthStateAndRecordSnapshot()
+        }
     }
 
     private fun normalizeManualCashExpenseId(rawId: String): String =
@@ -6489,7 +6554,16 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey?,
     ) {
         val normalizedId = normalizeManualCashExpenseId(expense.id)
-        val normalizedExpense = expense.copy(id = normalizedId)
+        val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
+        val normalizedExpense =
+            expense.copy(
+                id = normalizedId,
+                adjustsManualNetWorthBalance =
+                    resolveEffectiveManualNetWorthAdjustmentFlag(
+                        requested = expense.adjustsManualNetWorthBalance,
+                        previousEntry = previousEntry,
+                    ),
+            )
         if (categoryKey != null && categoryKey.isCustom) {
             localMetadataStore.upsertManualCashExpense(normalizedExpense.copy(category = null))
             categoryOverrideStore.setCategoryKeyOverride(normalizedId, categoryKey)
@@ -6499,6 +6573,8 @@ class PassbookViewModel(
                 normalizedExpense.copy(category = categoryKey?.builtInOrNull),
             )
         }
+        val persistedEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
+        reconcileManualNetWorthBalances(previousEntry = previousEntry, nextEntry = persistedEntry)
         val latestOverrides = categoryOverrideStore.overrides.value
         val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
         _uiState.update { current ->
@@ -6515,12 +6591,23 @@ class PassbookViewModel(
 
     private fun upsertManualCashExpensesWithCategoryKeys(items: List<Pair<ManualCashExpense, PassbookCategoryKey?>>) {
         if (items.isEmpty()) return
+        val previousById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
         val existingKeyOverrides = categoryOverrideStore.keyOverrides.value
         val expensesToUpsert = ArrayList<ManualCashExpense>(items.size)
         val overrideUpdates = LinkedHashMap<String, PassbookCategoryKey?>()
+        val normalizedIds = LinkedHashSet<String>(items.size)
         items.forEach { (expense, categoryKey) ->
             val normalizedId = normalizeManualCashExpenseId(expense.id)
-            val normalizedExpense = expense.copy(id = normalizedId)
+            normalizedIds.add(normalizedId)
+            val normalizedExpense =
+                expense.copy(
+                    id = normalizedId,
+                    adjustsManualNetWorthBalance =
+                        resolveEffectiveManualNetWorthAdjustmentFlag(
+                            requested = expense.adjustsManualNetWorthBalance,
+                            previousEntry = previousById[normalizedId],
+                        ),
+                )
             if (categoryKey != null && categoryKey.isCustom) {
                 expensesToUpsert.add(normalizedExpense.copy(category = null))
                 overrideUpdates[normalizedId] = categoryKey
@@ -6534,6 +6621,10 @@ class PassbookViewModel(
             }
         }
         localMetadataStore.upsertManualCashExpenses(expensesToUpsert)
+        val persistedById = localMetadataStore.manualCashExpenses.value.associateBy { it.id }
+        normalizedIds.forEach { id ->
+            reconcileManualNetWorthBalances(previousEntry = previousById[id], nextEntry = persistedById[id])
+        }
         if (overrideUpdates.isNotEmpty()) {
             categoryOverrideStore.applyCategoryKeyOverrides(overrideUpdates)
         }
@@ -6553,8 +6644,12 @@ class PassbookViewModel(
 
     @Suppress("TooGenericExceptionCaught")
     fun deleteManualCashExpense(expenseId: String) {
+        val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == expenseId }
         categoryOverrideStore.setCategoryKeyOverride(expenseId, null)
         localMetadataStore.deleteManualCashExpense(expenseId)
+        if (previousEntry != null) {
+            reconcileManualNetWorthBalances(previousEntry = previousEntry, nextEntry = null)
+        }
         val receiptRepo = receiptAttachmentRepository
         if (receiptRepo != null && expenseId.isNotBlank()) {
             viewModelScope.launch {
@@ -8986,32 +9081,7 @@ private fun buildVisibleSpendBuckets(
 internal fun computeCashWalletRunningBalancePaise(
     openingBalance: CashWalletOpeningBalance?,
     manualExpenses: List<ManualCashExpense>,
-): Long? {
-    val config = openingBalance ?: return null
-    var balance = config.openingBalancePaise
-    for (entry in manualExpenses) {
-        if (entry.occurredAtEpochMillis < config.effectiveDateEpochMillis) continue
-        val affectsCashWalletBalance =
-            when (entry.state) {
-                FinancialTransactionState.POSTED_EXPENSE,
-                FinancialTransactionState.INTERNAL_TRANSFER,
-                -> true
-                FinancialTransactionState.MANDATE_REGISTRATION,
-                FinancialTransactionState.UPCOMING_MANDATE,
-                FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
-                -> false
-            }
-        if (!affectsCashWalletBalance) continue
-        when (entry.direction) {
-            TransactionDirection.CREDIT -> balance += entry.amountPaise
-            TransactionDirection.DEBIT -> balance -= entry.amountPaise
-            TransactionDirection.NEUTRAL,
-            TransactionDirection.NOTICE,
-            -> Unit
-        }
-    }
-    return balance
-}
+): Long? = calculateCashWalletRunningBalancePaise(openingBalance = openingBalance, manualEntries = manualExpenses)
 
 private fun synthesizeCashWalletAccountRef(
     openingBalance: CashWalletOpeningBalance?,

@@ -4,16 +4,22 @@ import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
@@ -141,6 +147,7 @@ class WaveN982ManualAccountTransferTest {
         assertEquals(AccountKind.WALLET, legacyDecoded.single().accountKind)
         assertEquals(MANUAL_CASH_LAST4, legacyDecoded.single().last4)
         assertNull(legacyDecoded.single().counterpartyAccountId)
+        assertFalse(legacyDecoded.single().adjustsManualNetWorthBalance)
 
         val transfer =
             ManualCashExpense(
@@ -156,6 +163,7 @@ class WaveN982ManualAccountTransferTest {
                 accountKind = AccountKind.BANK_ACCOUNT,
                 last4 = "4321",
                 counterpartyAccountId = MANUAL_CASH_ACCOUNT_ID,
+                adjustsManualNetWorthBalance = true,
             )
         val encoded = PassbookLocalMetadataCodec.encodeManualExpenses(listOf(transfer))
         val decoded = PassbookLocalMetadataCodec.decodeManualExpenses(encoded).single()
@@ -167,6 +175,7 @@ class WaveN982ManualAccountTransferTest {
         assertEquals(FinancialTransactionState.INTERNAL_TRANSFER, decoded.state)
         assertEquals(TransactionDirection.NEUTRAL, decoded.direction)
         assertNull(decoded.category)
+        assertTrue(decoded.adjustsManualNetWorthBalance)
     }
 
     @Test
@@ -271,6 +280,7 @@ class WaveN982ManualAccountTransferTest {
 
         // 300,000 + 200,000 - 75,000 - 25,000 = 400,000
         assertEquals(400_000L, calculateCashWalletRunningBalancePaise(opening, entries))
+        assertEquals(400_000L, computeCashWalletRunningBalancePaise(opening, entries))
     }
 
     @Test
@@ -330,9 +340,8 @@ class WaveN982ManualAccountTransferTest {
 
     @Test
     @Suppress("LongMethod")
-    fun editorSheet_transferModeHidesCategoryRejectsSameAccountAndAdjustsManualNetWorthWhenOptedIn() {
+    fun editorSheet_transferModeHidesCategoryRejectsSameAccountAndPersistsNetWorthAdjustmentFlag() {
         var savedEntry: ManualCashExpense? = null
-        val balanceAdjustments = mutableListOf<Pair<String, Long>>()
 
         composeRule.setContent {
             MySmsTheme(darkTheme = false, dynamicColor = false) {
@@ -343,9 +352,6 @@ class WaveN982ManualAccountTransferTest {
                     manualAccounts = listOf(sampleFixedDeposit),
                     onDismiss = {},
                     onSave = { savedEntry = it },
-                    onAdjustManualAccountBalance = { accountId, delta ->
-                        balanceAdjustments.add(accountId to delta)
-                    },
                 )
             }
         }
@@ -378,7 +384,7 @@ class WaveN982ManualAccountTransferTest {
         composeRule.onNodeWithTag(PassbookManualCashTestTags.SAME_ACCOUNT_ERROR).performScrollTo().assertIsDisplayed()
         assertNull(savedEntry)
 
-        // Change destination to SBI Fixed Deposit (manual Net Worth asset) -> toggle appears, save succeeds & adjusts balance
+        // Change destination to SBI Fixed Deposit (manual Net Worth asset) -> toggle appears, save persists flag
         composeRule
             .onNodeWithTag(PassbookManualCashTestTags.DESTINATION_ACCOUNT_PICKER_BUTTON)
             .performScrollTo()
@@ -391,6 +397,7 @@ class WaveN982ManualAccountTransferTest {
             .onNodeWithTag(PassbookManualCashTestTags.ADJUST_NET_WORTH_BALANCE_TOGGLE)
             .performScrollTo()
             .assertIsDisplayed()
+            .assertIsSelected()
         composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -401,6 +408,110 @@ class WaveN982ManualAccountTransferTest {
         assertEquals(sampleBankAccount.accountId, saved.accountId)
         assertEquals(sampleFixedDeposit.accountId, saved.counterpartyAccountId)
         assertEquals(150_000L, saved.amountPaise)
-        assertEquals(listOf(sampleFixedDeposit.accountId to 150_000L), balanceAdjustments)
+        assertTrue(saved.adjustsManualNetWorthBalance)
+    }
+
+    @Test
+    fun editorSheet_editingUnadjustedNetWorthEntryInitializesToggleOff() {
+        val existingUnadjusted =
+            ManualCashExpense(
+                id = "cash_unadjusted_fd",
+                merchantName = "FD Topup",
+                amountPaise = 100_000L,
+                occurredAtEpochMillis = 1_765_500_000_000L,
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                accountId = sampleBankAccount.accountId,
+                institution = sampleBankAccount.institution,
+                accountKind = sampleBankAccount.accountKind,
+                last4 = sampleBankAccount.last4,
+                counterpartyAccountId = sampleFixedDeposit.accountId,
+                adjustsManualNetWorthBalance = false,
+            )
+        var savedEntry: ManualCashExpense? = null
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookManualCashEditorSheet(
+                    existingExpense = existingUnadjusted,
+                    defaultEpochMillis = 1_765_500_000_000L,
+                    availableAccounts = listOf(sampleBankAccount),
+                    manualAccounts = listOf(sampleFixedDeposit),
+                    onDismiss = {},
+                    onSave = { savedEntry = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookManualCashTestTags.ADJUST_NET_WORTH_BALANCE_TOGGLE)
+            .performScrollTo()
+            .assertIsNotSelected()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(requireNotNull(savedEntry).adjustsManualNetWorthBalance)
+    }
+
+    @Test
+    fun passbookScreen_manualEditorDisplaysCashSmsWithNicknameAndManualNetWorthAccounts() {
+        val summary =
+            MonthlyPassbookSummary(
+                monthLabel = "December 2026",
+                netSpendPaise = 0L,
+                settledExpenseCount = 0,
+                excludedInternalTransferPaise = 0L,
+                excludedMandateCapPaise = 0L,
+                accounts = listOf(sampleBankAccount),
+                openUpcomingMandates = emptyList(),
+                expiredMandates = emptyList(),
+                mandateRegistrations = emptyList(),
+                settledActivity = emptyList(),
+                allTransactions = emptyList(),
+                syncedReminders = emptyList(),
+                spendChartBuckets = emptyList(),
+            )
+        val uiState =
+            PassbookUiState(
+                isLoading = false,
+                referenceTimeMillis = 1_765_500_000_000L,
+                messages = emptyList(),
+                summary = summary,
+                manualAccounts = listOf(sampleFixedDeposit),
+                accountNicknames = mapOf(sampleBankAccount.accountId to "Primary Salary Bank"),
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state = uiState,
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookTabTestTags.ACTIVITY_TAB).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookManualCashTestTags.ADD_CASH_BUTTON))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.ADD_CASH_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.ACCOUNT_PICKER_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(MANUAL_CASH_ACCOUNT_ID)).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(sampleBankAccount.accountId)).assertIsDisplayed()
+        composeRule.onNodeWithText("Primary Salary Bank").assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(sampleFixedDeposit.accountId)).assertIsDisplayed()
     }
 }

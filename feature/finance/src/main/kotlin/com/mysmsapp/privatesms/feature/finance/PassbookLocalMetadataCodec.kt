@@ -367,6 +367,7 @@ internal object PassbookLocalMetadataCodec {
                     accountKind = item.accountKind.name,
                     last4 = item.last4,
                     counterpartyAccountId = item.counterpartyAccountId,
+                    adjustsManualNetWorthBalance = item.adjustsManualNetWorthBalance,
                 )
             },
         )
@@ -406,6 +407,7 @@ internal object PassbookLocalMetadataCodec {
                         rawCounterpartyId = wire.counterpartyAccountId,
                         sourceAccountId = accountId,
                     ),
+                adjustsManualNetWorthBalance = wire.adjustsManualNetWorthBalance,
             )
         }
 

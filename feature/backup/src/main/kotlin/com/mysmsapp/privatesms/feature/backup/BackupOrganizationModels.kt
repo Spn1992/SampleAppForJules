@@ -716,6 +716,7 @@ data class PassbookManualCashExpenseBackupRecord(
     val accountKind: String = "WALLET",
     val last4: String = PassbookLocalMetadataJsonCodec.DEFAULT_MANUAL_CASH_LAST4,
     val counterpartyAccountId: String? = null,
+    val adjustsManualNetWorthBalance: Boolean = false,
 )
 
 @Serializable

@@ -826,20 +826,7 @@ internal class StreamingDeviceBackupDataSource(
                     ?.metadataValue
             for (wire in PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(raw)) {
                 currentCoroutineContext().ensureActive()
-                emit(
-                    PassbookManualCashExpenseBackupRecord(
-                        id = wire.id,
-                        merchantName = wire.merchantName,
-                        amountPaise = wire.amountPaise,
-                        category = wire.category,
-                        occurredAtEpochMillis = wire.occurredAtEpochMillis,
-                        note = wire.note,
-                        tags = wire.tags,
-                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
-                        state = wire.state,
-                        direction = wire.direction,
-                    ),
-                )
+                emit(StreamingBackupDataSource.manualCashExpenseToBackupRecord(wire))
             }
         }
 

@@ -2796,6 +2796,9 @@ fun PassbookScreen(
                 hideBalances = hideBalances,
                 customCategories = state.customCategories,
                 initialCategoryKey = editingInitialCategoryKey,
+                availableAccounts = summary.accounts,
+                manualAccounts = state.manualAccounts,
+                accountNicknames = state.accountNicknames,
                 onDismiss = {
                     showManualCashEditor = false
                     editingManualCashExpense = null
@@ -2853,6 +2856,9 @@ fun PassbookScreen(
                 customCategories = state.customCategories,
                 initialCategoryKey = editingDueTarget.template.categoryKey,
                 allowRepeatToggle = false,
+                availableAccounts = summary.accounts,
+                manualAccounts = state.manualAccounts,
+                accountNicknames = state.accountNicknames,
                 onDismiss = { editingDueManualOccurrence = null },
                 onSave = { editedExpense ->
                     effectiveOnConfirmEditedDueManualRecurringOccurrence(
