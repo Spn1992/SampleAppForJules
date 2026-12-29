@@ -610,6 +610,15 @@ internal fun BubbleConversationContent(
                 onSetupVaultPinForConversation = actions.onHandoffVaultPinSetup,
                 onForwardMessage = actions.onHandoffForward,
                 onForwardToRecipients = actions.onHandoffForwardToRecipients,
+                onForwardToChats = { chats, body, attachmentUris ->
+                    conversationViewModel.forwardPayloadToChats(
+                        targets = chats,
+                        body = body,
+                        attachmentUris = attachmentUris,
+                        isPrivateVaultLocked = actions.isPrivateVaultLocked(),
+                        onCompleted = { actions.onRefreshInbox() },
+                    )
+                },
                 onOpenBlocking = actions.onHandoffBlocking,
                 onOpenScheduler = actions.onHandoffScheduler,
                 onMessageParticipant = actions.onHandoffMessageParticipant,
