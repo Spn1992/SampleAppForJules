@@ -110,9 +110,6 @@ data class PassbookBudgetConfig(
 
     val merchantKey: String?
         get() = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey)
-
-    val isMerchantScope: Boolean
-        get() = merchantKey != null
 }
 
 /**

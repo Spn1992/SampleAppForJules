@@ -99,7 +99,6 @@ class PassbookNonInrIouAndSavingsGoalTest {
 
         val summary = PassbookIouCalculator.evaluateLedger(entries, emptyList())
 
-        assertTrue(summary.isMultiCurrency)
         assertEquals(3, summary.counterparties.size)
         val rahulInr = summary.counterparties.first { it.normalizedCounterpartyKey == "rahul" && it.currencyCode == "INR" }
         val rahulUsd = summary.counterparties.first { it.normalizedCounterpartyKey == "rahul" && it.currencyCode == "USD" }

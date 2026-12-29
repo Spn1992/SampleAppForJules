@@ -47,7 +47,6 @@ data class DebtPayoffPlanResult(
     val totalInterestPaidPaise: Long,
     val totalPaidPaise: Long,
     val interestSavedVsMinimumPaise: Long,
-    val monthsSavedVsMinimum: Int,
     val hasNegativeAmortization: Boolean,
     val negativeAmortizationAccountIds: Set<String>,
     val hitMaxMonthsCap: Boolean,
@@ -232,15 +231,8 @@ object PassbookDebtPayoffEngine {
             } else {
                 (baselineRun.totalInterestPaidPaise - mainRun.totalInterestPaidPaise).coerceAtLeast(0L)
             }
-        val monthsSaved =
-            if (baselineRun.monthsToDebtFree != null && mainRun.monthsToDebtFree != null) {
-                (baselineRun.monthsToDebtFree - mainRun.monthsToDebtFree).coerceAtLeast(0)
-            } else {
-                0
-            }
         return mainRun.copy(
             interestSavedVsMinimumPaise = interestSaved,
-            monthsSavedVsMinimum = monthsSaved,
         )
     }
 
@@ -257,7 +249,6 @@ object PassbookDebtPayoffEngine {
             totalInterestPaidPaise = 0L,
             totalPaidPaise = 0L,
             interestSavedVsMinimumPaise = 0L,
-            monthsSavedVsMinimum = 0,
             hasNegativeAmortization = false,
             negativeAmortizationAccountIds = emptySet(),
             hitMaxMonthsCap = false,
@@ -352,7 +343,6 @@ private fun runSimulationLoop(
         totalInterestPaidPaise = states.sumOf { it.totalInterestPaidPaise },
         totalPaidPaise = states.sumOf { it.totalPaidPaise },
         interestSavedVsMinimumPaise = 0L,
-        monthsSavedVsMinimum = 0,
         hasNegativeAmortization = negativeAmortizationIds.isNotEmpty(),
         negativeAmortizationAccountIds = negativeAmortizationIds.toSet(),
         hitMaxMonthsCap = hitCap,

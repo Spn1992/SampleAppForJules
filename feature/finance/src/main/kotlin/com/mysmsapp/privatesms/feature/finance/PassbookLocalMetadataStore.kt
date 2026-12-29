@@ -68,12 +68,6 @@ data class ManualCashExpense(
     val isTransfer: Boolean
         get() = state == FinancialTransactionState.INTERNAL_TRANSFER && direction == TransactionDirection.NEUTRAL
 
-    val isCashWalletEntry: Boolean
-        get() = accountId == MANUAL_CASH_ACCOUNT_ID
-
-    val involvesCashWallet: Boolean
-        get() = accountId == MANUAL_CASH_ACCOUNT_ID || counterpartyAccountId == MANUAL_CASH_ACCOUNT_ID
-
     fun toFinancialTransaction(): FinancialTransaction {
         val trimmedMerchant = merchantName.trim()
         val resolvedAccountId = PassbookLocalMetadataJsonCodec.normalizeManualAccountId(accountId)

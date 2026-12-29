@@ -882,6 +882,12 @@ class PassbookCashWalletBalanceTest {
             }
         }
 
+        // Unset summary is displayed before configuring cash opening balance
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY)
+            .assertIsDisplayed()
+            .assertTextContains("Opening balance not set")
+
         // Open setup editor when Cash wallet is not yet configured
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON).performClick()
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_INPUT).performTextInput("5000")
@@ -894,9 +900,36 @@ class PassbookCashWalletBalanceTest {
         assertNotNull(savedOpening)
         assertEquals(500_000L, savedOpening!!.openingBalancePaise)
 
+        // Configured summary shows unmasked opening balance
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY)
+            .assertIsDisplayed()
+            .assertTextContains("Opening ₹5,000", substring = true)
+
         // Now Cash wallet row is visible: test editing to ₹0 while hideBalances = true
         hideBalancesState.value = true
         composeRule.waitForIdle()
+        val maskedSummaryNode =
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY)
+                .assertIsDisplayed()
+                .assertTextContains("Opening ₹••••", substring = true)
+        val maskedSummaryCd =
+            maskedSummaryNode
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                .orEmpty()
+        assertTrue(
+            "Expected 'Amount hidden' in masked summary CD: $maskedSummaryCd",
+            maskedSummaryCd.contains("Amount hidden"),
+        )
+        assertFalse(
+            "Masked summary CD should not leak bullets: $maskedSummaryCd",
+            maskedSummaryCd.contains("••••"),
+        )
+
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON).performClick()
         // Privacy helper shows privacy hint / masks prefilled amount when hideBalances is true
         composeRule
@@ -922,6 +955,10 @@ class PassbookCashWalletBalanceTest {
         composeRule.waitForIdle()
         assertEquals(1, clearedCount)
         assertNull(hiddenAccountId)
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_SUMMARY)
+            .assertIsDisplayed()
+            .assertTextContains("Opening balance not set")
     }
 
     @Test
