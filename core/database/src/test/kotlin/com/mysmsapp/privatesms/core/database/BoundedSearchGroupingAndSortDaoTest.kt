@@ -354,32 +354,18 @@ class BoundedSearchGroupingAndSortDaoTest {
             )
         }
 
-    private fun explainGroupedQueryPlan(
-        sql: String,
-        isOutbound: String = "NULL",
-        cursorThreadId: Long = Long.MAX_VALUE,
-    ): List<String> {
-        val explainSql =
-            "EXPLAIN QUERY PLAN " +
-                sql
-                    .replace(":minTimestampMillis", "NULL")
-                    .replace(":maxTimestampMillis", "NULL")
-                    .replace(":simSlot", "NULL")
-                    .replace(":hasFallbackSubIds", "0")
-                    .replace(":fallbackSubIds", "-1")
-                    .replace(":attachmentsOnly", "0")
-                    .replace(":imagesOnly", "0")
-                    .replace(":unreadOnly", "0")
-                    .replace(":contactFilterPattern", "NULL")
-                    .replace(":isOutbound", isOutbound)
-                    .replace(":category", "NULL")
-                    .replace(":customFolderName", "NULL")
-                    .replace(":starredOnly", "0")
-                    .replace(":cursorTimestampMillis", "NULL")
-                    .replace(":cursorThreadId", cursorThreadId.toString())
-                    .replace(":limit", "50")
+    private fun explainSqlPlan(query: SimpleSQLiteQuery): List<String> {
+        val explainQuery =
+            object : androidx.sqlite.db.SupportSQLiteQuery {
+                override val sql: String = "EXPLAIN QUERY PLAN ${query.sql}"
+                override val argCount: Int = query.argCount
+
+                override fun bindTo(statement: androidx.sqlite.db.SupportSQLiteProgram) {
+                    query.bindTo(statement)
+                }
+            }
         val planDetails = mutableListOf<String>()
-        db.openHelper.readableDatabase.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+        db.openHelper.readableDatabase.query(explainQuery).use { cursor ->
             val detailIndex = cursor.getColumnIndexOrThrow("detail")
             while (cursor.moveToNext()) {
                 planDetails += cursor.getString(detailIndex)
@@ -389,49 +375,139 @@ class BoundedSearchGroupingAndSortDaoTest {
     }
 
     @Test
-    fun explainQueryPlan_metadataOnlyGroupedQueriesDoNotReferenceFtsTable() =
+    @Suppress("LongMethod")
+    fun explainQueryPlan_twoPhaseGroupedQueriesUseExpectedIndexesAndOmitInactiveSubqueries() =
         runTest {
             val base = 1_765_000_000_000L
             insertMessage(1L, "Alice", "hello world", base + 1_000L, isOutbound = false)
             insertMessage(2L, "Bob", "sent message", base + 2_000L, isOutbound = true)
 
-            val metadataQueries =
+            val unreadSpec = GroupedFilterQuerySpec(unreadOnly = true)
+            val outboundSpec = GroupedFilterQuerySpec(isOutbound = true)
+
+            val phase1Plans =
                 listOf(
-                    "DESC" to
-                        explainGroupedQueryPlan(
-                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_DESC_SQL,
-                            cursorThreadId = Long.MAX_VALUE,
+                    Triple(
+                        "DESC_P1_UNREAD",
+                        "index_message_meta_storage_state_timestamp_millis",
+                        explainSqlPlan(
+                            GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                                spec = unreadSpec,
+                                cursor = GroupedCandidateScanCursor(isAsc = false, limit = 60),
+                            ),
                         ),
-                    "ASC" to
-                        explainGroupedQueryPlan(
-                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_ASC_SQL,
-                            cursorThreadId = Long.MIN_VALUE,
+                    ),
+                    Triple(
+                        "ASC_P1_UNREAD",
+                        "index_message_meta_storage_state_timestamp_millis",
+                        explainSqlPlan(
+                            GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                                spec = unreadSpec,
+                                cursor = GroupedCandidateScanCursor(isAsc = true, limit = 60),
+                            ),
                         ),
-                    "OUTBOUND_DESC" to
-                        explainGroupedQueryPlan(
-                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_DESC_SQL,
-                            isOutbound = "1",
-                            cursorThreadId = Long.MAX_VALUE,
+                    ),
+                    Triple(
+                        "DESC_P2_UNREAD",
+                        "index_message_meta_storage_state_timestamp_millis",
+                        explainSqlPlan(
+                            GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                                spec = unreadSpec,
+                                cursor =
+                                    GroupedCandidateScanCursor(
+                                        isAsc = false,
+                                        pageCursorTimestampMillis = base + 2_000L,
+                                        pageCursorThreadId = 2L,
+                                        limit = 60,
+                                    ),
+                            ),
                         ),
-                    "OUTBOUND_ASC" to
-                        explainGroupedQueryPlan(
-                            BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_ASC_SQL,
-                            isOutbound = "1",
-                            cursorThreadId = Long.MIN_VALUE,
+                    ),
+                    Triple(
+                        "OUTBOUND_DESC_P1",
+                        "index_message_meta_storage_state_is_outbound_timestamp_millis",
+                        explainSqlPlan(
+                            GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                                spec = outboundSpec,
+                                cursor = GroupedCandidateScanCursor(isAsc = false, limit = 60),
+                            ),
                         ),
+                    ),
+                    Triple(
+                        "OUTBOUND_ASC_P2",
+                        "index_message_meta_storage_state_is_outbound_timestamp_millis",
+                        explainSqlPlan(
+                            GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                                spec = outboundSpec,
+                                cursor =
+                                    GroupedCandidateScanCursor(
+                                        isAsc = true,
+                                        pageCursorTimestampMillis = base + 1_000L,
+                                        pageCursorThreadId = 1L,
+                                        limit = 60,
+                                    ),
+                            ),
+                        ),
+                    ),
                 )
 
-            for ((label, planDetails) in metadataQueries) {
+            for ((label, expectedIndex, planDetails) in phase1Plans) {
                 assertTrue(
-                    "Expected $label metadata-only grouped query plan to avoid message_search_fts, got: $planDetails",
+                    "Expected $label Phase 1 plan to use $expectedIndex, got: $planDetails",
+                    planDetails.any { it.contains(expectedIndex, ignoreCase = true) },
+                )
+                assertTrue(
+                    "Expected $label Phase 1 plan to omit USE TEMP B-TREE FOR ORDER BY, got: $planDetails",
+                    planDetails.none { it.contains("TEMP B-TREE FOR ORDER BY", ignoreCase = true) },
+                )
+                assertTrue(
+                    "Expected $label metadata-only Phase 1 plan to avoid message_search_fts, got: $planDetails",
                     planDetails.none { it.contains("message_search_fts", ignoreCase = true) },
                 )
+                assertTrue(
+                    "Expected $label Phase 1 plan to omit inactive optional subqueries, got: $planDetails",
+                    planDetails.none { detail ->
+                        detail.contains("single_message_overrides", ignoreCase = true) ||
+                            detail.contains("classification_audit_records", ignoreCase = true) ||
+                            detail.contains("starred_messages", ignoreCase = true)
+                    },
+                )
             }
+
+            // Page 2 plans must use thread_id timestamp index for NOT EXISTS ahead check
+            for (label in listOf("DESC_P2_UNREAD", "OUTBOUND_ASC_P2")) {
+                val planDetails = phase1Plans.first { it.first == label }.third
+                assertTrue(
+                    "Expected $label Page 2 NOT EXISTS to use index_message_meta_storage_state_thread_id_timestamp_millis, got: $planDetails",
+                    planDetails.any {
+                        it.contains("index_message_meta_storage_state_thread_id_timestamp_millis", ignoreCase = true)
+                    },
+                )
+            }
+
+            // Phase 2 batched match count must use thread_id timestamp index scoped to candidate threads
+            val phase2Plan =
+                explainSqlPlan(
+                    GroupedFilterSearchSqlBuilder.buildBatchedMatchCountQuery(
+                        spec = unreadSpec,
+                        threadIds = listOf(1L, 2L),
+                    ),
+                )
+            assertTrue(
+                "Expected Phase 2 batched count to use index_message_meta_storage_state_thread_id_timestamp_millis, got: $phase2Plan",
+                phase2Plan.any {
+                    it.contains("index_message_meta_storage_state_thread_id_timestamp_millis", ignoreCase = true)
+                },
+            )
+            assertTrue(
+                "Expected Phase 2 metadata-only count to avoid message_search_fts, got: $phase2Plan",
+                phase2Plan.none { it.contains("message_search_fts", ignoreCase = true) },
+            )
         }
 
     @Test
     @Suppress("LongMethod")
-    fun metadataOnlyGroupedQueries_matchBodyFilteredParityAndPreserveIsolationAndBodyFilters() =
+    fun twoPhaseGroupedQueries_preserveIsolationBodyFiltersAndSuppressDuplicatesAcrossPages() =
         runTest {
             val base = 1_765_000_000_000L
             insertMessage(10L, "Bank", "paid $50.00", base + 1_000L, isOutbound = false)
@@ -444,44 +520,60 @@ class BoundedSearchGroupingAndSortDaoTest {
             insertMessage(40L, "Secret", "vault only", base + 10_000L, storageState = MessageStorageState.VAULT_OWNED)
 
             val dao = db.boundedMessageQueryDao()
+            val allSpec = GroupedFilterQuerySpec()
 
-            val metaDesc1 = dao.queryProviderBackedFilteredGroupedPageDesc(limit = 2)
-            val bodyDesc1 = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(limit = 2)
-            assertEquals(bodyDesc1, metaDesc1)
-            assertEquals(listOf(10L, 20L), metaDesc1.map { it.representative.threadId })
-
-            val metaDesc2 =
-                dao.queryProviderBackedFilteredGroupedPageDesc(
-                    cursorTimestampMillis = metaDesc1.last().groupTimestampMillis,
-                    cursorThreadId = metaDesc1.last().representative.threadId,
-                    limit = 2,
+            // Page 1 DESC: thread 10 (6000), thread 20 (5000)
+            val page1Candidates =
+                dao.queryProviderBackedGroupedCandidatesRaw(
+                    GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                        spec = allSpec,
+                        cursor = GroupedCandidateScanCursor(isAsc = false, limit = 10),
+                    ),
                 )
-            val bodyDesc2 =
-                dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(
-                    cursorTimestampMillis = bodyDesc1.last().groupTimestampMillis,
-                    cursorThreadId = bodyDesc1.last().representative.threadId,
-                    limit = 2,
+            val page1Threads = page1Candidates.distinctBy { it.threadId }.take(2)
+            assertEquals(listOf(10L, 20L), page1Threads.map { it.threadId })
+
+            val page1Counts =
+                dao
+                    .countProviderBackedGroupedMatchesRaw(
+                        GroupedFilterSearchSqlBuilder.buildBatchedMatchCountQuery(allSpec, page1Threads.map { it.threadId }),
+                    ).associate { it.threadId to it.matchCount }
+            assertEquals(mapOf(10L to 2, 20L to 2), page1Counts)
+
+            // Page 2 DESC with cursor (5000, thread 20): thread 10 (at 1000) and thread 20 (at 3000) must be suppressed
+            val page2Candidates =
+                dao.queryProviderBackedGroupedCandidatesRaw(
+                    GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                        spec = allSpec,
+                        cursor =
+                            GroupedCandidateScanCursor(
+                                isAsc = false,
+                                pageCursorTimestampMillis = page1Threads.last().timestampMillis,
+                                pageCursorThreadId = page1Threads.last().threadId,
+                                limit = 10,
+                            ),
+                    ),
                 )
-            assertEquals(bodyDesc2, metaDesc2)
-            assertEquals(listOf(30L), metaDesc2.map { it.representative.threadId })
+            assertEquals(listOf(30L), page2Candidates.map { it.threadId })
 
-            assertEquals(
-                dao.queryProviderBackedFilteredWithBodyGroupedPageAsc(limit = 5),
-                dao.queryProviderBackedFilteredGroupedPageAsc(limit = 5),
-            )
-            assertEquals(
-                dao.queryProviderBackedOutboundFilteredWithBodyGroupedPageDesc(isOutbound = true, limit = 5),
-                dao.queryProviderBackedOutboundFilteredGroupedPageDesc(isOutbound = true, limit = 5),
-            )
-            assertEquals(
-                dao.queryProviderBackedOutboundFilteredWithBodyGroupedPageAsc(isOutbound = false, limit = 5),
-                dao.queryProviderBackedOutboundFilteredGroupedPageAsc(isOutbound = false, limit = 5),
-            )
+            // Body filters
+            val amountCandidates =
+                dao.queryProviderBackedGroupedCandidatesRaw(
+                    GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                        spec = GroupedFilterQuerySpec(amountOnly = true),
+                        cursor = GroupedCandidateScanCursor(isAsc = false, limit = 10),
+                    ),
+                )
+            assertEquals(listOf(10L), amountCandidates.map { it.threadId })
 
-            val amountRows = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(amountOnly = true, limit = 5)
-            assertEquals(listOf(10L), amountRows.map { it.representative.threadId })
-            val linkRows = dao.queryProviderBackedFilteredWithBodyGroupedPageDesc(linksOnly = true, limit = 5)
-            assertEquals(listOf(20L), linkRows.map { it.representative.threadId })
-            assertTrue((metaDesc1 + metaDesc2).all { it.representative.storageState == MessageStorageState.PROVIDER_BACKED })
+            val linkCandidates =
+                dao.queryProviderBackedGroupedCandidatesRaw(
+                    GroupedFilterSearchSqlBuilder.buildCandidateScanQuery(
+                        spec = GroupedFilterQuerySpec(linksOnly = true),
+                        cursor = GroupedCandidateScanCursor(isAsc = false, limit = 10),
+                    ),
+                )
+            assertEquals(listOf(20L), linkCandidates.map { it.threadId })
+            assertTrue((page1Candidates + page2Candidates).all { it.storageState == MessageStorageState.PROVIDER_BACKED })
         }
 }

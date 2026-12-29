@@ -6,7 +6,9 @@ import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
+import androidx.sqlite.db.SupportSQLiteQuery
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 
 data class ProviderBackedSearchRow(
@@ -23,6 +25,13 @@ data class ProviderBackedConversationSearchRow(
     val matchCount: Int,
     @ColumnInfo(name = "group_timestamp_millis")
     val groupTimestampMillis: Long,
+)
+
+data class ProviderBackedThreadMatchCount(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "match_count")
+    val matchCount: Int,
 )
 
 data class ProviderBackedThreadIdProjection(
@@ -544,181 +553,11 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<ProviderBackedConversationSearchRow>
 
-    @Query(QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_DESC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedFilteredGroupedPageDesc(
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        isOutbound: Boolean? = null,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
+    @RawQuery
+    suspend fun queryProviderBackedGroupedCandidatesRaw(query: SupportSQLiteQuery): List<MessageMetaEntity>
 
-    @Query(QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_ASC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedFilteredGroupedPageAsc(
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        isOutbound: Boolean? = null,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MIN_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_DESC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedOutboundFilteredGroupedPageDesc(
-        isOutbound: Boolean,
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_ASC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedOutboundFilteredGroupedPageAsc(
-        isOutbound: Boolean,
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MIN_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_FILTERED_WITH_BODY_GROUPED_PAGE_DESC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedFilteredWithBodyGroupedPageDesc(
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        isOutbound: Boolean? = null,
-        amountOnly: Boolean = false,
-        linksOnly: Boolean = false,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_FILTERED_WITH_BODY_GROUPED_PAGE_ASC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedFilteredWithBodyGroupedPageAsc(
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        isOutbound: Boolean? = null,
-        amountOnly: Boolean = false,
-        linksOnly: Boolean = false,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MIN_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_GROUPED_PAGE_DESC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedOutboundFilteredWithBodyGroupedPageDesc(
-        isOutbound: Boolean,
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        amountOnly: Boolean = false,
-        linksOnly: Boolean = false,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MAX_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
-
-    @Query(QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_GROUPED_PAGE_ASC_SQL)
-    @Suppress("LongParameterList")
-    suspend fun queryProviderBackedOutboundFilteredWithBodyGroupedPageAsc(
-        isOutbound: Boolean,
-        minTimestampMillis: Long? = null,
-        maxTimestampMillis: Long? = null,
-        simSlot: Int? = null,
-        hasFallbackSubIds: Boolean = false,
-        fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
-        attachmentsOnly: Boolean = false,
-        imagesOnly: Boolean = false,
-        unreadOnly: Boolean = false,
-        contactFilterPattern: String? = null,
-        amountOnly: Boolean = false,
-        linksOnly: Boolean = false,
-        category: String? = null,
-        customFolderName: String? = null,
-        starredOnly: Boolean = false,
-        cursorTimestampMillis: Long? = null,
-        cursorThreadId: Long = Long.MIN_VALUE,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ProviderBackedConversationSearchRow>
+    @RawQuery
+    suspend fun countProviderBackedGroupedMatchesRaw(query: SupportSQLiteQuery): List<ProviderBackedThreadMatchCount>
 
     @Query(SEARCH_PROVIDER_BACKED_THREAD_FTS_WITH_BODY_PAGE_DESC_SQL)
     @Suppress("LongParameterList")
@@ -1797,106 +1636,6 @@ $PROVIDER_BACKED_GROUPED_TAIL_DESC_SQL
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
 $PROVIDER_BACKED_SEARCH_FILTERS_SQL
-$PROVIDER_BACKED_BODY_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_DESC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MAX(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_DESC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_FILTERED_GROUPED_PAGE_ASC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MIN(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_DESC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MAX(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.is_outbound = :isOutbound
-$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_DESC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_GROUPED_PAGE_ASC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MIN(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.is_outbound = :isOutbound
-$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_FILTERED_WITH_BODY_GROUPED_PAGE_DESC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MAX(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
-$PROVIDER_BACKED_BODY_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_DESC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_FILTERED_WITH_BODY_GROUPED_PAGE_ASC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MIN(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-$PROVIDER_BACKED_SEARCH_FILTERS_SQL
-$PROVIDER_BACKED_BODY_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_GROUPED_PAGE_DESC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MAX(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.is_outbound = :isOutbound
-$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
-$PROVIDER_BACKED_BODY_FILTERS_SQL
-$PROVIDER_BACKED_GROUPED_TAIL_DESC_SQL
-        """
-
-        internal const val QUERY_PROVIDER_BACKED_OUTBOUND_FILTERED_WITH_BODY_GROUPED_PAGE_ASC_SQL =
-            """
-        SELECT m.*,
-               COUNT(*) AS match_count,
-               MIN(m.timestamp_millis) AS group_timestamp_millis
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.is_outbound = :isOutbound
-$PROVIDER_BACKED_SEARCH_COMMON_FILTERS_SQL
 $PROVIDER_BACKED_BODY_FILTERS_SQL
 $PROVIDER_BACKED_GROUPED_TAIL_ASC_SQL
         """
