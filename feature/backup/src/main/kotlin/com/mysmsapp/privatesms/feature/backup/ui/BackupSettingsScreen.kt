@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -79,6 +80,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -153,7 +155,6 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.VaultSessionMode
-import com.mysmsapp.privatesms.core.security.findHostActivity
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
@@ -246,6 +247,7 @@ fun BackupSettingsRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context: Context = LocalContext.current
+    val latestActivity by rememberUpdatedState(LocalActivity.current)
     val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val authOrchestrator =
@@ -652,7 +654,7 @@ fun BackupSettingsRoute(
             val intent =
                 Intent(Intent.ACTION_VIEW, pendingOAuthUrl.toUri()).apply {
                     addCategory(Intent.CATEGORY_BROWSABLE)
-                    if (context.findHostActivity() == null) {
+                    if (latestActivity == null) {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                 }

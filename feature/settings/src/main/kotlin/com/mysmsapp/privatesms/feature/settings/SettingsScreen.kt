@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -97,7 +98,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PickPhoneNumberContract
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.RestrictedSettingsUnlockChecklistContent
-import com.mysmsapp.privatesms.core.designsystem.component.findActivity
 import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -389,6 +389,7 @@ fun SettingsRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val latestActivity by rememberUpdatedState(LocalActivity.current)
     val coroutineScope = rememberCoroutineScope()
     var pendingDiagnosticsExport by remember { mutableStateOf<String?>(null) }
     var showErasePinSheet by remember { mutableStateOf(false) }
@@ -488,7 +489,7 @@ fun SettingsRoute(
                 onResult = onResult,
             )
         } else if (isBiometricAvailableForErase) {
-            val hostActivity = context.findSettingsHostActivity()
+            val hostActivity = latestActivity
             if (hostActivity == null) {
                 onActivityUnavailable()
             } else {
@@ -545,7 +546,7 @@ fun SettingsRoute(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            val activity = context.findActivity()
+            val activity = latestActivity
             val permanentlyDenied =
                 !granted &&
                     hasRequestedContactsPermissionOnce &&
@@ -634,7 +635,7 @@ fun SettingsRoute(
                 }
 
                 SettingsEffect.RequestContactsPermission -> {
-                    val activity = context.findActivity()
+                    val activity = latestActivity
                     val shouldOpenAppInfo =
                         latestIsContactsPermanentlyDenied ||
                             (

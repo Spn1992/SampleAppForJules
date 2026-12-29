@@ -36,7 +36,14 @@ import kotlin.math.ceil
 tailrec fun Context.findHostActivity(): Activity? =
     when (this) {
         is Activity -> this
-        is ContextWrapper -> baseContext.findHostActivity()
+        is ContextWrapper -> {
+            val base = baseContext
+            if (base == null || base === this) {
+                null
+            } else {
+                base.findHostActivity()
+            }
+        }
         else -> null
     }
 

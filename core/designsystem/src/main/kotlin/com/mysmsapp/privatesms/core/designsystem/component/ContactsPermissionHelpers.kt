@@ -3,10 +3,10 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -19,20 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
-
-tailrec fun Context.findActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> {
-            val base = baseContext
-            if (base == null || base === this) {
-                null
-            } else {
-                base.findActivity()
-            }
-        }
-        else -> null
-    }
 
 fun Context.openAppDetailsSettings() {
     runCatching {
@@ -52,6 +38,7 @@ fun rememberContactsPermissionState(
     onResumeRefresh: () -> Unit,
 ): () -> Unit {
     val context = LocalContext.current
+    val latestActivity by rememberUpdatedState(LocalActivity.current)
     var hasRequestedContactsOnce by rememberSaveable { mutableStateOf(false) }
     val latestIsPermanentlyDenied by rememberUpdatedState(isPermanentlyDenied)
     val latestOnPermissionResult by rememberUpdatedState(onPermissionResult)
@@ -61,11 +48,10 @@ fun rememberContactsPermissionState(
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission(),
         ) { granted ->
-            val activity = context.findActivity()
             val permanentlyDenied =
                 !granted &&
                     isContactsPermissionRationaleBlocked(
-                        activity = activity,
+                        activity = latestActivity,
                         hasRequestedOnce = hasRequestedContactsOnce,
                     )
             latestOnPermissionResult(granted, permanentlyDenied)
@@ -78,11 +64,10 @@ fun rememberContactsPermissionState(
 
     return remember(context, contactsPermissionLauncher) {
         {
-            val activity = context.findActivity()
             val shouldOpenSettings =
                 latestIsPermanentlyDenied ||
                     isContactsPermissionRationaleBlocked(
-                        activity = activity,
+                        activity = latestActivity,
                         hasRequestedOnce = hasRequestedContactsOnce,
                     )
             if (shouldOpenSettings) {
