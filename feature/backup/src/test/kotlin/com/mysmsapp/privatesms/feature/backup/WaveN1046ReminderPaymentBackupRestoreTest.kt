@@ -307,6 +307,149 @@ class WaveN1046ReminderPaymentBackupRestoreTest {
             )
         }
 
+    @Test
+    fun restore_equalUserModifiedAt_preservesLocalReminderFieldsAndRestoresNewBackupPayments() =
+        runBlocking {
+            val dueEpoch = 1_766_000_000_000L
+            val sharedEditAt = dueEpoch - 50_000L
+            val localReminder = sampleLocalBillReminder("bill-equal-edit", "Local Edited Title", dueEpoch, 400_000L, sharedEditAt)
+            val existingPayment =
+                ReminderPaymentEntity(
+                    paymentId = "pay-existing-1",
+                    reminderId = localReminder.reminderId,
+                    amountPaise = 100_000L,
+                    paidAtEpochMillis = dueEpoch - 40_000L,
+                    sourceType = ReminderPaymentSource.MANUAL,
+                    note = "Existing",
+                    linkedTransactionId = null,
+                    cycleEventEpochMillis = dueEpoch,
+                    createdAtEpochMillis = dueEpoch - 40_000L,
+                )
+            targetDb.reminderScheduleDao().upsertRemindersWithSchedulesAndPaymentsBatch(
+                reminders = listOf(localReminder),
+                schedules = emptyList(),
+                payments = listOf(existingPayment),
+            )
+
+            val incomingBackup =
+                ReminderRecord(
+                    id = localReminder.reminderId,
+                    title = "Backup Title Should Not Overwrite",
+                    dueEpochMs = dueEpoch,
+                    amountMinorUnits = 999_000L,
+                    payments =
+                        listOf(
+                            samplePaymentRecord("pay-existing-1", 100_000L, dueEpoch - 40_000L, dueEpoch),
+                            samplePaymentRecord("pay-new-from-backup", 150_000L, dueEpoch - 30_000L, dueEpoch, "txn-new-1"),
+                        ),
+                )
+
+            buildRestoreStore(targetDb).replaceRemindersWithSourceLinks(
+                reminders = listOf(RestorableReminderRecord(incomingBackup, userModifiedAtEpochMillis = sharedEditAt)),
+                resolveSmsProviderId = { null },
+            )
+
+            val restored = targetDb.reminderScheduleDao().getReminderWithSchedules(localReminder.reminderId)!!
+            assertEquals("Local Edited Title", restored.reminder.title)
+            assertEquals(400_000L, restored.reminder.amountPaise)
+            assertEquals(setOf("pay-existing-1", "pay-new-from-backup"), restored.payments.map { it.paymentId }.toSet())
+            assertEquals(250_000L, restored.paidAmountPaise)
+        }
+
+    @Test
+    fun restore_newerLocalEdit_skipsPreEditPaymentsButRestoresPostEditPaymentsAndDeduplicates() =
+        runBlocking {
+            val dueEpoch = 1_766_000_000_000L
+            val localEditAt = dueEpoch - 20_000L
+            val localReminder =
+                sampleLocalBillReminder("bill-post-edit-payments", "Locally Renamed Bill", dueEpoch, 500_000L, localEditAt)
+            val existingPostEditPayment =
+                ReminderPaymentEntity(
+                    paymentId = "pay-already-present",
+                    reminderId = localReminder.reminderId,
+                    amountPaise = 50_000L,
+                    paidAtEpochMillis = localEditAt + 5_000L,
+                    sourceType = ReminderPaymentSource.AUTO_RECONCILED,
+                    note = null,
+                    linkedTransactionId = "txn-already-present",
+                    cycleEventEpochMillis = dueEpoch,
+                    createdAtEpochMillis = localEditAt + 5_000L,
+                )
+            targetDb.reminderScheduleDao().upsertRemindersWithSchedulesAndPaymentsBatch(
+                reminders = listOf(localReminder),
+                schedules = emptyList(),
+                payments = listOf(existingPostEditPayment),
+            )
+
+            val backupRecord =
+                ReminderRecord(
+                    id = localReminder.reminderId,
+                    title = "Older Backup Title",
+                    dueEpochMs = dueEpoch,
+                    amountMinorUnits = 500_000L,
+                    payments =
+                        listOf(
+                            // Pre-edit payment (createdAt <= localEditAt) must be skipped
+                            samplePaymentRecord("pay-deleted-before-edit", 100_000L, localEditAt, dueEpoch, "txn-deleted-old"),
+                            // Duplicate by linkedTransactionId must be deduplicated
+                            samplePaymentRecord("pay-dup-txn-id", 50_000L, localEditAt + 6_000L, dueEpoch, "txn-already-present"),
+                            // Post-edit payment (createdAt > localEditAt) must be restored
+                            samplePaymentRecord("pay-after-local-edit", 125_000L, localEditAt + 10_000L, dueEpoch),
+                        ),
+                )
+
+            buildRestoreStore(targetDb).replaceRemindersWithSourceLinks(
+                reminders = listOf(RestorableReminderRecord(backupRecord, userModifiedAtEpochMillis = null)),
+                resolveSmsProviderId = { null },
+            )
+
+            val restored = targetDb.reminderScheduleDao().getReminderWithSchedules(localReminder.reminderId)!!
+            assertEquals("Locally Renamed Bill", restored.reminder.title)
+            assertEquals(setOf("pay-already-present", "pay-after-local-edit"), restored.payments.map { it.paymentId }.toSet())
+            assertEquals(175_000L, restored.paidAmountPaise)
+        }
+
+    private fun samplePaymentRecord(
+        paymentId: String,
+        amountPaise: Long,
+        createdAt: Long,
+        dueEpoch: Long,
+        linkedTxnId: String? = null,
+    ): ReminderPaymentRecord =
+        ReminderPaymentRecord(
+            paymentId = paymentId,
+            amountPaise = amountPaise,
+            paidAtEpochMillis = createdAt,
+            sourceType = if (linkedTxnId != null) ReminderPaymentSource.AUTO_RECONCILED else ReminderPaymentSource.MANUAL,
+            note = null,
+            linkedTransactionId = linkedTxnId,
+            cycleEventEpochMillis = dueEpoch,
+            createdAtEpochMillis = createdAt,
+        )
+
+    private fun sampleLocalBillReminder(
+        id: String,
+        title: String,
+        dueEpoch: Long,
+        amountPaise: Long,
+        userModifiedAt: Long,
+    ): ReminderEntity =
+        ReminderEntity(
+            reminderId = id,
+            sourceMessageId = null,
+            reminderType = ReminderType.BILL.name,
+            title = title,
+            providerName = "HDFC",
+            eventEpochMillis = dueEpoch,
+            amountPaise = amountPaise,
+            referenceCode = null,
+            status = ReminderStatus.ACTIVE.name,
+            recurrenceRule = null,
+            createdAtEpochMillis = dueEpoch - 500_000L,
+            updatedAtEpochMillis = userModifiedAt,
+            userModifiedAtEpochMillis = userModifiedAt,
+        )
+
     private fun buildInMemoryDb(): PrivateSmsDatabase =
         Room
             .inMemoryDatabaseBuilder(application, PrivateSmsDatabase::class.java)

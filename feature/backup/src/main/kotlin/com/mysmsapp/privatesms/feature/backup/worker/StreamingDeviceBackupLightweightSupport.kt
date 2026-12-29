@@ -6,14 +6,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
-import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.computeMetadataPrefixUpperBound
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 
 internal data class TelephonyWatermarkSummary(
@@ -53,10 +52,11 @@ internal object StreamingDeviceBackupLightweightSupport {
     @Suppress("LongParameterList")
     suspend fun computeLightweightWatermark(
         contentResolver: ContentResolver,
-        database: PrivateSmsDatabase,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        nowEpochMs: Long,
         hasMmsGateway: Boolean,
         contentSelection: BackupContentSelection,
-        loadSettings: suspend () -> Map<String, String>,
         capturedSmsSummary: TelephonyWatermarkSummary?,
         capturedMmsSummary: TelephonyWatermarkSummary?,
     ): String? {
@@ -85,12 +85,20 @@ internal object StreamingDeviceBackupLightweightSupport {
             }
 
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.updateLightweightField("lightweight-watermark-v1")
+        digest.updateLightweightField("lightweight-watermark-v2")
         appendSelection(digest, contentSelection)
-        appendFilteredSettings(digest, contentSelection, loadSettings)
+        appendFilteredSettings(digest, contentSelection, dataSource::loadSettings)
         appendTelephonySummary(digest, "sms", smsSummary)
         appendTelephonySummary(digest, "mms", mmsSummary)
-        appendRoomAggregates(digest, database, contentSelection)
+        StreamingBackupWatermarkHasher.hashRoomDatasets(
+            digest = digest,
+            dataSource = dataSource,
+            json = json,
+            nowEpochMs = nowEpochMs,
+            contentSelection = contentSelection,
+            openBinaryAttachments = false,
+            includeThreadAddressLookup = false,
+        )
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -242,16 +250,6 @@ internal object StreamingDeviceBackupLightweightSupport {
     }
 }
 
-private val THREAD_CUSTOMIZATION_PREFIXES =
-    listOf(
-        BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX,
-        BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX,
-        BackupSettingsAllowlist.CHAT_WALLPAPER_KEY_PREFIX,
-        BackupSettingsAllowlist.CHAT_REPEAT_INTERVAL_KEY_PREFIX,
-        BackupSettingsAllowlist.THREAD_SIM_KEY_PREFIX,
-        BackupSettingsAllowlist.THREAD_SIGNATURE_KEY_PREFIX,
-    )
-
 private fun queryMmsCursor(
     contentResolver: ContentResolver,
     projection: Array<String>,
@@ -267,58 +265,6 @@ private fun queryProjectionOrFallback(
     } catch (_: IllegalArgumentException) {
         contentResolver.query(uri, null, null, null, null)
     }
-
-private suspend fun appendRoomAggregates(
-    digest: MessageDigest,
-    database: PrivateSmsDatabase,
-    contentSelection: BackupContentSelection,
-) {
-    if (contentSelection.includeRules) {
-        currentCoroutineContext().ensureActive()
-        val rulesDao = database.scopedMoveRuleDao()
-        appendAggregate(digest, "scoped_move_rules", rulesDao.countAll(), rulesDao.getMaxUpdatedAt())
-    }
-    if (contentSelection.includeReminders) {
-        currentCoroutineContext().ensureActive()
-        val remindersDao = database.reminderScheduleDao()
-        appendAggregate(digest, "reminders", remindersDao.countAll(), remindersDao.getMaxUpdatedAt())
-    }
-    if (contentSelection.includeFinance) {
-        currentCoroutineContext().ensureActive()
-        val passbookDao = database.passbookDao()
-        appendAggregate(
-            digest,
-            "financial_transactions",
-            passbookDao.countTransactions(),
-            passbookDao.getMaxTransactionTimestampMillis(),
-        )
-    }
-    currentCoroutineContext().ensureActive()
-    val triageDao = database.threadTriageStateDao()
-    appendAggregate(digest, "thread_triage_state", triageDao.countAll(), triageDao.getMaxUpdatedAt())
-    currentCoroutineContext().ensureActive()
-    appendCustomizationAggregate(digest, database.appMetadataDao())
-}
-
-private suspend fun appendCustomizationAggregate(
-    digest: MessageDigest,
-    dao: AppMetadataDao,
-) {
-    var totalCount = 0
-    var maxUpdatedAt = 0L
-    for (prefix in THREAD_CUSTOMIZATION_PREFIXES) {
-        val agg =
-            dao.getAggregateByKeyPrefixRange(
-                prefixStart = prefix,
-                prefixEnd = computeMetadataPrefixUpperBound(prefix),
-            )
-        totalCount += agg.rowCount
-        if (agg.maxUpdatedAt > maxUpdatedAt) {
-            maxUpdatedAt = agg.maxUpdatedAt
-        }
-    }
-    appendAggregate(digest, "thread_customizations", totalCount, maxUpdatedAt)
-}
 
 private fun appendSelection(
     digest: MessageDigest,
@@ -368,17 +314,6 @@ private fun appendTelephonySummary(
     digest.updateLightweightField(summary.count.toString())
     digest.updateLightweightField(summary.maxId.toString())
     digest.updateLightweightField(summary.maxDate.toString())
-}
-
-private fun appendAggregate(
-    digest: MessageDigest,
-    tag: String,
-    count: Int,
-    maxTimestamp: Long,
-) {
-    digest.updateLightweightField(tag)
-    digest.updateLightweightField(count.toString())
-    digest.updateLightweightField(maxTimestamp.toString())
 }
 
 private fun MessageDigest.updateLightweightField(value: String) {

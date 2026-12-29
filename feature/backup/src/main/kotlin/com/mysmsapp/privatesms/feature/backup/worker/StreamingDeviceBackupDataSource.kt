@@ -111,6 +111,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.util.Base64
 import java.util.Locale
@@ -137,8 +138,15 @@ internal class StreamingDeviceBackupDataSource(
     private val receiptVaultCrypto: PassbookReceiptVaultCrypto = PassbookReceiptVaultCrypto(context),
 ) : StreamingBackupDataSource,
     ScheduledMmsAttachmentStreamProvider,
-    PassbookRefundLinkBackupDataSource {
+    PassbookRefundLinkBackupDataSource,
+    PassbookReceiptMetadataWatermarkSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
+    private val watermarkJson =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+    private var lightweightWatermarkMode: Boolean = false
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
     private val reminderSourceMessageIds = HashMap<String, Long>()
@@ -154,10 +162,14 @@ internal class StreamingDeviceBackupDataSource(
     private var capturedSmsWatermarkSummary: TelephonyWatermarkSummary? = null
     private var capturedMmsWatermarkSummary: TelephonyWatermarkSummary? = null
 
-    private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
-        cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
+    private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> {
+        if (lightweightWatermarkMode) {
+            return loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
+        }
+        return cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
             cachedHiddenMetasByProtocol = it
         }
+    }
 
     private fun getOrLoadNormalizedAddressByThreadId(): Map<Long, String> {
         cachedNormalizedAddressByThreadId?.let { return it }
@@ -181,6 +193,7 @@ internal class StreamingDeviceBackupDataSource(
     }
 
     private fun createThreadKeyAddressLookup(threadKeys: Sequence<String>): (String) -> String? {
+        if (lightweightWatermarkMode) return { null }
         val addressByThreadId =
             if (threadKeys.any { it.startsWith(THREAD_KEY_PREFIX) }) {
                 getOrLoadNormalizedAddressByThreadId()
@@ -200,7 +213,9 @@ internal class StreamingDeviceBackupDataSource(
     }
 
     override suspend fun loadSettings(): Map<String, String> {
-        cachedSettings?.let { return it }
+        if (!lightweightWatermarkMode) {
+            cachedSettings?.let { return it }
+        }
         currentCoroutineContext().ensureActive()
         val dao = database.appMetadataDao()
         val collected = LinkedHashMap<String, String>()
@@ -219,7 +234,11 @@ internal class StreamingDeviceBackupDataSource(
         collectDynamicSimSignatureSettings(dao, collected)
         collectDynamicPromoOptOutSettings(dao, collected)
         collectExternalContributorSettings(externalPreferencesContributors, collected)
-        return BackupSettingsAllowlist.filterAllowed(collected).also { cachedSettings = it }
+        return BackupSettingsAllowlist.filterAllowed(collected).also {
+            if (!lightweightWatermarkMode) {
+                cachedSettings = it
+            }
+        }
     }
 
     override suspend fun loadSimSubscriptions(): List<SimSubscriptionBackupRecord> {
@@ -450,14 +469,7 @@ internal class StreamingDeviceBackupDataSource(
             val excludedKeys = loadExcludedPinnedMessageKeys(vaultTrashDao, candidates, vaultSnapshot.vaultedNormalizedAddresses)
             val activeCandidates = candidates.filterNot { (it.protocol to it.providerId) in excludedKeys }
             if (activeCandidates.isEmpty()) return@flow
-            val addressByThreadId =
-                if (vaultSnapshot.vaultedNormalizedAddresses.isNotEmpty() ||
-                    (cachedSmsAddressByThreadId != null && cachedMmsAddressByThreadId != null)
-                ) {
-                    getOrLoadNormalizedAddressByThreadId()
-                } else {
-                    null
-                }
+            val addressByThreadId = resolvePinnedAddressLookup(vaultSnapshot.vaultedNormalizedAddresses.isNotEmpty())
             for (candidate in activeCandidates) {
                 currentCoroutineContext().ensureActive()
                 val entity = candidate.entity
@@ -477,6 +489,13 @@ internal class StreamingDeviceBackupDataSource(
                 )
             }
         }
+
+    private fun resolvePinnedAddressLookup(hasVaultedNormalizedAddresses: Boolean): Map<Long, String>? {
+        if (lightweightWatermarkMode) return null
+        val hasCachedAddresses = cachedSmsAddressByThreadId != null && cachedMmsAddressByThreadId != null
+        val needsLookup = hasVaultedNormalizedAddresses || hasCachedAddresses
+        return if (needsLookup) getOrLoadNormalizedAddressByThreadId() else null
+    }
 
     override fun resolveThreadNormalizedAddressKey(threadId: Long): String? = getOrLoadNormalizedAddressByThreadId()[threadId]
 
@@ -657,7 +676,7 @@ internal class StreamingDeviceBackupDataSource(
         attachments: List<ScheduledMessageAttachmentEntity>,
     ): List<PendingScheduledMmsAttachmentBackupRecord> =
         attachments.map { att ->
-            if (attachmentCrypto != null) {
+            if (!lightweightWatermarkMode && attachmentCrypto != null) {
                 val metadata = att.toEncryptedAttachmentMetadata()
                 scheduledMmsAttachmentOpeners[scheduleUuid to att.sortOrder] = {
                     attachmentCrypto.openDecryptingInputStream(metadata)
@@ -762,7 +781,7 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun financeTransactions(): Flow<FinanceTransactionRecord> =
         flow {
-            val cached = cachedFinanceTransactions
+            val cached = if (lightweightWatermarkMode) null else cachedFinanceTransactions
             if (cached != null) {
                 for (record in cached) {
                     currentCoroutineContext().ensureActive()
@@ -779,7 +798,9 @@ internal class StreamingDeviceBackupDataSource(
                 snapshot.add(record)
                 emit(record)
             }
-            cachedFinanceTransactions = snapshot
+            if (!lightweightWatermarkMode) {
+                cachedFinanceTransactions = snapshot
+            }
         }
 
     override fun passbookTransactionOverrides(): Flow<PassbookTransactionOverrideBackupRecord> =
@@ -1237,6 +1258,46 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
+    override fun passbookReceiptAttachmentMetadata(): Flow<PassbookReceiptAttachmentWatermarkMetadata> =
+        flow {
+            val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
+            if (entities.isEmpty()) return@flow
+            val candidateTransactionIds =
+                entities
+                    .asSequence()
+                    .map { it.transactionId.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .toList()
+            if (candidateTransactionIds.isEmpty()) return@flow
+            val activeTransactionIds = loadActiveReceiptParentTransactionIds(candidateTransactionIds)
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
+                if (entity.transactionId.trim() !in activeTransactionIds) {
+                    continue
+                }
+                val expectedSha256Hex = entity.sha256Hex
+                if (expectedSha256Hex.isBlank() || expectedSha256Hex.trim() != expectedSha256Hex) {
+                    continue
+                }
+                emit(
+                    PassbookReceiptAttachmentWatermarkMetadata(
+                        attachmentId = entity.attachmentId,
+                        transactionId = entity.transactionId,
+                        displayName = entity.displayName,
+                        mimeType = entity.mimeType,
+                        plaintextByteSize = entity.plaintextByteSize,
+                        sha256Hex = expectedSha256Hex.lowercase(Locale.ROOT),
+                        imageWidth = entity.imageWidth,
+                        imageHeight = entity.imageHeight,
+                        pageCount = entity.pageCount,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
     override fun passbookReceiptAttachments(): Flow<PassbookReceiptAttachmentBackupRecord> =
         flow {
             val entities = database.passbookReceiptAttachmentDao().getAllSnapshot()
@@ -1461,16 +1522,23 @@ internal class StreamingDeviceBackupDataSource(
         return total
     }
 
-    override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? =
-        StreamingDeviceBackupLightweightSupport.computeLightweightWatermark(
-            contentResolver = context.contentResolver,
-            database = database,
-            hasMmsGateway = providerGateway != null,
-            contentSelection = contentSelection,
-            loadSettings = ::loadSettings,
-            capturedSmsSummary = capturedSmsWatermarkSummary,
-            capturedMmsSummary = capturedMmsWatermarkSummary,
-        )
+    override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? {
+        lightweightWatermarkMode = true
+        return try {
+            StreamingDeviceBackupLightweightSupport.computeLightweightWatermark(
+                contentResolver = context.contentResolver,
+                dataSource = this,
+                json = watermarkJson,
+                nowEpochMs = createdAtEpochMs,
+                hasMmsGateway = providerGateway != null,
+                contentSelection = contentSelection,
+                capturedSmsSummary = capturedSmsWatermarkSummary,
+                capturedMmsSummary = capturedMmsWatermarkSummary,
+            )
+        } finally {
+            lightweightWatermarkMode = false
+        }
+    }
 
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
