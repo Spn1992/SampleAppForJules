@@ -618,6 +618,7 @@ internal fun FinancePassbookSection(
                 onConfirmDueManualRecurringOccurrence = passbookViewModel::confirmDueManualRecurringOccurrence,
                 onConfirmEditedDueManualRecurringOccurrence = passbookViewModel::confirmEditedDueManualRecurringOccurrence,
                 onSkipDueManualRecurringOccurrence = passbookViewModel::skipDueManualRecurringOccurrence,
+                onUndoSkipDueManualRecurringOccurrence = passbookViewModel::undoSkipDueManualRecurringOccurrence,
                 onSetMerchantCategoryRule = passbookViewModel::setMerchantCategoryRule,
                 onAddCustomCategory = passbookViewModel::addCustomCategory,
                 onDeleteCustomCategory = passbookViewModel::deleteCustomCategory,

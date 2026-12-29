@@ -6,6 +6,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -159,6 +160,24 @@ interface PassbookManualRecurringTemplateDao {
 
     @Query("DELETE FROM passbook_manual_recurring_occurrences WHERE template_id = :templateId")
     suspend fun deleteOccurrencesForTemplate(templateId: String)
+
+    @Query(
+        "DELETE FROM passbook_manual_recurring_occurrences " +
+            "WHERE occurrence_key = :occurrenceKey AND status = 'SKIPPED'",
+    )
+    suspend fun deleteSkippedOccurrenceByKey(occurrenceKey: String): Int
+
+    @Transaction
+    suspend fun unskipOccurrenceAtomically(
+        occurrenceKey: String,
+        updatedTemplate: PassbookManualRecurringTemplateEntity?,
+    ): Boolean {
+        val deletedRows = deleteSkippedOccurrenceByKey(occurrenceKey)
+        if (deletedRows > 0 && updatedTemplate != null) {
+            upsertTemplate(updatedTemplate)
+        }
+        return deletedRows > 0
+    }
 }
 
 @Dao

@@ -272,7 +272,7 @@ internal fun buildActiveManualRecurringTemplate(
         tags = parseTransactionTags(tagsText),
         cadence = cadence,
         startDate = startDate,
-        endDate = endDate?.takeIf { !it.isBefore(startDate) },
+        endDate = endDate,
         remainingCount = remainingCount,
         postingMode = postingMode,
         lifecycleState = PassbookCommitmentLifecycleState.ACTIVE,

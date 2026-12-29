@@ -304,6 +304,8 @@ internal fun PassbookManualCashEditorSheet(
     var showRemainingCountError by remember(stateKey) { mutableStateOf(false) }
 
     val isTransfer = selectedDirection == TransactionDirection.NEUTRAL
+    val repeatStartDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
+    val showRepeatEndDateError = repeatEndDate?.isBefore(repeatStartDate) == true
     val selectedSourceOption =
         resolveSelectedAccountOption(
             accountId = selectedAccountId,
@@ -372,12 +374,12 @@ internal fun PassbookManualCashEditorSheet(
             showMerchantError = !isTransfer && trimmedMerchant.isEmpty()
             showSameAccountError = !transferAccountsValid
             showRemainingCountError = !remainingValid
+            val saveAsRecurring = !isTransfer && isRepeatEnabled && allowRepeatToggle
+            val repeatEndDateValid = !saveAsRecurring || !showRepeatEndDateError
             val canSaveEntry = paise != null && trimmedMerchant.isNotEmpty()
-            val canSaveTransferAndRecurrence = transferAccountsValid && remainingValid
+            val canSaveTransferAndRecurrence = transferAccountsValid && remainingValid && repeatEndDateValid
             if (canSaveEntry && canSaveTransferAndRecurrence) {
-                val saveAsRecurring = !isTransfer && isRepeatEnabled && allowRepeatToggle
                 if (saveAsRecurring && onSaveRecurringTemplate != null) {
-                    val startDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
                     val template =
                         buildActiveManualRecurringTemplate(
                             merchantName = trimmedMerchant,
@@ -387,7 +389,7 @@ internal fun PassbookManualCashEditorSheet(
                             note = noteText,
                             tagsText = tagsText,
                             cadence = selectedCadence,
-                            startDate = startDate,
+                            startDate = repeatStartDate,
                             endDate = repeatEndDate,
                             remainingCount = parsedRemaining,
                             postingMode = selectedPostingMode,
@@ -561,6 +563,7 @@ internal fun PassbookManualCashEditorSheet(
                         showRemainingCountError = false
                     },
                     showRemainingError = showRemainingCountError,
+                    showEndDateError = showRepeatEndDateError,
                 )
             }
         }
