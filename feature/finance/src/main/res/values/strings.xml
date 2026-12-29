@@ -1362,8 +1362,6 @@
     <string name="passbook_custom_sms_rules_builder_edit_title">Edit custom SMS rule</string>
     <string name="passbook_custom_sms_rules_sender_label">Sender pattern</string>
     <string name="passbook_custom_sms_rules_sender_placeholder">e.g. AD-COOPBK-T or *COOP*</string>
-    <string name="passbook_custom_sms_rules_display_name_label">Rule name (optional)</string>
-    <string name="passbook_custom_sms_rules_display_name_placeholder">e.g. Local Co-op Bank</string>
     <string name="passbook_custom_sms_rules_match_mode_label">Sender match mode</string>
     <string name="passbook_custom_sms_rules_mode_exact">Exact</string>
     <string name="passbook_custom_sms_rules_mode_principal">Principal</string>
@@ -1388,7 +1386,6 @@
     <string name="passbook_custom_sms_rules_save_action">Save custom rule</string>
     <string name="passbook_custom_sms_rules_cancel_action">Cancel</string>
     <string name="passbook_custom_sms_rules_saved_empty">No custom SMS parser rules yet. Add a rule from an uncaptured sender or create one above.</string>
-    <string name="passbook_custom_sms_rules_enabled_toggle">Rule enabled</string>
     <string name="passbook_custom_sms_rules_delete_title">Delete custom SMS rule?</string>
     <string name="passbook_custom_sms_rules_delete_body">Remove custom SMS parser rule for “%1$s”? Passbook will refresh using remaining rules.</string>
     <string name="passbook_custom_sms_rules_delete_confirm">Delete rule</string>
@@ -1410,12 +1407,8 @@
     <string name="passbook_custom_sms_rules_error_empty_sender">Enter a sender pattern.</string>
     <string name="passbook_custom_sms_rules_error_sender_too_short">Enter at least 2 characters for contains or wildcard sender rules.</string>
     <string name="passbook_custom_sms_rules_error_sender_too_long">Sender pattern is too long (max 64 characters).</string>
-    <string name="passbook_custom_sms_rules_error_too_many_wildcards">Use at most 4 wildcards (*) in a sender pattern.</string>
-    <string name="passbook_custom_sms_rules_error_trai_promo">Promotional (-P) TRAI sender headers cannot be added as custom parser rules.</string>
     <string name="passbook_custom_sms_rules_error_no_keywords">Add at least one debit or credit keyword.</string>
     <string name="passbook_custom_sms_rules_error_invalid_amount_index">Choose a valid numeric token position.</string>
-    <string name="passbook_custom_sms_rules_error_duplicate">A custom rule for this sender pattern and match mode already exists.</string>
-    <string name="passbook_custom_sms_rules_error_limit">Maximum limit of custom SMS rules reached. Delete a rule first.</string>
     <string name="passbook_custom_sms_rules_reason_trai_promo">Blocked: TRAI -P promotional header</string>
     <string name="passbook_custom_sms_rules_reason_phishing">Blocked: Flagged as phishing or scam</string>
     <string name="passbook_custom_sms_rules_reason_otp">Ignored: OTP or verification code</string>

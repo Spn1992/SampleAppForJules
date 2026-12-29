@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -42,6 +41,7 @@ import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
@@ -155,7 +155,7 @@ internal fun SettingsSmsParserTesterSheet(
                                     items = recentLocalSms.take(15),
                                     key = { sms -> sms.smsId },
                                 ) { sms ->
-                                    FilterChip(
+                                    PrivateSmsFilterChip(
                                         selected = sender == sms.senderAddress && body == sms.body,
                                         onClick = {
                                             sender = sms.senderAddress
@@ -240,8 +240,7 @@ internal fun SettingsSmsParserTesterSheet(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .testTag(SettingsSmsParserTesterTestTags.RESULT_CARD)
-                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                                    .testTag(SettingsSmsParserTesterTestTags.RESULT_CARD),
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -267,6 +266,7 @@ internal fun SettingsSmsParserTesterSheet(
                                         } else {
                                             MaterialTheme.colorScheme.error
                                         },
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                                 )
                                 if (txn != null) {
                                     val formattedAmount =
@@ -299,7 +299,7 @@ internal fun SettingsSmsParserTesterSheet(
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         result.numericCandidates.take(6).forEach { candidate ->
-                                            FilterChip(
+                                            PrivateSmsFilterChip(
                                                 selected = selectedAmountIndex == candidate.index,
                                                 onClick = {
                                                     selectedAmountIndex =

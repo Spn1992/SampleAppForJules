@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +50,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
@@ -288,7 +288,7 @@ internal fun PassbookCustomSmsRulesSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.UNCAPTURED,
                         onClick = { activeTab = CustomSmsRulesSheetTab.UNCAPTURED },
                         label = {
@@ -304,7 +304,7 @@ internal fun PassbookCustomSmsRulesSheet(
                                 .heightIn(min = 48.dp)
                                 .testTag(PassbookCustomSmsRulesTestTags.TAB_UNCAPTURED),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.RULES,
                         onClick = { activeTab = CustomSmsRulesSheetTab.RULES },
                         label = {
@@ -320,7 +320,7 @@ internal fun PassbookCustomSmsRulesSheet(
                                 .heightIn(min = 48.dp)
                                 .testTag(PassbookCustomSmsRulesTestTags.TAB_RULES),
                     )
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.TESTER,
                         onClick = { activeTab = CustomSmsRulesSheetTab.TESTER },
                         label = {
@@ -732,7 +732,7 @@ private fun GuidedCustomRuleBuilderCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CustomSmsSenderMatchMode.entries.forEach { mode ->
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = matchMode == mode,
                         onClick = { onMatchModeChange(mode) },
                         label = { Text(formatMatchModeLabel(mode)) },
@@ -788,7 +788,7 @@ private fun GuidedCustomRuleBuilderCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = amountTokenIndex == null,
                     onClick = { onAmountTokenIndexChange(null) },
                     label = { Text(stringResource(R.string.passbook_custom_sms_rules_amount_position_auto)) },
@@ -799,7 +799,7 @@ private fun GuidedCustomRuleBuilderCard(
                 )
                 if (sampleCandidates.isNotEmpty()) {
                     sampleCandidates.take(6).forEach { candidate ->
-                        FilterChip(
+                        PrivateSmsFilterChip(
                             selected = amountTokenIndex == candidate.index,
                             onClick = { onAmountTokenIndexChange(candidate.index) },
                             label = {
@@ -819,7 +819,7 @@ private fun GuidedCustomRuleBuilderCard(
                     }
                 } else {
                     for (idx in 0..3) {
-                        FilterChip(
+                        PrivateSmsFilterChip(
                             selected = amountTokenIndex == idx,
                             onClick = { onAmountTokenIndexChange(idx) },
                             label = {
@@ -847,7 +847,7 @@ private fun GuidedCustomRuleBuilderCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(
+                PrivateSmsFilterChip(
                     selected = accountKind == null,
                     onClick = { onAccountKindChange(null) },
                     label = { Text(stringResource(R.string.passbook_custom_sms_rules_account_kind_auto)) },
@@ -861,7 +861,7 @@ private fun GuidedCustomRuleBuilderCard(
                         AccountKind.WALLET to R.string.passbook_custom_sms_rules_account_kind_wallet,
                     )
                 selectableKinds.forEach { (kind, labelRes) ->
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = accountKind == kind,
                         onClick = { onAccountKindChange(kind) },
                         label = { Text(stringResource(labelRes)) },
@@ -877,8 +877,7 @@ private fun GuidedCustomRuleBuilderCard(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(PassbookCustomSmsRulesTestTags.LIVE_PREVIEW_CARD)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            .testTag(PassbookCustomSmsRulesTestTags.LIVE_PREVIEW_CARD),
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
@@ -1057,7 +1056,7 @@ private fun OfflineSmsParserTesterSection(
                     items = recentLocalSms.take(15),
                     key = { sms -> sms.smsId },
                 ) { sms ->
-                    FilterChip(
+                    PrivateSmsFilterChip(
                         selected = sender == sms.senderAddress && body == sms.body,
                         onClick = { onSelectRecentSms(sms) },
                         label = {
@@ -1119,8 +1118,7 @@ private fun OfflineSmsParserTesterSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .testTag(PassbookCustomSmsRulesTestTags.TESTER_RESULT_CARD)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
+                        .testTag(PassbookCustomSmsRulesTestTags.TESTER_RESULT_CARD),
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -1203,6 +1201,7 @@ private fun DiagnosticVerdictSummary(diagnostic: SmsExtractionDiagnostic) {
             } else {
                 MaterialTheme.colorScheme.error
             },
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     )
     if (txn != null) {
         val formattedAmount = InrCurrencyFormatter.formatAmount(txn.amountPaise, txn.currencyCode)
