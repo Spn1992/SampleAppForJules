@@ -1,11 +1,15 @@
 package com.mysmsapp.privatesms.core.telephony
 
+import android.content.ContentProviderOperation
+import android.content.ContentProviderResult
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
+import android.os.RemoteException
 import android.provider.Telephony
 import androidx.core.content.contentValuesOf
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -88,6 +92,15 @@ data class InsertedProviderMessage(
     val threadId: Long,
     val providerUri: String,
 )
+
+class PartialSmsBatchInsertException(
+    val insertedByIndex: Map<Int, InsertedProviderMessage>,
+    val failedIndex: Int,
+    cause: Throwable,
+) : IOException(
+        "Failed to insert SMS batch at index $failedIndex after inserting ${insertedByIndex.size} row(s).",
+        cause,
+    )
 
 /**
  * Abstraction over Android's `TelephonyProvider` (`content://sms`, `content://mms`,
@@ -210,6 +223,26 @@ interface TelephonyProviderGateway {
     fun deleteMmsBatch(providerPduIds: Collection<Long>): Int = providerPduIds.distinct().count { deleteMms(it) }
 
     fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage
+
+    @Suppress("TooGenericExceptionCaught")
+    fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> {
+        if (envelopes.isEmpty()) return emptyList()
+        val inserted = ArrayList<InsertedProviderMessage>(envelopes.size)
+        val insertedByIndex = LinkedHashMap<Int, InsertedProviderMessage>(envelopes.size)
+        for (index in envelopes.indices) {
+            try {
+                val item = insertSms(envelopes[index])
+                inserted += item
+                insertedByIndex[index] = item
+            } catch (t: Throwable) {
+                if (insertedByIndex.isNotEmpty()) {
+                    throw PartialSmsBatchInsertException(insertedByIndex, index, t)
+                }
+                throw t
+            }
+        }
+        return inserted
+    }
 
     fun insertMms(
         envelope: MmsEnvelope,
@@ -508,26 +541,7 @@ class AndroidTelephonyProviderGateway(
                 recipients = setOf(envelope.address),
                 fallbackThreadId = envelope.originalThreadId,
             )
-        val values =
-            ContentValues().apply {
-                put(Telephony.Sms.THREAD_ID, resolvedThreadId)
-                put(Telephony.Sms.ADDRESS, envelope.address)
-                put(Telephony.Sms.BODY, envelope.body)
-                put(Telephony.Sms.DATE, envelope.dateMillis)
-                put(Telephony.Sms.DATE_SENT, envelope.dateSentMillis)
-                put(Telephony.Sms.TYPE, envelope.smsType)
-                put(Telephony.Sms.READ, if (envelope.read) 1 else 0)
-                put(Telephony.Sms.SEEN, if (envelope.seen) 1 else 0)
-                put(Telephony.Sms.STATUS, envelope.status)
-                envelope.subject?.let { put(Telephony.Sms.SUBJECT, it) }
-                envelope.serviceCenter?.let { put(Telephony.Sms.SERVICE_CENTER, it) }
-                envelope.protocolId?.let { put(Telephony.Sms.PROTOCOL, it) }
-                put(Telephony.Sms.REPLY_PATH_PRESENT, if (envelope.replyPathPresent) 1 else 0)
-                put(Telephony.Sms.LOCKED, if (envelope.locked) 1 else 0)
-                put(Telephony.Sms.SUBSCRIPTION_ID, envelope.subId)
-                put(Telephony.Sms.ERROR_CODE, envelope.errorCode)
-                envelope.creator?.let { put(Telephony.Sms.CREATOR, it) }
-            }
+        val values = buildSmsContentValues(envelope, resolvedThreadId)
         val insertedUri =
             resolver.insert(Telephony.Sms.CONTENT_URI, values)
                 ?: throw IOException("Failed to insert archived SMS into TelephonyProvider.")
@@ -537,6 +551,34 @@ class AndroidTelephonyProviderGateway(
             threadId = resolvedThreadId,
             providerUri = insertedUri.toString(),
         )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> {
+        if (envelopes.isEmpty()) return emptyList()
+        if (envelopes.size == 1) return listOf(insertSms(envelopes.first()))
+
+        val threadIdCache = HashMap<String, Long>()
+        val resolvedThreadIds = LongArray(envelopes.size)
+        val valuesList =
+            envelopes.mapIndexed { index, envelope ->
+                val resolvedThreadId =
+                    threadIdCache.getOrPut(envelope.address) {
+                        resolveThreadIdOrFallback(
+                            recipients = setOf(envelope.address),
+                            fallbackThreadId = envelope.originalThreadId,
+                        )
+                    }
+                resolvedThreadIds[index] = resolvedThreadId
+                buildSmsContentValues(envelope, resolvedThreadId)
+            }
+
+        val batchResults = tryApplySmsInsertBatch(resolver, valuesList)
+        val insertedByIndex = extractValidSmsBatchResults(batchResults, envelopes.size, resolvedThreadIds)
+        if (insertedByIndex.size < envelopes.size) {
+            fillMissingSmsBatchRowsSequentially(envelopes, insertedByIndex, ::insertSms)
+        }
+        return envelopes.indices.map { index -> insertedByIndex.getValue(index) }
     }
 
     override fun insertMms(
@@ -1307,6 +1349,94 @@ private object ProviderMetadataQueries {
             subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
             isOutbound = getIntOrNull(Telephony.Mms.MESSAGE_BOX)?.let { ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(it) },
         )
+}
+
+private fun buildSmsContentValues(
+    envelope: SmsEnvelope,
+    resolvedThreadId: Long,
+): ContentValues =
+    ContentValues().apply {
+        put(Telephony.Sms.THREAD_ID, resolvedThreadId)
+        put(Telephony.Sms.ADDRESS, envelope.address)
+        put(Telephony.Sms.BODY, envelope.body)
+        put(Telephony.Sms.DATE, envelope.dateMillis)
+        put(Telephony.Sms.DATE_SENT, envelope.dateSentMillis)
+        put(Telephony.Sms.TYPE, envelope.smsType)
+        put(Telephony.Sms.READ, if (envelope.read) 1 else 0)
+        put(Telephony.Sms.SEEN, if (envelope.seen) 1 else 0)
+        put(Telephony.Sms.STATUS, envelope.status)
+        envelope.subject?.let { put(Telephony.Sms.SUBJECT, it) }
+        envelope.serviceCenter?.let { put(Telephony.Sms.SERVICE_CENTER, it) }
+        envelope.protocolId?.let { put(Telephony.Sms.PROTOCOL, it) }
+        put(Telephony.Sms.REPLY_PATH_PRESENT, if (envelope.replyPathPresent) 1 else 0)
+        put(Telephony.Sms.LOCKED, if (envelope.locked) 1 else 0)
+        put(Telephony.Sms.SUBSCRIPTION_ID, envelope.subId)
+        put(Telephony.Sms.ERROR_CODE, envelope.errorCode)
+        envelope.creator?.let { put(Telephony.Sms.CREATOR, it) }
+    }
+
+private fun tryApplySmsInsertBatch(
+    resolver: ContentResolver,
+    valuesList: List<ContentValues>,
+): Array<ContentProviderResult>? {
+    val authority = Telephony.Sms.CONTENT_URI.authority ?: return null
+    val ops = ArrayList<ContentProviderOperation>(valuesList.size)
+    for (values in valuesList) {
+        ops.add(
+            ContentProviderOperation
+                .newInsert(Telephony.Sms.CONTENT_URI)
+                .withValues(values)
+                .build(),
+        )
+    }
+    return try {
+        resolver.applyBatch(authority, ops)
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: OperationApplicationException) {
+        null
+    } catch (_: RemoteException) {
+        null
+    }
+}
+
+private fun extractValidSmsBatchResults(
+    batchResults: Array<ContentProviderResult>?,
+    expectedCount: Int,
+    resolvedThreadIds: LongArray,
+): MutableMap<Int, InsertedProviderMessage> {
+    val insertedByIndex = LinkedHashMap<Int, InsertedProviderMessage>(expectedCount)
+    if (batchResults == null) return insertedByIndex
+    for (index in 0 until expectedCount) {
+        val uri = batchResults.getOrNull(index)?.uri ?: continue
+        val newId = runCatching { ContentUris.parseId(uri) }.getOrNull()?.takeIf { it >= 0L } ?: continue
+        insertedByIndex[index] =
+            InsertedProviderMessage(
+                providerId = newId,
+                threadId = resolvedThreadIds[index],
+                providerUri = uri.toString(),
+            )
+    }
+    return insertedByIndex
+}
+
+@Suppress("TooGenericExceptionCaught")
+private fun fillMissingSmsBatchRowsSequentially(
+    envelopes: List<SmsEnvelope>,
+    insertedByIndex: MutableMap<Int, InsertedProviderMessage>,
+    insertSingle: (SmsEnvelope) -> InsertedProviderMessage,
+) {
+    for (index in envelopes.indices) {
+        if (index in insertedByIndex) continue
+        try {
+            insertedByIndex[index] = insertSingle(envelopes[index])
+        } catch (t: Throwable) {
+            if (insertedByIndex.isNotEmpty()) {
+                throw PartialSmsBatchInsertException(insertedByIndex, index, t)
+            }
+            throw t
+        }
+    }
 }
 
 private fun deleteProviderRowsByIdsBatch(

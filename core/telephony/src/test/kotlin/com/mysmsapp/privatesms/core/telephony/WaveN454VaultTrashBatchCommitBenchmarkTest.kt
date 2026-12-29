@@ -292,6 +292,9 @@ class WaveN454VaultTrashBatchCommitBenchmarkTest {
                         }
                         return provider.insertSms(envelope)
                     }
+
+                    override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> =
+                        super.insertSmsBatch(envelopes)
                 }
             val partialMachine =
                 VaultTrashStateMachine(

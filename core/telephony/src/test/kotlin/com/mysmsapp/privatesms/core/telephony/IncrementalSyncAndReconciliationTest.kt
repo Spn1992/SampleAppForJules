@@ -1360,6 +1360,8 @@ private class NullTotalCountTelephonyProviderGateway(
         }
         return delegate.insertSms(envelope)
     }
+
+    override fun insertSmsBatch(envelopes: List<SmsEnvelope>): List<InsertedProviderMessage> = super.insertSmsBatch(envelopes)
 }
 
 private class TestOnboardingStore(
