@@ -297,7 +297,6 @@ class WaveN28QuarantineReconcileDeleteTest {
                 BatchDeleteResult(
                     affectedCount = 1,
                     movedToRecycleBinCount = 1,
-                    permanentlyDeletedCount = 0,
                     orphanedCount = 0,
                 ),
                 result,
@@ -336,7 +335,6 @@ class WaveN28QuarantineReconcileDeleteTest {
                 BatchDeleteResult(
                     affectedCount = 1,
                     movedToRecycleBinCount = 0,
-                    permanentlyDeletedCount = 1,
                     orphanedCount = 0,
                 ),
                 result,
@@ -382,7 +380,6 @@ class WaveN28QuarantineReconcileDeleteTest {
             assertEquals(listOf("content://sms/602", "content://sms/603"), reconciledUris)
             assertEquals(3, result.affectedCount)
             assertEquals(3, result.movedToRecycleBinCount)
-            assertEquals(0, result.permanentlyDeletedCount)
             assertEquals(0, result.orphanedCount)
 
             val trashedMetas = database.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED)
@@ -422,7 +419,6 @@ class WaveN28QuarantineReconcileDeleteTest {
             assertEquals(listOf("content://sms/701", "content://sms/702"), reconciledUris)
             assertEquals(2, result.affectedCount)
             assertEquals(0, result.movedToRecycleBinCount)
-            assertEquals(2, result.permanentlyDeletedCount)
             assertEquals(0, result.orphanedCount)
             assertEquals(setOf(701L, 702L), gateway.deletedSmsIds.toSet())
             assertTrue(gateway.smsMap.isEmpty())

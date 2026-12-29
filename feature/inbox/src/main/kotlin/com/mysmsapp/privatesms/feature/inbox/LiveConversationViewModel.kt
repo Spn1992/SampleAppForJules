@@ -159,7 +159,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -6081,14 +6080,14 @@ class LiveConversationViewModel(
         if (senderAddress.isBlank()) return
         promoOptOutObserveJob =
             viewModelScope.launch {
-                store
-                    .observeOptOut(senderAddress)
-                    .catch { throwable ->
-                        if (throwable is CancellationException) throw throwable
-                    }.collect { record ->
+                runCatching {
+                    store.observeOptOut(senderAddress).collect { record ->
                         if (bindGeneration.get() != generation) return@collect
                         _uiState.update { it.copy(promoOptOutRecord = record) }
                     }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }
             }
     }
 

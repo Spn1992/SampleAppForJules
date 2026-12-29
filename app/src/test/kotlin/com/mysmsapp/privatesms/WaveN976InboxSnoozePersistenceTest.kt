@@ -13,14 +13,21 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationCandidate
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.feature.inbox.ChatSnoozePreset
 import com.mysmsapp.privatesms.feature.inbox.computeChatSnoozeUntilEpochMillis
@@ -40,6 +47,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
+@Suppress("TooManyFunctions")
 class WaveN976InboxSnoozePersistenceTest {
     @get:Rule(order = 0)
     val registerActivityRule =
@@ -248,6 +256,268 @@ class WaveN976InboxSnoozePersistenceTest {
             assertEquals(false, pref?.isMuted)
             assertNull(pref?.mutedUntilEpochMillis)
         }
+
+    @Test
+    fun `undoing single snooze on unmuted thread removes metadata and preference rows and unblocks alerts`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val thread = sampleThread(threadId = 601L, sender = "+919820144601")
+            val filter = privacyFilter(db = db, clockMillis = { nowMillis + 1_000L })
+
+            val snapshot =
+                db.withTransaction {
+                    snoozeThreadsInDaos(
+                        appMetadataDao = db.appMetadataDao(),
+                        threadTriageStateDao = db.threadTriageStateDao(),
+                        conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                        threads = listOf(thread),
+                        preset = ChatSnoozePreset.ONE_HOUR,
+                        nowMillis = nowMillis,
+                    )
+                }
+            assertTrue(filter.isThreadOrSenderMuted(threadId = 601L, senderAddress = thread.senderAddress))
+
+            db.withTransaction {
+                restoreThreadTriageRollbackSnapshotInDaos(
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    appMetadataDao = db.appMetadataDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    snapshot = snapshot,
+                )
+            }
+
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread)))
+            assertNull(db.conversationNotificationPreferenceDao().getByThreadKey("thread:601"))
+            assertNull(db.threadTriageStateDao().getByThreadKey("thread:601"))
+            assertFalse(filter.isThreadOrSenderMuted(threadId = 601L, senderAddress = thread.senderAddress))
+        }
+
+    @Test
+    fun `undoing snooze on thread with custom notification preferences restores exact prior preference fields`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val thread = sampleThread(threadId = 602L, sender = "+919820144602")
+            val customPref =
+                ConversationNotificationPreferenceEntity(
+                    threadKey = "thread:602",
+                    alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                    isMuted = false,
+                    soundUri = "content://settings/custom_ringtone",
+                    vibrationEnabled = false,
+                    bypassDnd = true,
+                    updatedAtEpochMillis = nowMillis - 50_000L,
+                    mutedUntilEpochMillis = null,
+                    vibrationPattern = ConversationVibrationPattern.SHORT.name,
+                )
+            val priorTriage =
+                ThreadTriageStateEntity(
+                    threadKey = "thread:602",
+                    isStarred = true,
+                    isMuted = false,
+                    updatedAtMillis = nowMillis - 50_000L,
+                )
+            db.conversationNotificationPreferenceDao().upsert(customPref)
+            db.threadTriageStateDao().upsert(priorTriage)
+
+            val snapshot =
+                db.withTransaction {
+                    snoozeThreadsInDaos(
+                        appMetadataDao = db.appMetadataDao(),
+                        threadTriageStateDao = db.threadTriageStateDao(),
+                        conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                        threads = listOf(thread),
+                        preset = ChatSnoozePreset.THREE_HOURS,
+                        nowMillis = nowMillis,
+                    )
+                }
+            db.withTransaction {
+                restoreThreadTriageRollbackSnapshotInDaos(
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    appMetadataDao = db.appMetadataDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    snapshot = snapshot,
+                )
+            }
+
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread)))
+            assertEquals(customPref, db.conversationNotificationPreferenceDao().getByThreadKey("thread:602"))
+            assertEquals(priorTriage, db.threadTriageStateDao().getByThreadKey("thread:602"))
+            val filter = privacyFilter(db = db, clockMillis = { nowMillis + 1_000L })
+            assertFalse(filter.isThreadOrSenderMuted(threadId = 602L, senderAddress = thread.senderAddress))
+        }
+
+    @Test
+    fun `undoing unsnooze or unmute restores snooze expiry and allows automatic expiry reconciliation`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val thread1 = sampleThread(threadId = 603L, sender = "+919820144603")
+            val thread2 = sampleThread(threadId = 604L, sender = "+919820144604")
+            val expectedUntil = computeChatSnoozeUntilEpochMillis(ChatSnoozePreset.ONE_HOUR, nowMillis)
+
+            snoozeInTx(db, listOf(thread1, thread2), ChatSnoozePreset.ONE_HOUR, nowMillis)
+            val clearSnapshot = clearSnoozeInTx(db, listOf(thread1, thread2), nowMillis + 5_000L)
+            val activeFilter = privacyFilter(db = db, clockMillis = { nowMillis + 10_000L })
+            assertFalse(activeFilter.isThreadOrSenderMuted(threadId = 603L, senderAddress = thread1.senderAddress))
+
+            restoreInTx(db, clearSnapshot)
+
+            assertEquals(expectedUntil.toString(), db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread1))?.metadataValue)
+            assertEquals(expectedUntil, db.conversationNotificationPreferenceDao().getByThreadKey("thread:603")?.mutedUntilEpochMillis)
+            assertTrue(db.threadTriageStateDao().getByThreadKey("thread:603")?.isMuted == true)
+            assertTrue(activeFilter.isThreadOrSenderMuted(threadId = 603L, senderAddress = thread1.senderAddress))
+
+            val afterExpiry = expectedUntil + 60_000L
+            val reconcileStatus =
+                PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                    appMetadataDao = db.appMetadataDao(),
+                    threadTriageStateDao = db.threadTriageStateDao(),
+                    conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                    threadId = 603L,
+                    sender = thread1.senderAddress,
+                    nowMillis = afterExpiry,
+                )
+            assertEquals(ChatSnoozeStatus.EXPIRED_AND_CLEARED, reconcileStatus)
+            assertFalse(db.threadTriageStateDao().getByThreadKey("thread:603")?.isMuted == true)
+
+            val expiredFilter = privacyFilter(db = db, clockMillis = { afterExpiry })
+            val batchResults =
+                expiredFilter.evaluateIncomingNotifications(
+                    listOf(
+                        IncomingNotificationCandidate(
+                            providerMessageUri = "content://sms/604",
+                            threadId = 604L,
+                            senderAddress = thread2.senderAddress,
+                            messageBody = "Hello after expiry",
+                        ),
+                    ),
+                )
+            assertEquals(listOf(true), batchResults)
+            assertFalse(db.threadTriageStateDao().getByThreadKey("thread:604")?.isMuted == true)
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread2)))
+        }
+
+    @Test
+    fun `undoing bulk snooze and bulk unsnooze across mixed threads restores each thread independently`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val freshThread = sampleThread(threadId = 605L, sender = "+919820144605")
+            val customThread = sampleThread(threadId = 606L, sender = "+919820144606")
+            val snoozedThread = sampleThread(threadId = 607L, sender = "+919820144607")
+            val customPref =
+                ConversationNotificationPreferenceEntity(
+                    threadKey = "thread:606",
+                    alertLevel = ConversationAlertLevel.SILENT.name,
+                    isMuted = false,
+                    soundUri = "content://settings/silent_tone",
+                    vibrationEnabled = false,
+                    bypassDnd = true,
+                    updatedAtEpochMillis = nowMillis - 10_000L,
+                )
+            val customTriage = ThreadTriageStateEntity(threadKey = "thread:606", isPinned = true, updatedAtMillis = nowMillis - 10_000L)
+            db.conversationNotificationPreferenceDao().upsert(customPref)
+            db.threadTriageStateDao().upsert(customTriage)
+            val initialSnoozeUntil = computeChatSnoozeUntilEpochMillis(ChatSnoozePreset.ONE_HOUR, nowMillis)
+            snoozeInTx(db, listOf(snoozedThread), ChatSnoozePreset.ONE_HOUR, nowMillis)
+
+            val allThreads = listOf(freshThread, customThread, snoozedThread)
+            val snoozeSnapshot = snoozeInTx(db, allThreads, ChatSnoozePreset.ONE_WEEK, nowMillis + 5_000L)
+            restoreInTx(db, snoozeSnapshot)
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(freshThread)))
+            assertNull(db.conversationNotificationPreferenceDao().getByThreadKey("thread:605"))
+            assertNull(db.threadTriageStateDao().getByThreadKey("thread:605"))
+            assertEquals(customPref, db.conversationNotificationPreferenceDao().getByThreadKey("thread:606"))
+            assertEquals(customTriage, db.threadTriageStateDao().getByThreadKey("thread:606"))
+            assertEquals(
+                initialSnoozeUntil.toString(),
+                db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(snoozedThread))?.metadataValue,
+            )
+            assertEquals(initialSnoozeUntil, db.conversationNotificationPreferenceDao().getByThreadKey("thread:607")?.mutedUntilEpochMillis)
+
+            val clearSnapshot = clearSnoozeInTx(db, allThreads, nowMillis + 10_000L)
+            restoreInTx(db, clearSnapshot)
+            assertNull(db.conversationNotificationPreferenceDao().getByThreadKey("thread:605"))
+            assertEquals(customPref, db.conversationNotificationPreferenceDao().getByThreadKey("thread:606"))
+            assertEquals(
+                initialSnoozeUntil.toString(),
+                db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(snoozedThread))?.metadataValue,
+            )
+            assertTrue(db.threadTriageStateDao().getByThreadKey("thread:607")?.isMuted == true)
+        }
+
+    @Test
+    fun `ConversationNotificationPreferenceDao deleteByThreadKeys chunks over 500 keys cleanly`() =
+        withInMemoryDb { db ->
+            val dao = db.conversationNotificationPreferenceDao()
+            val keysToDelete = (1..505).map { "thread:$it" }
+            dao.upsertAll(keysToDelete.map { ConversationNotificationPreferenceEntity(threadKey = it) })
+            dao.upsert(ConversationNotificationPreferenceEntity(threadKey = "thread:keep"))
+
+            val deletedCount = dao.deleteByThreadKeys(keysToDelete)
+
+            assertEquals(505, deletedCount)
+            assertNull(dao.getByThreadKey("thread:1"))
+            assertNull(dao.getByThreadKey("thread:505"))
+            assertEquals("thread:keep", dao.getByThreadKey("thread:keep")?.threadKey)
+        }
+
+    private suspend fun snoozeInTx(
+        db: PrivateSmsDatabase,
+        threads: List<InboxThreadSummary>,
+        preset: ChatSnoozePreset,
+        nowMillis: Long,
+    ): ThreadTriageRollbackSnapshot =
+        db.withTransaction {
+            snoozeThreadsInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+                preset = preset,
+                nowMillis = nowMillis,
+            )
+        }
+
+    private suspend fun clearSnoozeInTx(
+        db: PrivateSmsDatabase,
+        threads: List<InboxThreadSummary>,
+        nowMillis: Long,
+    ): ThreadTriageRollbackSnapshot =
+        db.withTransaction {
+            clearThreadsSnoozeInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+                nowMillis = nowMillis,
+            )
+        }
+
+    private suspend fun restoreInTx(
+        db: PrivateSmsDatabase,
+        snapshot: ThreadTriageRollbackSnapshot,
+    ) {
+        db.withTransaction {
+            restoreThreadTriageRollbackSnapshotInDaos(
+                threadTriageStateDao = db.threadTriageStateDao(),
+                appMetadataDao = db.appMetadataDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                snapshot = snapshot,
+            )
+        }
+    }
+
+    private fun privacyFilter(
+        db: PrivateSmsDatabase,
+        clockMillis: () -> Long,
+    ): MessageNotificationPrivacyFilter =
+        MessageNotificationPrivacyFilter(
+            dao = db.vaultTrashDao(),
+            threadTriageStateDao = db.threadTriageStateDao(),
+            blockRuleMatcher = null,
+            conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+            appMetadataDao = db.appMetadataDao(),
+            clockMillis = clockMillis,
+        )
 
     private fun withInMemoryDb(block: suspend (PrivateSmsDatabase) -> Unit) =
         runBlocking {
