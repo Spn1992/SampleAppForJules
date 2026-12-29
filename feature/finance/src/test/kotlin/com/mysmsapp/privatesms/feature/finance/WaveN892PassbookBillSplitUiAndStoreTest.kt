@@ -337,8 +337,9 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
                     onSaveSplit = { mode, participants, _, _ ->
                         savedMode = mode
                         savedParticipants = participants
+                        PassbookSplitBatchSaveResult.Saved(splitGroupId = "split-test", entries = emptyList())
                     },
-                    onClearSplit = {},
+                    onClearSplit = { PassbookSplitBatchSaveResult.Cleared },
                 )
             }
         }
@@ -449,8 +450,9 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
                     onSaveSplit = { _, participants, _, allowDeleteIds ->
                         savedParticipants = participants
                         confirmedDeleteIds = allowDeleteIds
+                        PassbookSplitBatchSaveResult.Saved(splitGroupId = "split-1", entries = emptyList())
                     },
-                    onClearSplit = {},
+                    onClearSplit = { PassbookSplitBatchSaveResult.Cleared },
                 )
             }
         }
@@ -498,8 +500,10 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
                     existingCounterpartyNames = listOf("Aarav", "Diya"),
                     hideBalances = false,
                     onDismiss = {},
-                    onSaveSplit = { _, _, _, _ -> },
-                    onClearSplit = {},
+                    onSaveSplit = { _, _, _, _ ->
+                        PassbookSplitBatchSaveResult.Saved(splitGroupId = "split-test", entries = emptyList())
+                    },
+                    onClearSplit = { PassbookSplitBatchSaveResult.Cleared },
                 )
             }
         }
@@ -605,8 +609,10 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
                     existingCounterpartyNames = listOf("Aarav", "Diya"),
                     hideBalances = true,
                     onDismiss = {},
-                    onSaveSplit = { _, _, _, _ -> },
-                    onClearSplit = {},
+                    onSaveSplit = { _, _, _, _ ->
+                        PassbookSplitBatchSaveResult.Saved(splitGroupId = "split-1", entries = emptyList())
+                    },
+                    onClearSplit = { PassbookSplitBatchSaveResult.Cleared },
                 )
             }
         }
@@ -658,8 +664,10 @@ class WaveN892PassbookBillSplitUiAndStoreTest {
                     existingCounterpartyNames = listOf("Aarav", "Diya"),
                     hideBalances = false,
                     onDismiss = {},
-                    onSaveSplit = { _, _, _, _ -> },
-                    onClearSplit = {},
+                    onSaveSplit = { _, _, _, _ ->
+                        PassbookSplitBatchSaveResult.Saved(splitGroupId = "split-1", entries = emptyList())
+                    },
+                    onClearSplit = { PassbookSplitBatchSaveResult.Cleared },
                 )
             }
         }

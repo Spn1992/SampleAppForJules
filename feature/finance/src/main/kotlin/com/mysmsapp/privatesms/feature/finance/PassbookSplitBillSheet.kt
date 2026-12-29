@@ -48,6 +48,7 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
@@ -72,9 +73,14 @@ object PassbookSplitBillTestTags {
     const val ADD_PERSON_BUTTON = "passbook_split_add_person_button"
     const val NOTE_INPUT = "passbook_split_note_input"
     const val VALIDATION_STATUS = "passbook_split_validation_status"
+    const val PERSISTENCE_ERROR = "passbook_split_persistence_error"
     const val SAVE_BUTTON = "passbook_split_save_button"
     const val CLEAR_BUTTON = "passbook_split_clear_button"
     const val CANCEL_BUTTON = "passbook_split_cancel_button"
+    const val UNSAVED_CHANGES_DIALOG = "passbook_split_unsaved_changes_dialog"
+    const val UNSAVED_KEEP_EDITING_BUTTON = "passbook_split_unsaved_keep_editing_button"
+    const val UNSAVED_DISCARD_BUTTON = "passbook_split_unsaved_discard_button"
+    const val UNSAVED_SAVE_BUTTON = "passbook_split_unsaved_save_button"
 
     fun participantNameInput(index: Int): String = "passbook_split_participant_name_$index"
 
@@ -112,8 +118,8 @@ internal fun PassbookSplitBillSheet(
         participants: List<PassbookSplitBatchParticipant>,
         note: String?,
         allowDeleteSettledIouIds: Set<String>,
-    ) -> Unit,
-    onClearSplit: (allowDeleteSettledIouIds: Set<String>) -> Unit,
+    ) -> PassbookSplitBatchSaveResult,
+    onClearSplit: (allowDeleteSettledIouIds: Set<String>) -> PassbookSplitBatchSaveResult,
 ) {
     FlagSecureScreenEffect(enabled = true)
 
@@ -123,7 +129,7 @@ internal fun PassbookSplitBillSheet(
 
     val initialState =
         remember(transaction.id, existingLinkedIous) {
-            buildInitialSplitDraftState(
+            InitialSplitDraftState.from(
                 transaction = transaction,
                 existingLinkedIous = existingLinkedIous,
                 currencyCode = currencyCode,
@@ -160,11 +166,33 @@ internal fun PassbookSplitBillSheet(
     var showClearConfirm by remember(transaction.id) {
         mutableStateOf(false)
     }
+    var showUnsavedChangesDialog by remember(transaction.id) {
+        mutableStateOf(false)
+    }
+    var persistenceError by remember(transaction.id, existingLinkedIous) {
+        mutableStateOf<SplitPersistenceError?>(null)
+    }
 
-    val calculationResult =
+    val hasUnsavedChanges =
+        splitMode != initialState.mode ||
+            includeSelf != initialState.includeSelf ||
+            selfExactInput != initialState.selfExactInput ||
+            selfPercentageInput != initialState.selfPercentageInput ||
+            selfSharesInput != initialState.selfSharesInput ||
+            participants != initialState.participants ||
+            noteInput != initialState.note ||
+            confirmedDeletedSettledIouIds.isNotEmpty()
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showUnsavedChangesDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    val participantInputs =
         remember(
-            totalAmountPaise,
-            splitMode,
             includeSelf,
             selfExactInput,
             selfPercentageInput,
@@ -172,50 +200,53 @@ internal fun PassbookSplitBillSheet(
             participants,
             currencyCode,
         ) {
-            val inputs =
-                buildList {
-                    if (includeSelf) {
-                        add(
-                            PassbookSplitParticipantInput(
-                                id = SELF_PARTICIPANT_ID,
-                                isSelf = true,
-                                name = "You",
-                                exactAmountPaise =
-                                    PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
-                                        selfExactInput,
-                                        currencyCode,
-                                    ),
-                                percentageBasisPoints =
-                                    PassbookBillSplitCalculator.parsePercentageToBasisPoints(selfPercentageInput),
-                                shareWeightUnits =
-                                    PassbookBillSplitCalculator.parseShareWeightToUnits(selfSharesInput),
-                            ),
-                        )
-                    }
-                    participants.forEach { draft ->
-                        add(
-                            PassbookSplitParticipantInput(
-                                id = draft.draftId,
-                                isSelf = false,
-                                name = draft.name,
-                                existingIouId = draft.existingIouId,
-                                exactAmountPaise =
-                                    PassbookBudgetCalculator.parseRupeeInputToPaise(
-                                        draft.exactInput,
-                                        currencyCode,
-                                    ),
-                                percentageBasisPoints =
-                                    PassbookBillSplitCalculator.parsePercentageToBasisPoints(draft.percentageInput),
-                                shareWeightUnits =
-                                    PassbookBillSplitCalculator.parseShareWeightToUnits(draft.sharesInput),
-                            ),
-                        )
-                    }
+            buildList {
+                if (includeSelf) {
+                    add(
+                        PassbookSplitParticipantInput(
+                            id = SELF_PARTICIPANT_ID,
+                            isSelf = true,
+                            name = "You",
+                            exactAmountPaise =
+                                PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise(
+                                    selfExactInput,
+                                    currencyCode,
+                                ),
+                            percentageBasisPoints =
+                                PassbookBillSplitCalculator.parsePercentageToBasisPoints(selfPercentageInput),
+                            shareWeightUnits =
+                                PassbookBillSplitCalculator.parseShareWeightToUnits(selfSharesInput),
+                        ),
+                    )
                 }
+                participants.forEach { draft ->
+                    add(
+                        PassbookSplitParticipantInput(
+                            id = draft.draftId,
+                            isSelf = false,
+                            name = draft.name,
+                            existingIouId = draft.existingIouId,
+                            exactAmountPaise =
+                                PassbookBudgetCalculator.parseRupeeInputToPaise(
+                                    draft.exactInput,
+                                    currencyCode,
+                                ),
+                            percentageBasisPoints =
+                                PassbookBillSplitCalculator.parsePercentageToBasisPoints(draft.percentageInput),
+                            shareWeightUnits =
+                                PassbookBillSplitCalculator.parseShareWeightToUnits(draft.sharesInput),
+                        ),
+                    )
+                }
+            }
+        }
+
+    val calculationResult =
+        remember(totalAmountPaise, splitMode, participantInputs) {
             PassbookBillSplitCalculator.calculate(
                 totalAmountPaise = totalAmountPaise,
                 mode = splitMode,
-                participants = inputs,
+                participants = participantInputs,
             )
         }
 
@@ -227,8 +258,39 @@ internal fun PassbookSplitBillSheet(
                 .orEmpty()
         }
 
+    val invalidResult = calculationResult as? PassbookSplitCalculationResult.Invalid
+    val formattedValidationError =
+        invalidResult?.let { formatValidationError(it, currencyCode, hideBalances) }
+
+    val attemptSaveSplit: () -> Unit = {
+        val valid = calculationResult as? PassbookSplitCalculationResult.Valid
+        if (valid != null) {
+            val batchParticipants =
+                valid.counterpartyAllocations.map { alloc ->
+                    PassbookSplitBatchParticipant(
+                        existingIouId = alloc.existingIouId,
+                        counterpartyName = alloc.counterpartyName,
+                        amountPaise = alloc.amountPaise,
+                    )
+                }
+            val result =
+                onSaveSplit(
+                    splitMode,
+                    batchParticipants,
+                    noteInput.trim().takeIf { it.isNotEmpty() },
+                    confirmedDeletedSettledIouIds,
+                )
+            persistenceError =
+                if (result is PassbookSplitBatchSaveResult.Saved) {
+                    null
+                } else {
+                    SplitPersistenceError(action = SplitPersistenceAction.SAVE, result = result)
+                }
+        }
+    }
+
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         testTag = PassbookSplitBillTestTags.SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
         securePolicy = SecureFlagPolicy.SecureOn,
@@ -278,58 +340,88 @@ internal fun PassbookSplitBillSheet(
                 selectedMode = splitMode,
                 onSelectMode = { nextMode ->
                     if (nextMode != splitMode) {
-                        val validAllocations = (calculationResult as? PassbookSplitCalculationResult.Valid)?.allocations
-                        if (validAllocations != null) {
-                            val byId = validAllocations.associateBy { it.participantId }
-                            if (nextMode == PassbookSplitMode.EXACT) {
-                                byId[SELF_PARTICIPANT_ID]?.let {
-                                    selfExactInput =
-                                        PassbookBudgetCalculator.formatNonNegativePaiseForInput(
-                                            it.amountPaise,
-                                            currencyCode,
-                                        )
-                                }
-                                participants =
-                                    participants.map { draft ->
-                                        val amount = byId[draft.draftId]?.amountPaise ?: return@map draft
-                                        draft.copy(
-                                            exactInput =
-                                                PassbookBudgetCalculator.formatPaiseForInput(amount, currencyCode),
-                                        )
+                        val seedAmounts =
+                            PassbookBillSplitCalculator.calculateAmountsIgnoringNames(
+                                totalAmountPaise = totalAmountPaise,
+                                mode = splitMode,
+                                participants = participantInputs,
+                            )
+                        if (seedAmounts != null && seedAmounts.size == participantInputs.size) {
+                            val byId =
+                                participantInputs
+                                    .mapIndexed { idx, input -> input.id to seedAmounts[idx] }
+                                    .toMap()
+                            when (nextMode) {
+                                PassbookSplitMode.EQUAL -> Unit
+                                PassbookSplitMode.EXACT -> {
+                                    byId[SELF_PARTICIPANT_ID]?.let {
+                                        selfExactInput =
+                                            PassbookBudgetCalculator.formatNonNegativePaiseForInput(
+                                                it,
+                                                currencyCode,
+                                            )
                                     }
-                            } else if (nextMode == PassbookSplitMode.PERCENTAGE) {
-                                val bpsList =
-                                    PassbookBillSplitCalculator.derivePercentagesBasisPoints(
-                                        totalAmountPaise = totalAmountPaise,
-                                        amountsPaise = validAllocations.map { it.amountPaise },
-                                    )
-                                val bpsById =
-                                    validAllocations
-                                        .mapIndexed { idx, alloc ->
-                                            alloc.participantId to bpsList[idx]
-                                        }.toMap()
-                                bpsById[SELF_PARTICIPANT_ID]?.let {
-                                    selfPercentageInput =
-                                        PassbookBillSplitCalculator.formatBasisPointsAsPercentage(it)
+                                    participants =
+                                        participants.map { draft ->
+                                            val amount = byId[draft.draftId] ?: return@map draft
+                                            draft.copy(
+                                                exactInput =
+                                                    PassbookBudgetCalculator.formatPaiseForInput(amount, currencyCode),
+                                            )
+                                        }
                                 }
-                                participants =
-                                    participants.map { draft ->
-                                        val bps = bpsById[draft.draftId] ?: return@map draft
-                                        draft.copy(
-                                            percentageInput =
-                                                PassbookBillSplitCalculator.formatBasisPointsAsPercentage(bps),
+                                PassbookSplitMode.PERCENTAGE -> {
+                                    val bpsList =
+                                        PassbookBillSplitCalculator.derivePercentagesBasisPoints(
+                                            totalAmountPaise = totalAmountPaise,
+                                            amountsPaise = seedAmounts,
                                         )
+                                    val bpsById =
+                                        participantInputs
+                                            .mapIndexed { idx, input -> input.id to bpsList[idx] }
+                                            .toMap()
+                                    bpsById[SELF_PARTICIPANT_ID]?.let {
+                                        selfPercentageInput =
+                                            PassbookBillSplitCalculator.formatBasisPointsAsPercentage(it)
                                     }
+                                    participants =
+                                        participants.map { draft ->
+                                            val bps = bpsById[draft.draftId] ?: return@map draft
+                                            draft.copy(
+                                                percentageInput =
+                                                    PassbookBillSplitCalculator.formatBasisPointsAsPercentage(bps),
+                                            )
+                                        }
+                                }
+                                PassbookSplitMode.SHARES -> {
+                                    val shareUnitsList =
+                                        PassbookBillSplitCalculator.deriveShareWeightsUnits(
+                                            amountsPaise = seedAmounts,
+                                        )
+                                    val sharesById =
+                                        participantInputs
+                                            .mapIndexed { idx, input -> input.id to shareUnitsList[idx] }
+                                            .toMap()
+                                    sharesById[SELF_PARTICIPANT_ID]?.let {
+                                        selfSharesInput =
+                                            PassbookBillSplitCalculator.formatShareUnits(it)
+                                    }
+                                    participants =
+                                        participants.map { draft ->
+                                            val shareUnits = sharesById[draft.draftId] ?: return@map draft
+                                            draft.copy(
+                                                sharesInput =
+                                                    PassbookBillSplitCalculator.formatShareUnits(shareUnits),
+                                            )
+                                        }
+                                }
                             }
                         }
+                        persistenceError = null
                         splitMode = nextMode
                     }
                 },
             )
-
-            val invalidResult = calculationResult as? PassbookSplitCalculationResult.Invalid
-            val formattedValidationError =
-                invalidResult?.let { formatValidationError(it, currencyCode, hideBalances) }
 
             Row(
                 modifier =
@@ -338,7 +430,10 @@ internal fun PassbookSplitBillSheet(
                         .heightIn(min = 48.dp)
                         .toggleable(
                             value = includeSelf,
-                            onValueChange = { includeSelf = it },
+                            onValueChange = {
+                                persistenceError = null
+                                includeSelf = it
+                            },
                             role = Role.Checkbox,
                         ).testTag(PassbookSplitBillTestTags.INCLUDE_SELF_CHECKBOX),
                 verticalAlignment = Alignment.CenterVertically,
@@ -377,9 +472,18 @@ internal fun PassbookSplitBillSheet(
                     sharesInput = selfSharesInput,
                     computedAmountPaise = allocationById[SELF_PARTICIPANT_ID]?.amountPaise,
                     valueError = selfValueError,
-                    onExactChange = { selfExactInput = it },
-                    onPercentageChange = { selfPercentageInput = it },
-                    onSharesChange = { selfSharesInput = it },
+                    onExactChange = {
+                        persistenceError = null
+                        selfExactInput = it
+                    },
+                    onPercentageChange = {
+                        persistenceError = null
+                        selfPercentageInput = it
+                    },
+                    onSharesChange = {
+                        persistenceError = null
+                        selfSharesInput = it
+                    },
                 )
             }
 
@@ -428,30 +532,35 @@ internal fun PassbookSplitBillSheet(
                     nameError = nameError,
                     valueError = valueError,
                     onNameChange = { updatedName ->
+                        persistenceError = null
                         participants =
                             participants.map { item ->
                                 if (item.draftId == draft.draftId) item.copy(name = updatedName) else item
                             }
                     },
                     onExactChange = { updated ->
+                        persistenceError = null
                         participants =
                             participants.map { item ->
                                 if (item.draftId == draft.draftId) item.copy(exactInput = updated) else item
                             }
                     },
                     onPercentageChange = { updated ->
+                        persistenceError = null
                         participants =
                             participants.map { item ->
                                 if (item.draftId == draft.draftId) item.copy(percentageInput = updated) else item
                             }
                     },
                     onSharesChange = { updated ->
+                        persistenceError = null
                         participants =
                             participants.map { item ->
                                 if (item.draftId == draft.draftId) item.copy(sharesInput = updated) else item
                             }
                     },
                     onRequestRemove = {
+                        persistenceError = null
                         if (draft.hasSettlementLinks && draft.existingIouId != null) {
                             pendingRemoveSettledParticipant = draft
                         } else {
@@ -463,6 +572,7 @@ internal fun PassbookSplitBillSheet(
 
             PrivateSmsOutlinedButton(
                 onClick = {
+                    persistenceError = null
                     participants =
                         participants +
                         SplitParticipantDraft(
@@ -482,7 +592,10 @@ internal fun PassbookSplitBillSheet(
 
             PrivateSmsLabeledTextField(
                 value = noteInput,
-                onValueChange = { noteInput = it.take(PassbookIouCalculator.MAX_IOU_NOTE_LENGTH) },
+                onValueChange = {
+                    persistenceError = null
+                    noteInput = it.take(PassbookIouCalculator.MAX_IOU_NOTE_LENGTH)
+                },
                 label = stringResource(R.string.passbook_split_note_label),
                 placeholder = stringResource(R.string.passbook_split_note_placeholder),
                 singleLine = true,
@@ -496,26 +609,21 @@ internal fun PassbookSplitBillSheet(
                 hideBalances = hideBalances,
             )
 
+            persistenceError?.let { errorState ->
+                AccessibleInlineStatusText(
+                    text = errorState.formatMessage(),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookSplitBillTestTags.PERSISTENCE_ERROR),
+                )
+            }
+
             PassbookSheetActionFooter(
                 primaryLabel = stringResource(R.string.passbook_split_save_cta),
-                onDismiss = onDismiss,
-                onPrimaryClick = {
-                    val valid = calculationResult as? PassbookSplitCalculationResult.Valid ?: return@PassbookSheetActionFooter
-                    val batchParticipants =
-                        valid.counterpartyAllocations.map { alloc ->
-                            PassbookSplitBatchParticipant(
-                                existingIouId = alloc.existingIouId,
-                                counterpartyName = alloc.counterpartyName,
-                                amountPaise = alloc.amountPaise,
-                            )
-                        }
-                    onSaveSplit(
-                        splitMode,
-                        batchParticipants,
-                        noteInput.trim().takeIf { it.isNotEmpty() },
-                        confirmedDeletedSettledIouIds,
-                    )
-                },
+                onDismiss = requestDismiss,
+                onPrimaryClick = attemptSaveSplit,
                 cancelButtonTestTag = PassbookSplitBillTestTags.CANCEL_BUTTON,
                 primaryButtonTestTag = PassbookSplitBillTestTags.SAVE_BUTTON,
                 cancelLabel = stringResource(R.string.passbook_split_cancel_cta),
@@ -601,10 +709,153 @@ internal fun PassbookSplitBillSheet(
             onDismiss = { showClearConfirm = false },
             onConfirm = {
                 showClearConfirm = false
-                onClearSplit(settledEntries.map { it.entry.iouId }.toSet())
+                val result = onClearSplit(settledEntries.map { it.entry.iouId }.toSet())
+                persistenceError =
+                    if (result is PassbookSplitBatchSaveResult.Cleared) {
+                        null
+                    } else {
+                        SplitPersistenceError(action = SplitPersistenceAction.CLEAR, result = result)
+                    }
             },
         )
     }
+
+    if (showUnsavedChangesDialog) {
+        SplitBillUnsavedChangesDialog(
+            canSave = calculationResult is PassbookSplitCalculationResult.Valid,
+            validationError = formattedValidationError,
+            hideBalances = hideBalances,
+            onKeepEditing = { showUnsavedChangesDialog = false },
+            onDiscard = {
+                showUnsavedChangesDialog = false
+                onDismiss()
+            },
+            onSaveAndClose = {
+                showUnsavedChangesDialog = false
+                attemptSaveSplit()
+            },
+        )
+    }
+}
+
+private enum class SplitPersistenceAction {
+    SAVE,
+    CLEAR,
+}
+
+private data class SplitPersistenceError(
+    val action: SplitPersistenceAction,
+    val result: PassbookSplitBatchSaveResult,
+) {
+    @Composable
+    fun formatMessage(): String =
+        when (val saveResult = result) {
+            is PassbookSplitBatchSaveResult.BlockedBySettlements -> {
+                val names =
+                    saveResult.entriesWithSettlements
+                        .map { it.counterpartyName }
+                        .distinct()
+                        .joinToString(", ")
+                        .ifBlank { stringResource(R.string.passbook_split_participant_fallback_name, 1) }
+                val resId =
+                    if (action == SplitPersistenceAction.CLEAR) {
+                        R.string.passbook_split_error_clear_blocked_settlements
+                    } else {
+                        R.string.passbook_split_error_save_blocked_settlements
+                    }
+                stringResource(resId, names)
+            }
+            else -> {
+                val resId =
+                    if (action == SplitPersistenceAction.CLEAR) {
+                        R.string.passbook_split_error_clear_invalid
+                    } else {
+                        R.string.passbook_split_error_save_invalid
+                    }
+                stringResource(resId)
+            }
+        }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SplitBillUnsavedChangesDialog(
+    canSave: Boolean,
+    validationError: FormattedValidationError?,
+    hideBalances: Boolean,
+    onKeepEditing: () -> Unit,
+    onDiscard: () -> Unit,
+    onSaveAndClose: () -> Unit,
+) {
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag(PassbookSplitBillTestTags.UNSAVED_CHANGES_DIALOG),
+        onDismissRequest = onKeepEditing,
+        title = stringResource(R.string.passbook_detail_unsaved_title),
+        text = {
+            if (canSave || validationError == null) {
+                Text(
+                    text = stringResource(R.string.passbook_split_unsaved_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_split_unsaved_invalid_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PassbookMaskedText(
+                        visualText = "• ${validationError.visualText}",
+                        spokenText = validationError.spokenText,
+                        isMasked = hideBalances && validationError.spokenText != validationError.visualText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        neutralButton = {
+            TextButton(
+                onClick = onKeepEditing,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSplitBillTestTags.UNSAVED_KEEP_EDITING_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_detail_unsaved_keep_editing))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSaveAndClose,
+                enabled = canSave,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSplitBillTestTags.UNSAVED_SAVE_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_detail_unsaved_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDiscard,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookSplitBillTestTags.UNSAVED_DISCARD_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_detail_unsaved_discard),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -1234,104 +1485,106 @@ private data class InitialSplitDraftState(
     val selfSharesInput: String,
     val participants: List<SplitParticipantDraft>,
     val note: String,
-)
-
-private fun buildInitialSplitDraftState(
-    transaction: FinancialTransaction,
-    existingLinkedIous: List<PassbookIouEntrySummary>,
-    currencyCode: String,
-): InitialSplitDraftState {
-    val totalPaise = transaction.amountPaise.coerceAtLeast(1L)
-    if (existingLinkedIous.isEmpty()) {
-        return InitialSplitDraftState(
-            mode = PassbookSplitMode.EQUAL,
-            includeSelf = true,
-            selfExactInput = "",
-            selfPercentageInput = "50",
-            selfSharesInput = "1",
-            participants =
-                listOf(
-                    SplitParticipantDraft(
-                        draftId = "draft_${UUID.randomUUID()}",
-                        percentageInput = "50",
-                        sharesInput = "1",
-                    ),
-                ),
-            note = "",
-        )
-    }
-    return buildExistingSplitDraftState(
-        totalPaise = totalPaise,
-        existingLinkedIous = existingLinkedIous,
-        currencyCode = currencyCode,
-    )
-}
-
-private fun buildExistingSplitDraftState(
-    totalPaise: Long,
-    existingLinkedIous: List<PassbookIouEntrySummary>,
-    currencyCode: String,
-): InitialSplitDraftState {
-    val sortedExisting =
-        existingLinkedIous.sortedWith(
-            compareBy<PassbookIouEntrySummary> { it.entry.createdAtEpochMillis }
-                .thenBy { it.entry.counterpartyName.lowercase(Locale.ROOT) }
-                .thenBy { it.entry.iouId },
-        )
-    val savedMode =
-        sortedExisting.firstNotNullOfOrNull { it.entry.splitMode }
-            ?: PassbookSplitMode.EXACT
-    val friendsTotalPaise = sortedExisting.sumOf { it.principalPaise }
-    val selfSharePaise = (totalPaise - friendsTotalPaise).coerceAtLeast(0L)
-    val includeSelf = selfSharePaise > 0L
-
-    val allAmounts =
-        buildList {
-            if (includeSelf) add(selfSharePaise)
-            sortedExisting.forEach { add(it.principalPaise) }
-        }
-    val derivedBps =
-        PassbookBillSplitCalculator.derivePercentagesBasisPoints(
-            totalAmountPaise = totalPaise,
-            amountsPaise = allAmounts,
-        )
-    val derivedShares =
-        PassbookBillSplitCalculator.deriveShareWeightsUnits(amountsPaise = allAmounts)
-
-    val selfOffset = if (includeSelf) 1 else 0
-    val selfBps = if (includeSelf) derivedBps.firstOrNull() ?: 0L else 0L
-    val selfShareUnits =
-        if (includeSelf) {
-            derivedShares.firstOrNull() ?: PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE
-        } else {
-            PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE
-        }
-
-    val participantDrafts =
-        sortedExisting.mapIndexed { idx, summary ->
-            val bps = derivedBps.getOrElse(idx + selfOffset) { 0L }
-            val shareUnits = derivedShares.getOrElse(idx + selfOffset) { PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE }
-            SplitParticipantDraft(
-                draftId = summary.entry.iouId,
-                existingIouId = summary.entry.iouId,
-                name = summary.entry.counterpartyName,
-                exactInput = PassbookBudgetCalculator.formatPaiseForInput(summary.principalPaise, currencyCode),
-                percentageInput = PassbookBillSplitCalculator.formatBasisPointsAsPercentage(bps),
-                sharesInput = PassbookBillSplitCalculator.formatShareUnits(shareUnits),
-                settledPaise = summary.settledPaise,
-                hasSettlementLinks = summary.settlements.isNotEmpty(),
+) {
+    companion object {
+        fun from(
+            transaction: FinancialTransaction,
+            existingLinkedIous: List<PassbookIouEntrySummary>,
+            currencyCode: String,
+        ): InitialSplitDraftState {
+            val totalPaise = transaction.amountPaise.coerceAtLeast(1L)
+            if (existingLinkedIous.isEmpty()) {
+                return InitialSplitDraftState(
+                    mode = PassbookSplitMode.EQUAL,
+                    includeSelf = true,
+                    selfExactInput = "",
+                    selfPercentageInput = "50",
+                    selfSharesInput = "1",
+                    participants =
+                        listOf(
+                            SplitParticipantDraft(
+                                draftId = "draft_${UUID.randomUUID()}",
+                                percentageInput = "50",
+                                sharesInput = "1",
+                            ),
+                        ),
+                    note = "",
+                )
+            }
+            return fromExisting(
+                totalPaise = totalPaise,
+                existingLinkedIous = existingLinkedIous,
+                currencyCode = currencyCode,
             )
         }
 
-    return InitialSplitDraftState(
-        mode = savedMode,
-        includeSelf = includeSelf,
-        selfExactInput = PassbookBudgetCalculator.formatNonNegativePaiseForInput(selfSharePaise, currencyCode),
-        selfPercentageInput = PassbookBillSplitCalculator.formatBasisPointsAsPercentage(selfBps),
-        selfSharesInput = PassbookBillSplitCalculator.formatShareUnits(selfShareUnits),
-        participants = participantDrafts,
-        note = sortedExisting.firstNotNullOfOrNull { it.entry.note }.orEmpty(),
-    )
+        private fun fromExisting(
+            totalPaise: Long,
+            existingLinkedIous: List<PassbookIouEntrySummary>,
+            currencyCode: String,
+        ): InitialSplitDraftState {
+            val sortedExisting =
+                existingLinkedIous.sortedWith(
+                    compareBy<PassbookIouEntrySummary> { it.entry.createdAtEpochMillis }
+                        .thenBy { it.entry.counterpartyName.lowercase(Locale.ROOT) }
+                        .thenBy { it.entry.iouId },
+                )
+            val savedMode =
+                sortedExisting.firstNotNullOfOrNull { it.entry.splitMode }
+                    ?: PassbookSplitMode.EXACT
+            val friendsTotalPaise = sortedExisting.sumOf { it.principalPaise }
+            val selfSharePaise = (totalPaise - friendsTotalPaise).coerceAtLeast(0L)
+            val includeSelf = selfSharePaise > 0L
+
+            val allAmounts =
+                buildList {
+                    if (includeSelf) add(selfSharePaise)
+                    sortedExisting.forEach { add(it.principalPaise) }
+                }
+            val derivedBps =
+                PassbookBillSplitCalculator.derivePercentagesBasisPoints(
+                    totalAmountPaise = totalPaise,
+                    amountsPaise = allAmounts,
+                )
+            val derivedShares =
+                PassbookBillSplitCalculator.deriveShareWeightsUnits(amountsPaise = allAmounts)
+
+            val selfOffset = if (includeSelf) 1 else 0
+            val selfBps = if (includeSelf) derivedBps.firstOrNull() ?: 0L else 0L
+            val selfShareUnits =
+                if (includeSelf) {
+                    derivedShares.firstOrNull() ?: PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE
+                } else {
+                    PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE
+                }
+
+            val participantDrafts =
+                sortedExisting.mapIndexed { idx, summary ->
+                    val bps = derivedBps.getOrElse(idx + selfOffset) { 0L }
+                    val shareUnits = derivedShares.getOrElse(idx + selfOffset) { PassbookBillSplitCalculator.SHARE_WEIGHT_SCALE }
+                    SplitParticipantDraft(
+                        draftId = summary.entry.iouId,
+                        existingIouId = summary.entry.iouId,
+                        name = summary.entry.counterpartyName,
+                        exactInput = PassbookBudgetCalculator.formatPaiseForInput(summary.principalPaise, currencyCode),
+                        percentageInput = PassbookBillSplitCalculator.formatBasisPointsAsPercentage(bps),
+                        sharesInput = PassbookBillSplitCalculator.formatShareUnits(shareUnits),
+                        settledPaise = summary.settledPaise,
+                        hasSettlementLinks = summary.settlements.isNotEmpty(),
+                    )
+                }
+
+            return InitialSplitDraftState(
+                mode = savedMode,
+                includeSelf = includeSelf,
+                selfExactInput = PassbookBudgetCalculator.formatNonNegativePaiseForInput(selfSharePaise, currencyCode),
+                selfPercentageInput = PassbookBillSplitCalculator.formatBasisPointsAsPercentage(selfBps),
+                selfSharesInput = PassbookBillSplitCalculator.formatShareUnits(selfShareUnits),
+                participants = participantDrafts,
+                note = sortedExisting.firstNotNullOfOrNull { it.entry.note }.orEmpty(),
+            )
+        }
+    }
 }
 
 private const val SELF_PARTICIPANT_ID = "__self__"

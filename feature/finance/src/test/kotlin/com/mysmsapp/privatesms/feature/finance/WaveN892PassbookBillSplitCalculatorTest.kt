@@ -316,4 +316,102 @@ class WaveN892PassbookBillSplitCalculatorTest {
         assertEquals(PassbookIouStatus.SETTLED, linked.first { it.entry.iouId == "iou-2" }.effectiveStatus)
         assertEquals(30_000L, linked.first { it.entry.iouId == "iou-1" }.remainingPaise)
     }
+
+    @Test
+    fun `calculateAmountsIgnoringNames computes equal, exact, percentage, and shares allocations with blank names`() {
+        val blankParticipants =
+            listOf(
+                PassbookSplitParticipantInput(
+                    id = "self",
+                    isSelf = true,
+                    name = "You",
+                    exactAmountPaise = 20_000L,
+                    percentageBasisPoints = 2_000L,
+                    shareWeightUnits = 100L,
+                ),
+                PassbookSplitParticipantInput(
+                    id = "p1",
+                    name = "",
+                    exactAmountPaise = 40_000L,
+                    percentageBasisPoints = 3_000L,
+                    shareWeightUnits = 200L,
+                ),
+                PassbookSplitParticipantInput(
+                    id = "p2",
+                    name = "   ",
+                    exactAmountPaise = 60_000L,
+                    percentageBasisPoints = 5_000L,
+                    shareWeightUnits = 300L,
+                ),
+            )
+
+        assertEquals(
+            listOf(40_000L, 40_000L, 40_000L),
+            PassbookBillSplitCalculator.calculateAmountsIgnoringNames(120_000L, PassbookSplitMode.EQUAL, blankParticipants),
+        )
+        assertEquals(
+            listOf(20_000L, 40_000L, 60_000L),
+            PassbookBillSplitCalculator.calculateAmountsIgnoringNames(120_000L, PassbookSplitMode.EXACT, blankParticipants),
+        )
+        assertEquals(
+            listOf(24_000L, 36_000L, 60_000L),
+            PassbookBillSplitCalculator.calculateAmountsIgnoringNames(120_000L, PassbookSplitMode.PERCENTAGE, blankParticipants),
+        )
+        assertEquals(
+            listOf(20_000L, 40_000L, 60_000L),
+            PassbookBillSplitCalculator.calculateAmountsIgnoringNames(120_000L, PassbookSplitMode.SHARES, blankParticipants),
+        )
+    }
+
+    @Test
+    fun `reconcileCategorySplitsForEffectiveSpend rescales proportionally with refunds and clears invalid targets`() {
+        val food = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val shopping = PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)
+        val travel = PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL)
+
+        val initial =
+            listOf(
+                TransactionCategorySplit(categoryKey = food, amountPaise = 70_000L, note = "Dinner"),
+                TransactionCategorySplit(categoryKey = shopping, amountPaise = 30_000L, note = "Drinks"),
+            )
+
+        // Effective spend drops from ₹1,000 to ₹333.33 (33_333 paise) -> exact Hamilton rounding.
+        val rescaled = reconcileCategorySplitsForEffectiveSpend(initial, 33_333L)
+        assertEquals(PassbookCategorySplitReconciliationStatus.RESCALED, rescaled.status)
+        assertEquals(33_333L, rescaled.categorySplits.sumOf { it.amountPaise })
+        assertEquals(listOf(23_333L, 10_000L), rescaled.categorySplits.map { it.amountPaise })
+        assertEquals(listOf("Dinner", "Drinks"), rescaled.categorySplits.map { it.note })
+
+        // Refund-adjusted spend: ₹1,200 debit, ₹600 personal share, ₹200 refund -> ₹400 effective spend.
+        val refundAdjustedTarget =
+            computeTargetEffectiveSpendPaise(
+                transactionAmountPaise = 120_000L,
+                excludedFromSpend = false,
+                personalSharePaise = 60_000L,
+                linkedRefundPaise = 20_000L,
+            )
+        assertEquals(40_000L, refundAdjustedTarget)
+        val refundRescaled = reconcileCategorySplitsForEffectiveSpend(initial, refundAdjustedTarget)
+        assertEquals(PassbookCategorySplitReconciliationStatus.RESCALED, refundRescaled.status)
+        assertEquals(listOf(28_000L, 12_000L), refundRescaled.categorySplits.map { it.amountPaise })
+
+        // Small target (1 paise) or excluded (0 paise) cannot hold 2 positive legs -> cleared cleanly.
+        val clearedSmall = reconcileCategorySplitsForEffectiveSpend(initial, 1L)
+        assertEquals(PassbookCategorySplitReconciliationStatus.CLEARED, clearedSmall.status)
+        assertTrue(clearedSmall.categorySplits.isEmpty())
+
+        val clearedZero = reconcileCategorySplitsForEffectiveSpend(initial, 0L)
+        assertEquals(PassbookCategorySplitReconciliationStatus.CLEARED, clearedZero.status)
+        assertTrue(clearedZero.categorySplits.isEmpty())
+
+        // Extreme ratio where only 1 leg remains positive -> cleared cleanly.
+        val skewed =
+            listOf(
+                TransactionCategorySplit(categoryKey = food, amountPaise = 99_999L),
+                TransactionCategorySplit(categoryKey = travel, amountPaise = 1L),
+            )
+        val clearedSkewed = reconcileCategorySplitsForEffectiveSpend(skewed, 2L)
+        assertEquals(PassbookCategorySplitReconciliationStatus.CLEARED, clearedSkewed.status)
+        assertTrue(clearedSkewed.categorySplits.isEmpty())
+    }
 }

@@ -6291,13 +6291,25 @@ class PassbookViewModel(
                 } else {
                     selfSharePaise
                 }
+            val targetEffectiveSpendPaise =
+                computeTargetEffectiveSpendPaise(
+                    transactionAmountPaise = transactionAmountPaise,
+                    excludedFromSpend = excludedFromSpend,
+                    personalSharePaise = nextPersonalSharePaise,
+                    linkedRefundPaise = linkedRefundPaiseForTransaction(transactionId),
+                )
+            val reconciledCategorySplits =
+                reconcileCategorySplitsForEffectiveSpend(
+                    existingCategorySplits = existingAnnotation?.categorySplits.orEmpty(),
+                    targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                ).categorySplits
             setTransactionAnnotation(
                 transactionId = transactionId,
                 note = existingAnnotation?.note.orEmpty(),
                 tags = existingAnnotation?.tags.orEmpty(),
                 excludedFromSpend = excludedFromSpend,
                 personalSharePaise = nextPersonalSharePaise,
-                categorySplits = existingAnnotation?.categorySplits.orEmpty(),
+                categorySplits = reconciledCategorySplits,
                 billedInrOverridePaise = existingAnnotation?.billedInrOverridePaise,
             )
         }
@@ -6320,13 +6332,32 @@ class PassbookViewModel(
             syncIouState()
             val existingAnnotation = localMetadataStore.annotations.value[transactionId]
             if (existingAnnotation != null && (existingAnnotation.personalSharePaise != null || existingAnnotation.excludedFromSpend)) {
+                val sourceTransaction =
+                    _uiState.value.summary.allTransactions
+                        .firstOrNull { it.id == transactionId }
+                val reconciledCategorySplits =
+                    if (sourceTransaction != null) {
+                        val targetEffectiveSpendPaise =
+                            computeTargetEffectiveSpendPaise(
+                                transactionAmountPaise = sourceTransaction.amountPaise,
+                                excludedFromSpend = false,
+                                personalSharePaise = null,
+                                linkedRefundPaise = linkedRefundPaiseForTransaction(transactionId),
+                            )
+                        reconcileCategorySplitsForEffectiveSpend(
+                            existingCategorySplits = existingAnnotation.categorySplits,
+                            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                        ).categorySplits
+                    } else {
+                        existingAnnotation.categorySplits
+                    }
                 setTransactionAnnotation(
                     transactionId = transactionId,
                     note = existingAnnotation.note,
                     tags = existingAnnotation.tags,
                     excludedFromSpend = false,
                     personalSharePaise = null,
-                    categorySplits = existingAnnotation.categorySplits,
+                    categorySplits = reconciledCategorySplits,
                     billedInrOverridePaise = existingAnnotation.billedInrOverridePaise,
                 )
             }
@@ -6389,6 +6420,11 @@ class PassbookViewModel(
             billedInrOverridePaise = existingAnnotation?.billedInrOverridePaise,
         )
     }
+
+    private fun linkedRefundPaiseForTransaction(transactionId: String): Long =
+        localMetadataStore.refundLinks.value
+            .filter { it.debitTransactionId == transactionId && it.appliedAmountPaise > 0L }
+            .sumOf { it.appliedAmountPaise }
 
     private fun isSplitIouEntry(entry: PassbookIouEntry): Boolean = !entry.splitGroupId.isNullOrBlank() || entry.splitMode != null
 

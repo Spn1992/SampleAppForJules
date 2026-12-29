@@ -299,9 +299,9 @@ fun PassbookScreen(
             List<PassbookSplitBatchParticipant>,
             String?,
             Set<String>,
-        ) -> Unit
+        ) -> PassbookSplitBatchSaveResult
     )? = null,
-    onClearTransactionBillSplit: ((String, Set<String>) -> Unit)? = null,
+    onClearTransactionBillSplit: ((String, Set<String>) -> PassbookSplitBatchSaveResult)? = null,
     onCreateManualAccount: ((String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)? = null,
     onUpdateManualAccount: ((String, String, PassbookManualAccountSide, PassbookManualAccountCategory, Long, String?) -> Unit)? = null,
     onSetManualAccountHidden: ((String, Boolean) -> Unit)? = null,
@@ -989,7 +989,7 @@ fun PassbookScreen(
         List<PassbookSplitBatchParticipant>,
         String?,
         Set<String>,
-    ) -> Unit =
+    ) -> PassbookSplitBatchSaveResult =
         onSaveTransactionBillSplit
             ?: { transactionId, transactionAmountPaise, splitMode, currencyCode, participants, note, allowDeleteSettledIouIds ->
                 val result =
@@ -1015,17 +1015,34 @@ fun PassbookScreen(
                         } else {
                             selfSharePaise
                         }
+                    val linkedRefundPaise =
+                        state.refundLinks
+                            .filter { it.debitTransactionId == transactionId && it.appliedAmountPaise > 0L }
+                            .sumOf { it.appliedAmountPaise }
+                    val targetEffectiveSpendPaise =
+                        computeTargetEffectiveSpendPaise(
+                            transactionAmountPaise = transactionAmountPaise,
+                            excludedFromSpend = excludedFromSpend,
+                            personalSharePaise = nextPersonalSharePaise,
+                            linkedRefundPaise = linkedRefundPaise,
+                        )
+                    val reconciledCategorySplits =
+                        reconcileCategorySplitsForEffectiveSpend(
+                            existingCategorySplits = existingAnnotation?.categorySplits.orEmpty(),
+                            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                        ).categorySplits
                     effectiveOnSaveTransactionCategorySplitsAnnotation(
                         transactionId,
                         existingAnnotation?.note.orEmpty(),
                         existingAnnotation?.tags.orEmpty(),
                         excludedFromSpend,
                         nextPersonalSharePaise,
-                        existingAnnotation?.categorySplits.orEmpty(),
+                        reconciledCategorySplits,
                     )
                 }
+                result
             }
-    val effectiveOnClearTransactionBillSplit: (String, Set<String>) -> Unit =
+    val effectiveOnClearTransactionBillSplit: (String, Set<String>) -> PassbookSplitBatchSaveResult =
         onClearTransactionBillSplit ?: { transactionId, allowDeleteSettledIouIds ->
             val result =
                 PassbookIouStoreRegistry.getOrCreate(context).clearSplitBatch(
@@ -1035,16 +1052,39 @@ fun PassbookScreen(
             if (result is PassbookSplitBatchSaveResult.Cleared) {
                 val existingAnnotation = PassbookLocalMetadataStoreRegistry.getOrCreate(context).annotations.value[transactionId]
                 if (existingAnnotation != null && (existingAnnotation.personalSharePaise != null || existingAnnotation.excludedFromSpend)) {
+                    val sourceTransaction =
+                        state.summary.allTransactions.firstOrNull { it.id == transactionId }
+                    val reconciledCategorySplits =
+                        if (sourceTransaction != null) {
+                            val linkedRefundPaise =
+                                state.refundLinks
+                                    .filter { it.debitTransactionId == transactionId && it.appliedAmountPaise > 0L }
+                                    .sumOf { it.appliedAmountPaise }
+                            val targetEffectiveSpendPaise =
+                                computeTargetEffectiveSpendPaise(
+                                    transactionAmountPaise = sourceTransaction.amountPaise,
+                                    excludedFromSpend = false,
+                                    personalSharePaise = null,
+                                    linkedRefundPaise = linkedRefundPaise,
+                                )
+                            reconcileCategorySplitsForEffectiveSpend(
+                                existingCategorySplits = existingAnnotation.categorySplits,
+                                targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                            ).categorySplits
+                        } else {
+                            existingAnnotation.categorySplits
+                        }
                     effectiveOnSaveTransactionCategorySplitsAnnotation(
                         transactionId,
                         existingAnnotation.note,
                         existingAnnotation.tags,
                         false,
                         null,
-                        existingAnnotation.categorySplits,
+                        reconciledCategorySplits,
                     )
                 }
             }
+            result
         }
     var localSelectedTab by rememberSaveable { mutableStateOf(state.selectedTab) }
     var localActivityViewMode by rememberSaveable { mutableStateOf(state.activityViewMode) }
@@ -2710,6 +2750,8 @@ fun PassbookScreen(
                 onDeleteIouSettlement = effectiveOnDeleteIouSettlement,
                 onSaveTransactionBillSplit = effectiveOnSaveTransactionBillSplit,
                 onClearTransactionBillSplit = effectiveOnClearTransactionBillSplit,
+                transactionAnnotations = effectiveState.transactionAnnotations,
+                refundLinks = effectiveState.refundLinks,
                 snackbarHostState = snackbarHostState,
             )
         }
@@ -3002,7 +3044,7 @@ fun PassbookScreen(
                     showIouEditor = true
                 },
                 onSplitBill =
-                    if (selectedTxn.direction == TransactionDirection.DEBIT || linkedIouSummaries.isNotEmpty()) {
+                    if (selectedTxn.direction == TransactionDirection.DEBIT) {
                         { splitBillSourceTransaction = selectedTxn }
                     } else {
                         null
@@ -3270,8 +3312,10 @@ private fun PassbookIouAndSplitModalsHost(
         List<PassbookSplitBatchParticipant>,
         String?,
         Set<String>,
-    ) -> Unit,
-    onClearTransactionBillSplit: (String, Set<String>) -> Unit,
+    ) -> PassbookSplitBatchSaveResult,
+    onClearTransactionBillSplit: (String, Set<String>) -> PassbookSplitBatchSaveResult,
+    transactionAnnotations: Map<String, TransactionAnnotation>,
+    refundLinks: List<RefundLink>,
     snackbarHostState: SnackbarHostState,
 ) {
     val resources = LocalContext.current.resources
@@ -3414,14 +3458,24 @@ private fun PassbookIouAndSplitModalsHost(
         )
     }
 
-    if (splitBillSourceTransaction != null) {
+    if (splitBillSourceTransaction != null && splitBillSourceTransaction.direction == TransactionDirection.DEBIT) {
         val linkedForSplit =
-            iouLedgerSummary.entriesBySourceTransactionId[splitBillSourceTransaction.id].orEmpty()
+            iouLedgerSummary.entriesBySourceTransactionId[splitBillSourceTransaction.id]
+                .orEmpty()
+                .filter { it.entry.direction == PassbookIouDirection.LENT }
         val existingCounterpartyNames =
             remember(iouLedgerSummary.counterparties) {
                 iouLedgerSummary.counterparties
                     .map { it.displayName }
                     .distinctBy { PassbookIouCalculator.normalizeCounterpartyKey(it) }
+            }
+        val existingCategorySplitsForTxn =
+            transactionAnnotations[splitBillSourceTransaction.id]?.categorySplits.orEmpty()
+        val linkedRefundPaiseForSplitTxn =
+            remember(refundLinks, splitBillSourceTransaction.id) {
+                refundLinks
+                    .filter { it.debitTransactionId == splitBillSourceTransaction.id && it.appliedAmountPaise > 0L }
+                    .sumOf { it.appliedAmountPaise }
             }
         PassbookSplitBillSheet(
             transaction = splitBillSourceTransaction,
@@ -3430,43 +3484,97 @@ private fun PassbookIouAndSplitModalsHost(
             hideBalances = hideBalances,
             onDismiss = onDismissSplitBill,
             onSaveSplit = { splitMode, participants, note, allowDeleteSettledIouIds ->
-                onSaveTransactionBillSplit(
-                    splitBillSourceTransaction.id,
-                    splitBillSourceTransaction.amountPaise,
-                    splitMode,
-                    PassbookIouCalculator.normalizeCurrencyCode(splitBillSourceTransaction.currencyCode),
-                    participants,
-                    note,
-                    allowDeleteSettledIouIds,
-                )
-                onDismissSplitBill()
-                val peopleWord =
-                    resources.getString(
-                        if (participants.size == 1) {
-                            R.string.passbook_detail_split_person_singular
+                val result =
+                    onSaveTransactionBillSplit(
+                        splitBillSourceTransaction.id,
+                        splitBillSourceTransaction.amountPaise,
+                        splitMode,
+                        PassbookIouCalculator.normalizeCurrencyCode(splitBillSourceTransaction.currencyCode),
+                        participants,
+                        note,
+                        allowDeleteSettledIouIds,
+                    )
+                if (result is PassbookSplitBatchSaveResult.Saved) {
+                    val selfSharePaise =
+                        PassbookBillSplitCalculator.computeSelfSharePaise(
+                            totalAmountPaise = splitBillSourceTransaction.amountPaise,
+                            counterpartyEntries = result.entries,
+                        )
+                    val excludedFromSpend = selfSharePaise <= 0L
+                    val nextPersonalSharePaise =
+                        if (excludedFromSpend || selfSharePaise >= splitBillSourceTransaction.amountPaise) {
+                            null
                         } else {
-                            R.string.passbook_detail_split_person_plural
-                        },
-                    )
-                val msg =
-                    resources.getString(
-                        R.string.passbook_split_saved_snackbar,
-                        participants.size,
-                        peopleWord,
-                    )
-                coroutineScope.launch {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(message = msg)
+                            selfSharePaise
+                        }
+                    val targetEffectiveSpendPaise =
+                        computeTargetEffectiveSpendPaise(
+                            transactionAmountPaise = splitBillSourceTransaction.amountPaise,
+                            excludedFromSpend = excludedFromSpend,
+                            personalSharePaise = nextPersonalSharePaise,
+                            linkedRefundPaise = linkedRefundPaiseForSplitTxn,
+                        )
+                    val reconciliationStatus =
+                        reconcileCategorySplitsForEffectiveSpend(
+                            existingCategorySplits = existingCategorySplitsForTxn,
+                            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                        ).status
+                    onDismissSplitBill()
+                    val peopleWord =
+                        resources.getString(
+                            if (participants.size == 1) {
+                                R.string.passbook_detail_split_person_singular
+                            } else {
+                                R.string.passbook_detail_split_person_plural
+                            },
+                        )
+                    val snackbarResId =
+                        when (reconciliationStatus) {
+                            PassbookCategorySplitReconciliationStatus.UNCHANGED -> R.string.passbook_split_saved_snackbar
+                            PassbookCategorySplitReconciliationStatus.RESCALED ->
+                                R.string.passbook_split_saved_category_splits_rescaled_snackbar
+                            PassbookCategorySplitReconciliationStatus.CLEARED ->
+                                R.string.passbook_split_saved_category_splits_cleared_snackbar
+                        }
+                    val msg = resources.getString(snackbarResId, participants.size, peopleWord)
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(message = msg)
+                    }
                 }
+                result
             },
             onClearSplit = { allowDeleteSettledIouIds ->
-                onClearTransactionBillSplit(splitBillSourceTransaction.id, allowDeleteSettledIouIds)
-                onDismissSplitBill()
-                val msg = resources.getString(R.string.passbook_split_cleared_snackbar)
-                coroutineScope.launch {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(message = msg)
+                val result = onClearTransactionBillSplit(splitBillSourceTransaction.id, allowDeleteSettledIouIds)
+                if (result is PassbookSplitBatchSaveResult.Cleared) {
+                    val targetEffectiveSpendPaise =
+                        computeTargetEffectiveSpendPaise(
+                            transactionAmountPaise = splitBillSourceTransaction.amountPaise,
+                            excludedFromSpend = false,
+                            personalSharePaise = null,
+                            linkedRefundPaise = linkedRefundPaiseForSplitTxn,
+                        )
+                    val reconciliationStatus =
+                        reconcileCategorySplitsForEffectiveSpend(
+                            existingCategorySplits = existingCategorySplitsForTxn,
+                            targetEffectiveSpendPaise = targetEffectiveSpendPaise,
+                        ).status
+                    onDismissSplitBill()
+                    val snackbarResId =
+                        when (reconciliationStatus) {
+                            PassbookCategorySplitReconciliationStatus.UNCHANGED -> R.string.passbook_split_cleared_snackbar
+                            PassbookCategorySplitReconciliationStatus.RESCALED ->
+                                R.string.passbook_split_cleared_category_splits_rescaled_snackbar
+                            PassbookCategorySplitReconciliationStatus.CLEARED ->
+                                R.string.passbook_split_cleared_category_splits_cleared_snackbar
+                        }
+                    val msg = resources.getString(snackbarResId)
+                    coroutineScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(message = msg)
+                    }
                 }
+                result
             },
         )
     }
