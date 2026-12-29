@@ -432,6 +432,7 @@ internal object PassbookLocalMetadataCodec {
                             )
                         },
                     billedInrOverridePaise = item.billedInrOverridePaise,
+                    excludeFromSpendOverride = item.excludeFromSpendOverride,
                 )
             },
         )
@@ -459,6 +460,7 @@ internal object PassbookLocalMetadataCodec {
                                 )
                             },
                         billedInrOverridePaise = wire.billedInrOverridePaise,
+                        excludeFromSpendOverride = wire.excludeFromSpendOverride,
                     )
             }
 

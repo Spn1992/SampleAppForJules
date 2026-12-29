@@ -3595,19 +3595,9 @@ class PassbookViewModel(
                     categoryKeyOverrides = categoryOverrideStore.keyOverrides.value,
                     customCategories = customCategoryStore.customCategories.value,
                     merchantCategoryRules = customCategoryStore.merchantRules.value,
-                    merchantPatternRules =
-                        if (localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                            localMetadataStore.multiActionPatternRules.value
-                        } else {
-                            customCategoryStore.merchantPatternRules.value
-                        },
-                    exactMerchantRuleActions = localMetadataStore.exactMerchantRuleActions.value,
-                    merchantRuleLabels =
-                        if (localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                            localMetadataStore.multiActionRuleLabels.value
-                        } else {
-                            customCategoryStore.merchantRuleLabels.value
-                        },
+                    merchantPatternRules = customCategoryStore.merchantPatternRules.value,
+                    exactMerchantRuleActions = customCategoryStore.exactMerchantRuleActions.value,
+                    merchantRuleLabels = customCategoryStore.merchantRuleLabels.value,
                     budgetConfigs = budgetStore.budgets.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
@@ -3973,7 +3963,6 @@ class PassbookViewModel(
         }
     }
 
-    @Suppress("LongMethod")
     private fun observeCustomCategoryStore() {
         viewModelScope.launch {
             customCategoryStore.customCategories.collect { customCategories ->
@@ -3998,33 +3987,7 @@ class PassbookViewModel(
             }
         }
         viewModelScope.launch {
-            customCategoryStore.merchantPatternRules.collect { patternRules ->
-                if (!localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                    _uiState.update { current ->
-                        if (current.merchantPatternRules == patternRules) {
-                            current
-                        } else {
-                            current.copy(merchantPatternRules = patternRules)
-                        }
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            customCategoryStore.merchantRuleLabels.collect { ruleLabels ->
-                if (!localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                    _uiState.update { current ->
-                        if (current.merchantRuleLabels == ruleLabels) {
-                            current
-                        } else {
-                            current.copy(merchantRuleLabels = ruleLabels)
-                        }
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            localMetadataStore.exactMerchantRuleActions.collect { exactActions ->
+            customCategoryStore.exactMerchantRuleActions.collect { exactActions ->
                 _uiState.update { current ->
                     if (current.exactMerchantRuleActions == exactActions) {
                         current
@@ -4035,27 +3998,23 @@ class PassbookViewModel(
             }
         }
         viewModelScope.launch {
-            localMetadataStore.multiActionPatternRules.collect { patternRules ->
-                if (localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                    _uiState.update { current ->
-                        if (current.merchantPatternRules == patternRules) {
-                            current
-                        } else {
-                            current.copy(merchantPatternRules = patternRules)
-                        }
+            customCategoryStore.merchantPatternRules.collect { patternRules ->
+                _uiState.update { current ->
+                    if (current.merchantPatternRules == patternRules) {
+                        current
+                    } else {
+                        current.copy(merchantPatternRules = patternRules)
                     }
                 }
             }
         }
         viewModelScope.launch {
-            localMetadataStore.multiActionRuleLabels.collect { ruleLabels ->
-                if (localMetadataStore.hasMultiActionMerchantRulesSnapshot.value) {
-                    _uiState.update { current ->
-                        if (current.merchantRuleLabels == ruleLabels) {
-                            current
-                        } else {
-                            current.copy(merchantRuleLabels = ruleLabels)
-                        }
+            customCategoryStore.merchantRuleLabels.collect { ruleLabels ->
+                _uiState.update { current ->
+                    if (current.merchantRuleLabels == ruleLabels) {
+                        current
+                    } else {
+                        current.copy(merchantRuleLabels = ruleLabels)
                     }
                 }
             }
@@ -5522,16 +5481,21 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey,
         replacingPattern: String? = null,
         replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
-    ): PassbookMerchantRuleSaveResult =
-        saveMerchantRule(
-            pattern = pattern,
-            matchMode = matchMode,
-            actions = PassbookMerchantRuleActions(categoryKey = categoryKey.targetOrNull),
-            replacingPattern = replacingPattern,
-            replacingMatchMode = replacingMatchMode,
-        )
+    ): PassbookMerchantRuleSaveResult {
+        val result =
+            customCategoryStore.saveMerchantRule(
+                pattern = pattern,
+                matchMode = matchMode,
+                categoryKey = categoryKey,
+                replacingPattern = replacingPattern,
+                replacingMatchMode = replacingMatchMode,
+            )
+        if (result is PassbookMerchantRuleSaveResult.Saved) {
+            syncMerchantRulesState()
+        }
+        return result
+    }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
     fun saveMerchantRule(
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
@@ -5539,205 +5503,29 @@ class PassbookViewModel(
         replacingPattern: String? = null,
         replacingMatchMode: PassbookMerchantRuleMatchMode? = null,
     ): PassbookMerchantRuleSaveResult {
-        val normalizedPattern =
-            when (matchMode) {
-                PassbookMerchantRuleMatchMode.EXACT -> normalizeExactMerchantRuleKey(pattern)
-                PassbookMerchantRuleMatchMode.CONTAINS -> normalizeMerchantRuleKey(pattern)
-            }
-        if (normalizedPattern.isEmpty()) {
-            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.EMPTY_PATTERN)
-        }
-        if (
-            matchMode == PassbookMerchantRuleMatchMode.CONTAINS &&
-            countMerchantRuleAlphanumericChars(pattern) < MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH
-        ) {
-            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.PATTERN_TOO_SHORT)
-        }
-        val sanitizedActions = actions.normalized()
-        if (!sanitizedActions.hasAnyAction) {
-            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.NO_ACTIONS_CONFIGURED)
-        }
-        val targetCategoryKey = sanitizedActions.effectiveCategoryKey
-        if (targetCategoryKey != null) {
-            val validCustomIds = customCategoryStore.customCategories.value.mapTo(HashSet()) { it.id }
-            val isValidCategory =
-                targetCategoryKey.builtInOrNull != null ||
-                    (targetCategoryKey.customIdOrNull != null && targetCategoryKey.customIdOrNull in validCustomIds)
-            if (!isValidCategory) {
-                return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.INVALID_CATEGORY)
-            }
-        }
-        val currentState = _uiState.value
-        val effectiveReplacingMode = replacingMatchMode ?: matchMode
-        val normalizedReplacingPattern =
-            replacingPattern
-                ?.let { raw ->
-                    when (effectiveReplacingMode) {
-                        PassbookMerchantRuleMatchMode.EXACT -> normalizeExactMerchantRuleKey(raw)
-                        PassbookMerchantRuleMatchMode.CONTAINS -> normalizeMerchantRuleKey(raw)
-                    }
-                }?.ifEmpty { null }
-        val nextExactCategories = LinkedHashMap(currentState.merchantCategoryRules)
-        val nextExactActions = LinkedHashMap(currentState.exactMerchantRuleActions)
-        val nextPatternRules = ArrayList(currentState.merchantPatternRules)
-        val nextRuleLabels = LinkedHashMap(currentState.merchantRuleLabels)
-
-        val isSameSlot =
-            normalizedReplacingPattern != null &&
-                normalizedReplacingPattern == normalizedPattern &&
-                effectiveReplacingMode == matchMode
-        val alreadyExistsInTarget =
-            when (matchMode) {
-                PassbookMerchantRuleMatchMode.EXACT ->
-                    nextExactCategories.containsKey(normalizedPattern) ||
-                        nextExactActions.containsKey(normalizedPattern)
-                PassbookMerchantRuleMatchMode.CONTAINS ->
-                    nextPatternRules.any { normalizeMerchantRuleKey(it.pattern) == normalizedPattern }
-            }
-        if (alreadyExistsInTarget && !isSameSlot) {
-            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.DUPLICATE_RULE)
-        }
-
-        if (normalizedReplacingPattern != null && !isSameSlot) {
-            when (effectiveReplacingMode) {
-                PassbookMerchantRuleMatchMode.EXACT -> {
-                    nextExactCategories.remove(normalizedReplacingPattern)
-                    nextExactActions.remove(normalizedReplacingPattern)
-                    nextRuleLabels.remove(normalizedReplacingPattern)
-                }
-                PassbookMerchantRuleMatchMode.CONTAINS -> {
-                    nextPatternRules.removeAll { normalizeMerchantRuleKey(it.pattern) == normalizedReplacingPattern }
-                }
-            }
-        }
-
-        val currentTotalCount =
-            (nextExactCategories.keys + nextExactActions.keys).size + nextPatternRules.size
-        val willIncreaseCount = !alreadyExistsInTarget
-        if (willIncreaseCount && currentTotalCount >= MAX_MERCHANT_CATEGORY_RULES) {
-            return PassbookMerchantRuleSaveResult.Invalid(PassbookMerchantRuleValidationError.LIMIT_REACHED)
-        }
-
-        val displayLabel = normalizeMerchantRuleDisplayLabel(pattern).ifEmpty { normalizedPattern }
-        when (matchMode) {
-            PassbookMerchantRuleMatchMode.EXACT -> {
-                if (targetCategoryKey != null) {
-                    nextExactCategories[normalizedPattern] = targetCategoryKey
-                } else {
-                    nextExactCategories.remove(normalizedPattern)
-                }
-                nextExactActions[normalizedPattern] = sanitizedActions
-                nextRuleLabels[normalizedPattern] = displayLabel
-            }
-            PassbookMerchantRuleMatchMode.CONTAINS -> {
-                nextPatternRules.removeAll { normalizeMerchantRuleKey(it.pattern) == normalizedPattern }
-                nextPatternRules.add(
-                    PassbookMerchantPatternRule(
-                        pattern = normalizedPattern,
-                        categoryKey = targetCategoryKey ?: PassbookCategoryKey.KEEP_CURRENT,
-                        matchMode = PassbookMerchantRuleMatchMode.CONTAINS,
-                        renameMerchantTo = sanitizedActions.renameMerchantTo,
-                        tagsToAdd = sanitizedActions.tagsToAdd,
-                        excludeFromSpend = sanitizedActions.excludeFromSpend,
-                    ),
-                )
-            }
-        }
-
-        if (localMetadataStore !is RoomPassbookLocalMetadataStore) {
-            if (normalizedReplacingPattern != null && !isSameSlot) {
-                customCategoryStore.deleteMerchantRule(normalizedReplacingPattern, effectiveReplacingMode)
-            }
-            if (targetCategoryKey != null) {
-                customCategoryStore.saveMerchantRule(
-                    pattern = displayLabel,
-                    matchMode = matchMode,
-                    categoryKey = targetCategoryKey,
-                    replacingPattern = normalizedReplacingPattern,
-                    replacingMatchMode = effectiveReplacingMode,
-                )
-            } else {
-                customCategoryStore.deleteMerchantRule(normalizedPattern, matchMode)
-            }
-        }
-        localMetadataStore.setMultiActionMerchantRules(
-            exactCategoryRules = nextExactCategories,
-            exactRuleActions = nextExactActions,
-            patternRules = nextPatternRules,
-            ruleLabels = nextRuleLabels,
-        )
-        _uiState.update { current ->
-            current.copy(
-                merchantCategoryRules = nextExactCategories,
-                exactMerchantRuleActions = nextExactActions,
-                merchantPatternRules = nextPatternRules,
-                merchantRuleLabels = nextRuleLabels,
-            )
-        }
-        return PassbookMerchantRuleSaveResult.Saved(
-            PassbookMerchantRuleEntry(
-                pattern = normalizedPattern,
+        val result =
+            customCategoryStore.saveMerchantRule(
+                pattern = pattern,
                 matchMode = matchMode,
-                categoryKey = targetCategoryKey ?: PassbookCategoryKey.KEEP_CURRENT,
-                displayLabel = displayLabel,
-                renameMerchantTo = sanitizedActions.renameMerchantTo,
-                tagsToAdd = sanitizedActions.tagsToAdd,
-                excludeFromSpend = sanitizedActions.excludeFromSpend,
-            ),
-        )
+                actions = actions,
+                replacingPattern = replacingPattern,
+                replacingMatchMode = replacingMatchMode,
+            )
+        if (result is PassbookMerchantRuleSaveResult.Saved) {
+            syncMerchantRulesState()
+        }
+        return result
     }
 
     fun deleteMerchantRule(
         pattern: String,
         matchMode: PassbookMerchantRuleMatchMode,
     ): Boolean {
-        val normalizedPattern =
-            when (matchMode) {
-                PassbookMerchantRuleMatchMode.EXACT -> normalizeExactMerchantRuleKey(pattern)
-                PassbookMerchantRuleMatchMode.CONTAINS -> normalizeMerchantRuleKey(pattern)
-            }
-        if (normalizedPattern.isEmpty()) return false
-        val currentState = _uiState.value
-        val nextExactCategories = LinkedHashMap(currentState.merchantCategoryRules)
-        val nextExactActions = LinkedHashMap(currentState.exactMerchantRuleActions)
-        val nextPatternRules = ArrayList(currentState.merchantPatternRules)
-        val nextRuleLabels = LinkedHashMap(currentState.merchantRuleLabels)
-        val removedFromState =
-            when (matchMode) {
-                PassbookMerchantRuleMatchMode.EXACT -> {
-                    val removedCat = nextExactCategories.remove(normalizedPattern) != null
-                    val removedAct = nextExactActions.remove(normalizedPattern) != null
-                    nextRuleLabels.remove(normalizedPattern)
-                    removedCat || removedAct
-                }
-                PassbookMerchantRuleMatchMode.CONTAINS -> {
-                    nextPatternRules.removeAll { normalizeMerchantRuleKey(it.pattern) == normalizedPattern }
-                }
-            }
-        val deletedInStore =
-            if (localMetadataStore !is RoomPassbookLocalMetadataStore) {
-                customCategoryStore.deleteMerchantRule(pattern, matchMode)
-            } else {
-                false
-            }
-        if (removedFromState || deletedInStore) {
-            localMetadataStore.setMultiActionMerchantRules(
-                exactCategoryRules = nextExactCategories,
-                exactRuleActions = nextExactActions,
-                patternRules = nextPatternRules,
-                ruleLabels = nextRuleLabels,
-            )
-            _uiState.update { current ->
-                current.copy(
-                    merchantCategoryRules = nextExactCategories,
-                    exactMerchantRuleActions = nextExactActions,
-                    merchantPatternRules = nextPatternRules,
-                    merchantRuleLabels = nextRuleLabels,
-                )
-            }
-            return true
+        val deleted = customCategoryStore.deleteMerchantRule(pattern, matchMode)
+        if (deleted) {
+            syncMerchantRulesState()
         }
-        return false
+        return deleted
     }
 
     fun applyMerchantRuleRetroactively(
@@ -5809,20 +5597,9 @@ class PassbookViewModel(
 
     private fun syncMerchantRulesState() {
         val latestRules = customCategoryStore.merchantRules.value
-        val hasLocalSnapshot = localMetadataStore.hasMultiActionMerchantRulesSnapshot.value
-        val latestPatternRules =
-            if (hasLocalSnapshot) {
-                localMetadataStore.multiActionPatternRules.value
-            } else {
-                customCategoryStore.merchantPatternRules.value
-            }
-        val latestRuleLabels =
-            if (hasLocalSnapshot) {
-                localMetadataStore.multiActionRuleLabels.value
-            } else {
-                customCategoryStore.merchantRuleLabels.value
-            }
-        val latestExactActions = localMetadataStore.exactMerchantRuleActions.value
+        val latestPatternRules = customCategoryStore.merchantPatternRules.value
+        val latestRuleLabels = customCategoryStore.merchantRuleLabels.value
+        val latestExactActions = customCategoryStore.exactMerchantRuleActions.value
         _uiState.update { current ->
             val rulesUnchanged =
                 current.merchantCategoryRules == latestRules &&
@@ -6497,7 +6274,9 @@ class PassbookViewModel(
         budgetStore.clearBudgetsForScope(deletedScopeKey)
         val latestCategories = customCategoryStore.customCategories.value
         val latestRules = customCategoryStore.merchantRules.value
+        val latestExactActions = customCategoryStore.exactMerchantRuleActions.value
         val latestPatternRules = customCategoryStore.merchantPatternRules.value
+        val latestRuleLabels = customCategoryStore.merchantRuleLabels.value
         val latestOverrides = categoryOverrideStore.overrides.value
         val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
         val latestBudgets = budgetStore.budgets.value
@@ -6506,7 +6285,9 @@ class PassbookViewModel(
             current.copy(
                 customCategories = latestCategories,
                 merchantCategoryRules = latestRules,
+                exactMerchantRuleActions = latestExactActions,
                 merchantPatternRules = latestPatternRules,
+                merchantRuleLabels = latestRuleLabels,
                 categoryOverrides = latestOverrides,
                 categoryKeyOverrides = latestKeyOverrides,
                 budgetConfigs = latestBudgets,

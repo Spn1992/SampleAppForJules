@@ -52,6 +52,7 @@ data class PassbookTransactionAnnotationWireRecord(
     val personalSharePaise: Long? = null,
     val categorySplits: List<PassbookCategorySplitWireRecord> = emptyList(),
     val billedInrOverridePaise: Long? = null,
+    val excludeFromSpendOverride: Boolean? = null,
 )
 
 @Serializable
@@ -210,14 +211,16 @@ object PassbookLocalMetadataJsonCodec {
         val normalizedSplits =
             if (item.excludedFromSpend) emptyList() else normalizeCategorySplits(item.categorySplits)
         val normalizedBilledInrOverride = item.billedInrOverridePaise?.takeIf { it > 0L }
-        val hasContent =
-            item.note.isNotBlank() ||
-                item.tags.isNotEmpty() ||
-                item.excludedFromSpend ||
-                normalizedPersonalShare != null ||
-                normalizedSplits.isNotEmpty() ||
-                normalizedBilledInrOverride != null
-        if (!hasContent) return null
+        if (
+            !hasAnnotationContent(
+                item = item,
+                normalizedPersonalShare = normalizedPersonalShare,
+                normalizedSplits = normalizedSplits,
+                normalizedBilledInrOverride = normalizedBilledInrOverride,
+            )
+        ) {
+            return null
+        }
         return buildJsonObject {
             put("transactionId", item.transactionId)
             put("note", item.note)
@@ -231,8 +234,23 @@ object PassbookLocalMetadataJsonCodec {
             if (normalizedBilledInrOverride != null) {
                 put("billedInrOverridePaise", normalizedBilledInrOverride)
             }
+            item.excludeFromSpendOverride?.let { put("excludeFromSpendOverride", it) }
         }
     }
+
+    private fun hasAnnotationContent(
+        item: PassbookTransactionAnnotationWireRecord,
+        normalizedPersonalShare: Long?,
+        normalizedSplits: List<PassbookCategorySplitWireRecord>,
+        normalizedBilledInrOverride: Long?,
+    ): Boolean =
+        item.note.isNotBlank() ||
+            item.tags.isNotEmpty() ||
+            item.excludedFromSpend ||
+            normalizedPersonalShare != null ||
+            normalizedSplits.isNotEmpty() ||
+            normalizedBilledInrOverride != null ||
+            item.excludeFromSpendOverride != null
 
     private fun encodeCategorySplitsArray(splits: List<PassbookCategorySplitWireRecord>): JsonArray =
         buildJsonArray {
@@ -627,13 +645,15 @@ object PassbookLocalMetadataJsonCodec {
         val personalSharePaise = if (excludedFromSpend) null else rawPersonalShare
         val categorySplits = if (excludedFromSpend) emptyList() else decodeCategorySplitsArray(obj["categorySplits"])
         val billedInrOverridePaise = obj.optPositiveLongOrNull("billedInrOverridePaise")
+        val excludeFromSpendOverride = obj.optBooleanOrNull("excludeFromSpendOverride")
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
                 excludedFromSpend ||
                 personalSharePaise != null ||
                 categorySplits.isNotEmpty() ||
-                billedInrOverridePaise != null
+                billedInrOverridePaise != null ||
+                excludeFromSpendOverride != null
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txnId,
@@ -644,6 +664,7 @@ object PassbookLocalMetadataJsonCodec {
             personalSharePaise = personalSharePaise,
             categorySplits = categorySplits,
             billedInrOverridePaise = billedInrOverridePaise,
+            excludeFromSpendOverride = excludeFromSpendOverride,
         )
     }
 
@@ -742,4 +763,10 @@ private fun JsonObject.optBoolean(
     val primitive = this[key] as? JsonPrimitive ?: return fallback
     if (primitive is JsonNull) return fallback
     return primitive.booleanOrNull ?: fallback
+}
+
+private fun JsonObject.optBooleanOrNull(key: String): Boolean? {
+    val primitive = this[key] as? JsonPrimitive ?: return null
+    if (primitive is JsonNull) return null
+    return primitive.booleanOrNull
 }
