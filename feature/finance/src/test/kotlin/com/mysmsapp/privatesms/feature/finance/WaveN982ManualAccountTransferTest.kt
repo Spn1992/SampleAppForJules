@@ -298,24 +298,6 @@ class WaveN982ManualAccountTransferTest {
             )
         assertEquals(250_000L, computeManualAccountBalanceDeltaPaise(sampleFixedDeposit, transferToFd))
 
-        val adjustedAsset =
-            applyManualEntryBalanceAdjustments(
-                manualAccounts = listOf(sampleFixedDeposit, sampleHomeLoan),
-                entry = transferToFd,
-                applyAdjustment = true,
-            )
-        assertEquals(5_250_000L, adjustedAsset[0].currentBalancePaise)
-        assertEquals(20_000_000L, adjustedAsset[1].currentBalancePaise)
-
-        // Opt-out leaves balances unchanged
-        val unadjusted =
-            applyManualEntryBalanceAdjustments(
-                manualAccounts = listOf(sampleFixedDeposit),
-                entry = transferToFd,
-                applyAdjustment = false,
-            )
-        assertEquals(5_000_000L, unadjusted.single().currentBalancePaise)
-
         // Paying a manual liability decreases its owed balance
         val payLoan =
             ManualCashExpense(
@@ -329,13 +311,6 @@ class WaveN982ManualAccountTransferTest {
                 counterpartyAccountId = sampleHomeLoan.accountId,
             )
         assertEquals(-300_000L, computeManualAccountBalanceDeltaPaise(sampleHomeLoan, payLoan))
-        val adjustedLoan =
-            applyManualEntryBalanceAdjustments(
-                manualAccounts = listOf(sampleHomeLoan),
-                entry = payLoan,
-                applyAdjustment = true,
-            )
-        assertEquals(19_700_000L, adjustedLoan.single().currentBalancePaise)
     }
 
     @Test

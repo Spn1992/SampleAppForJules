@@ -97,7 +97,6 @@ class WaveN705ForwardCashflowComposeTest {
         return PassbookForwardCashflowSummary(
             startingLiquidBalancePaise = startingLiquidPaise,
             inferredMonthlyIncomePaise = monthlyIncomePaise,
-            inferredIncomeMonthCount = if (monthlyIncomePaise > 0L) 3 else 0,
             billsOnlyByHorizon =
                 mapOf(
                     PassbookForecastHorizon.DAYS_30 to horizon(PassbookForecastHorizon.DAYS_30, bills30Paise, false),

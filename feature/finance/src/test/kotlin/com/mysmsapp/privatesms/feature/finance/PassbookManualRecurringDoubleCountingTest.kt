@@ -225,7 +225,6 @@ class PassbookManualRecurringDoubleCountingTest {
 
         val forecast = computeForecast(postedCredits, emptyList(), listOf(incomeTemplate), processedKeys)
         assertEquals(2_000_000L, forecast.inferredMonthlyIncomePaise)
-        assertEquals(0, forecast.inferredIncomeMonthCount)
         assertEquals(2_000_000L, forecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_30]?.totalProjectedIncomePaise)
         assertEquals(7_000_000L, forecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_30]?.endingLiquidBalancePaise)
         assertEquals(4_000_000L, forecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_60]?.totalProjectedIncomePaise)
@@ -308,7 +307,6 @@ class PassbookManualRecurringDoubleCountingTest {
         assertEquals(1, forecast.billsOnly30d.billCount)
         assertEquals(50_000L, forecast.billsOnly30d.totalProjectedBillsPaise)
         assertEquals(1_000_000L, forecast.inferredMonthlyIncomePaise)
-        assertEquals(2, forecast.inferredIncomeMonthCount)
         assertTrue(forecast.hasInferredIncomeBaseline)
         val withIncome30d = forecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_30]
         assertTrue((withIncome30d?.totalProjectedIncomePaise ?: 0L) > 0L)

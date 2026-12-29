@@ -34,11 +34,6 @@ internal class CompiledMerchantRuleIndex private constructor(
         }
     }
 
-    internal fun lookupExact(
-        canonicalKey: String,
-        normalizedMerchant: String,
-    ): PassbookCategoryKey? = lookupExactActions(canonicalKey, normalizedMerchant)?.effectiveCategoryKey
-
     /**
      * Resolves the winning multi-action bundle for [txn] anchored to original parsed statement text
      * (`merchantNormalized`, `merchantRaw`, `merchantDisplayName`).
@@ -74,16 +69,6 @@ internal class CompiledMerchantRuleIndex private constructor(
                 containsRules = containsRules,
             )
         return matched?.takeIf { it.effectiveCategoryKey != null }
-    }
-
-    internal fun findMatchingActionPatternRule(txn: FinancialTransaction): PassbookMerchantPatternRule? {
-        if (containsRules.isEmpty()) return null
-        return findMatchingContainsRule(
-            normalizedMerchant = normalizeMerchantRuleKey(txn.merchantNormalized),
-            normalizedDisplay = normalizeMerchantRuleKey(txn.merchantDisplayName),
-            canonicalKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(txn),
-            containsRules = containsRules,
-        )
     }
 
     companion object {

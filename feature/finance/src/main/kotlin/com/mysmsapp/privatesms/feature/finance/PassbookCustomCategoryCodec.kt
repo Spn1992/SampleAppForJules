@@ -351,15 +351,6 @@ internal object PassbookCustomCategoryCodec {
         return array
     }
 
-    fun decodeExactMerchantRuleActions(
-        rawJson: String?,
-        validCustomCategoryIds: Set<String>? = null,
-    ): Map<String, PassbookMerchantRuleActions> =
-        decodeExactMerchantRulesWithMetadata(
-            rawJson = rawJson,
-            validCustomCategoryIds = validCustomCategoryIds,
-        ).exactActions
-
     fun decodeMerchantRules(
         rawJson: String?,
         validCustomCategoryIds: Set<String>? = null,

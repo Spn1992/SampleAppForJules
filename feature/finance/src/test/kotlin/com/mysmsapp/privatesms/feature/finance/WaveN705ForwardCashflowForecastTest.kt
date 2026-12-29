@@ -408,7 +408,6 @@ class WaveN705ForwardCashflowForecastTest {
         // Median of [8_000_000, 8_200_000, 8_500_000] = 8_200_000
         assertTrue(forecast.hasInferredIncomeBaseline)
         assertEquals(8_200_000L, forecast.inferredMonthlyIncomePaise)
-        assertEquals(3, forecast.inferredIncomeMonthCount)
 
         // Bills-only 30d ignores income
         val billsOnly30 = forecast.forecastFor(PassbookForecastHorizon.DAYS_30, includeRecurringIncome = false)

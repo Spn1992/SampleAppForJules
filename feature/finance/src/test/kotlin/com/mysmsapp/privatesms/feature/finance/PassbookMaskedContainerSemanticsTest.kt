@@ -1159,5 +1159,4 @@ private fun sampleNetWorthTrendSummary(): PassbookNetWorthTrendSummary =
                 ),
             ),
         maxAbsNetWorthPaise = 500_000L,
-        latestDeltaPaise = 50_000L,
     )

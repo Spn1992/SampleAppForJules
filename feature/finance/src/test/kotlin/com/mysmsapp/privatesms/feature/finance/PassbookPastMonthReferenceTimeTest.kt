@@ -350,7 +350,6 @@ class PassbookPastMonthReferenceTimeTest {
             val initialWithIncome30d = requireNotNull(initialForecast.withIncomeByHorizon[PassbookForecastHorizon.DAYS_30])
             assertEquals(YearMonth.of(2026, 12), initial.selectedYearMonth)
             assertEquals(8_000_000L, initialForecast.inferredMonthlyIncomePaise)
-            assertEquals(3, initialForecast.inferredIncomeMonthCount)
             assertTrue(initialWithIncome30d.monthlyPoints.none { it.yearMonth == YearMonth.of(2026, 12) && it.projectedIncomePaise > 0L })
             assertTrue(
                 initialWithIncome30d.monthlyPoints.any {
