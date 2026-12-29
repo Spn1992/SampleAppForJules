@@ -68,6 +68,7 @@ dependencies {
     api(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:logging"))
+    implementation(project(":core:notifications"))
     implementation(libs.sqlcipher.android)
 
     implementation(libs.androidx.activity.compose)
@@ -81,7 +82,6 @@ dependencies {
     standardImplementation(libs.okhttp)
 
     testImplementation(testFixtures(project(":core:security")))
-    testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.work.testing)

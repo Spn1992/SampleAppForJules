@@ -1385,6 +1385,11 @@ class MainActivity : FragmentActivity() {
                                 NotificationActionContract.DESTINATION_PASSBOOK -> {
                                     navigateToHub(PrimarySectionTab.FINANCE)
                                 }
+                                NotificationActionContract.DESTINATION_BACKUP_SETTINGS -> {
+                                    navController.navigate(AppRoutes.Backup) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             }
                         }
 

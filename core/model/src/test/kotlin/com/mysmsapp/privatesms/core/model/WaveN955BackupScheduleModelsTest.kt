@@ -33,6 +33,8 @@ class WaveN955BackupScheduleModelsTest {
         assertEquals(BackupRetentionMode.COUNT, decoded.retentionMode)
         assertEquals(BackupRetentionPolicy.DEFAULT_MAX_AGE_DAYS, decoded.maxAgeDays)
         assertFalse(decoded.skipScheduledIfUnchanged)
+        assertFalse(decoded.requiresBatteryNotLow)
+        assertFalse(decoded.requiresDeviceIdle)
     }
 
     @Test
@@ -48,6 +50,8 @@ class WaveN955BackupScheduleModelsTest {
                 retentionMode = BackupRetentionMode.DAYS,
                 maxAgeDays = 90,
                 skipScheduledIfUnchanged = true,
+                requiresBatteryNotLow = true,
+                requiresDeviceIdle = true,
             )
 
         val encoded = json.encodeToString(BackupScheduleConfig.serializer(), config)
@@ -56,6 +60,8 @@ class WaveN955BackupScheduleModelsTest {
         assertEquals(BackupRetentionMode.DAYS, decoded.retentionMode)
         assertEquals(90, decoded.maxAgeDays)
         assertTrue(decoded.skipScheduledIfUnchanged)
+        assertTrue(decoded.requiresBatteryNotLow)
+        assertTrue(decoded.requiresDeviceIdle)
     }
 
     @Test

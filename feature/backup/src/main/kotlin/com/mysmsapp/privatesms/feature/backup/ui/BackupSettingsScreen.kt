@@ -706,6 +706,18 @@ fun BackupSettingsRoute(
                     skipScheduledIfUnchanged = skipUnchanged,
                 )
             },
+            onSaveScheduleDraft = { draft ->
+                viewModel.onUpdateSchedule(
+                    frequency = draft.frequency,
+                    wifiOnlyForDriveMirror = draft.wifiOnlyForDriveMirror,
+                    chargingOnly = draft.chargingOnly,
+                    hourOfDay = draft.hourOfDay,
+                    minute = draft.minute,
+                    skipScheduledIfUnchanged = draft.skipScheduledIfUnchanged,
+                    requiresBatteryNotLow = draft.requiresBatteryNotLow,
+                    requiresDeviceIdle = draft.requiresDeviceIdle,
+                )
+            },
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
             onSelectDateRangePreset = viewModel::onSelectDateRangePreset,
@@ -1066,6 +1078,7 @@ fun BackupSettingsScreen(
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
     onSaveScheduleConfig: ((ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit)? = null,
     onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)? = null,
+    onSaveScheduleDraft: ((BackupScheduleConfig) -> Unit)? = null,
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
     onSelectDateRangePreset: (BackupDateRangePreset) -> Unit = {},
@@ -1710,6 +1723,7 @@ fun BackupSettingsScreen(
                         callback(frequency, wifiOnly, chargingOnly, hourOfDay, minute, skipUnchanged)
                     }
                 },
+            onSaveScheduleDraft = onSaveScheduleDraft,
         )
     }
 
@@ -2008,9 +2022,12 @@ internal fun BackupScheduleDialog(
     onSaveSchedule: (ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit,
     is24Hour: Boolean = DateFormat.is24HourFormat(LocalContext.current),
     onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)? = null,
+    onSaveScheduleDraft: ((BackupScheduleConfig) -> Unit)? = null,
 ) {
     var draftFrequency by remember(scheduleConfig) { mutableStateOf(scheduleConfig.frequency) }
     var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
+    var draftRequiresBatteryNotLow by remember(scheduleConfig) { mutableStateOf(scheduleConfig.requiresBatteryNotLow) }
+    var draftRequiresDeviceIdle by remember(scheduleConfig) { mutableStateOf(scheduleConfig.requiresDeviceIdle) }
     var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
     var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
     var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
@@ -2023,6 +2040,8 @@ internal fun BackupScheduleDialog(
             hourOfDay = draftHourOfDay,
             minute = draftMinute,
             chargingOnly = draftChargingOnly,
+            requiresBatteryNotLow = draftRequiresBatteryNotLow,
+            requiresDeviceIdle = draftRequiresDeviceIdle,
             wifiOnlyForDriveMirror = draftWifiOnly,
             skipScheduledIfUnchanged = draftSkipUnchanged,
         )
@@ -2134,24 +2153,17 @@ internal fun BackupScheduleDialog(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-                    PrivateSmsToggleRow(
-                        title = stringResource(R.string.backup_schedule_charging_only_title),
-                        subtitle = stringResource(R.string.backup_schedule_charging_only_subtitle),
-                        checked = draftChargingOnly,
-                        onCheckedChange = { draftChargingOnly = it },
-                        modifier =
-                            Modifier
-                                .clip(MaterialTheme.shapes.small)
-                                .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
-
-                    ScheduleSkipUnchangedToggleRow(
-                        checked = draftSkipUnchanged,
+                    BackupScheduleConstraintsSection(
+                        chargingOnly = draftChargingOnly,
+                        onChargingOnlyChange = { draftChargingOnly = it },
+                        requiresBatteryNotLow = draftRequiresBatteryNotLow,
+                        onRequiresBatteryNotLowChange = { draftRequiresBatteryNotLow = it },
+                        requiresDeviceIdle = draftRequiresDeviceIdle,
+                        onRequiresDeviceIdleChange = { draftRequiresDeviceIdle = it },
+                        skipUnchanged = draftSkipUnchanged,
+                        onSkipUnchangedChange = { draftSkipUnchanged = it },
                         isDriveSupportedInFlavor = isDriveSupportedInFlavor,
                         isDriveSyncEnabled = isDriveSyncEnabled,
-                        onCheckedChange = { draftSkipUnchanged = it },
                     )
                 }
 
@@ -2174,24 +2186,12 @@ internal fun BackupScheduleDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    if (onSaveScheduleWithSkipUnchanged != null) {
-                        onSaveScheduleWithSkipUnchanged(
-                            draftFrequency,
-                            draftChargingOnly,
-                            draftWifiOnly,
-                            draftHourOfDay,
-                            draftMinute,
-                            draftSkipUnchanged,
-                        )
-                    } else {
-                        onSaveSchedule(
-                            draftFrequency,
-                            draftChargingOnly,
-                            draftWifiOnly,
-                            draftHourOfDay,
-                            draftMinute,
-                        )
-                    }
+                    dispatchScheduleDialogSave(
+                        draftConfig = draftConfig,
+                        onSaveSchedule = onSaveSchedule,
+                        onSaveScheduleWithSkipUnchanged = onSaveScheduleWithSkipUnchanged,
+                        onSaveScheduleDraft = onSaveScheduleDraft,
+                    )
                 },
                 modifier =
                     Modifier
@@ -3536,6 +3536,101 @@ private fun formatBackupScheduleBaseSummary(
         ?: "$frequencyLabel at $timeFormatted"
 }
 
+@Suppress("LongParameterList")
+@Composable
+private fun BackupScheduleConstraintsSection(
+    chargingOnly: Boolean,
+    onChargingOnlyChange: (Boolean) -> Unit,
+    requiresBatteryNotLow: Boolean,
+    onRequiresBatteryNotLowChange: (Boolean) -> Unit,
+    requiresDeviceIdle: Boolean,
+    onRequiresDeviceIdleChange: (Boolean) -> Unit,
+    skipUnchanged: Boolean,
+    onSkipUnchangedChange: (Boolean) -> Unit,
+    isDriveSupportedInFlavor: Boolean,
+    isDriveSyncEnabled: Boolean,
+) {
+    PrivateSmsToggleRow(
+        title = stringResource(R.string.backup_schedule_charging_only_title),
+        subtitle = stringResource(R.string.backup_schedule_charging_only_subtitle),
+        checked = chargingOnly,
+        onCheckedChange = onChargingOnlyChange,
+        modifier =
+            Modifier
+                .clip(MaterialTheme.shapes.small)
+                .testTag(BackupWaveU2TestTags.SCHEDULE_CHARGING_ONLY_SWITCH),
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+    PrivateSmsToggleRow(
+        title = stringResource(R.string.backup_schedule_battery_not_low_title),
+        subtitle = stringResource(R.string.backup_schedule_battery_not_low_subtitle),
+        checked = requiresBatteryNotLow,
+        onCheckedChange = onRequiresBatteryNotLowChange,
+        modifier =
+            Modifier
+                .clip(MaterialTheme.shapes.small)
+                .testTag(BackupWaveU2TestTags.SCHEDULE_BATTERY_NOT_LOW_SWITCH),
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+    PrivateSmsToggleRow(
+        title = stringResource(R.string.backup_schedule_device_idle_title),
+        subtitle = stringResource(R.string.backup_schedule_device_idle_subtitle),
+        checked = requiresDeviceIdle,
+        onCheckedChange = onRequiresDeviceIdleChange,
+        modifier =
+            Modifier
+                .clip(MaterialTheme.shapes.small)
+                .testTag(BackupWaveU2TestTags.SCHEDULE_DEVICE_IDLE_SWITCH),
+    )
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+    ScheduleSkipUnchangedToggleRow(
+        checked = skipUnchanged,
+        isDriveSupportedInFlavor = isDriveSupportedInFlavor,
+        isDriveSyncEnabled = isDriveSyncEnabled,
+        onCheckedChange = onSkipUnchangedChange,
+    )
+}
+
+private fun dispatchScheduleDialogSave(
+    draftConfig: BackupScheduleConfig,
+    onSaveSchedule: (ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit,
+    onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)?,
+    onSaveScheduleDraft: ((BackupScheduleConfig) -> Unit)?,
+) {
+    when {
+        onSaveScheduleDraft != null -> onSaveScheduleDraft(draftConfig)
+        onSaveScheduleWithSkipUnchanged != null ->
+            onSaveScheduleWithSkipUnchanged(
+                draftConfig.frequency,
+                draftConfig.chargingOnly,
+                draftConfig.wifiOnlyForDriveMirror,
+                draftConfig.hourOfDay,
+                draftConfig.minute,
+                draftConfig.skipScheduledIfUnchanged,
+            )
+        else ->
+            onSaveSchedule(
+                draftConfig.frequency,
+                draftConfig.chargingOnly,
+                draftConfig.wifiOnlyForDriveMirror,
+                draftConfig.hourOfDay,
+                draftConfig.minute,
+            )
+    }
+}
+
+private fun resolveScheduleConstraintLabel(
+    resources: Resources?,
+    resId: Int,
+    fallback: String,
+): String = resources?.getString(resId) ?: fallback
+
 private fun collectBackupScheduleConstraints(
     config: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
@@ -3545,11 +3640,25 @@ private fun collectBackupScheduleConstraints(
     val isScheduled = config.frequency != ScheduleFrequency.MANUAL
     val wifiOnlyActive = isDriveSupportedInFlavor && isDriveSyncEnabled && config.wifiOnlyForDriveMirror
     return buildList {
-        if (isScheduled && config.chargingOnly) {
-            add(resources?.getString(R.string.backup_schedule_summary_charging_only) ?: "Charging only")
+        if (isScheduled) {
+            if (config.chargingOnly) {
+                add(resolveScheduleConstraintLabel(resources, R.string.backup_schedule_summary_charging_only, "Charging only"))
+            }
+            if (config.requiresBatteryNotLow) {
+                add(
+                    resolveScheduleConstraintLabel(
+                        resources,
+                        R.string.backup_schedule_summary_battery_not_low,
+                        "Battery not low",
+                    ),
+                )
+            }
+            if (config.requiresDeviceIdle) {
+                add(resolveScheduleConstraintLabel(resources, R.string.backup_schedule_summary_device_idle, "Device idle"))
+            }
         }
         if (wifiOnlyActive) {
-            add(resources?.getString(R.string.backup_schedule_summary_wifi_only) ?: "Wi-Fi only")
+            add(resolveScheduleConstraintLabel(resources, R.string.backup_schedule_summary_wifi_only, "Wi-Fi only"))
         }
         if (isScheduled && config.skipScheduledIfUnchanged) {
             add("Skip if unchanged")

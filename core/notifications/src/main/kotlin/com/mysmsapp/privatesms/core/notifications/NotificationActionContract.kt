@@ -57,6 +57,7 @@ object NotificationActionContract {
     const val DESTINATION_SCHEDULER = "scheduler"
     const val DESTINATION_PASSBOOK = "passbook"
     const val DESTINATION_VAULT_DISCREET = "vault_discreet"
+    const val DESTINATION_BACKUP_SETTINGS = "backup_settings"
 
     const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
     const val DEFAULT_OTP_EXPIRY_MINUTES = 10
