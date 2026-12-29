@@ -39,6 +39,17 @@ data class ProviderBackedAddressIdProjection(
     val address: String,
 )
 
+data class ProviderBackedMmsReconciliationUpdate(
+    val messageMetaId: Long,
+    val attachmentCount: Int,
+    val mmsPhotoCount: Int,
+    val previewSummary: String,
+    val senderAddress: String,
+    val displayTitle: String,
+    val searchableBody: String,
+    val updatedAtMillis: Long,
+)
+
 /**
  * Bounded 100k-scale SQLite queries for `message_meta` and `message_search_fts`.
  *
@@ -130,11 +141,57 @@ interface BoundedMessageQueryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFtsEntries(entries: List<MessageSearchFtsEntity>)
+
     @Query("DELETE FROM message_meta WHERE message_meta_id = :messageMetaId AND storage_state = 'PROVIDER_BACKED'")
     suspend fun deleteProviderBackedMessageMetaById(messageMetaId: Long)
 
+    @Query(
+        "DELETE FROM message_meta WHERE message_meta_id IN (:messageMetaIds) AND storage_state = 'PROVIDER_BACKED'",
+    )
+    suspend fun deleteProviderBackedMessageMetaByIdsChunk(messageMetaIds: List<Long>)
+
     @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
     suspend fun deleteFtsEntryById(messageMetaId: Long)
+
+    @Query("DELETE FROM message_search_fts WHERE rowid IN (:messageMetaIds)")
+    suspend fun deleteFtsEntriesByIdsChunk(messageMetaIds: List<Long>)
+
+    @Transaction
+    suspend fun reconcileProviderBackedMmsBatch(
+        deletedMessageMetaIds: List<Long>,
+        retainedUpdates: List<ProviderBackedMmsReconciliationUpdate>,
+    ) {
+        if (deletedMessageMetaIds.isNotEmpty()) {
+            val distinctDeleteIds = deletedMessageMetaIds.distinct()
+            for (chunk in distinctDeleteIds.chunked(SQLITE_IN_CHUNK_SIZE)) {
+                deleteProviderBackedMessageMetaByIdsChunk(chunk)
+                deleteFtsEntriesByIdsChunk(chunk)
+            }
+        }
+        if (retainedUpdates.isNotEmpty()) {
+            val ftsEntries = ArrayList<MessageSearchFtsEntity>(retainedUpdates.size)
+            for (update in retainedUpdates) {
+                updateProviderBackedMmsMetadata(
+                    messageMetaId = update.messageMetaId,
+                    attachmentCount = update.attachmentCount,
+                    mmsPhotoCount = update.mmsPhotoCount,
+                    previewSummary = update.previewSummary,
+                    updatedAtMillis = update.updatedAtMillis,
+                )
+                ftsEntries.add(
+                    MessageSearchFtsEntity(
+                        rowId = update.messageMetaId,
+                        senderAddress = update.senderAddress,
+                        displayTitle = update.displayTitle,
+                        searchableBody = update.searchableBody,
+                    ),
+                )
+            }
+            upsertFtsEntries(ftsEntries)
+        }
+    }
 
     @Transaction
     @Suppress("LongParameterList")

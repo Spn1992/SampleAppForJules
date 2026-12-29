@@ -2,11 +2,14 @@
 
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.ContentProviderOperation
 import android.content.ContentResolver
 import android.content.Context
+import android.content.OperationApplicationException
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.RemoteException
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
@@ -255,31 +258,118 @@ private fun deletePendingRow(
     }
 }
 
+internal const val DEFAULT_MMS_DELETE_BATCH_CHUNK_SIZE = 50
+internal const val TELEPHONY_MMS_AUTHORITY = "mms"
+
+internal fun applyMmsDeleteBatch(
+    contentResolver: ContentResolver,
+    uris: List<Uri>,
+): IntArray {
+    if (uris.isEmpty()) return IntArray(0)
+    val operations =
+        ArrayList<ContentProviderOperation>(uris.size).apply {
+            for (uri in uris) {
+                add(ContentProviderOperation.newDelete(uri).build())
+            }
+        }
+    val results = contentResolver.applyBatch(TELEPHONY_MMS_AUTHORITY, operations)
+    return IntArray(uris.size) { index -> results.getOrNull(index)?.count ?: 0 }
+}
+
+internal suspend fun deleteMmsUrisInBatches(
+    uris: List<Uri>,
+    batchChunkSize: Int = DEFAULT_MMS_DELETE_BATCH_CHUNK_SIZE,
+    deleteBatchByUris: (suspend (List<Uri>) -> IntArray)? = null,
+    deleteSingleByUri: suspend (Uri) -> Int,
+): IntArray {
+    if (uris.isEmpty()) return IntArray(0)
+    val effectiveChunkSize = batchChunkSize.coerceAtLeast(1)
+    val results = IntArray(uris.size)
+    var offset = 0
+    while (offset < uris.size) {
+        val end = minOf(offset + effectiveChunkSize, uris.size)
+        val chunk = uris.subList(offset, end)
+        val chunkCounts =
+            deleteMmsUriChunkWithFallback(
+                chunk = chunk,
+                deleteBatchByUris = deleteBatchByUris,
+                deleteSingleByUri = deleteSingleByUri,
+            )
+        chunkCounts.copyInto(results, destinationOffset = offset)
+        offset = end
+    }
+    return results
+}
+
+private suspend fun deleteMmsUriChunkWithFallback(
+    chunk: List<Uri>,
+    deleteBatchByUris: (suspend (List<Uri>) -> IntArray)?,
+    deleteSingleByUri: suspend (Uri) -> Int,
+): IntArray {
+    if (deleteBatchByUris != null) {
+        val batchCounts =
+            try {
+                val counts = deleteBatchByUris(chunk)
+                if (counts.size == chunk.size) counts else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: OperationApplicationException) {
+                null
+            } catch (_: UnsupportedOperationException) {
+                null
+            } catch (_: RemoteException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        if (batchCounts != null) return batchCounts
+    }
+    return IntArray(chunk.size) { index ->
+        runCatching { deleteSingleByUri(chunk[index]) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(0)
+    }
+}
+
+@Suppress("LongParameterList")
 internal suspend fun deleteSafeGalleryPartsOnIo(
     parts: List<ThreadMmsPart>,
     sizeByUri: Map<String, Long>,
     ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    batchChunkSize: Int = DEFAULT_MMS_DELETE_BATCH_CHUNK_SIZE,
+    deletePartsBatchByUris: (suspend (List<Uri>) -> IntArray)? = null,
     deletePartByUri: suspend (Uri) -> Int,
 ): Triple<Set<String>, Int, Long> =
     withContext(ioDispatcher) {
         val deleted = LinkedHashSet<String>()
         var failed = 0
         var reclaimed = 0L
+        val safeParts = ArrayList<ThreadMmsPart>(parts.size)
         for (part in parts) {
             if (!ThreadGalleryStorageHelpers.isSafeDeletableTelephonyMmsPart(part)) {
                 failed++
-                continue
-            }
-            val rowsDeleted =
-                runCatching { deletePartByUri(part.partUri) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrDefault(0)
-            if (rowsDeleted > 0) {
-                val key = part.partUri.toString()
-                deleted += key
-                reclaimed += sizeByUri[key] ?: 0L
             } else {
-                failed++
+                safeParts.add(part)
+            }
+        }
+        if (safeParts.isNotEmpty()) {
+            val deletedCounts =
+                deleteMmsUrisInBatches(
+                    uris = safeParts.map { it.partUri },
+                    batchChunkSize = batchChunkSize,
+                    deleteBatchByUris = deletePartsBatchByUris,
+                    deleteSingleByUri = deletePartByUri,
+                )
+            for (index in safeParts.indices) {
+                if (deletedCounts[index] > 0) {
+                    val key = safeParts[index].partUri.toString()
+                    deleted += key
+                    reclaimed += sizeByUri[key] ?: 0L
+                } else {
+                    failed++
+                }
             }
         }
         Triple(deleted, failed, reclaimed)

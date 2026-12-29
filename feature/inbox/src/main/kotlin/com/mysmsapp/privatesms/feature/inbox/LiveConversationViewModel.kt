@@ -42,6 +42,7 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
+import com.mysmsapp.privatesms.core.database.ProviderBackedMmsReconciliationUpdate
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
@@ -191,6 +192,12 @@ data class ConversationReplyDraftState(
     val subject: String = "",
 )
 
+private data class OrphanedMmsParentTarget(
+    val messageId: String,
+    val parentUri: Uri,
+    val meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity?,
+)
+
 /**
  * Live conversation ViewModel wired to [TelephonyThreadRepository], [OutboundSmsCustodyHandler],
  * [MmsTransportCoordinator], [MmsAttachmentUriLoader], [ActiveSimProvider],
@@ -243,6 +250,7 @@ class LiveConversationViewModel(
     private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
     private val mmsPartSizeResolver: (suspend (ThreadMmsPart) -> Long?)? = null,
     private val mmsPartDeleter: (suspend (Uri) -> Int)? = null,
+    private val mmsPartBatchDeleter: (suspend (List<Uri>) -> IntArray)? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val threadSearchDebounceMs: Long = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
     private val updateScheduledMessageWithRecurrenceAction: (
@@ -8038,11 +8046,9 @@ class LiveConversationViewModel(
                 parts = parts,
                 sizeByUri = sizeByUri,
                 ioDispatcher = ioDispatcher,
-            ) { partUri ->
-                mmsPartDeleter?.invoke(partUri)
-                    ?: appContext?.contentResolver?.delete(partUri, null, null)
-                    ?: 0
-            }
+                deletePartsBatchByUris = resolveMmsBatchDeleter(),
+                deletePartByUri = ::deleteSingleMmsUri,
+            )
 
         var deletedParentMmsMessageIds: Set<String> = emptySet()
         if (deletedUris.isNotEmpty()) {
@@ -8089,27 +8095,30 @@ class LiveConversationViewModel(
         withContext(ioDispatcher) {
             val metaByProviderId = fetchProviderBackedMmsMetaById(affectedMmsIds)
             val nowMs = System.currentTimeMillis()
-            for (messageId in affectedMessageIds) {
-                val mmsId = messageId.removePrefix("mms:").toLongOrNull() ?: continue
-                val record = loadedById[messageId]
-                val meta = metaByProviderId[mmsId]
-                val remainingBinaryParts =
-                    allPartsByMessageId[messageId].orEmpty().filterNot { it.partUri.toString() in deletedUris }
-                val hasTextCaption = gallery.hasTextCaptionByMessageId[messageId] ?: record?.body?.isNotBlank() ?: false
-                if (!hasTextCaption && remainingBinaryParts.isEmpty()) {
-                    if (deleteOrphanedMmsParentAndIndex(mmsId, meta)) {
-                        deletedParents += messageId
-                    }
-                } else if (meta != null) {
-                    updateRetainedMmsMetaAndFts(
-                        meta = meta,
-                        record = record,
-                        remainingBinaryParts = remainingBinaryParts,
-                        fallbackSender = senderAddress,
-                        fallbackDisplayTitle = displayTitle,
-                        nowMs = nowMs,
+            val (orphanTargets, retainedUpdates) =
+                partitionAffectedGalleryMmsMessages(
+                    affectedMessageIds = affectedMessageIds,
+                    allPartsByMessageId = allPartsByMessageId,
+                    deletedUris = deletedUris,
+                    gallery = gallery,
+                    loadedById = loadedById,
+                    metaByProviderId = metaByProviderId,
+                    fallbackSender = senderAddress,
+                    fallbackDisplayTitle = displayTitle,
+                    nowMs = nowMs,
+                )
+            val deletedMetaIds =
+                deleteOrphanedMmsParentsInBatches(
+                    orphanTargets = orphanTargets,
+                    deletedParents = deletedParents,
+                )
+            if (deletedMetaIds.isNotEmpty() || retainedUpdates.isNotEmpty()) {
+                runCatching {
+                    boundedMessageQueryDao?.reconcileProviderBackedMmsBatch(
+                        deletedMessageMetaIds = deletedMetaIds,
+                        retainedUpdates = retainedUpdates,
                     )
-                }
+                }.onFailure { if (it is CancellationException) throw it }
             }
             if (deletedParents.isNotEmpty()) {
                 runCatching {
@@ -8118,6 +8127,86 @@ class LiveConversationViewModel(
             }
         }
         return deletedParents
+    }
+
+    private fun resolveMmsBatchDeleter(): (suspend (List<Uri>) -> IntArray)? =
+        when {
+            mmsPartBatchDeleter != null -> mmsPartBatchDeleter
+            mmsPartDeleter != null -> null
+            appContext != null -> { uris -> applyMmsDeleteBatch(appContext.contentResolver, uris) }
+            else -> null
+        }
+
+    private suspend fun deleteSingleMmsUri(uri: Uri): Int =
+        mmsPartDeleter?.invoke(uri)
+            ?: appContext?.contentResolver?.delete(uri, null, null)
+            ?: 0
+
+    @Suppress("LongParameterList")
+    private fun partitionAffectedGalleryMmsMessages(
+        affectedMessageIds: List<String>,
+        allPartsByMessageId: Map<String, List<ThreadMmsPart>>,
+        deletedUris: Set<String>,
+        gallery: ThreadGalleryContent,
+        loadedById: Map<String, ThreadSmsRecord>,
+        metaByProviderId: Map<Long?, com.mysmsapp.privatesms.core.database.MessageMetaEntity>,
+        fallbackSender: String,
+        fallbackDisplayTitle: String,
+        nowMs: Long,
+    ): Pair<List<OrphanedMmsParentTarget>, List<ProviderBackedMmsReconciliationUpdate>> {
+        val orphanTargets = ArrayList<OrphanedMmsParentTarget>()
+        val retainedUpdates = ArrayList<ProviderBackedMmsReconciliationUpdate>()
+        for (messageId in affectedMessageIds) {
+            val mmsId = messageId.removePrefix("mms:").toLongOrNull() ?: continue
+            val record = loadedById[messageId]
+            val meta = metaByProviderId[mmsId]
+            val remainingBinaryParts =
+                allPartsByMessageId[messageId].orEmpty().filterNot { it.partUri.toString() in deletedUris }
+            val hasTextCaption = gallery.hasTextCaptionByMessageId[messageId] ?: record?.body?.isNotBlank() ?: false
+            if (!hasTextCaption && remainingBinaryParts.isEmpty()) {
+                orphanTargets.add(
+                    OrphanedMmsParentTarget(
+                        messageId = messageId,
+                        parentUri = "content://mms/$mmsId".toUri(),
+                        meta = meta,
+                    ),
+                )
+            } else if (meta != null) {
+                retainedUpdates.add(
+                    buildRetainedMmsReconciliationUpdate(
+                        meta = meta,
+                        record = record,
+                        remainingBinaryParts = remainingBinaryParts,
+                        fallbackSender = fallbackSender,
+                        fallbackDisplayTitle = fallbackDisplayTitle,
+                        nowMs = nowMs,
+                    ),
+                )
+            }
+        }
+        return orphanTargets to retainedUpdates
+    }
+
+    private suspend fun deleteOrphanedMmsParentsInBatches(
+        orphanTargets: List<OrphanedMmsParentTarget>,
+        deletedParents: MutableSet<String>,
+    ): List<Long> {
+        if (orphanTargets.isEmpty()) return emptyList()
+        val deletedCounts =
+            deleteMmsUrisInBatches(
+                uris = orphanTargets.map { it.parentUri },
+                deleteBatchByUris = resolveMmsBatchDeleter(),
+                deleteSingleByUri = ::deleteSingleMmsUri,
+            )
+        val deletedMetaIds = ArrayList<Long>(orphanTargets.size)
+        for (index in orphanTargets.indices) {
+            if (deletedCounts[index] > 0) {
+                val target = orphanTargets[index]
+                deletedParents += target.messageId
+                target.meta?.let { deletedMetaIds.add(it.messageMetaId) }
+            }
+        }
+        return deletedMetaIds
     }
 
     private fun collectBinaryPartsByMessageId(gallery: ThreadGalleryContent): Map<String, List<ThreadMmsPart>> {
@@ -8149,50 +8238,29 @@ class LiveConversationViewModel(
                 .associateBy { it.providerMessageId }
         }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyMap())
 
-    private suspend fun deleteOrphanedMmsParentAndIndex(
-        mmsId: Long,
-        meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity?,
-    ): Boolean {
-        val parentUri = "content://mms/$mmsId".toUri()
-        val deletedRows =
-            runCatching {
-                mmsPartDeleter?.invoke(parentUri)
-                    ?: appContext?.contentResolver?.delete(parentUri, null, null)
-                    ?: 0
-            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
-        if (deletedRows > 0 && meta != null) {
-            runCatching {
-                boundedMessageQueryDao?.deleteProviderBackedMmsMetaAndFts(meta.messageMetaId)
-            }.onFailure { if (it is CancellationException) throw it }
-        }
-        return deletedRows > 0
-    }
-
     @Suppress("LongParameterList")
-    private suspend fun updateRetainedMmsMetaAndFts(
+    private fun buildRetainedMmsReconciliationUpdate(
         meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity,
         record: ThreadSmsRecord?,
         remainingBinaryParts: List<ThreadMmsPart>,
         fallbackSender: String,
         fallbackDisplayTitle: String,
         nowMs: Long,
-    ) {
+    ): ProviderBackedMmsReconciliationUpdate {
         val attachmentCount = remainingBinaryParts.size
         val mmsPhotoCount =
             remainingBinaryParts.count { it.contentType.lowercase(Locale.ROOT).startsWith("image/") }
         val updatedSnippet = formatRemainingMmsSnippet(record?.body, attachmentCount, mmsPhotoCount)
-        runCatching {
-            boundedMessageQueryDao?.updateProviderBackedMmsMetaAndFts(
-                messageMetaId = meta.messageMetaId,
-                attachmentCount = attachmentCount,
-                mmsPhotoCount = mmsPhotoCount,
-                previewSummary = updatedSnippet,
-                senderAddress = meta.address.ifBlank { record?.address?.takeIf { it.isNotBlank() } ?: fallbackSender },
-                displayTitle = meta.displayTitle.ifBlank { fallbackDisplayTitle },
-                searchableBody = updatedSnippet,
-                updatedAtMillis = nowMs,
-            )
-        }.onFailure { if (it is CancellationException) throw it }
+        return ProviderBackedMmsReconciliationUpdate(
+            messageMetaId = meta.messageMetaId,
+            attachmentCount = attachmentCount,
+            mmsPhotoCount = mmsPhotoCount,
+            previewSummary = updatedSnippet,
+            senderAddress = meta.address.ifBlank { record?.address?.takeIf { it.isNotBlank() } ?: fallbackSender },
+            displayTitle = meta.displayTitle.ifBlank { fallbackDisplayTitle },
+            searchableBody = updatedSnippet,
+            updatedAtMillis = nowMs,
+        )
     }
 
     private fun formatRemainingMmsSnippet(
