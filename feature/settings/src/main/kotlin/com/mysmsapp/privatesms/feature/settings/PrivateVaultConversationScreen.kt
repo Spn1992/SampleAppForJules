@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -152,6 +153,7 @@ fun PrivateVaultConversationScreen(
     onUserInteraction: () -> Unit = {},
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
     onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
+    onDecodeVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? = null,
     snackbarHostState: SnackbarHostState? = null,
     enterKeySendsMessage: Boolean = false,
     pendingAttachments: List<DraftMmsAttachment> = emptyList(),
@@ -231,6 +233,12 @@ fun PrivateVaultConversationScreen(
     var pendingExportMessages by remember(thread.threadKey) {
         mutableStateOf<List<PrivateVaultConversationItem>>(emptyList())
     }
+    // In-memory only (never rememberSaveable) thread gallery & fallback lightbox state.
+    var isGalleryOpen by remember(thread.threadKey) { mutableStateOf(false) }
+    var internalLightboxPhotos by remember(thread.threadKey) {
+        mutableStateOf<List<VaultAttachmentMetadata>>(emptyList())
+    }
+    var internalLightboxInitialIndex by remember(thread.threadKey) { mutableIntStateOf(0) }
 
     val clearSearchState = {
         isSearchOpen = false
@@ -266,6 +274,9 @@ fun PrivateVaultConversationScreen(
         if (!isVaultUnlocked) {
             clearMultiSelectState()
             clearSearchState()
+            isGalleryOpen = false
+            internalLightboxPhotos = emptyList()
+            internalLightboxInitialIndex = 0
             copyFeedback = null
         }
     }
@@ -280,8 +291,11 @@ fun PrivateVaultConversationScreen(
         if (pruned.size != selectedMessageIds.size) {
             selectedMessageIds = pruned
         }
-        if (messages.isEmpty() && isMultiSelectMode) {
-            clearMultiSelectState()
+        if (messages.isEmpty()) {
+            if (isMultiSelectMode) {
+                clearMultiSelectState()
+            }
+            isGalleryOpen = false
         }
     }
     LaunchedEffect(copyFeedback, accessibilityManager) {
@@ -593,6 +607,25 @@ fun PrivateVaultConversationScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (messages.isNotEmpty()) {
                                 IconButton(
+                                    onClick = {
+                                        onUserInteraction()
+                                        clearMultiSelectState()
+                                        clearSearchState()
+                                        isGalleryOpen = true
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("vault_thread_gallery_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhotoLibrary,
+                                        contentDescription =
+                                            stringResource(R.string.private_vault_thread_gallery_open_cd),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                IconButton(
                                     onClick = { enterMultiSelectMode(null) },
                                     modifier =
                                         Modifier
@@ -838,6 +871,51 @@ fun PrivateVaultConversationScreen(
                 onUserInteraction()
                 pendingExportMessages = emptyList()
                 onExportSelectedMessages(messagesToExport, format)
+            },
+        )
+    }
+
+    if (isVaultUnlocked && isGalleryOpen) {
+        val onOpenGalleryPhoto: ((List<VaultAttachmentMetadata>, Int) -> Unit)? =
+            when {
+                onOpenPhotoPreview != null -> onOpenPhotoPreview
+                onDecodeVaultImage != null -> { photos, initialIndex ->
+                    internalLightboxPhotos = photos
+                    internalLightboxInitialIndex = initialIndex
+                }
+                else -> null
+            }
+        PrivateVaultThreadGalleryDialog(
+            threadKey = thread.threadKey,
+            threadTitle = thread.displayTitle,
+            messages = messages,
+            isVaultUnlocked = isVaultUnlocked,
+            onDismiss = { isGalleryOpen = false },
+            onShowInChat = { messageMetaId ->
+                isGalleryOpen = false
+                val targetIndex = latestTimelineIndexByMessageId[messageMetaId] ?: -1
+                if (targetIndex >= 0) {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(targetIndex)
+                    }
+                }
+            },
+            onUserInteraction = latestOnUserInteraction,
+            onOpenPhoto = onOpenGalleryPhoto,
+            onDecodeVaultImage = onDecodeVaultImage,
+            onLoadVaultThumbnail = onLoadVaultThumbnail,
+        )
+    }
+
+    if (isVaultUnlocked && internalLightboxPhotos.isNotEmpty() && onDecodeVaultImage != null) {
+        PrivateVaultPhotoLightboxDialog(
+            photos = internalLightboxPhotos,
+            initialIndex = internalLightboxInitialIndex,
+            onDecodeVaultImage = onDecodeVaultImage,
+            onUserInteraction = latestOnUserInteraction,
+            onDismiss = {
+                internalLightboxPhotos = emptyList()
+                internalLightboxInitialIndex = 0
             },
         )
     }
