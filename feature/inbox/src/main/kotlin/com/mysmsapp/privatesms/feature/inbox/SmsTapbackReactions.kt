@@ -11,16 +11,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -29,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -464,6 +470,38 @@ private object TapbackTimelineFolder {
 }
 
 /**
+ * Normalizes known equivalent tapback emoji representations so active-reaction comparisons match
+ * consistently with [SmsTapbackParser].
+ */
+fun normalizeReactionEmoji(emoji: String): String =
+    when (val trimmed = emoji.trim()) {
+        "❤" -> "❤️"
+        "!!" -> "‼️"
+        else -> trimmed
+    }
+
+private object TapbackTargetFormatter {
+    private const val MAX_QUOTE_LENGTH = 120
+
+    fun format(
+        targetBody: String,
+        hasAttachment: Boolean,
+    ): String {
+        val cleanedBody = targetBody.trim()
+        if (cleanedBody.isEmpty()) {
+            return if (hasAttachment) "an image" else "a message"
+        }
+        val quoted =
+            if (cleanedBody.length > MAX_QUOTE_LENGTH) {
+                cleanedBody.take(MAX_QUOTE_LENGTH).trimEnd() + "\u2026"
+            } else {
+                cleanedBody
+            }
+        return "\u201C$quoted\u201D"
+    }
+}
+
+/**
  * Formats a standard English iOS-compatible SMS fallback reaction message for sending via SMS.
  */
 fun formatFallbackReactionSms(
@@ -471,28 +509,42 @@ fun formatFallbackReactionSms(
     targetBody: String,
     hasAttachment: Boolean = false,
 ): String {
+    val normalized = normalizeReactionEmoji(emoji)
     val verb =
-        when (emoji.trim()) {
+        when (normalized) {
             "👍" -> "Liked"
-            "❤️", "❤" -> "Loved"
+            "❤️" -> "Loved"
             "👎" -> "Disliked"
             "😂" -> "Laughed at"
-            "‼️", "!!" -> "Emphasized"
+            "‼️" -> "Emphasized"
             "❓" -> "Questioned"
-            else -> "Reacted ${emoji.trim()} to"
+            else -> "Reacted $normalized to"
         }
-    val cleanedBody = targetBody.trim()
-    if (cleanedBody.isEmpty()) {
-        return if (hasAttachment) "$verb an image" else "$verb a message"
-    }
-    val maxQuoteLength = 120
-    val quoted =
-        if (cleanedBody.length > maxQuoteLength) {
-            cleanedBody.take(maxQuoteLength).trimEnd() + "\u2026"
-        } else {
-            cleanedBody
+    val target = TapbackTargetFormatter.format(targetBody = targetBody, hasAttachment = hasAttachment)
+    return "$verb $target"
+}
+
+/**
+ * Formats a standard English iOS-compatible SMS fallback reaction removal message for sending via SMS.
+ */
+fun formatFallbackReactionRemovalSms(
+    emoji: String,
+    targetBody: String,
+    hasAttachment: Boolean = false,
+): String {
+    val normalized = normalizeReactionEmoji(emoji)
+    val prefix =
+        when (normalized) {
+            "👍" -> "Removed a like from"
+            "❤️" -> "Removed a heart from"
+            "👎" -> "Removed a dislike from"
+            "😂" -> "Removed a laugh from"
+            "‼️" -> "Removed an emphasis from"
+            "❓" -> "Removed a question from"
+            else -> "Removed $normalized from"
         }
-    return "$verb \u201C$quoted\u201D"
+    val target = TapbackTargetFormatter.format(targetBody = targetBody, hasAttachment = hasAttachment)
+    return "$prefix $target"
 }
 
 @Composable
@@ -580,30 +632,49 @@ internal fun MessageReactionChipsRow(
 internal fun QuickReactionBar(
     onSelectEmoji: (String) -> Unit,
     emojis: List<String> = DEFAULT_QUICK_REACTION_EMOJIS,
+    selectedSelfEmojis: Set<String> = emptySet(),
+    onOpenCustomEmojiPicker: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
-    Row(
+    val normalizedSelected =
+        remember(selectedSelfEmojis) {
+            selectedSelfEmojis.mapTo(HashSet()) { normalizeReactionEmoji(it) }
+        }
+    val horizontalPadding = if (onOpenCustomEmojiPicker != null) 8.dp else 16.dp
+    FlowRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = horizontalPadding)
                 .testTag("message_actions_quick_reaction_bar"),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         emojis.forEach { emoji ->
-            val reactionCd = stringResource(R.string.inbox_reaction_quick_button_cd, emoji)
+            val isSelected = normalizeReactionEmoji(emoji) in normalizedSelected
+            val reactionCd =
+                if (isSelected) {
+                    stringResource(R.string.inbox_reaction_quick_remove_button_cd, emoji)
+                } else {
+                    stringResource(R.string.inbox_reaction_quick_button_cd, emoji)
+                }
             Surface(
-                color = colors.surfaceContainerHigh,
+                color = if (isSelected) colors.primaryContainer else colors.surfaceContainerHigh,
                 shape = CircleShape,
-                border = BorderStroke(1.dp, extended.controlBorder),
+                border =
+                    BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) colors.primary else extended.controlBorder,
+                    ),
                 modifier =
                     Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics { contentDescription = reactionCd }
-                        .clickable(
+                        .semantics {
+                            contentDescription = reactionCd
+                            selected = isSelected
+                        }.clickable(
                             role = Role.Button,
                             onClick = { onSelectEmoji(emoji) },
                         ).testTag("quick_reaction_emoji_$emoji"),
@@ -616,12 +687,38 @@ internal fun QuickReactionBar(
                 }
             }
         }
+        if (onOpenCustomEmojiPicker != null) {
+            val moreReactionsCd = stringResource(R.string.inbox_reaction_more_emojis_cd)
+            Surface(
+                color = colors.surfaceContainerHigh,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, extended.controlBorder),
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = moreReactionsCd }
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onOpenCustomEmojiPicker,
+                        ).testTag("quick_reaction_more_emojis_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun MessageReactionsDetailBottomSheetContent(
     reactions: List<SmsReactionRecord>,
+    onRemoveSelfReaction: ((SmsReactionRecord) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -667,47 +764,96 @@ internal fun MessageReactionsDetailBottomSheetContent(
             if (index > 0) {
                 HorizontalDivider(thickness = 1.dp, color = dividerColor)
             }
-            val reactorName =
-                if (record.isFromSelf) {
-                    stringResource(R.string.inbox_reactions_you)
-                } else {
-                    record.senderDisplayName
-                }
-            val timestampText =
-                if (record.timestampEpochMs > 0L) {
-                    SmsDateFormatter.formatDayMonth(record.timestampEpochMs)
-                } else {
-                    ""
-                }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .padding(vertical = 8.dp)
-                        .testTag("reaction_detail_row_$index"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = record.emoji,
-                    fontSize = 22.sp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = reactorName,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                        color = colors.onSurface,
-                    )
-                    if (timestampText.isNotBlank()) {
-                        Text(
-                            text = timestampText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
+            ReactionDetailRow(
+                index = index,
+                record = record,
+                onRemoveSelfReaction = onRemoveSelfReaction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReactionDetailRow(
+    index: Int,
+    record: SmsReactionRecord,
+    onRemoveSelfReaction: ((SmsReactionRecord) -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val reactorName =
+        if (record.isFromSelf) {
+            stringResource(R.string.inbox_reactions_you)
+        } else {
+            record.senderDisplayName
+        }
+    val timestampText =
+        if (record.timestampEpochMs > 0L) {
+            SmsDateFormatter.formatDayMonth(record.timestampEpochMs)
+        } else {
+            ""
+        }
+    val canRemove = record.isFromSelf && onRemoveSelfReaction != null
+    val removeCd =
+        if (canRemove) {
+            stringResource(R.string.inbox_reactions_remove_row_cd, record.emoji)
+        } else {
+            null
+        }
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .let { base ->
+                if (canRemove && removeCd != null) {
+                    base
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = removeCd
+                        }.clickable(
+                            role = Role.Button,
+                            onClick = { onRemoveSelfReaction(record) },
                         )
-                    }
+                } else {
+                    base
                 }
+            }.padding(vertical = 8.dp)
+            .testTag("reaction_detail_row_$index")
+
+    Row(
+        modifier = rowModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = record.emoji,
+            fontSize = 22.sp,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = reactorName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+            )
+            if (canRemove) {
+                Text(
+                    text = stringResource(R.string.inbox_reactions_tap_to_remove),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.primary,
+                    modifier = Modifier.testTag("reaction_detail_tap_to_remove_$index"),
+                )
+            } else if (timestampText.isNotBlank()) {
+                Text(
+                    text = timestampText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
             }
+        }
+        if (canRemove && timestampText.isNotBlank()) {
+            Text(
+                text = timestampText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
     }
 }

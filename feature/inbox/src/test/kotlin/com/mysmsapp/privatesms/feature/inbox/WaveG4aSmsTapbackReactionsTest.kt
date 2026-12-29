@@ -200,6 +200,29 @@ class WaveG4aSmsTapbackReactionsTest {
         assertEquals("Liked \u201CHello\u201D", formatFallbackReactionSms("👍", "Hello"))
         assertEquals("Loved an image", formatFallbackReactionSms("❤️", "", hasAttachment = true))
         assertEquals("Reacted 🔥 to \u201CNice\u201D", formatFallbackReactionSms("🔥", "Nice"))
+
+        val removalCases =
+            listOf(
+                "👍" to "Removed a like from \u201CHello\u201D",
+                "❤️" to "Removed a heart from \u201CHello\u201D",
+                "👎" to "Removed a dislike from \u201CHello\u201D",
+                "😂" to "Removed a laugh from \u201CHello\u201D",
+                "‼️" to "Removed an emphasis from \u201CHello\u201D",
+                "❓" to "Removed a question from \u201CHello\u201D",
+                "🔥" to "Removed 🔥 from \u201CHello\u201D",
+            )
+        removalCases.forEach { (emoji, expectedSms) ->
+            val formatted = formatFallbackReactionRemovalSms(emoji, "Hello")
+            assertEquals(expectedSms, formatted)
+            val parsed = SmsTapbackParser.parse(formatted)
+            assertNotNull("Expected removal parse for: $formatted", parsed)
+            assertEquals(TapbackAction.REMOVE, parsed?.action)
+            assertEquals(emoji, parsed?.emoji)
+        }
+        assertEquals(
+            "Removed a heart from an image",
+            formatFallbackReactionRemovalSms("❤️", "", hasAttachment = true),
+        )
     }
 
     @Test
