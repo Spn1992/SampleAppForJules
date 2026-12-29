@@ -12,12 +12,14 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
@@ -31,9 +33,12 @@ import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.feature.inbox.ConversationForwardCallbacks
+import com.mysmsapp.privatesms.feature.inbox.ConversationForwardSheetOverlay
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.GroupParticipantUiModel
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
+import com.mysmsapp.privatesms.feature.inbox.PendingForwardPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -56,8 +61,10 @@ internal data class ConversationHostCallbacks(
     val onRestoreTrashedMessages: suspend (List<String>, MutableMap<String, Deferred<List<Long>>>) -> List<Long>,
     val onTransitionSenderInVaultTrash: suspend (moveToTrash: Boolean) -> List<Long>,
     val isVaultPinConfigured: () -> Boolean,
+    val isPrivateVaultLocked: () -> Boolean = { true },
     val onSetupVaultPinForConversation: () -> Unit,
     val onForwardMessage: (body: String, attachmentUris: List<String>) -> Unit,
+    val onForwardToRecipients: ((recipients: String, body: String, attachmentUris: List<String>) -> Unit)? = null,
     val onOpenBlocking: (
         sender: String,
         reportBody: String?,
@@ -219,18 +226,29 @@ internal fun ConversationHostContent(
             }
         }
 
+    var pendingForwardPayload by remember { mutableStateOf<PendingForwardPayload?>(null) }
     val onForwardMessage =
         remember(conversationViewModel, callbacks) {
             { msg: EvaluatedSmsMessage ->
                 conversationViewModel.dismissSheet()
-                callbacks.onForwardMessage(msg.sms.body, emptyList())
+                dispatchConversationForward(
+                    callbacks = callbacks,
+                    body = msg.sms.body,
+                    attachmentUris = emptyList(),
+                    onOpenRecentForwardSheet = { pendingForwardPayload = it },
+                )
             }
         }
     val onForwardMessageWithAttachments =
         remember(conversationViewModel, callbacks) {
             { msg: EvaluatedSmsMessage, attachmentUris: List<String> ->
                 conversationViewModel.dismissSheet()
-                callbacks.onForwardMessage(msg.sms.body, attachmentUris)
+                dispatchConversationForward(
+                    callbacks = callbacks,
+                    body = msg.sms.body,
+                    attachmentUris = attachmentUris,
+                    onOpenRecentForwardSheet = { pendingForwardPayload = it },
+                )
             }
         }
     val onDeleteMessage =
@@ -669,6 +687,24 @@ internal fun ConversationHostContent(
             },
             modifier = Modifier.fillMaxSize(),
         )
+        ConversationForwardSheetOverlay(
+            payload = pendingForwardPayload,
+            callbacks =
+                callbacks.onForwardToRecipients?.let { onForwardToRecipients ->
+                    remember(conversationViewModel, callbacks.isPrivateVaultLocked, onForwardToRecipients) {
+                        ConversationForwardCallbacks(
+                            onLoadRecentChats = {
+                                conversationViewModel.loadForwardRecentChats(
+                                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                                )
+                            },
+                            onSearchContacts = conversationViewModel::searchForwardContacts,
+                            onForwardToRecipients = onForwardToRecipients,
+                        )
+                    }
+                },
+            onDismiss = { pendingForwardPayload = null },
+        )
     }
 }
 
@@ -701,5 +737,18 @@ private fun dispatchConversationExit(
         handler(threadId, senderAddress)
     } else {
         onClose()
+    }
+}
+
+private fun dispatchConversationForward(
+    callbacks: ConversationHostCallbacks,
+    body: String,
+    attachmentUris: List<String>,
+    onOpenRecentForwardSheet: (PendingForwardPayload) -> Unit,
+) {
+    if (callbacks.onForwardToRecipients != null) {
+        onOpenRecentForwardSheet(PendingForwardPayload(body = body, attachmentUris = attachmentUris))
+    } else {
+        callbacks.onForwardMessage(body, attachmentUris)
     }
 }

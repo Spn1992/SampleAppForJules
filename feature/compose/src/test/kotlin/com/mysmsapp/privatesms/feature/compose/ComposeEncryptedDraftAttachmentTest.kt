@@ -193,6 +193,77 @@ class ComposeEncryptedDraftAttachmentTest {
             verify(exactly = 0) { spiedStore.readStagedAttachmentInput(any()) }
         }
 
+    @Test
+    fun `deletes newly staged tink files rejected during compose state transition and preserves live duplicates`() =
+        runBlocking {
+            val liveUri = "content://media/external/images/media/801".toUri()
+            val racingUri = "content://media/external/images/media/802".toUri()
+            var onReadRacing: (() -> Unit)? = null
+            val loader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment {
+                        val raw = uri.toString()
+                        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                            return draftStore.inspectStagedToken(raw)
+                                ?: DraftMmsAttachment(raw, "application/octet-stream", "missing", 0L)
+                        }
+                        return DraftMmsAttachment(raw, "image/jpeg", "compose_photo.jpg", 1_024L)
+                    }
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? {
+                        val raw = uri.toString()
+                        if (MmsDraftAttachmentCodec.isStagedDraftTokenUri(raw)) {
+                            return draftStore.readStagedAttachmentInput(raw)
+                        }
+                        if (raw == racingUri.toString()) {
+                            onReadRacing?.invoke()
+                        }
+                        return MmsAttachmentInput("image/jpeg", byteArrayOf(9, 8, 7, 6), "compose_photo.jpg")
+                    }
+                }
+            db.appMetadataDao().upsertValue("sms_send_delay_seconds", "5", 1_000L)
+            val vm = createComposeViewModel(loader)
+
+            // Stage a live attachment, then re-pass its own staged token URI: live file must stay intact.
+            vm.stageSharedAttachmentUris(listOf(liveUri))
+            val liveToken =
+                vm.uiState.value.pendingAttachments
+                    .single()
+                    .uri
+            vm.stageSharedAttachmentUris(listOf(liveToken.toUri()))
+            assertEquals(
+                listOf(liveToken),
+                vm.uiState.value.pendingAttachments
+                    .map { it.uri },
+            )
+            assertNotNull("Live staged .tink file must not be deleted on duplicate token", draftStore.inspectStagedToken(liveToken))
+
+            // Simulate compose entering SMS send countdown while racingUri is being staged on IO:
+            // the newly staged .tink file is not adopted into pendingAttachments and must be deleted immediately.
+            vm.onRemoveAttachment(liveToken)
+            assertNull(draftStore.inspectStagedToken(liveToken))
+            vm.onAccessibilityRecommendedSendDelayMillisChanged(5_000L)
+            vm.onRecipientsChanged("+15550000001")
+            vm.onBodyChanged("Hi")
+            onReadRacing = { vm.onSendClicked() }
+            vm.stageSharedAttachmentUris(listOf(racingUri))
+
+            assertTrue("Compose must be in send countdown", vm.uiState.value.isSendCountdownActive)
+            assertTrue(
+                "Rejected attachment must not be added to pendingAttachments",
+                vm.uiState.value.pendingAttachments
+                    .isEmpty(),
+            )
+            val stagedFiles =
+                java.io
+                    .File(context.filesDir, "mms_draft_attachments")
+                    .listFiles { f -> f.isFile && f.name.endsWith(".tink") }
+                    ?.size
+                    ?: 0
+            assertEquals("Rejected newly staged .tink file must be deleted immediately", 0, stagedFiles)
+            vm.onCancelPendingSmsSend()
+        }
+
     private fun createComposeViewModel(loader: MmsAttachmentUriLoader): ComposeViewModel =
         ComposeViewModel(
             savedStateHandle = SavedStateHandle(),

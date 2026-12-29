@@ -561,4 +561,25 @@
     <string name="inbox_feedback_promo_stop_sent">STOP sent and promotional alerts muted locally.</string>
     <string name="inbox_feedback_promo_muted_locally">Promotional alerts from this sender muted locally.</string>
     <string name="inbox_feedback_promo_opt_out_undone">Promotional opt-out removed.</string>
+
+    <!-- Forward to recent chats bottom sheet -->
+    <string name="inbox_forward_sheet_title">Forward to</string>
+    <string name="inbox_forward_search_label">Search chats or contacts</string>
+    <string name="inbox_forward_search_placeholder">Name or phone number</string>
+    <string name="inbox_forward_new_message">New message</string>
+    <string name="inbox_forward_new_message_subtitle">Pick any recipient or edit before sending</string>
+    <string name="inbox_forward_recent_chats_heading">Recent chats</string>
+    <string name="inbox_forward_loading_cd">Loading recent chats</string>
+    <string name="inbox_forward_empty_recent">No recent chats available</string>
+    <string name="inbox_forward_empty_search">No matching chats or contacts</string>
+    <string name="inbox_forward_group_badge_cd">Group MMS chat</string>
+    <string name="inbox_forward_individual_badge_cd">Individual chat</string>
+    <plurals name="inbox_forward_attachment_count">
+        <item quantity="one">1 attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
+    <plurals name="inbox_forward_group_participants">
+        <item quantity="one">Group · 1 participant</item>
+        <item quantity="other">Group · %1$d participants</item>
+    </plurals>
 </resources>

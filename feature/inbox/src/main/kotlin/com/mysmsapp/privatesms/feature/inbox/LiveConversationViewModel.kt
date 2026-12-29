@@ -4443,6 +4443,28 @@ class LiveConversationViewModel(
 
     fun openStagedAttachmentInputStream(rawUri: String): InputStream? = draftMmsAttachmentStore?.openInputStream(rawUri)
 
+    suspend fun loadForwardRecentChats(isPrivateVaultLocked: Boolean): List<ForwardRecentChatItem> =
+        RecentForwardChatsResolver.loadRecentChats(
+            boundedMessageQueryDao = boundedMessageQueryDao,
+            vaultedThreadLookupDao = vaultTrashDao,
+            isPrivateVaultLocked = isPrivateVaultLocked,
+            telephonyThreadRepository = telephonyThreadRepository,
+            activeSimProvider = activeSimProvider,
+            contactsResolver = contactsResolver,
+            ioDispatcher = ioDispatcher,
+        )
+
+    suspend fun searchForwardContacts(
+        query: String,
+        existingChats: List<ForwardRecentChatItem>,
+    ): List<ForwardRecentChatItem> =
+        RecentForwardChatsResolver.searchAdditionalContacts(
+            query = query,
+            existingChats = existingChats,
+            contactsResolver = contactsResolver,
+            ioDispatcher = ioDispatcher,
+        )
+
     fun onAddAttachments(uris: List<Uri>) {
         val distinctUris = uris.distinctBy { it.toString() }
         if (distinctUris.isEmpty()) return

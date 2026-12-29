@@ -147,10 +147,15 @@ internal object BubbleMainActivityHandoff {
         context: Context,
         body: String,
         attachmentUris: List<String> = emptyList(),
+        recipients: String = "",
     ): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = HANDOFF_FLAGS
             putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+            val trimmedRecipients = recipients.trim()
+            if (trimmedRecipients.isNotEmpty()) {
+                putExtra(ComposeDestination.EXTRA_RECIPIENTS, trimmedRecipients)
+            }
             putExtra(ComposeDestination.EXTRA_BODY, body)
             if (attachmentUris.isNotEmpty()) {
                 putStringArrayListExtra(ComposeDestination.EXTRA_ATTACHMENT_URIS, ArrayList(attachmentUris))

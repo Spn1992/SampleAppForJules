@@ -15,7 +15,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import dagger.Lazy
@@ -90,6 +91,9 @@ class BubbleConversationActivity : FragmentActivity() {
     lateinit var telephonyThreadRepository: Lazy<TelephonyThreadRepository>
 
     @Inject
+    lateinit var draftMmsAttachmentStore: Lazy<DraftMmsAttachmentStore>
+
+    @Inject
     lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
 
     @Inject
@@ -118,6 +122,7 @@ class BubbleConversationActivity : FragmentActivity() {
         backgroundInboxSorter = { backgroundInboxSorter },
         smsNotificationDispatcher = { smsNotificationDispatcher },
         telephonyThreadRepository = { telephonyThreadRepository },
+        draftMmsAttachmentStore = { draftMmsAttachmentStore },
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -259,26 +264,20 @@ class BubbleConversationActivity : FragmentActivity() {
                 vaultTrashCoordinator.transitionSenderInVaultTrash(target.senderAddress, target.threadId, moveToTrash)
             },
             isVaultPinConfigured = { authSessionManager.isPinConfigured.value },
+            isPrivateVaultLocked = { !authSessionManager.isUnlocked.value },
             onHandoffVaultPinSetup = {
                 val intent =
                     BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(this, target.senderAddress, target.threadId)
                 launchBubbleHandoffOrReport(intent, onShowError)
             },
             onHandoffForward = { body, attachmentUris ->
-                launchBubbleHandoffOrReport(BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris), onShowError)
+                handoffForwardToRecipients(recipients = null, body = body, attachmentUris = attachmentUris, onShowError = onShowError)
+            },
+            onHandoffForwardToRecipients = { recipients, body, attachmentUris ->
+                handoffForwardToRecipients(recipients = recipients, body = body, attachmentUris = attachmentUris, onShowError = onShowError)
             },
             onHandoffBlocking = { sender, reportBody, openReport, incidentTimestampEpochMillis, subscriptionId ->
-                launchBubbleHandoffOrReport(
-                    BubbleMainActivityHandoff.createBlockingIntent(
-                        context = this,
-                        sender = sender,
-                        reportBody = reportBody,
-                        openReport = openReport,
-                        incidentTimestampEpochMillis = incidentTimestampEpochMillis,
-                        subscriptionId = subscriptionId,
-                    ),
-                    onShowError,
-                )
+                handoffBlockingToMainActivity(sender, reportBody, openReport, incidentTimestampEpochMillis, subscriptionId, onShowError)
             },
             onHandoffScheduler = {
                 launchBubbleHandoffOrReport(BubbleMainActivityHandoff.createSchedulerIntent(this), onShowError)
@@ -295,7 +294,7 @@ class BubbleConversationActivity : FragmentActivity() {
             onFallbackOpenDefaultSmsSettings = { openBubbleDefaultSmsSettingsFallback(target, onShowError) },
         )
 
-    private fun launchBubbleHandoffOrReport(
+    internal fun launchBubbleHandoffOrReport(
         intent: Intent,
         onShowError: (String) -> Unit,
     ): ActivityLaunchResult {
@@ -396,6 +395,45 @@ internal fun startBubbleMainActivityHandoff(
     intent: Intent,
 ): ActivityLaunchResult = SafeActivityLauncher.startActivity(context = context, primaryIntent = intent)
 
+private fun BubbleConversationActivity.handoffForwardToRecipients(
+    recipients: String?,
+    body: String,
+    attachmentUris: List<String>,
+    onShowError: (String) -> Unit,
+) {
+    launchBubbleHandoffOrReport(
+        BubbleMainActivityHandoff.createForwardIntent(
+            context = this,
+            body = body,
+            attachmentUris = attachmentUris,
+            recipients = recipients.orEmpty(),
+        ),
+        onShowError,
+    )
+}
+
+@Suppress("LongParameterList")
+private fun BubbleConversationActivity.handoffBlockingToMainActivity(
+    sender: String,
+    reportBody: String?,
+    openReport: Boolean,
+    incidentTimestampEpochMillis: Long?,
+    subscriptionId: Int,
+    onShowError: (String) -> Unit,
+) {
+    launchBubbleHandoffOrReport(
+        BubbleMainActivityHandoff.createBlockingIntent(
+            context = this,
+            sender = sender,
+            reportBody = reportBody,
+            openReport = openReport,
+            incidentTimestampEpochMillis = incidentTimestampEpochMillis,
+            subscriptionId = subscriptionId,
+        ),
+        onShowError,
+    )
+}
+
 @Immutable
 internal data class BubbleConversationHostActions(
     val onClose: () -> Unit,
@@ -408,8 +446,10 @@ internal data class BubbleConversationHostActions(
     val onRestoreTrashedMetaIds: suspend (List<Long>) -> Boolean = { true },
     val onTransitionSenderInVaultTrash: suspend (moveToTrash: Boolean) -> List<Long>,
     val isVaultPinConfigured: () -> Boolean,
+    val isPrivateVaultLocked: () -> Boolean = { true },
     val onHandoffVaultPinSetup: () -> Unit,
     val onHandoffForward: (body: String, attachmentUris: List<String>) -> Unit,
+    val onHandoffForwardToRecipients: ((recipients: String, body: String, attachmentUris: List<String>) -> Unit)? = null,
     val onHandoffBlocking: (
         sender: String,
         reportBody: String?,
@@ -504,8 +544,10 @@ internal fun BubbleConversationContent(
                 onRestoreTrashedMessages = actions.onRestoreTrashedMessages,
                 onTransitionSenderInVaultTrash = actions.onTransitionSenderInVaultTrash,
                 isVaultPinConfigured = actions.isVaultPinConfigured,
+                isPrivateVaultLocked = actions.isPrivateVaultLocked,
                 onSetupVaultPinForConversation = actions.onHandoffVaultPinSetup,
                 onForwardMessage = actions.onHandoffForward,
+                onForwardToRecipients = actions.onHandoffForwardToRecipients,
                 onOpenBlocking = actions.onHandoffBlocking,
                 onOpenScheduler = actions.onHandoffScheduler,
                 onMessageParticipant = actions.onHandoffMessageParticipant,

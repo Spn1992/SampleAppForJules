@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -13,6 +14,8 @@ import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilt
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
+import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -208,6 +211,54 @@ class WidgetObserverDebounceTest {
             modeFlow.value = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS
             runCurrent()
             assertEquals("Switching to SHOW_FULL_PREVIEWS must immediately refresh widget", 2, refreshCount.get())
+
+            observerJob.cancel()
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun blockingRuleAndTrustedSenderChangesTriggerDebouncedWidgetRefresh() =
+        runTest {
+            val rulesFlow = MutableStateFlow<List<BlockRuleItem>>(emptyList())
+            val trustedFlow = MutableStateFlow<List<String>>(emptyList())
+            val refreshCount = AtomicInteger(0)
+            val observerJob =
+                launch {
+                    collectBlockingRulesWidgetRefreshes(
+                        rulesFlow = rulesFlow,
+                        trustedSendersFlow = trustedFlow,
+                        debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                        onRefresh = { refreshCount.incrementAndGet() },
+                    )
+                }
+            runCurrent()
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("Initial blocking snapshot must not trigger a widget refresh", 0, refreshCount.get())
+
+            val rule =
+                BlockRuleItem(
+                    ruleId = "rule-1",
+                    type = BlockRuleType.SENDER,
+                    pattern = "+919820144110",
+                    createdAtEpochMillis = 1_000L,
+                    kind = BlockingRuleKind.SENDER,
+                    isEnabled = true,
+                )
+            rulesFlow.value = listOf(rule)
+            runCurrent()
+            assertEquals("Refresh must be debounced", 0, refreshCount.get())
+
+            // Duplicate emission with identical signature should not cause a second refresh
+            rulesFlow.value = listOf(rule.copy(createdAtEpochMillis = 2_000L))
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("Adding a block rule must trigger a debounced widget refresh", 1, refreshCount.get())
+
+            trustedFlow.value = listOf("+919820144110")
+            advanceTimeBy(WIDGET_THREADS_DEBOUNCE_MS + 50L)
+            runCurrent()
+            assertEquals("Changing Trusted Senders must trigger a debounced widget refresh", 2, refreshCount.get())
 
             observerJob.cancel()
         }

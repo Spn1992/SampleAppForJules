@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
@@ -43,6 +44,7 @@ class MmsColdStartRecoveryCoordinator(
     private val lifecycleHooks: MmsTransferLifecycleHooks,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
     private val trackerStore: OutboundSmsTrackerStore? = null,
+    private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
 ) {
     @Inject
     constructor(
@@ -54,6 +56,7 @@ class MmsColdStartRecoveryCoordinator(
         lifecycleHooks: MmsTransferLifecycleHooks,
         vaultTrashDaoLazy: dagger.Lazy<VaultTrashDao>,
         trackerStore: OutboundSmsTrackerStore,
+        draftMmsAttachmentStore: DraftMmsAttachmentStore,
     ) : this(
         transferJournal = transferJournal,
         stagingStore = stagingStore,
@@ -63,6 +66,7 @@ class MmsColdStartRecoveryCoordinator(
         lifecycleHooks = lifecycleHooks,
         vaultTrashDaoProvider = { vaultTrashDaoLazy.get() },
         trackerStore = trackerStore,
+        draftMmsAttachmentStore = draftMmsAttachmentStore,
     )
 
     private val staleTransferReconciler =
@@ -99,9 +103,12 @@ class MmsColdStartRecoveryCoordinator(
                 reconciledOutbound = summary.reconciledOutboundCount
                 reconciledInbound = summary.reconciledInboundCount
             }
-            if (freshInFlight > 0) {
-                runCatching { pruneScheduler.scheduleOrphanPrune(maxAgeMillis = staleThresholdMs) }
-            }
+        }
+
+        val hasStagedDraftFiles =
+            runCatching { draftMmsAttachmentStore?.hasStagedFiles() == true }.getOrDefault(false)
+        if (freshInFlight > 0 || hasStagedDraftFiles) {
+            runCatching { pruneScheduler.scheduleOrphanPrune(maxAgeMillis = staleThresholdMs) }
         }
 
         val prunedOrphans =

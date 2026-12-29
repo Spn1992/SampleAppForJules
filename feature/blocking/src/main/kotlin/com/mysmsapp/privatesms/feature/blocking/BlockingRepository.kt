@@ -1066,21 +1066,31 @@ class BlockingRepository internal constructor(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): BlockRuleItem {
         val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
-        val existing =
-            blockRuleDao
-                .getRulesByType(kind.storageType)
-                .firstOrNull { it.normalizedPattern == normalized }
         val entity =
-            BlockRuleEntity(
-                ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
-                ruleType = kind.storageType,
-                pattern = displayPattern,
-                normalizedPattern = normalized,
-                createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
-                updatedAtEpochMillis = nowEpochMillis,
-                isEnabled = true,
-            )
-        blockRuleDao.upsertRule(entity)
+            runInTransactionIfAvailable {
+                val existing =
+                    blockRuleDao
+                        .getRulesByType(kind.storageType)
+                        .firstOrNull { it.normalizedPattern == normalized }
+                val upserted =
+                    BlockRuleEntity(
+                        ruleId = existing?.ruleId ?: UUID.randomUUID().toString(),
+                        ruleType = kind.storageType,
+                        pattern = displayPattern,
+                        normalizedPattern = normalized,
+                        createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                        isEnabled = true,
+                    )
+                blockRuleDao.upsertRule(upserted)
+                if (kind == BlockingRuleKind.SENDER) {
+                    removeMatchingTrustedSendersInTransaction(
+                        senderAddresses = listOf(displayPattern, normalized),
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+                upserted
+            }
         latestPreviewSnapshot = null
         if (kind == BlockingRuleKind.SENDER && SystemBlocklistSyncHelper.isNumericSyncableSender(displayPattern)) {
             mirrorSystemBlockIfEnabled(displayPattern)
@@ -1093,6 +1103,15 @@ class BlockingRepository internal constructor(
             kind = kind,
             isEnabled = entity.isEnabled,
         )
+    }
+
+    private suspend fun <T> runInTransactionIfAvailable(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) {
+            db.withTransaction { block() }
+        } else {
+            block()
+        }
     }
 
     suspend fun blockQuarantinedSenders(
@@ -1392,13 +1411,25 @@ class BlockingRepository internal constructor(
         enabled: Boolean,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Boolean {
-        val existing = blockRuleDao.getRuleById(ruleId)
-        val updatedRows =
-            blockRuleDao.updateRuleEnabled(
-                ruleId = ruleId,
-                isEnabled = enabled,
-                updatedAtEpochMillis = nowEpochMillis,
-            )
+        val (existing, updatedRows) =
+            runInTransactionIfAvailable {
+                val current = blockRuleDao.getRuleById(ruleId)
+                val rows =
+                    blockRuleDao.updateRuleEnabled(
+                        ruleId = ruleId,
+                        isEnabled = enabled,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                val isEnabledSenderRule =
+                    enabled && current?.ruleType == BlockingRuleKind.SENDER.storageType
+                if (rows > 0 && isEnabledSenderRule && current != null) {
+                    removeMatchingTrustedSendersInTransaction(
+                        senderAddresses = listOf(current.pattern, current.normalizedPattern),
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+                current to rows
+            }
         if (updatedRows > 0) {
             latestPreviewSnapshot = null
             if (existing != null && existing.isNumericSenderRule()) {
@@ -1420,26 +1451,36 @@ class BlockingRepository internal constructor(
     ): BlockRuleItem {
         val (displayPattern, normalized) = normalizeRuleForStorage(kind, rawPattern)
         val existing =
-            blockRuleDao.getRuleById(ruleId)
-                ?: throw IllegalArgumentException("Block rule not found: $ruleId")
-        val duplicate =
-            blockRuleDao
-                .getRulesByType(kind.storageType)
-                .firstOrNull { it.normalizedPattern == normalized && it.ruleId != ruleId }
-        if (duplicate != null) {
-            throw DuplicateBlockRuleException()
-        }
-        try {
-            blockRuleDao.updateRulePattern(
-                ruleId = ruleId,
-                ruleType = kind.storageType,
-                pattern = displayPattern,
-                normalizedPattern = normalized,
-                updatedAtEpochMillis = nowEpochMillis,
-            )
-        } catch (constraintException: SQLiteConstraintException) {
-            throw DuplicateBlockRuleException().apply { initCause(constraintException) }
-        }
+            runInTransactionIfAvailable {
+                val current =
+                    blockRuleDao.getRuleById(ruleId)
+                        ?: throw IllegalArgumentException("Block rule not found: $ruleId")
+                val duplicate =
+                    blockRuleDao
+                        .getRulesByType(kind.storageType)
+                        .firstOrNull { it.normalizedPattern == normalized && it.ruleId != ruleId }
+                if (duplicate != null) {
+                    throw DuplicateBlockRuleException()
+                }
+                try {
+                    blockRuleDao.updateRulePattern(
+                        ruleId = ruleId,
+                        ruleType = kind.storageType,
+                        pattern = displayPattern,
+                        normalizedPattern = normalized,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    )
+                } catch (constraintException: SQLiteConstraintException) {
+                    throw DuplicateBlockRuleException().apply { initCause(constraintException) }
+                }
+                if (current.isEnabled && kind == BlockingRuleKind.SENDER) {
+                    removeMatchingTrustedSendersInTransaction(
+                        senderAddresses = listOf(displayPattern, normalized),
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+                current
+            }
         latestPreviewSnapshot = null
         if (existing.isEnabled) {
             mirrorUpdatedRuleToSystemIfEnabled(

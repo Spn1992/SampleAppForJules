@@ -1,0 +1,288 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveN1057ForwardRecentChatsSheetTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var db: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun resolver_ordersByRecencyExcludesOtpAndLockedVaultAndResolvesGroupMmsExcludingSelf() =
+        runTest {
+            seedRecentChatFixtures()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.loadThreadParticipants(2L) } returns listOf("+15559999999", "+15550000002", "+15550000003")
+            coEvery { threadRepo.loadThreadParticipants(1L) } returns listOf("+15550000001")
+            coEvery { threadRepo.loadThreadParticipants(4L) } returns listOf("+15550000004")
+
+            val simProvider = mockk<ActiveSimProvider>()
+            every { simProvider.getActiveSims() } returns
+                listOf(
+                    ActiveSimSlot(
+                        subscriptionId = 1,
+                        simSlotIndex = 0,
+                        carrierName = "Carrier",
+                        displayName = "SIM 1",
+                        phoneNumber = "+15559999999",
+                    ),
+                )
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.lookupBatchByPhoneNumbers(any()) } returns
+                mapOf(
+                    "+15550000001" to ContactSummary("Alice", "+15550000001"),
+                    "+15550000002" to ContactSummary("Bob", "+15550000002"),
+                    "+15550000003" to ContactSummary("Carol", "+15550000003"),
+                    "+15550000004" to ContactSummary("Secret Vault", "+15550000004"),
+                )
+
+            val lockedChats =
+                RecentForwardChatsResolver.loadRecentChats(
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    vaultedThreadLookupDao = db.vaultTrashDao(),
+                    isPrivateVaultLocked = true,
+                    telephonyThreadRepository = threadRepo,
+                    activeSimProvider = simProvider,
+                    contactsResolver = contacts,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(listOf(2L, 1L), lockedChats.map { it.threadId })
+            val groupChat = lockedChats.first()
+            assertTrue(groupChat.isGroup)
+            assertEquals(listOf("+15550000002", "+15550000003"), groupChat.recipientAddresses)
+            assertEquals("Bob, Carol", groupChat.displayLabel)
+
+            val unlockedChats =
+                RecentForwardChatsResolver.loadRecentChats(
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    vaultedThreadLookupDao = db.vaultTrashDao(),
+                    isPrivateVaultLocked = false,
+                    telephonyThreadRepository = threadRepo,
+                    activeSimProvider = simProvider,
+                    contactsResolver = contacts,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(listOf(2L, 4L, 1L), unlockedChats.map { it.threadId })
+        }
+
+    private suspend fun seedRecentChatFixtures() {
+        val baseTs = 1_760_000_000_000L
+        db.inboxThreadSummaryDao().upsertAll(
+            listOf(
+                summaryEntity(threadId = 1L, sender = "+15550000001", ts = baseTs + 100L),
+                summaryEntity(threadId = 2L, sender = "+15550000002", ts = baseTs + 300L, isMms = true),
+                summaryEntity(threadId = 3L, sender = "VM-OTPBK", ts = baseTs + 400L, isOtp = true),
+                summaryEntity(threadId = 4L, sender = "+15550000004", ts = baseTs + 200L),
+            ),
+        )
+        db.vaultTrashDao().upsertVaultedThread(
+            VaultedThreadEntity(
+                threadId = 4L,
+                normalizedAddressKey = "+15550000004",
+                lockedAtMillis = baseTs,
+            ),
+        )
+    }
+
+    @Test
+    fun resolver_handlesMissingContactsPermissionAndSearchesContactsFallback() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(summaryEntity(threadId = 10L, sender = "+15551112222", ts = baseTs)),
+            )
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            val simProvider = mockk<ActiveSimProvider>()
+            every { simProvider.getActiveSims() } returns emptyList()
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.lookupBatchByPhoneNumbers(any()) } throws SecurityException("READ_CONTACTS denied")
+            every { contacts.searchContacts("Dav", any()) } returns listOf(ContactSummary("David", "+15553334444"))
+
+            val chats =
+                RecentForwardChatsResolver.loadRecentChats(
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                    vaultedThreadLookupDao = db.vaultTrashDao(),
+                    isPrivateVaultLocked = true,
+                    telephonyThreadRepository = threadRepo,
+                    activeSimProvider = simProvider,
+                    contactsResolver = contacts,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(1, chats.size)
+            assertEquals("+15551112222", chats.single().displayLabel)
+
+            val contactFallback =
+                RecentForwardChatsResolver.searchAdditionalContacts(
+                    query = "Dav",
+                    existingChats = chats,
+                    contactsResolver = contacts,
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            assertEquals(1, contactFallback.size)
+            assertEquals("David", contactFallback.single().displayLabel)
+            assertEquals(listOf("+15553334444"), contactFallback.single().recipientAddresses)
+        }
+
+    @Test
+    fun forwardSheet_displaysGroupMmsAndNewMessageAndDispatchesSelectedRecipients() {
+        val recentChats =
+            listOf(
+                ForwardRecentChatItem(
+                    threadKey = "thread:1",
+                    threadId = 1L,
+                    recipientAddresses = listOf("+15550000001"),
+                    displayLabel = "Alice",
+                    subtitle = "+15550000001",
+                    isGroup = false,
+                    timestampEpochMs = 2_000L,
+                ),
+                ForwardRecentChatItem(
+                    threadKey = "thread:2",
+                    threadId = 2L,
+                    recipientAddresses = listOf("+15550000002", "+15550000003"),
+                    displayLabel = "Bob, Carol",
+                    subtitle = null,
+                    isGroup = true,
+                    timestampEpochMs = 3_000L,
+                ),
+            )
+        var selectedChat: ForwardRecentChatItem? = null
+        var forwardedBody: String? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationForwardBottomSheet(
+                    payload = PendingForwardPayload(body = "Forwarded hello", attachmentUris = emptyList()),
+                    onLoadRecentChats = { recentChats },
+                    onSearchContacts = { _, _ -> emptyList() },
+                    onSelectChat = { chat, payload ->
+                        selectedChat = chat
+                        forwardedBody = payload.body
+                    },
+                    onNewMessage = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.NEW_MESSAGE_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithText("Bob, Carol").assertIsDisplayed()
+
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.SEARCH_FIELD).performTextInput("Bob")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Bob, Carol").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("+15550000002", "+15550000003"), selectedChat?.recipientAddresses)
+        assertEquals("Forwarded hello", forwardedBody)
+    }
+
+    @Test
+    fun forwardSheet_newMessageButtonDispatchesPayloadForComposeFallback() {
+        var newMessagePayload: PendingForwardPayload? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationForwardBottomSheet(
+                    payload = PendingForwardPayload(body = "Share me", attachmentUris = listOf("content://mms/part/1")),
+                    onLoadRecentChats = { emptyList() },
+                    onSearchContacts = { _, _ -> emptyList() },
+                    onSelectChat = { _, _ -> },
+                    onNewMessage = { payload -> newMessagePayload = payload },
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ConversationForwardSheetTestTags.NEW_MESSAGE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("Share me", newMessagePayload?.body)
+        assertEquals(listOf("content://mms/part/1"), newMessagePayload?.attachmentUris)
+    }
+
+    private fun summaryEntity(
+        threadId: Long,
+        sender: String,
+        ts: Long,
+        isMms: Boolean = false,
+        isOtp: Boolean = false,
+    ): InboxThreadSummaryEntity =
+        InboxThreadSummaryEntity(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            latestMessageRowId = threadId * 10L,
+            latestMessageIsMms = isMms,
+            senderAddress = sender,
+            snippet = "Latest snippet",
+            timestampEpochMs = ts,
+            latestMessageIsRead = true,
+            subId = 1,
+            mmsDownloadState = "NOT_APPLICABLE",
+            unreadCount = 0,
+            isOtp = isOtp,
+            hasAutoPayNotice = false,
+            category = SmsCategory.PERSONAL.name,
+            updatedAtEpochMs = ts,
+        )
+}

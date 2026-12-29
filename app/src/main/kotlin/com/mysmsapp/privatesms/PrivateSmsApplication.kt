@@ -24,6 +24,9 @@ import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeLifecycleReconci
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
+import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
+import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
+import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CancellationException
@@ -32,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -90,6 +94,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var awayModeLifecycleReconciler: Lazy<AwayModeLifecycleReconciler>
 
+    @Inject
+    lateinit var blockingRepository: Lazy<BlockingRepository>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -112,6 +119,7 @@ class PrivateSmsApplication :
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val appLockObserverStarted = AtomicBoolean(false)
     private val inboxThreadsObserverStarted = AtomicBoolean(false)
+    private val blockingRulesObserverStarted = AtomicBoolean(false)
     private val previewPrivacyObserverStarted = AtomicBoolean(false)
 
     private val userUnlockedReceiver =
@@ -123,6 +131,7 @@ class PrivateSmsApplication :
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
                     startAppLockWidgetObserverIfNeeded()
                     startInboxThreadsWidgetObserverIfNeeded()
+                    startBlockingRulesWidgetObserverIfNeeded()
                     startPreviewPrivacyWidgetObserverIfNeeded()
                     applicationScope.launch(Dispatchers.IO) {
                         if (::onboardingStateStoreProvider.isInitialized) {
@@ -197,6 +206,7 @@ class PrivateSmsApplication :
             }
             startAppLockWidgetObserverIfNeeded()
             startInboxThreadsWidgetObserverIfNeeded()
+            startBlockingRulesWidgetObserverIfNeeded()
             startPreviewPrivacyWidgetObserverIfNeeded()
         }
         registerUserUnlockedHydrationReceiver()
@@ -271,6 +281,27 @@ class PrivateSmsApplication :
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
                 inboxThreadsObserverStarted.set(false)
+            }
+        }
+    }
+
+    private fun startBlockingRulesWidgetObserverIfNeeded() {
+        if (!::blockingRepository.isInitialized) return
+        if (!blockingRulesObserverStarted.compareAndSet(false, true)) return
+        applicationScope.launch {
+            runCatching {
+                val repo = blockingRepository.get()
+                collectBlockingRulesWidgetRefreshes(
+                    rulesFlow = repo.observeRules(),
+                    trustedSendersFlow = repo.observeTrustedSenders(),
+                    debounceMs = WIDGET_THREADS_DEBOUNCE_MS,
+                    onRefresh = {
+                        InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    },
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                blockingRulesObserverStarted.set(false)
             }
         }
     }
@@ -412,6 +443,50 @@ internal suspend fun collectInboxUnreadWidgetRefreshes(
 ) {
     threadsFlow
         .map(::projectWidgetUnreadSignature)
+        .distinctUntilChanged()
+        .drop(1)
+        .debounce(debounceMs)
+        .collect {
+            onRefresh()
+        }
+}
+
+internal data class WidgetBlockingStateSignature(
+    val enabledRules: List<Pair<BlockingRuleKind, String>>,
+    val trustedSenders: List<String>,
+)
+
+internal fun projectWidgetBlockingStateSignature(
+    rules: List<BlockRuleItem>,
+    trustedSenders: List<String>,
+): WidgetBlockingStateSignature =
+    WidgetBlockingStateSignature(
+        enabledRules =
+            rules
+                .asSequence()
+                .filter { it.isEnabled }
+                .map { it.kind to it.pattern.trim() }
+                .distinct()
+                .sortedWith(compareBy<Pair<BlockingRuleKind, String>> { it.first.ordinal }.thenBy { it.second })
+                .toList(),
+        trustedSenders =
+            trustedSenders
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+                .toList(),
+    )
+
+@OptIn(FlowPreview::class)
+internal suspend fun collectBlockingRulesWidgetRefreshes(
+    rulesFlow: Flow<List<BlockRuleItem>>,
+    trustedSendersFlow: Flow<List<String>>,
+    debounceMs: Long = WIDGET_THREADS_DEBOUNCE_MS,
+    onRefresh: () -> Unit,
+) {
+    combine(rulesFlow, trustedSendersFlow, ::projectWidgetBlockingStateSignature)
         .distinctUntilChanged()
         .drop(1)
         .debounce(debounceMs)
