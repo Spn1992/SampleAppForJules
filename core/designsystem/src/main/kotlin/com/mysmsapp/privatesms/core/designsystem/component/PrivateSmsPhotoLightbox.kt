@@ -795,10 +795,6 @@ private fun PhotoLightboxTopBar(
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val fontScale = LocalDensity.current.fontScale
 
-    LaunchedEffect(Unit) {
-        runCatching { closeButtonFocusRequester.requestFocus() }.let {}
-    }
-
     BoxWithConstraints(
         modifier =
             modifier
@@ -807,6 +803,9 @@ private fun PhotoLightboxTopBar(
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
+        LaunchedEffect(Unit) {
+            runCatching { closeButtonFocusRequester.requestFocus() }.let {}
+        }
         val reflow =
             actions != null &&
                 shouldReflowAdaptiveLayout(
