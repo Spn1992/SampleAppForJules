@@ -191,7 +191,7 @@ class ConversationInlineScheduleTest {
         // Verify Stitch ScheduleSendBottomSheet contents
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).assertIsDisplayed()
         composeRule.onNodeWithText("Schedule send").assertIsDisplayed()
-        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.presetLaterToday).assertIsDisplayed()
+        composeRule.onNodeWithText("Later today").assertIsDisplayed()
         composeRule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing enabled · Works after reboot").assertIsDisplayed()
