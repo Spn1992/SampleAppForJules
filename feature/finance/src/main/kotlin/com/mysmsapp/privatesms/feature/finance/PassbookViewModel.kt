@@ -8786,17 +8786,28 @@ class PassbookViewModel(
         customSmsDiagnosticsJob =
             viewModelScope.launch {
                 _uiState.update { it.copy(isLoadingCustomSmsDiagnostics = true) }
+                val repo = repository
+                val isPreSortedDescending = repo != null
                 val messages =
                     withContext(ioDispatcher) {
-                        repository?.getAllMessagesSnapshot() ?: _uiState.value.messages
+                        repo?.getRecentMessagesSnapshot(PassbookLedgerEngine.DEFAULT_UNCAPTURED_SCAN_WINDOW)
+                            ?: _uiState.value.messages
                     }
                 val (groups, recentSms) =
                     withContext(defaultDispatcher) {
-                        val uncaptured = engine.findUncapturedSenderGroups(messages)
+                        val uncaptured =
+                            engine.findUncapturedSenderGroups(
+                                messages = messages,
+                                isPreSortedDescending = isPreSortedDescending,
+                            )
                         val recent =
-                            messages
-                                .sortedByDescending { it.timestampEpochMillis }
-                                .take(MAX_RECENT_LOCAL_SMS_FOR_TESTER)
+                            if (isPreSortedDescending) {
+                                messages.take(MAX_RECENT_LOCAL_SMS_FOR_TESTER)
+                            } else {
+                                messages
+                                    .sortedByDescending { it.timestampEpochMillis }
+                                    .take(MAX_RECENT_LOCAL_SMS_FOR_TESTER)
+                            }
                         uncaptured to recent
                     }
                 if (!_uiState.value.isFinanceLocked) {

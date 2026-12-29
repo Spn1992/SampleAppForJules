@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -28,6 +29,7 @@ import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,6 +96,11 @@ class ScopedInboxRepository(
             otpExtractor = otpExtractor,
         ),
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val vaultMembershipResolver: VaultMembershipResolver =
+        VaultMembershipResolver(
+            vaultTrashDao = database.vaultTrashDao(),
+            appMetadataDao = database.appMetadataDao(),
+        ),
 ) {
     private val passbookDeltaCoordinator =
         PassbookIncrementalDeltaCoordinator(
@@ -1113,40 +1120,42 @@ class ScopedInboxRepository(
      * toggled, or deleted so matching historical local SMS backfill automatically while
      * preserving non-overridable TRAI `-P`, phishing, and OTP guards.
      */
-    suspend fun rebuildPassbookForCustomRules(nowEpochMs: Long = System.currentTimeMillis()) {
-        val enabledRules = database.customSmsParserRuleDao().getEnabledSnapshot().map { it.toDomain() }
+    suspend fun rebuildPassbookForCustomRules(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        preSyncedEnabledRules: List<CustomSmsParserRule>? = null,
+    ) {
+        val enabledRules =
+            preSyncedEnabledRules
+                ?: database.customSmsParserRuleDao().getEnabledSnapshot().map { it.toDomain() }
         passbookLedgerEngine.setCustomSmsRules(enabledRules)
         rebuildPassbookDerivedLedger(nowEpochMs)
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadVaultSnapshotOrFailClosed(): VaultMembershipSnapshot? =
+        try {
+            vaultMembershipResolver.loadSnapshot()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
+
     private suspend fun rebuildPassbookDerivedLedger(nowEpochMs: Long) {
         passbookRepository.pruneHiddenSuppressedMessages()
-        val financialMessages = passbookRepository.getFinancialEligibleMessagesSnapshot()
-        val combinedMessages =
-            if (passbookLedgerEngine.hasActiveCustomSmsRules()) {
-                val byId = LinkedHashMap<String, PassbookSmsRecord>(financialMessages.size)
-                for (msg in financialMessages) {
-                    byId[msg.smsId] = msg
-                }
-                for (msg in passbookRepository.getAllMessagesSnapshot()) {
-                    if (msg.smsId !in byId && passbookLedgerEngine.matchesAnyCustomSmsRuleSender(msg.senderAddress)) {
-                        byId[msg.smsId] = msg
-                    }
-                }
-                byId.values.toList()
-            } else {
-                financialMessages
-            }
+        val vaultSnapshot = loadVaultSnapshotOrFailClosed()
+        val inputs = loadPassbookRebuildInputs(vaultSnapshot)
         val overrides = passbookRepository.getUserOverridesSnapshot()
         val persistedAccounts = passbookRepository.getAccountsSnapshot()
-        val referenceTime = combinedMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
+        val referenceTime = inputs.messages.maxOfOrNull { it.timestampEpochMillis } ?: nowEpochMs
         val summary =
             passbookLedgerEngine.processCorpus(
-                messages = combinedMessages,
+                messages = inputs.messages,
                 userOverrides = overrides,
                 referenceTimeEpochMillis = referenceTime,
-                alreadyGated = !passbookLedgerEngine.hasActiveCustomSmsRules(),
+                alreadyGated = inputs.alreadyGated,
                 persistedAccounts = persistedAccounts,
+                alreadyGatedSmsIds = inputs.alreadyGatedSmsIds,
             )
         passbookRepository.persistDerivedLedgerOnly(
             summary = summary,
@@ -1155,6 +1164,78 @@ class ScopedInboxRepository(
             pruneHiddenSuppressed = false,
         )
     }
+
+    private data class PassbookRebuildInputs(
+        val messages: List<PassbookSmsRecord>,
+        val alreadyGated: Boolean,
+        val alreadyGatedSmsIds: Set<String>,
+    )
+
+    private suspend fun loadPassbookRebuildInputs(vaultSnapshot: VaultMembershipSnapshot?): PassbookRebuildInputs {
+        if (vaultSnapshot == null) {
+            return PassbookRebuildInputs(
+                messages = emptyList(),
+                alreadyGated = true,
+                alreadyGatedSmsIds = emptySet(),
+            )
+        }
+        val financialMessages =
+            passbookRepository
+                .getFinancialEligibleMessagesSnapshot()
+                .filterNot { isVaultedSender(it.senderAddress, vaultSnapshot) }
+        if (!passbookLedgerEngine.hasActiveCustomSmsRules()) {
+            return PassbookRebuildInputs(
+                messages = financialMessages,
+                alreadyGated = true,
+                alreadyGatedSmsIds = emptySet(),
+            )
+        }
+        val byId = LinkedHashMap<String, PassbookSmsRecord>(financialMessages.size)
+        val gatedIds = HashSet<String>(financialMessages.size)
+        for (msg in financialMessages) {
+            byId[msg.smsId] = msg
+            gatedIds.add(msg.smsId)
+        }
+        appendCustomRuleMatchedMessages(byId, vaultSnapshot)
+        return PassbookRebuildInputs(
+            messages = byId.values.toList(),
+            alreadyGated = false,
+            alreadyGatedSmsIds = gatedIds,
+        )
+    }
+
+    private suspend fun appendCustomRuleMatchedMessages(
+        byId: LinkedHashMap<String, PassbookSmsRecord>,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ) {
+        val matchedSenders =
+            passbookRepository
+                .getDistinctSenderAddresses()
+                .filter { sender ->
+                    !isVaultedSender(sender, vaultSnapshot) &&
+                        passbookLedgerEngine.matchesAnyCustomSmsRuleSender(sender)
+                }
+        if (matchedSenders.isEmpty()) return
+        for (msg in passbookRepository.getMessagesBySenders(matchedSenders)) {
+            if (isEligibleCustomRuleCandidate(msg, byId, vaultSnapshot)) {
+                byId[msg.smsId] = msg
+            }
+        }
+    }
+
+    private fun isVaultedSender(
+        senderAddress: String,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): Boolean = !vaultSnapshot.isEmpty && vaultSnapshot.isVaulted(threadId = null, address = senderAddress)
+
+    private fun isEligibleCustomRuleCandidate(
+        msg: PassbookSmsRecord,
+        byId: Map<String, PassbookSmsRecord>,
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): Boolean =
+        msg.smsId !in byId &&
+            !isVaultedSender(msg.senderAddress, vaultSnapshot) &&
+            passbookLedgerEngine.matchesAnyCustomSmsRuleSender(msg.senderAddress)
 
     private suspend fun rematerializeByWinningRuleIds(
         winningRuleIds: Set<String>,

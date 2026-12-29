@@ -247,6 +247,11 @@ class WaveN1061SettingsParserTesterFinanceLockTest {
 
         return object : PassbookDao by unsupportedDelegate {
             override suspend fun getAllMessagesSnapshot(): List<SmsMessageMetaEntity> = onGetAllMessagesSnapshot()
+
+            override suspend fun getRecentMessagesSnapshot(limit: Int): List<SmsMessageMetaEntity> =
+                onGetAllMessagesSnapshot()
+                    .sortedByDescending { it.timestampEpochMillis }
+                    .take(limit)
         }
     }
 
