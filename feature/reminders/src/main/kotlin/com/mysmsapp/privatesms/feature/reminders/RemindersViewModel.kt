@@ -34,7 +34,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsPermissionRefreshTracker
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
-import com.mysmsapp.privatesms.core.telephony.resolveDisplayNameCached
+import com.mysmsapp.privatesms.core.telephony.resolveDisplayNamesBatchCached
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
@@ -1388,48 +1388,50 @@ private fun mapNeedsAttentionMessages(
     vaultMembershipSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     isVaultLocked: Boolean = true,
 ) = run {
-    val emissionContactCache = HashMap<String, String?>()
     val visibleMessages =
         if (isVaultLocked && !vaultMembershipSnapshot.isEmpty) {
             ScheduledMessageVaultMatcher.filterNonVaulted(messages, vaultMembershipSnapshot)
         } else {
             messages
         }
-    visibleMessages
-        .filter {
+    val attentionMessages =
+        visibleMessages.filter {
             it.message.state == ScheduledMessageState.NEEDS_ATTENTION.name ||
                 it.message.state == ScheduledMessageState.FAILED.name
-        }.map { bundle ->
-            val resolvedDisplayName =
-                contactsResolver.resolveDisplayNameCached(
-                    address = bundle.message.recipientAddress,
-                    displayNameCache = contactDisplayNameCache,
-                    emissionCache = emissionContactCache,
-                ) ?: bundle.message.recipientDisplayName
-            NeedsAttentionMessageCardMapper.map(
-                input =
-                    NeedsAttentionMessageInput(
-                        scheduleUuid = bundle.message.scheduleUuid,
-                        recipientDisplayName = resolvedDisplayName,
-                        recipientAddress = bundle.message.recipientAddress,
-                        simLabel = bundle.message.simLabel,
-                        scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
-                        isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
-                        parts =
-                            bundle.orderedParts.map { part ->
-                                ScheduledMessagePartStatusInput(
-                                    partIndex = part.partIndex,
-                                    stateName = part.state,
-                                    completedAtEpochMillis = part.completedAtEpochMillis,
-                                    failureReason = part.failureReason,
-                                )
-                            },
-                    ),
-                formatDateTime = TelephonyTimeFormatters::formatDateTime,
-                formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
-                fallbackOnBlankFailureReason = false,
-            )
         }
+    val resolvedDisplayNames =
+        contactsResolver.resolveDisplayNamesBatchCached(
+            addresses = attentionMessages.map { it.message.recipientAddress },
+            displayNameCache = contactDisplayNameCache,
+        )
+    attentionMessages.map { bundle ->
+        val resolvedDisplayName =
+            resolvedDisplayNames[bundle.message.recipientAddress.trim()]
+                ?: bundle.message.recipientDisplayName
+        NeedsAttentionMessageCardMapper.map(
+            input =
+                NeedsAttentionMessageInput(
+                    scheduleUuid = bundle.message.scheduleUuid,
+                    recipientDisplayName = resolvedDisplayName,
+                    recipientAddress = bundle.message.recipientAddress,
+                    simLabel = bundle.message.simLabel,
+                    scheduledForEpochMillis = bundle.message.scheduledForEpochMillis,
+                    isUnicode = SmsSegmentSplitter.isUnicodeUcs2(bundle.message.bodyText),
+                    parts =
+                        bundle.orderedParts.map { part ->
+                            ScheduledMessagePartStatusInput(
+                                partIndex = part.partIndex,
+                                stateName = part.state,
+                                completedAtEpochMillis = part.completedAtEpochMillis,
+                                failureReason = part.failureReason,
+                            )
+                        },
+                ),
+            formatDateTime = TelephonyTimeFormatters::formatDateTime,
+            formatTimeOnly = TelephonyTimeFormatters::formatTimeOnly,
+            fallbackOnBlankFailureReason = false,
+        )
+    }
 }
 
 private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
