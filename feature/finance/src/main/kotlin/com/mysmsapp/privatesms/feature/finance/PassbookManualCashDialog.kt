@@ -4,7 +4,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,10 +27,13 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -440,7 +442,7 @@ internal fun PassbookManualCashEditorSheet(
         deleteButtonTestTag = PassbookManualCashTestTags.DELETE_BUTTON,
         onDeleteClick = { showDeleteConfirm = true },
     ) {
-        ManualCashDirectionSelector(
+        PassbookManualDirectionSelector(
             selectedDirection = selectedDirection,
             onSelectDirection = { next ->
                 selectedDirection = next
@@ -474,10 +476,10 @@ internal fun PassbookManualCashEditorSheet(
                 onClick = { activePickerTarget = ManualEntryAccountPickerTarget.TRANSFER_DESTINATION },
             )
             if (showSameAccountError) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_cash_same_account_error),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    tone = AccessibleInlineStatusTone.Error,
                     modifier = Modifier.testTag(PassbookManualCashTestTags.SAME_ACCOUNT_ERROR),
                 )
             }
@@ -661,57 +663,6 @@ internal fun PassbookManualCashEditorSheet(
 }
 
 @Composable
-internal fun ManualCashDirectionSelector(
-    selectedDirection: TransactionDirection,
-    onSelectDirection: (TransactionDirection) -> Unit,
-    expenseChipTestTag: String,
-    incomeChipTestTag: String,
-    transferChipTestTag: String = PassbookManualCashTestTags.DIRECTION_TRANSFER_CHIP,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SectionHeader(
-            title = stringResource(R.string.passbook_cash_direction_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PrivateSmsFilterChip(
-                selected = selectedDirection == TransactionDirection.DEBIT,
-                onClick = { onSelectDirection(TransactionDirection.DEBIT) },
-                label = { Text(stringResource(R.string.passbook_cash_direction_expense)) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(expenseChipTestTag),
-            )
-            PrivateSmsFilterChip(
-                selected = selectedDirection == TransactionDirection.CREDIT,
-                onClick = { onSelectDirection(TransactionDirection.CREDIT) },
-                label = { Text(stringResource(R.string.passbook_cash_direction_income)) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(incomeChipTestTag),
-            )
-            PrivateSmsFilterChip(
-                selected = selectedDirection == TransactionDirection.NEUTRAL,
-                onClick = { onSelectDirection(TransactionDirection.NEUTRAL) },
-                label = { Text(stringResource(R.string.passbook_cash_direction_transfer)) },
-                role = Role.RadioButton,
-                modifier = Modifier.testTag(transferChipTestTag),
-            )
-        }
-    }
-}
-
-@Composable
 private fun ManualEntryAccountSelectorRow(
     label: String,
     selectedLabel: String,
@@ -733,6 +684,7 @@ private fun ManualEntryAccountSelectorRow(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "$label: $selectedLabel" }
                     .testTag(buttonTestTag),
         ) {
             Text(selectedLabel)

@@ -3,6 +3,11 @@ package com.mysmsapp.privatesms.feature.finance
 import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -15,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -513,5 +519,93 @@ class WaveN982ManualAccountTransferTest {
         composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(sampleBankAccount.accountId)).assertIsDisplayed()
         composeRule.onNodeWithText("Primary Salary Bank").assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(sampleFixedDeposit.accountId)).assertIsDisplayed()
+    }
+
+    @Test
+    fun editorSheet_accountSelectorsExposeLabeledContentDescriptionAndPoliteSameAccountError() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookManualCashEditorSheet(
+                    existingExpense = null,
+                    defaultEpochMillis = 1_765_500_000_000L,
+                    availableAccounts = listOf(sampleBankAccount),
+                    manualAccounts = listOf(sampleFixedDeposit),
+                    onDismiss = {},
+                    onSave = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val accountNode = composeRule.onNodeWithTag(PassbookManualCashTestTags.ACCOUNT_PICKER_BUTTON).fetchSemanticsNode()
+        assertEquals(
+            listOf("Account: $MANUAL_CASH_DISPLAY_NAME"),
+            accountNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertNull(accountNode.config.getOrNull(SemanticsProperties.StateDescription))
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DIALOG_SHEET).fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DIRECTION_TRANSFER_CHIP).performClick()
+        composeRule.waitForIdle()
+
+        val sourceNode = composeRule.onNodeWithTag(PassbookManualCashTestTags.SOURCE_ACCOUNT_PICKER_BUTTON).fetchSemanticsNode()
+        assertEquals(
+            listOf("From account: $MANUAL_CASH_DISPLAY_NAME"),
+            sourceNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertNull(sourceNode.config.getOrNull(SemanticsProperties.StateDescription))
+
+        val destNode = composeRule.onNodeWithTag(PassbookManualCashTestTags.DESTINATION_ACCOUNT_PICKER_BUTTON).fetchSemanticsNode()
+        assertEquals(
+            listOf("To account: ${sampleBankAccount.displayName}"),
+            destNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertNull(destNode.config.getOrNull(SemanticsProperties.StateDescription))
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DIALOG_SHEET).fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
+
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DESTINATION_ACCOUNT_PICKER_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.accountPickerOption(MANUAL_CASH_ACCOUNT_ID)).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookManualCashTestTags.SAME_ACCOUNT_ERROR)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun editorSheet_transferDestinationPlaceholderExposesFieldLabelInContentDescription() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookManualCashEditorSheet(
+                    existingExpense = null,
+                    defaultEpochMillis = 1_765_500_000_000L,
+                    availableAccounts = emptyList(),
+                    manualAccounts = emptyList(),
+                    onDismiss = {},
+                    onSave = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DIRECTION_TRANSFER_CHIP).performClick()
+        composeRule.waitForIdle()
+
+        val destNode =
+            composeRule
+                .onNodeWithTag(PassbookManualCashTestTags.DESTINATION_ACCOUNT_PICKER_BUTTON)
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("To account: Select account"),
+            destNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertNull(destNode.config.getOrNull(SemanticsProperties.StateDescription))
+        composeRule
+            .onNodeWithTag(PassbookManualCashTestTags.DIALOG_SHEET)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
     }
 }
