@@ -13,7 +13,6 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -315,7 +314,6 @@ class BackupArchiveNdjsonCodecTest {
             }
 
         assertEquals(0, result.prunedBlobCount)
-        assertNull(result.confirmedReferencedBlobShas)
         assertTrue(
             gateway.blobExists(treeUri, orphanBlobSha),
             "Orphan blob must not be pruned when a retained archive fails bounded NDJSON parsing",

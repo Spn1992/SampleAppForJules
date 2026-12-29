@@ -4,6 +4,8 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.YearMonth
@@ -90,6 +92,7 @@ data class PassbookBudgetConfig(
     val dismissedYearMonth: String? = null,
     val rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
     val rolloverStartYearMonth: String? = null,
+    val warningThresholdPercent: Int = PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT,
 ) {
     val isMonthOverride: Boolean
         get() = yearMonth.isNotBlank()
@@ -140,6 +143,7 @@ data class PassbookBudgetProgress(
     val rolloverStartYearMonth: String? = null,
     val merchantKey: String? = null,
     val merchantLabel: String? = null,
+    val warningThresholdPercent: Int = PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT,
 )
 
 /**
@@ -158,6 +162,7 @@ data class PassbookBudgetAlertBanner(
     val categoryLabel: String? = category?.label,
     val merchantKey: String? = null,
     val merchantLabel: String? = null,
+    val warningThresholdPercent: Int = PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT,
 )
 
 /**
@@ -180,21 +185,52 @@ data class PassbookBudgetSummary(
     val categoryProgresses: List<PassbookBudgetProgress> = emptyList(),
     val activeAlerts: List<PassbookBudgetAlertBanner> = emptyList(),
     val merchantProgresses: List<PassbookBudgetProgress> = emptyList(),
+    val monthlyIncomePaise: Long = 0L,
+    val totalCategoryBudgetedPaise: Long = 0L,
+    val leftToBudgetPaise: Long = 0L,
+    val isOverAllocated: Boolean = false,
 ) {
     val hasAnyBudget: Boolean
         get() = overallProgress != null || categoryProgresses.isNotEmpty() || merchantProgresses.isNotEmpty()
 }
 
 /**
- * Pure deterministic calculator for monthly spend budgets, rupee-to-paise parsing, and
- * 80% / 100% alert threshold evaluation.
+ * Pure deterministic calculator for monthly spend budgets, rupee-to-paise parsing, income
+ * allocation, and configurable warning / 100% alert threshold evaluation.
  */
 @Suppress("TooManyFunctions")
 object PassbookBudgetCalculator {
-    private const val WARNING_THRESHOLD_PERCENT = 80L
+    const val DEFAULT_WARNING_THRESHOLD_PERCENT: Int = 80
+    const val MIN_WARNING_THRESHOLD_PERCENT: Int = 10
+    const val MAX_WARNING_THRESHOLD_PERCENT: Int = 99
+    val PRESET_WARNING_THRESHOLD_PERCENTS: List<Int> = listOf(70, 80, 90)
     private const val EXCEEDED_THRESHOLD_PERCENT = 100L
     private const val MAX_RUPEES_PAISE = 99_999_999_999_00L // ₹999 crore safety cap
     const val MAX_ROLLOVER_LOOKBACK_CYCLES: Long = 12L
+
+    fun normalizeWarningThresholdPercent(raw: Int?): Int =
+        raw?.takeIf { it in MIN_WARNING_THRESHOLD_PERCENT..MAX_WARNING_THRESHOLD_PERCENT }
+            ?: DEFAULT_WARNING_THRESHOLD_PERCENT
+
+    /**
+     * Computes settled monthly INR income in paise using [FinancialTransaction.countsTowardMonthlyIncome]
+     * (via [countsTowardPassbookIncome] to exclude refund/reversal credits).
+     */
+    fun computeMonthlyIncomePaise(
+        transactions: List<FinancialTransaction>,
+        excludedIncomeSmsIds: Set<String> = emptySet(),
+        linkedRefundTransactionIds: Set<String> = emptySet(),
+    ): Long =
+        transactions
+            .asSequence()
+            .filter { txn ->
+                txn.isInr &&
+                    countsTowardPassbookIncome(
+                        transaction = txn,
+                        excludedIncomeSmsIds = excludedIncomeSmsIds,
+                        linkedRefundTransactionIds = linkedRefundTransactionIds,
+                    )
+            }.sumOf { it.amountPaise }
 
     /**
      * Parses a user-entered currency amount string (e.g. `"15000"`, `"15,000.50"`, `"₹5,000"`,
@@ -298,11 +334,13 @@ object PassbookBudgetCalculator {
     fun computeAlertLevel(
         spentPaise: Long,
         limitPaise: Long,
+        warningThresholdPercent: Int = DEFAULT_WARNING_THRESHOLD_PERCENT,
     ): BudgetAlertLevel {
         if (limitPaise <= 0L || spentPaise <= 0L) return BudgetAlertLevel.NORMAL
+        val normalizedWarningThreshold = normalizeWarningThresholdPercent(warningThresholdPercent).toLong()
         return when {
             spentPaise >= limitPaise -> BudgetAlertLevel.EXCEEDED_100
-            spentPaise * EXCEEDED_THRESHOLD_PERCENT >= limitPaise * WARNING_THRESHOLD_PERCENT ->
+            spentPaise * EXCEEDED_THRESHOLD_PERCENT >= limitPaise * normalizedWarningThreshold ->
                 BudgetAlertLevel.WARNING_80
             else -> BudgetAlertLevel.NORMAL
         }
@@ -354,9 +392,18 @@ object PassbookBudgetCalculator {
         loadedLookbackMonths: Set<YearMonth>? = null,
         merchantTotalsByKeyPaise: Map<String, Long> = emptyMap(),
         merchantDisplayNamesByKey: Map<String, String> = emptyMap(),
+        monthlyIncomePaise: Long = 0L,
+        warningThresholdsByScope: Map<String, Int> = emptyMap(),
     ): PassbookBudgetSummary {
+        val sanitizedIncomePaise = max(0L, monthlyIncomePaise)
         if (budgets.isEmpty()) {
-            return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
+            return PassbookBudgetSummary(
+                activeYearMonth = activeYearMonth,
+                monthlyIncomePaise = sanitizedIncomePaise,
+                totalCategoryBudgetedPaise = 0L,
+                leftToBudgetPaise = sanitizedIncomePaise,
+                isOverAllocated = false,
+            )
         }
         val customById = customCategories.associateBy { it.id }
         val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
@@ -377,6 +424,7 @@ object PassbookBudgetCalculator {
                     spentPaise = max(0L, netSpendPaise),
                     resolvedCategoryLabel = null,
                     carriedOverPaise = carriedOverPaise,
+                    warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
                 )
             }
 
@@ -409,6 +457,7 @@ object PassbookBudgetCalculator {
                         spentPaise = spent,
                         resolvedCategoryLabel = label,
                         carriedOverPaise = carriedOverPaise,
+                        warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
                     )
                 }.sortedWith(
                     compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
@@ -424,6 +473,7 @@ object PassbookBudgetCalculator {
                 loadedLookbackMonths = loadedLookbackMonths,
                 merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
                 merchantDisplayNamesByKey = merchantDisplayNamesByKey,
+                warningThresholdsByScope = warningThresholdsByScope,
             )
 
         val activeAlerts =
@@ -437,13 +487,52 @@ object PassbookBudgetCalculator {
                 }
             }
 
+        val allocation = computeAllocationSnapshot(sanitizedIncomePaise, categoryProgresses)
+
         return PassbookBudgetSummary(
             activeYearMonth = activeYearMonth,
             overallProgress = overallProgress,
             categoryProgresses = categoryProgresses,
             activeAlerts = activeAlerts,
             merchantProgresses = merchantProgresses,
+            monthlyIncomePaise = sanitizedIncomePaise,
+            totalCategoryBudgetedPaise = allocation.totalCategoryBudgetedPaise,
+            leftToBudgetPaise = allocation.leftToBudgetPaise,
+            isOverAllocated = allocation.isOverAllocated,
         )
+    }
+
+    private data class AllocationSnapshot(
+        val totalCategoryBudgetedPaise: Long,
+        val leftToBudgetPaise: Long,
+        val isOverAllocated: Boolean,
+    )
+
+    private fun computeAllocationSnapshot(
+        sanitizedIncomePaise: Long,
+        categoryProgresses: List<PassbookBudgetProgress>,
+    ): AllocationSnapshot {
+        val totalCategoryBudgetedPaise = categoryProgresses.sumOf { it.limitPaise }
+        val leftToBudgetPaise =
+            if (sanitizedIncomePaise > 0L) {
+                sanitizedIncomePaise - totalCategoryBudgetedPaise
+            } else {
+                0L
+            }
+        return AllocationSnapshot(
+            totalCategoryBudgetedPaise = totalCategoryBudgetedPaise,
+            leftToBudgetPaise = leftToBudgetPaise,
+            isOverAllocated = sanitizedIncomePaise > 0L && leftToBudgetPaise < 0L,
+        )
+    }
+
+    private fun resolveWarningThresholdPercent(
+        config: PassbookBudgetConfig,
+        warningThresholdsByScope: Map<String, Int>,
+    ): Int {
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(config.scopeKey)
+        val configured = warningThresholdsByScope[canonicalScopeKey] ?: warningThresholdsByScope[config.scopeKey]
+        return normalizeWarningThresholdPercent(configured ?: config.warningThresholdPercent)
     }
 
     @Suppress("LongParameterList")
@@ -455,6 +544,7 @@ object PassbookBudgetCalculator {
         loadedLookbackMonths: Set<YearMonth>?,
         merchantTotalsByKeyPaise: Map<String, Long>,
         merchantDisplayNamesByKey: Map<String, String>,
+        warningThresholdsByScope: Map<String, Int> = emptyMap(),
     ): List<PassbookBudgetProgress> =
         effectiveByScope.values
             .asSequence()
@@ -480,6 +570,7 @@ object PassbookBudgetCalculator {
                     resolvedCategoryLabel = null,
                     carriedOverPaise = carriedOverPaise,
                     resolvedMerchantLabel = resolvedMerchantLabel,
+                    warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
                 )
             }.sortedWith(
                 compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
@@ -600,7 +691,9 @@ object PassbookBudgetCalculator {
         resolvedCategoryLabel: String?,
         carriedOverPaise: Long = 0L,
         resolvedMerchantLabel: String? = null,
+        warningThresholdPercent: Int = DEFAULT_WARNING_THRESHOLD_PERCENT,
     ): PassbookBudgetProgress {
+        val normalizedWarningThreshold = normalizeWarningThresholdPercent(warningThresholdPercent)
         val baseLimit = config.limitPaise
         val effectiveLimit = max(0L, baseLimit + carriedOverPaise)
         val remaining = max(0L, effectiveLimit - spentPaise)
@@ -622,7 +715,11 @@ object PassbookBudgetCalculator {
             if (deficitConsumedBudget && spentPaise > 0L) {
                 BudgetAlertLevel.EXCEEDED_100
             } else {
-                computeAlertLevel(spentPaise = spentPaise, limitPaise = effectiveLimit)
+                computeAlertLevel(
+                    spentPaise = spentPaise,
+                    limitPaise = effectiveLimit,
+                    warningThresholdPercent = normalizedWarningThreshold,
+                )
             }
         val isDismissed = isAlertDismissedForMonth(config, activeYearMonth, alertLevel)
         return PassbookBudgetProgress(
@@ -647,6 +744,7 @@ object PassbookBudgetCalculator {
             rolloverStartYearMonth = config.rolloverStartYearMonth,
             merchantKey = config.merchantKey,
             merchantLabel = resolvedMerchantLabel,
+            warningThresholdPercent = normalizedWarningThreshold,
         )
     }
 
@@ -684,17 +782,55 @@ object PassbookBudgetCalculator {
             categoryLabel = categoryLabel,
             merchantKey = merchantKey,
             merchantLabel = merchantLabel,
+            warningThresholdPercent = warningThresholdPercent,
         )
     }
 }
 
 /**
  * SQLCipher `app_metadata` keys and deterministic deduplication/escalation rules for proactive
- * Passbook monthly budget threshold notifications (`WARNING_80` -> `EXCEEDED_100`).
+ * Passbook monthly budget threshold notifications (`WARNING_80` -> `EXCEEDED_100`) and per-scope
+ * custom warning thresholds.
  */
 object PassbookBudgetAlertKeys {
     const val NOTIFICATIONS_ENABLED: String = "passbook_budget_alert_notifications_enabled"
     const val NOTIFIED_LEVEL_PREFIX: String = "passbook_budget_alert_notified:"
+    const val WARNING_THRESHOLDS_BY_SCOPE: String = "passbook_budget_warning_thresholds_v1"
+
+    fun encodeWarningThresholds(thresholds: Map<String, Int>): String {
+        val json = JSONObject()
+        for ((scopeKey, percent) in thresholds) {
+            if (scopeKey.isBlank()) continue
+            val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
+            if (percent in
+                PassbookBudgetCalculator.MIN_WARNING_THRESHOLD_PERCENT..PassbookBudgetCalculator.MAX_WARNING_THRESHOLD_PERCENT &&
+                percent != PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT
+            ) {
+                json.put(canonicalScopeKey, percent)
+            }
+        }
+        return json.toString()
+    }
+
+    fun decodeWarningThresholds(raw: String?): Map<String, Int> {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+        val json = runCatching { JSONObject(trimmed) }.getOrNull() ?: return emptyMap()
+        val result = LinkedHashMap<String, Int>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val rawKey = keys.next()
+            if (rawKey.isBlank()) continue
+            val value = json.optInt(rawKey, -1)
+            if (value in
+                PassbookBudgetCalculator.MIN_WARNING_THRESHOLD_PERCENT..PassbookBudgetCalculator.MAX_WARNING_THRESHOLD_PERCENT &&
+                value != PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT
+            ) {
+                val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(rawKey)
+                result[canonicalScopeKey] = value
+            }
+        }
+        return result
+    }
 
     fun isNotificationsEnabled(persistedRaw: String?): Boolean = !persistedRaw?.trim().equals("false", ignoreCase = true)
 

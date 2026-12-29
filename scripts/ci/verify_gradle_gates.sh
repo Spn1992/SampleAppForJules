@@ -21,7 +21,7 @@ set -euo pipefail
 #   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --pr --skip-roborazzi --max-workers=2
-#   ./scripts/ci/verify_gradle_gates.sh --stage test --shard app-and-core --pr --skip-roborazzi --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage test --shard app-standard --pr --skip-roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
@@ -78,7 +78,8 @@ Options:
   --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs;
                     can also be enabled via SKIP_ROBORAZZI=true).
   --shard NAME      Run only the named unit-test shard during --stage test (can also be set
-                    via UNIT_TEST_SHARD). Valid shards: app-and-core, backup-standard,
+                    via UNIT_TEST_SHARD). Valid shards: app-standard,
+                    app-offline-and-features, backup-standard,
                     backup-offline-and-security, settings-and-features, finance-and-design,
                     telephony-and-messaging.
 
@@ -127,7 +128,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --shard)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --shard (expected app-and-core, backup-standard, backup-offline-and-security, settings-and-features, finance-and-design, or telephony-and-messaging)" >&2
+        echo "Missing value for --shard (expected app-standard, app-offline-and-features, backup-standard, backup-offline-and-security, settings-and-features, finance-and-design, or telephony-and-messaging)" >&2
         exit 2
       fi
       UNIT_TEST_SHARD="$2"
@@ -262,11 +263,12 @@ PR_UNIT_TEST_TASKS=(
 )
 
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
-# Heavy modules (:app, :feature:backup with bounded fork batching split across standard/offline flavor shards,
+# Heavy modules (:app and :feature:backup split across standard/offline flavor shards,
 # :feature:settings, :feature:finance, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
 # runs only on telephony-and-messaging.
 UNIT_TEST_SHARD_NAMES=(
-  app-and-core
+  app-standard
+  app-offline-and-features
   backup-standard
   backup-offline-and-security
   settings-and-features
@@ -274,12 +276,16 @@ UNIT_TEST_SHARD_NAMES=(
   telephony-and-messaging
 )
 
-UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
+UNIT_TEST_SHARD_APP_STANDARD_MODULES=(
   :app
   :core:common
   :core:logging
   :core:model
   :domain
+)
+
+UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES=(
+  :app
   :feature:blocking
   :feature:offers
 )
@@ -337,8 +343,11 @@ resolve_shard_unit_test_tasks() {
   local -a modules=()
 
   case "$shard" in
-    app-and-core)
-      modules=("${UNIT_TEST_SHARD_APP_AND_CORE_MODULES[@]}")
+    app-standard)
+      modules=("${UNIT_TEST_SHARD_APP_STANDARD_MODULES[@]}")
+      ;;
+    app-offline-and-features)
+      modules=("${UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES[@]}")
       ;;
     backup-standard)
       modules=("${UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES[@]}")
@@ -364,6 +373,32 @@ resolve_shard_unit_test_tasks() {
   SHARD_UNIT_TEST_TASKS=()
   local module
   for module in "${modules[@]}"; do
+    if [[ "$module" == ":app" ]]; then
+      case "$shard" in
+        app-standard)
+          SHARD_UNIT_TEST_TASKS+=(
+            ":app:testStandardDebugUnitTest"
+            ":app:testStandardReleaseUnitTest"
+          )
+          ;;
+        app-offline-and-features)
+          if [[ "$PR_MODE" == "true" ]]; then
+            SHARD_UNIT_TEST_TASKS+=(":app:testOfflineDebugUnitTest")
+          else
+            SHARD_UNIT_TEST_TASKS+=(
+              ":app:testOfflineDebugUnitTest"
+              ":app:testOfflineReleaseUnitTest"
+            )
+          fi
+          ;;
+        *)
+          echo "Unexpected shard '$shard' for module ':app'" >&2
+          exit 2
+          ;;
+      esac
+      continue
+    fi
+
     if [[ "$module" == ":feature:backup" ]]; then
       case "$shard" in
         backup-standard)
@@ -398,13 +433,6 @@ resolve_shard_unit_test_tasks() {
       case "$module" in
         :core:model|:domain)
           SHARD_UNIT_TEST_TASKS+=("${module}:test")
-          ;;
-        :app)
-          SHARD_UNIT_TEST_TASKS+=(
-            "${module}:testStandardDebugUnitTest"
-            "${module}:testOfflineDebugUnitTest"
-            "${module}:testStandardReleaseUnitTest"
-          )
           ;;
         :feature:settings)
           SHARD_UNIT_TEST_TASKS+=(

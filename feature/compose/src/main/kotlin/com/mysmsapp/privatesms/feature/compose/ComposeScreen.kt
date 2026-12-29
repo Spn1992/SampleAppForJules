@@ -263,6 +263,7 @@ object ComposeTestTags {
     const val RECENT_CONTACTS_HEADER = "compose_recent_contacts_header"
     const val OPEN_SYSTEM_CONTACTS_BUTTON = "compose_open_system_contacts_button"
     const val CONTACTS_PERMISSION_DIALOG = "compose_contacts_permission_dialog"
+    const val CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON = "compose_contacts_rationale_system_picker_button"
     const val CONTACTS_PERMISSION_CARD = "compose_contacts_permission_card"
     const val CONTACTS_ALLOW_BUTTON = "compose_contacts_allow_button"
     const val CONTACTS_OPEN_SETTINGS_BUTTON = "compose_contacts_open_settings_button"
@@ -322,6 +323,18 @@ object ComposeTestTags {
     const val SCHEDULED_EDIT_DISCARD_DIALOG = "compose_scheduled_edit_discard_dialog"
     const val SCHEDULED_EDIT_DISCARD_CONFIRM_BUTTON = "compose_scheduled_edit_discard_confirm_button"
     const val SCHEDULED_EDIT_DISCARD_KEEP_BUTTON = "compose_scheduled_edit_discard_keep_button"
+    const val CONTACT_PICKER_SHEET = "compose_contact_picker_sheet"
+    const val CONTACT_PICKER_SEARCH_INPUT = "compose_contact_picker_search_input"
+    const val CONTACT_PICKER_SEARCH_CLEAR = "compose_contact_picker_search_clear"
+    const val CONTACT_PICKER_LIST = "compose_contact_picker_list"
+    const val CONTACT_PICKER_SELECTED_COUNT = "compose_contact_picker_selected_count"
+    const val CONTACT_PICKER_ADD_BUTTON = "compose_contact_picker_add_button"
+    const val CONTACT_PICKER_CANCEL_BUTTON = "compose_contact_picker_cancel_button"
+    const val CONTACT_PICKER_EMPTY_STATE = "compose_contact_picker_empty_state"
+
+    fun contactPickerRow(contactKey: String): String = "compose_contact_picker_row_$contactKey"
+
+    fun contactPickerNumberRow(phoneKey: String): String = "compose_contact_picker_number_$phoneKey"
 
     fun sendSimPickerOption(subscriptionId: Int): String = "compose_send_sim_picker_option_$subscriptionId"
 
@@ -490,6 +503,9 @@ data class ComposeUiState(
     val showRecipientGroupsSheet: Boolean = false,
     val isLoadingContactLabels: Boolean = false,
     val contactLabels: List<ContactLabelGroup> = emptyList(),
+    val showContactPickerSheet: Boolean = false,
+    val isLoadingAllContacts: Boolean = false,
+    val allContacts: List<ContactSummary> = emptyList(),
     val savedRecipientLists: List<SavedRecipientList> = emptyList(),
     val savedRecipientListSheetFeedback: SavedRecipientListSheetFeedback? = null,
     val showSaveListDialog: Boolean = false,
@@ -854,6 +870,7 @@ class ComposeViewModel(
     private var contactSearchJob: Job? = null
     private var recentContactsJob: Job? = null
     private var contactLabelsJob: Job? = null
+    private var allContactsJob: Job? = null
     private var cachedRecentCandidateAddresses: List<String>? = null
     private var hasLoadedRecentContacts: Boolean = false
 
@@ -1784,6 +1801,9 @@ class ComposeViewModel(
             if (_uiState.value.showRecipientGroupsSheet) {
                 loadContactLabels()
             }
+            if (_uiState.value.showContactPickerSheet) {
+                loadAllContacts()
+            }
         }
     }
 
@@ -2011,6 +2031,9 @@ class ComposeViewModel(
                 contactSuggestions = if (granted) it.contactSuggestions else emptyList(),
                 contactLabels = if (granted) it.contactLabels else emptyList(),
                 isLoadingContactLabels = if (granted) it.isLoadingContactLabels else false,
+                showContactPickerSheet = if (granted) it.showContactPickerSheet else false,
+                isLoadingAllContacts = if (granted) it.isLoadingAllContacts else false,
+                allContacts = if (granted) it.allContacts else emptyList(),
             )
         }
         if (granted) {
@@ -2019,7 +2042,99 @@ class ComposeViewModel(
             if (_uiState.value.showRecipientGroupsSheet) {
                 loadContactLabels()
             }
+            if (_uiState.value.showContactPickerSheet) {
+                loadAllContacts()
+            }
         }
+    }
+
+    fun onOpenContactPickerSheet() {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        if (!contactsResolver.hasReadContactsPermission()) {
+            _uiState.update {
+                it.copy(
+                    hasReadContactsPermission = false,
+                    showContactsPermissionRationale = true,
+                    showContactPickerSheet = false,
+                    isLoadingAllContacts = false,
+                    allContacts = emptyList(),
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                hasReadContactsPermission = true,
+                showContactPickerSheet = true,
+            )
+        }
+        loadAllContacts()
+    }
+
+    fun onDismissContactPickerSheet() {
+        allContactsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                showContactPickerSheet = false,
+                isLoadingAllContacts = false,
+            )
+        }
+    }
+
+    fun onApplyMultiSelectContacts(selectedChips: List<SelectedRecipientChip>) {
+        val currentState = _uiState.value
+        if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
+        contactSearchJob?.cancel()
+        allContactsJob?.cancel()
+        val mergedChips = ComposeRecipientChipHelpers.mergeSelectedChips(selectedChips)
+        _uiState.update { current ->
+            current.copy(
+                selectedRecipients = mergedChips,
+                recipientQuery = "",
+                recipients = ComposeRecipientChipHelpers.formatRecipientsString(mergedChips, ""),
+                contactSuggestions = emptyList(),
+                showContactPickerSheet = false,
+                isLoadingAllContacts = false,
+                recipientValidationError = null,
+                recipientValidationErrorText = null,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        scheduleDraftPersist()
+        recalculateMmsBudget()
+    }
+
+    private fun loadAllContacts() {
+        allContactsJob?.cancel()
+        if (!contactsResolver.hasReadContactsPermission()) {
+            _uiState.update {
+                it.copy(
+                    hasReadContactsPermission = false,
+                    isLoadingAllContacts = false,
+                    allContacts = emptyList(),
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isLoadingAllContacts = true) }
+        allContactsJob =
+            viewModelScope.launch {
+                val contacts =
+                    withContext(ioDispatcher) {
+                        contactsResolver.listAllContacts()
+                    }
+                _uiState.update {
+                    it.copy(
+                        isLoadingAllContacts = false,
+                        allContacts = contacts,
+                    )
+                }
+            }
     }
 
     fun onOpenRecipientGroupsSheet() {
@@ -4491,7 +4606,7 @@ fun ComposeRoute(
             dispatchPendingContactPickAction(
                 granted = granted,
                 action = action,
-                onPickRecipientContact = { pickContactLauncher.launch(null) },
+                onPickRecipientContact = { viewModel.onOpenContactPickerSheet() },
                 onAttachContactVCard = { attachContactVCardLauncher.launch(null) },
                 onInsertContactText = { insertContactTextLauncher.launch(null) },
             )
@@ -4530,7 +4645,7 @@ fun ComposeRoute(
     val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
     val launchContactPicker: () -> Unit = {
         if (uiState.hasReadContactsPermission) {
-            pickContactLauncher.launch(null)
+            viewModel.onOpenContactPickerSheet()
         } else {
             pendingContactPickAction = PendingContactPickAction.ADD_RECIPIENT
             viewModel.onRequestContactsPermissionRationale()
@@ -4579,6 +4694,16 @@ fun ComposeRoute(
             pendingContactPickAction = PendingContactPickAction.NONE
             viewModel.dismissContactsPermissionRationale()
         },
+        onUseSystemContactPickerFallback =
+            MultiSelectContactPickerHelpers.resolveSystemContactPickerFallback(
+                isAddRecipientAction = pendingContactPickAction == PendingContactPickAction.ADD_RECIPIENT,
+            ) {
+                pendingContactPickAction = PendingContactPickAction.NONE
+                viewModel.dismissContactsPermissionRationale()
+                pickContactLauncher.launch(null)
+            },
+        onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
+        onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
         onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = viewModel::dismissMultiNumberContactDialog,
         onAttachVisualMediaClick = {
@@ -4808,6 +4933,9 @@ fun ComposeScreen(
     onSelectContactSuggestion: (ContactSummary) -> Unit = {},
     onConfirmContactsPermissionRequest: () -> Unit = {},
     onDismissContactsPermissionRationale: () -> Unit = {},
+    onUseSystemContactPickerFallback: (() -> Unit)? = null,
+    onDismissContactPickerSheet: () -> Unit = {},
+    onConfirmMultiSelectContacts: (List<SelectedRecipientChip>) -> Unit = {},
     onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissMultiNumberContactDialog: () -> Unit = {},
     onAttachClick: () -> Unit = {},
@@ -4978,6 +5106,7 @@ fun ComposeScreen(
         onDismissContactsPermissionRationale = onDismissContactsPermissionRationale,
         onSelectMultiNumberContact = onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
+        onUseSystemContactPickerFallback = onUseSystemContactPickerFallback,
     )
 
     if (uiState.showSaveListDialog) {
@@ -5655,6 +5784,16 @@ fun ComposeScreen(
                 onConsumeSheetFeedback = onConsumeSavedRecipientListSheetFeedback,
                 onAllowContactsClick = onAllowContactsClick,
                 onOpenContactsSettingsClick = onOpenContactsSettingsClick,
+            )
+        }
+
+        if (uiState.showContactPickerSheet && !uiState.isEditingScheduledSms && !uiState.isSendCountdownActive) {
+            ComposeMultiSelectContactPickerSheet(
+                contacts = uiState.allContacts,
+                isLoading = uiState.isLoadingAllContacts,
+                existingRecipients = uiState.selectedRecipients,
+                onConfirmSelection = onConfirmMultiSelectContacts,
+                onDismiss = onDismissContactPickerSheet,
             )
         }
     }

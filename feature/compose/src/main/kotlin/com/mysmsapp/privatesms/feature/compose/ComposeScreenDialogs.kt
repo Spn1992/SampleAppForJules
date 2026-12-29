@@ -22,6 +22,7 @@ internal fun ComposeScreenDialogs(
     onDismissContactsPermissionRationale: () -> Unit,
     onSelectMultiNumberContact: (ContactSummary) -> Unit,
     onDismissMultiNumberContactDialog: () -> Unit,
+    onUseSystemContactPickerFallback: (() -> Unit)? = null,
 ) {
     if (uiState.showSimPermissionRationale) {
         SimPermissionRationaleDialog(
@@ -54,6 +55,20 @@ internal fun ComposeScreenDialogs(
                     Text(stringResource(R.string.compose_contacts_rationale_not_now))
                 }
             },
+            neutralButton =
+                onUseSystemContactPickerFallback?.let { onFallback ->
+                    {
+                        TextButton(
+                            onClick = onFallback,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(ComposeTestTags.CONTACTS_RATIONALE_SYSTEM_PICKER_BUTTON),
+                        ) {
+                            Text(stringResource(R.string.compose_contacts_rationale_system_picker))
+                        }
+                    }
+                },
         )
     }
     if (uiState.multiNumberContactChoices.isNotEmpty()) {

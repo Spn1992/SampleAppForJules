@@ -506,7 +506,7 @@ class WaveN284RestoreConversationAndDateFilterTest {
                 BackupRestoreManager(
                     store = previewStore,
                     logger = PrivacySafeLogger(),
-                ).previewSmsBackupRestoreXml(ByteArrayInputStream(xmlBytes))
+                ).previewMessageBackupStream(ByteArrayInputStream(xmlBytes))
             val preview = (previewOutcome as XmlPreviewOutcome.Ready).preview
             assertEquals(2, preview.smsCount)
             assertEquals(2, preview.mmsCount)
@@ -541,7 +541,7 @@ class WaveN284RestoreConversationAndDateFilterTest {
 
             val fullStore = InMemorySmsRestoreStore()
             val fullOutcome =
-                BackupRestoreManager(store = fullStore, logger = PrivacySafeLogger()).importSmsBackupRestoreXml(
+                BackupRestoreManager(store = fullStore, logger = PrivacySafeLogger()).importMessageBackupStream(
                     inputStream = ByteArrayInputStream(xmlBytes),
                     stagingDirectory = tempFolder.newFolder("xml-full"),
                     contentSelection = RestoreContentSelection(selectedConversationKeys = setOf(BOB_NUMBER)).clearMessageFilters(),

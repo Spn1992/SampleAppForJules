@@ -397,6 +397,7 @@ class PassbookDerivedCache {
         val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
         val customCategories: List<PassbookCustomCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
+        val budgetWarningThresholdsByScope: Map<String, Int> = emptyMap(),
         val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
         val refundLinks: List<RefundLink> = emptyList(),
@@ -1930,6 +1931,7 @@ class PassbookDerivedCache {
             exactMerchantRuleActions = state.exactMerchantRuleActions,
             customCategories = state.customCategories,
             budgetConfigs = state.budgetConfigs,
+            budgetWarningThresholdsByScope = state.budgetWarningThresholdsByScope,
             filteredDismissedBudgetAlerts = activeFilteredDismissals,
             transactionAnnotations = state.transactionAnnotations,
             refundLinks = state.refundLinks,
@@ -1956,9 +1958,17 @@ class PassbookDerivedCache {
                 financialMonthStartDay = normalizedStartDay,
             ).selectedYearMonth
         val activeYearMonth = activeYm?.toString().orEmpty()
+        val monthlyIncomePaise = periodTotals(state).totalIncomePaise
         val computed =
             if (state.budgetConfigs.isEmpty()) {
-                PassbookBudgetSummary(activeYearMonth = activeYearMonth)
+                val sanitizedIncomePaise = monthlyIncomePaise.coerceAtLeast(0L)
+                PassbookBudgetSummary(
+                    activeYearMonth = activeYearMonth,
+                    monthlyIncomePaise = sanitizedIncomePaise,
+                    totalCategoryBudgetedPaise = 0L,
+                    leftToBudgetPaise = sanitizedIncomePaise,
+                    isOverAllocated = false,
+                )
             } else {
                 computePopulatedBudgetSummary(
                     state = state,
@@ -1966,19 +1976,21 @@ class PassbookDerivedCache {
                     activeYearMonth = activeYearMonth,
                     normalizedStartDay = normalizedStartDay,
                     activeFilteredDismissals = activeFilteredDismissals,
+                    monthlyIncomePaise = monthlyIncomePaise,
                 )
             }
         cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
         return computed
     }
 
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "LongParameterList")
     private fun computePopulatedBudgetSummary(
         state: PassbookUiState,
         activeYm: YearMonth?,
         activeYearMonth: String,
         normalizedStartDay: Int,
         activeFilteredDismissals: Set<FilteredBudgetAlertDismissalKey>,
+        monthlyIncomePaise: Long,
     ): PassbookBudgetSummary {
         val categoryTotals = computeCategoryTotals(state)
         val netSpendPaise =
@@ -2044,6 +2056,8 @@ class PassbookDerivedCache {
                 loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
                 merchantTotalsByKeyPaise = merchantAggregation.totalsByKeyPaise,
                 merchantDisplayNamesByKey = merchantDisplayNames,
+                monthlyIncomePaise = monthlyIncomePaise,
+                warningThresholdsByScope = state.budgetWarningThresholdsByScope,
             )
         return if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
             applyFilteredAlertDismissals(
@@ -3135,6 +3149,7 @@ data class PassbookUiState(
     val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
     val merchantRuleLabels: Map<String, String> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
+    val budgetWarningThresholdsByScope: Map<String, Int> = emptyMap(),
     val budgetAlertNotificationsEnabled: Boolean = true,
     internal val filteredDismissedBudgetAlerts: Set<FilteredBudgetAlertDismissalKey> = emptySet(),
     val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
@@ -3825,6 +3840,7 @@ class PassbookViewModel(
                     exactMerchantRuleActions = customCategoryStore.exactMerchantRuleActions.value,
                     merchantRuleLabels = customCategoryStore.merchantRuleLabels.value,
                     budgetConfigs = budgetStore.budgets.value,
+                    budgetWarningThresholdsByScope = budgetStore.warningThresholdsByScope.value,
                     budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     recurringCommitmentOverrides = recurringCommitmentStore.overrides.value,
                     manualRecurringTemplates = manualRecurringStore.templates.value,
@@ -4284,6 +4300,17 @@ class PassbookViewModel(
             budgetStore.budgets.collect { budgets ->
                 _uiState.update { current ->
                     if (current.budgetConfigs == budgets) current else current.copy(budgetConfigs = budgets)
+                }
+            }
+        }
+        viewModelScope.launch {
+            budgetStore.warningThresholdsByScope.collect { thresholds ->
+                _uiState.update { current ->
+                    if (current.budgetWarningThresholdsByScope == thresholds) {
+                        current
+                    } else {
+                        current.copy(budgetWarningThresholdsByScope = thresholds)
+                    }
                 }
             }
         }
@@ -6683,6 +6710,28 @@ class PassbookViewModel(
                 rolloverPolicy = rolloverPolicy,
                 rolloverStartYearMonth = resolvedStartYearMonth,
             )
+        }
+    }
+
+    fun setBudgetWarningThresholdPercent(
+        scopeKey: String,
+        thresholdPercent: Int?,
+    ) {
+        val normalizedScopeKey =
+            if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
+                val merchantKey = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey) ?: return
+                PassbookMonthlyBudgetEntity.merchantScopeKey(merchantKey)
+            } else {
+                scopeKey.trim().takeIf { it.isNotEmpty() } ?: return
+            }
+        budgetStore.setWarningThresholdPercent(normalizedScopeKey, thresholdPercent)
+        val latestThresholds = budgetStore.warningThresholdsByScope.value
+        _uiState.update { current ->
+            if (current.budgetWarningThresholdsByScope == latestThresholds) {
+                current
+            } else {
+                current.copy(budgetWarningThresholdsByScope = latestThresholds)
+            }
         }
     }
 

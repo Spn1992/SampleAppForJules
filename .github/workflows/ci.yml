@@ -335,7 +335,8 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - app-and-core
+          - app-standard
+          - app-offline-and-features
           - backup-standard
           - backup-offline-and-security
           - settings-and-features

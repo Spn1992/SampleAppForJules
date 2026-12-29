@@ -231,6 +231,7 @@ fun PassbookScreen(
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onSaveBudgetWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     onSaveBudgetForScope: ((String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
+    onSetBudgetWarningThreshold: ((String, Int?) -> Unit)? = null,
     loadHistoricalBudgetSpend: (() -> Map<String, PassbookMonthlySpendSnapshot>)? = null,
     loadRolloverHistory: (() -> RolloverHistoryResult)? = null,
     onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
@@ -484,6 +485,10 @@ fun PassbookScreen(
                         .filterNot { it.scopeKey == scopeKey && it.yearMonth == ym }
                         .toSet()
             }
+        }
+    val effectiveOnSetBudgetWarningThreshold: (String, Int?) -> Unit =
+        onSetBudgetWarningThreshold ?: { scopeKey, thresholdPercent ->
+            PassbookBudgetStoreRegistry.getOrCreate(context).setWarningThresholdPercent(scopeKey, thresholdPercent)
         }
     val effectiveOnClearBudgetForKey: (PassbookCategoryKey?, Boolean) -> Unit =
         onClearBudgetForKey ?: { categoryKey, monthOnly ->
@@ -2276,6 +2281,10 @@ fun PassbookScreen(
                                                     effectiveOnSelectPeriodScopeKind(PassbookPeriodScopeKind.MONTH)
                                                 },
                                                 selectedAccountDisplayName = selectedAccountDisplayName,
+                                                monthlyIncomePaise = budgetSummary.monthlyIncomePaise,
+                                                totalCategoryBudgetedPaise = budgetSummary.totalCategoryBudgetedPaise,
+                                                leftToBudgetPaise = budgetSummary.leftToBudgetPaise,
+                                                isOverAllocated = budgetSummary.isOverAllocated,
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
@@ -2623,6 +2632,8 @@ fun PassbookScreen(
                 onSaveByKey = effectiveOnSaveBudgetForKey,
                 onSaveWithRollover = effectiveOnSaveBudgetWithRollover,
                 onSaveForScope = effectiveOnSaveBudgetForScope,
+                warningThresholdsByScope = effectiveState.budgetWarningThresholdsByScope,
+                onSetWarningThreshold = effectiveOnSetBudgetWarningThreshold,
                 historicalSpendByYearMonth = historicalBudgetSpend,
                 rolloverHistory = rolloverHistory,
                 onClearByKey = effectiveOnClearBudgetForKey,

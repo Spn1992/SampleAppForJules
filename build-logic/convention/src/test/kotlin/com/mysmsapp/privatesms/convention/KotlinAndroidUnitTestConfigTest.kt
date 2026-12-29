@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.convention
 
 import com.mysmsapp.privatesms.testing.UnitTestTimeoutWatchdogListener
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -460,6 +463,13 @@ class KotlinAndroidUnitTestConfigTest {
         assertTrue(unitTestTimeouts.contains("providers.gradleProperty(UNIT_TEST_PER_TEST_TIMEOUT_SECONDS_PROPERTY)"))
         assertTrue(unitTestTimeouts.contains("timeout.set(Duration.ofMinutes(taskTimeoutMinutes))"))
         assertTrue(unitTestTimeouts.contains("JUPITER_DEFAULT_TIMEOUT_SYSPROP"))
+        assertTrue(unitTestTimeouts.contains("CommandLineArgumentProvider"))
+        assertTrue(unitTestTimeouts.contains("@get:Internal"))
+        assertTrue(unitTestTimeouts.contains("jvmArgumentProviders.add(WatchdogReportDirArgumentProvider("))
+        assertFalse(
+            unitTestTimeouts.contains("systemProperty(WATCHDOG_REPORT_DIR_SYSPROP"),
+            "UnitTestTimeouts.kt must not pass watchdogReportDir via Test.systemProperty",
+        )
         assertTrue(kotlinAndroid.contains("configureUnitTestTimeoutsAndWatchdog()"))
         assertTrue(jvmLibrary.contains("configureUnitTestTimeoutsAndWatchdog()"))
 
@@ -467,6 +477,13 @@ class KotlinAndroidUnitTestConfigTest {
         assertTrue(conventionBuild.contains("gradleProperty(\"privatesms.unitTest.perTestTimeoutSeconds\")"))
         assertTrue(conventionBuild.contains("timeout.set(Duration.ofMinutes(conventionTaskTimeoutMinutes))"))
         assertTrue(conventionBuild.contains("\"junit.jupiter.execution.timeout.default\""))
+        assertTrue(conventionBuild.contains("CommandLineArgumentProvider"))
+        assertTrue(conventionBuild.contains("@get:Internal"))
+        assertTrue(conventionBuild.contains("jvmArgumentProviders.add(ConventionWatchdogReportDirArgumentProvider("))
+        assertFalse(
+            conventionBuild.contains("systemProperty(\"privatesms.unitTest.watchdogReportDir\""),
+            "build-logic/convention/build.gradle.kts must not pass watchdogReportDir via Test.systemProperty",
+        )
         assertTrue(conventionBuild.contains("project(\":test-watchdog\")"))
 
         listOf(
@@ -483,6 +500,57 @@ class KotlinAndroidUnitTestConfigTest {
         assertTrue(
             UnitTestTimeoutWatchdogListener::class.java.name in discoveredListeners,
             "UnitTestTimeoutWatchdogListener must be auto-discoverable via META-INF/services",
+        )
+    }
+
+    @Test
+    fun `configureUnitTestTimeoutsAndWatchdog omits watchdogReportDir and absolute paths from Test systemProperties`(
+        @TempDir tempDir: Path,
+    ) {
+        val project = ProjectBuilder.builder().withProjectDir(tempDir.toFile()).build()
+        project.pluginManager.apply("java")
+        project.configureUnitTestTimeoutsAndWatchdog()
+
+        val testTask = project.tasks.named("test", org.gradle.api.tasks.testing.Test::class.java).get()
+
+        assertFalse(
+            testTask.systemProperties.containsKey(WATCHDOG_REPORT_DIR_SYSPROP),
+            "Test.systemProperties must not include $WATCHDOG_REPORT_DIR_SYSPROP (breaks Gradle build-cache relocatability)",
+        )
+        testTask.systemProperties.forEach { (key, value) ->
+            val stringValue = value?.toString().orEmpty()
+            assertFalse(
+                stringValue.contains(tempDir.toFile().absolutePath) || File(stringValue).isAbsolute,
+                "Test.systemProperties entry '$key' must not contain an absolute path, got '$stringValue'",
+            )
+        }
+
+        val watchdogProvider =
+            testTask.jvmArgumentProviders
+                .filterIsInstance<WatchdogReportDirArgumentProvider>()
+                .singleOrNull()
+                ?: error("Expected WatchdogReportDirArgumentProvider to be registered in jvmArgumentProviders")
+
+        val reportDirGetter = WatchdogReportDirArgumentProvider::class.java.getMethod("getReportDir")
+        assertTrue(
+            reportDirGetter.isAnnotationPresent(Internal::class.java),
+            "WatchdogReportDirArgumentProvider.reportDir must be annotated with @get:Internal",
+        )
+        assertFalse(
+            reportDirGetter.isAnnotationPresent(OutputDirectory::class.java),
+            "WatchdogReportDirArgumentProvider.reportDir must not use @get:OutputDirectory (overlaps Test.reports.junitXml)",
+        )
+
+        val expectedReportDir =
+            File(
+                project.layout.buildDirectory.asFile
+                    .get(),
+                "test-results/${testTask.name}",
+            ).absolutePath
+        assertEquals(
+            listOf("-D$WATCHDOG_REPORT_DIR_SYSPROP=$expectedReportDir"),
+            watchdogProvider.asArguments().toList(),
+            "WatchdogReportDirArgumentProvider.asArguments() must supply the resolved -D flag",
         )
     }
 

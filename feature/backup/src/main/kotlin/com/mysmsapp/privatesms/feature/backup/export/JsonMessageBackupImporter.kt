@@ -70,7 +70,10 @@ class JsonMessageBackupImporter(
         restoreStore.openSmsRestoreSession().use { smsSession ->
             when (reader.peek()) {
                 JsonToken.BEGIN_ARRAY -> importFossifyArray(reader, smsSession, state)
-                JsonToken.BEGIN_OBJECT -> importPlaintextObject(reader, smsSession, state)
+                JsonToken.BEGIN_OBJECT ->
+                    JsonBackupFieldReader.readPlaintextMessagesEnvelope(reader) {
+                        importPlaintextMessagesArray(reader, smsSession, state)
+                    }
                 else -> throw IOException("Unsupported JSON backup root element. Expected array or object.")
             }
             state.flushSmsBatch(smsSession)
@@ -109,37 +112,6 @@ class JsonMessageBackupImporter(
             state.emitProgress(force = false)
         }
         reader.endArray()
-    }
-
-    private suspend fun importPlaintextObject(
-        reader: JsonReader,
-        smsSession: SmsRestoreSession,
-        state: BackupImportSession,
-    ) {
-        var sawMessages = false
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "format" -> {
-                    val format = JsonBackupFieldReader.readNullableString(reader)
-                    if (format != null && format != PLAINTEXT_JSON_FORMAT_V1) {
-                        throw IOException("Unsupported JSON backup format: $format")
-                    }
-                }
-                "messages" -> {
-                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-                        throw IOException("JSON backup 'messages' field must be an array.")
-                    }
-                    sawMessages = true
-                    importPlaintextMessagesArray(reader, smsSession, state)
-                }
-                else -> reader.skipValue()
-            }
-        }
-        reader.endObject()
-        if (!sawMessages) {
-            throw IOException("JSON backup is missing 'messages' array.")
-        }
     }
 
     private suspend fun importPlaintextMessagesArray(
@@ -204,7 +176,9 @@ class JsonMessageBackupImporter(
                         val skipMedia =
                             !contentSelection.includeMmsAttachments ||
                                 (knownDateMs != null && !contentSelection.matchesTimestamp(knownDateMs))
-                        readFossifyParts(reader, builder, includeAttachments = !skipMedia)
+                        JsonBackupFieldReader.forEachJsonObjectInArray(reader) {
+                            readSingleFossifyPart(reader, builder, includeAttachments = !skipMedia)
+                        }
                     }
                     else -> reader.skipValue()
                 }
@@ -231,26 +205,6 @@ class JsonMessageBackupImporter(
         } else {
             builder.explicitKind = raw
         }
-    }
-
-    private fun readFossifyParts(
-        reader: JsonReader,
-        builder: FossifyRecordBuilder,
-        includeAttachments: Boolean,
-    ) {
-        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-            reader.skipValue()
-            return
-        }
-        reader.beginArray()
-        while (reader.hasNext()) {
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-                reader.skipValue()
-                continue
-            }
-            readSingleFossifyPart(reader, builder, includeAttachments)
-        }
-        reader.endArray()
     }
 
     @Suppress("CyclomaticComplexMethod")
