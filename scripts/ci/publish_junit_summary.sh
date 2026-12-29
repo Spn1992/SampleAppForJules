@@ -62,9 +62,11 @@ def extract_error_message(el: ET.Element | None) -> str:
     return sanitize_md(raw)
 
 
-def find_junit_xml_files(root: Path) -> list[Path]:
-    found: set[Path] = set()
-    # Match **/build/test-results/**/*.xml and build-logic/convention/build/test-results/**/*.xml
+def find_test_result_files(root: Path) -> tuple[list[Path], list[Path]]:
+    xml_found: set[Path] = set()
+    watchdog_found: set[Path] = set()
+    # Match **/build/test-results/**/*.{xml,WATCHDOG-TIMEOUT-*.txt}
+    # including build-logic/convention/build/test-results/**
     for dirpath, dirnames, filenames in os.walk(root):
         # Prune .git and .gradle directories for speed
         dirnames[:] = [d for d in dirnames if d not in {".git", ".gradle", ".kotlin"}]
@@ -79,17 +81,79 @@ def find_junit_xml_files(root: Path) -> list[Path]:
             continue
         for fname in filenames:
             if fname.endswith(".xml"):
-                found.add((p / fname).resolve())
-    return sorted(found)
+                xml_found.add((p / fname).resolve())
+            elif fname.startswith("WATCHDOG-TIMEOUT-") and fname.endswith(".txt"):
+                watchdog_found.add((p / fname).resolve())
+    return sorted(xml_found), sorted(watchdog_found)
+
+
+def parse_watchdog_file(root: Path, watchdog_path: Path) -> dict:
+    try:
+        rel = str(watchdog_path.relative_to(root.resolve()))
+    except ValueError:
+        rel = str(watchdog_path)
+
+    meta: dict[str, str] = {}
+    stack_frames: list[str] = []
+    fallback_line = ""
+    in_test_stack = False
+
+    try:
+        text = watchdog_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return {
+            "test_class": "(unreadable)",
+            "test_method": watchdog_path.name,
+            "timeout_ms": "",
+            "elapsed_ms": "",
+            "thread_name": "",
+            "detail": sanitize_md(f"{rel}: {exc}"),
+        }
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if not fallback_line and line != "UNIT_TEST_WATCHDOG_TIMEOUT":
+            fallback_line = line
+        if line == "--- Test Thread Stack Trace ---":
+            in_test_stack = True
+            continue
+        if line.startswith("--- ") and line.endswith(" ---"):
+            in_test_stack = False
+            continue
+        if in_test_stack:
+            if len(stack_frames) < 2:
+                stack_frames.append(line)
+            continue
+        if "=" in line and not line.startswith("at "):
+            key, val = line.split("=", 1)
+            meta[key.strip()] = val.strip()
+
+    test_class = meta.get("test_class") or "(unknown)"
+    test_method = meta.get("test_method") or meta.get("display_name") or watchdog_path.name
+    timeout_ms = meta.get("timeout_ms") or ""
+    elapsed_ms = meta.get("elapsed_ms") or ""
+    thread_name = meta.get("thread_name") or "(unknown)"
+    stack_excerpt = " ; ".join(stack_frames) if stack_frames else fallback_line or "Watchdog timeout"
+    return {
+        "test_class": test_class,
+        "test_method": test_method,
+        "timeout_ms": f"{timeout_ms}ms" if timeout_ms else "n/a",
+        "elapsed_ms": f"{elapsed_ms}ms" if elapsed_ms else "n/a",
+        "thread_name": thread_name,
+        "detail": sanitize_md(f"{stack_excerpt} ({rel})"),
+    }
 
 
 def collect_results(root: Path):
-    xml_files = find_junit_xml_files(root)
+    xml_files, watchdog_files = find_test_result_files(root)
     passed_clean = 0
     skipped = 0
     flaky_tests = []
     failed_tests = []
     parse_errors = []
+    watchdog_timeouts = [parse_watchdog_file(root, wf) for wf in watchdog_files]
 
     for xml_path in xml_files:
         try:
@@ -152,14 +216,39 @@ def collect_results(root: Path):
         "failed": failed_tests,
         "skipped": skipped,
         "parse_errors": parse_errors,
+        "watchdog_timeouts": watchdog_timeouts,
     }
+
+
+def render_watchdog_section(lines: list[str], watchdog_timeouts: list[dict]) -> None:
+    if not watchdog_timeouts:
+        return
+    lines.append(f"### Watchdog Timeouts ({len(watchdog_timeouts)})")
+    lines.append("")
+    lines.append("| Class | Test | Timeout | Elapsed | Thread | Diagnostic |")
+    lines.append("| --- | --- | ---: | ---: | --- | --- |")
+    for item in watchdog_timeouts[:MAX_ROWS]:
+        lines.append(
+            f"| `{sanitize_md(item['test_class'])}` | `{sanitize_md(item['test_method'])}` | "
+            f"{sanitize_md(item['timeout_ms'])} | {sanitize_md(item['elapsed_ms'])} | "
+            f"`{sanitize_md(item['thread_name'])}` | {item['detail']} |"
+        )
+    if len(watchdog_timeouts) > MAX_ROWS:
+        lines.append(f"\n_... and {len(watchdog_timeouts) - MAX_ROWS} more watchdog timeout(s)._")
+    lines.append("")
 
 
 def build_markdown(title: str, stats: dict) -> str:
     lines = [f"## {title}", ""]
-    if stats["xml_count"] == 0:
+    if stats["xml_count"] == 0 and not stats["watchdog_timeouts"]:
         lines.append("No JUnit XML test result files found.")
         lines.append("")
+        return "\n".join(lines)
+
+    if stats["xml_count"] == 0:
+        lines.append("No JUnit XML test result files found (watchdog timeout diagnostics captured below).")
+        lines.append("")
+        render_watchdog_section(lines, stats["watchdog_timeouts"])
         return "\n".join(lines)
 
     lines.append("| Total | Passed | Flaky (Passed After Retry) | Failed | Skipped | XML Files |")
@@ -181,6 +270,8 @@ def build_markdown(title: str, stats: dict) -> str:
             lines.append(f"\n_... and {len(stats['failed']) - MAX_ROWS} more failed test(s)._")
         lines.append("")
 
+    render_watchdog_section(lines, stats["watchdog_timeouts"])
+
     if stats["flaky"]:
         lines.append(f"### Flaky Tests (Passed After Retry) ({len(stats['flaky'])})")
         lines.append("")
@@ -192,7 +283,7 @@ def build_markdown(title: str, stats: dict) -> str:
             lines.append(f"\n_... and {len(stats['flaky']) - MAX_ROWS} more flaky test(s)._")
         lines.append("")
 
-    if not stats["failed"] and not stats["flaky"]:
+    if not stats["failed"] and not stats["flaky"] and not stats["watchdog_timeouts"]:
         lines.append("All executed tests passed without retries.")
         lines.append("")
 
@@ -320,6 +411,64 @@ EOF
     echo "SELF-TEST FAILED: exhausted retry failure must not be reported as flaky" >&2
     return 1
   fi
+
+  # 5. Watchdog timeout diagnostic file alongside flushed JUnit XML
+  local wd_xml_dir="${tmp_root}/watchdog_with_xml"
+  local wd_xml_out="${tmp_root}/watchdog_with_xml.md"
+  mkdir -p "${wd_xml_dir}/core/telephony/build/test-results/testDebugUnitTest"
+  cat > "${wd_xml_dir}/core/telephony/build/test-results/testDebugUnitTest/TEST-PassingTest.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.PassingTest" tests="1" skipped="0" failures="0" errors="0">
+  <testcase classname="com.example.PassingTest" name="fastTest()" time="0.03"/>
+</testsuite>
+EOF
+  cat > "${wd_xml_dir}/core/telephony/build/test-results/testDebugUnitTest/WATCHDOG-TIMEOUT-HungTest-deadlock-1700000000000.txt" <<'EOF'
+UNIT_TEST_WATCHDOG_TIMEOUT
+test_class=com.example.HungTest
+test_method=deadlockTest
+display_name=deadlockTest
+unique_id=[engine:junit-vintage]/[runner:com.example.HungTest]/[test:deadlockTest(com.example.HungTest)]
+timeout_ms=120000
+elapsed_ms=120015
+thread_name=Test worker
+timestamp_utc=2026-12-28T10:00:00Z
+
+--- Test Thread Stack Trace ---
+    at java.base/java.lang.Thread.sleep(Native Method)
+    at com.example.HungTest.deadlockTest(HungTest.kt:42)
+EOF
+  render_summary "$wd_xml_dir" "$wd_xml_out" "Watchdog With XML Run"
+  grep -Fq "| 1 | 1 | 0 | 0 | 0 | 1 |" "$wd_xml_out" || { echo "SELF-TEST FAILED: unexpected XML counts in watchdog+XML run" >&2; cat "$wd_xml_out" >&2; return 1; }
+  grep -Fq "### Watchdog Timeouts (1)" "$wd_xml_out" || { echo "SELF-TEST FAILED: missing Watchdog Timeouts section" >&2; cat "$wd_xml_out" >&2; return 1; }
+  grep -Fq "com.example.HungTest" "$wd_xml_out" || { echo "SELF-TEST FAILED: missing hung test class in watchdog summary" >&2; return 1; }
+  grep -Fq "deadlockTest" "$wd_xml_out" || { echo "SELF-TEST FAILED: missing hung test method in watchdog summary" >&2; return 1; }
+  grep -Fq "120000ms" "$wd_xml_out" || { echo "SELF-TEST FAILED: missing timeout value in watchdog summary" >&2; return 1; }
+  if grep -Fq "All executed tests passed without retries." "$wd_xml_out"; then
+    echo "SELF-TEST FAILED: run with watchdog timeout must not print all-passed banner" >&2
+    return 1
+  fi
+
+  # 6. Watchdog timeout diagnostic file with zero flushed JUnit XML files
+  local wd_only_dir="${tmp_root}/watchdog_only"
+  local wd_only_out="${tmp_root}/watchdog_only.md"
+  mkdir -p "${wd_only_dir}/feature/inbox/build/test-results/testDebugUnitTest"
+  cat > "${wd_only_dir}/feature/inbox/build/test-results/testDebugUnitTest/WATCHDOG-TIMEOUT-StalledTest-stuck-1700000000001.txt" <<'EOF'
+UNIT_TEST_WATCHDOG_TIMEOUT
+test_class=com.example.StalledTest
+test_method=stuckInNativeWait
+display_name=stuckInNativeWait
+timeout_ms=120000
+elapsed_ms=120042
+thread_name=Test worker
+
+--- Test Thread Stack Trace ---
+    at com.example.StalledTest.stuckInNativeWait(StalledTest.kt:19)
+EOF
+  render_summary "$wd_only_dir" "$wd_only_out" "Watchdog Only Run"
+  grep -Fq "No JUnit XML test result files found (watchdog timeout diagnostics captured below)." "$wd_only_out" || { echo "SELF-TEST FAILED: missing watchdog-only notice" >&2; cat "$wd_only_out" >&2; return 1; }
+  grep -Fq "### Watchdog Timeouts (1)" "$wd_only_out" || { echo "SELF-TEST FAILED: missing Watchdog Timeouts section in zero-XML run" >&2; cat "$wd_only_out" >&2; return 1; }
+  grep -Fq "com.example.StalledTest" "$wd_only_out" || { echo "SELF-TEST FAILED: missing stalled test class in zero-XML run" >&2; return 1; }
+  grep -Fq "stuckInNativeWait" "$wd_only_out" || { echo "SELF-TEST FAILED: missing stalled test method in zero-XML run" >&2; return 1; }
 
   echo "publish_junit_summary.sh self-test passed."
 }

@@ -1,4 +1,5 @@
 import com.mysmsapp.privatesms.convention.configureUnitTestRetries
+import com.mysmsapp.privatesms.convention.configureUnitTestTimeoutsAndWatchdog
 import com.mysmsapp.privatesms.convention.libs
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
@@ -35,6 +36,7 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
             }
 
             configureUnitTestRetries()
+            configureUnitTestTimeoutsAndWatchdog()
 
             dependencies {
                 add("implementation", libs.findLibrary("kotlinx-coroutines-core").get())

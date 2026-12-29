@@ -631,42 +631,61 @@ class CiVerificationAndSbomGuardrailsTest {
         )
 
         val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
-        val ciQuickJob = extractWorkflowJobBlock(ciWorkflow, "quick-checks")
-        assertTrue(
-            ciQuickJob.contains("./scripts/ci/publish_junit_summary.sh --self-test"),
-            "ci.yml quick-checks must run publish_junit_summary.sh --self-test",
+        assertWorkflowTestSummaryGuards(
+            workflowLabel = "ci.yml",
+            workflowText = ciWorkflow,
+            quickJobName = "quick-checks",
+            unitTestsJobName = "unit-tests",
+            roborazziJobName = "roborazzi-tests",
         )
-        listOf("unit-tests", "roborazzi-tests").forEach { jobName ->
-            val jobBlock = extractWorkflowJobBlock(ciWorkflow, jobName)
-            assertTrue(
-                jobBlock.contains("./scripts/ci/publish_junit_summary.sh"),
-                "ci.yml job '$jobName' must invoke ./scripts/ci/publish_junit_summary.sh",
-            )
-            assertTrue(
-                Regex("""(?ms)if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*\n\s*run:\s*\./scripts/ci/publish_junit_summary\.sh""")
-                    .containsMatchIn(jobBlock),
-                "ci.yml job '$jobName' must guard publish_junit_summary.sh with if: \${{ !cancelled() }}",
-            )
-        }
 
         val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
-        val releaseQuickJob = extractWorkflowJobBlock(releaseWorkflow, "verify-quick-and-version")
-        assertTrue(
-            releaseQuickJob.contains("./scripts/ci/publish_junit_summary.sh --self-test"),
-            "release.yml verify-quick-and-version must run publish_junit_summary.sh --self-test",
+        assertWorkflowTestSummaryGuards(
+            workflowLabel = "release.yml",
+            workflowText = releaseWorkflow,
+            quickJobName = "verify-quick-and-version",
+            unitTestsJobName = "verify-unit-tests",
+            roborazziJobName = "verify-roborazzi-tests",
         )
-        listOf("verify-unit-tests", "verify-roborazzi-tests").forEach { jobName ->
-            val jobBlock = extractWorkflowJobBlock(releaseWorkflow, jobName)
-            assertTrue(
-                jobBlock.contains("./scripts/ci/publish_junit_summary.sh"),
-                "release.yml job '$jobName' must invoke ./scripts/ci/publish_junit_summary.sh",
-            )
-            assertTrue(
-                Regex("""(?ms)if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*\n\s*run:\s*\./scripts/ci/publish_junit_summary\.sh""")
-                    .containsMatchIn(jobBlock),
-                "release.yml job '$jobName' must guard publish_junit_summary.sh with if: \${{ !cancelled() }}",
-            )
-        }
+    }
+
+    private fun assertWorkflowTestSummaryGuards(
+        workflowLabel: String,
+        workflowText: String,
+        quickJobName: String,
+        unitTestsJobName: String,
+        roborazziJobName: String,
+    ) {
+        val quickJob = extractWorkflowJobBlock(workflowText, quickJobName)
+        assertTrue(
+            quickJob.contains("./scripts/ci/publish_junit_summary.sh --self-test"),
+            "$workflowLabel $quickJobName must run publish_junit_summary.sh --self-test",
+        )
+        val unitTestsJob = extractWorkflowJobBlock(workflowText, unitTestsJobName)
+        assertTrue(
+            unitTestsJob.contains("./scripts/ci/publish_junit_summary.sh"),
+            "$workflowLabel job '$unitTestsJobName' must invoke ./scripts/ci/publish_junit_summary.sh",
+        )
+        assertTrue(
+            Regex("""(?ms)if:\s*always\(\)\s*\n\s*run:\s*\./scripts/ci/publish_junit_summary\.sh""")
+                .containsMatchIn(unitTestsJob),
+            "$workflowLabel job '$unitTestsJobName' must guard publish_junit_summary.sh with if: always()",
+        )
+        assertTrue(
+            Regex("""(?ms)name:\s*Upload unit test reports[^\n]*\n\s*if:\s*always\(\)""")
+                .containsMatchIn(unitTestsJob),
+            "$workflowLabel job '$unitTestsJobName' must guard Upload unit test reports with if: always()",
+        )
+        val roborazziJob = extractWorkflowJobBlock(workflowText, roborazziJobName)
+        assertTrue(
+            roborazziJob.contains("./scripts/ci/publish_junit_summary.sh"),
+            "$workflowLabel job '$roborazziJobName' must invoke ./scripts/ci/publish_junit_summary.sh",
+        )
+        assertTrue(
+            Regex("""(?ms)if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*\n\s*run:\s*\./scripts/ci/publish_junit_summary\.sh""")
+                .containsMatchIn(roborazziJob),
+            "$workflowLabel job '$roborazziJobName' must guard publish_junit_summary.sh with if: \${{ !cancelled() }}",
+        )
     }
 
     private fun assertPluginRepoOrderAndGoogleScoping(

@@ -9,6 +9,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.time.Duration
 
 plugins {
     `kotlin-dsl`
@@ -34,16 +35,50 @@ dependencies {
     compileOnly(libs.ksp.gradlePlugin)
     compileOnly(libs.room.gradlePlugin)
     implementation(libs.test.retry.gradlePlugin)
+    implementation(project(":test-watchdog"))
 
+    testImplementation(libs.junit4)
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(libs.junit.platform.launcher)
     testImplementation("org.ow2.asm:asm:9.11.1")
     testRuntimeOnly(libs.junit.jupiter.engine)
+    testRuntimeOnly(libs.junit.vintage.engine)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testRuntimeOnly(project(":test-watchdog"))
 }
 
+val conventionTaskTimeoutMinutes =
+    providers
+        .gradleProperty("privatesms.unitTest.taskTimeoutMinutes")
+        .orNull
+        ?.trim()
+        ?.toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?: 20L
+
+val conventionPerTestTimeoutSeconds =
+    providers
+        .gradleProperty("privatesms.unitTest.perTestTimeoutSeconds")
+        .orNull
+        ?.trim()
+        ?.toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?: 120L
+
+val conventionBuildDirectory = layout.buildDirectory
+
 tasks.withType<Test>().configureEach {
+    val reportDir =
+        conventionBuildDirectory
+            .dir("test-results/$name")
+            .get()
+            .asFile.absolutePath
     useJUnitPlatform()
+    timeout.set(Duration.ofMinutes(conventionTaskTimeoutMinutes))
+    systemProperty("junit.jupiter.execution.timeout.default", "${conventionPerTestTimeoutSeconds}s")
+    systemProperty("privatesms.unitTest.perTestTimeoutSeconds", conventionPerTestTimeoutSeconds.toString())
+    systemProperty("privatesms.unitTest.watchdogReportDir", reportDir)
 }
 
 abstract class ResolveVerificationDependenciesTask : DefaultTask() {
