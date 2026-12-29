@@ -952,6 +952,17 @@ data class PendingScheduledSmsBackupRecord(
 )
 
 @Serializable
+data class PassbookSavingsGoalLinkBackupRecord(
+    val linkId: String,
+    val linkType: String,
+    val targetId: String,
+    val allocationCapPaise: Long? = null,
+    val allocationPercentBps: Int? = null,
+    val createdAtEpochMillis: Long = 0L,
+    val updatedAtEpochMillis: Long = 0L,
+)
+
+@Serializable
 data class PassbookSavingsGoalBackupRecord(
     val goalId: String,
     val name: String,
@@ -962,6 +973,7 @@ data class PassbookSavingsGoalBackupRecord(
     val isArchived: Boolean = false,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val links: List<PassbookSavingsGoalLinkBackupRecord> = emptyList(),
 )
 
 @Serializable
@@ -1021,6 +1033,8 @@ data class PassbookManualAccountBackupRecord(
     val isHidden: Boolean = false,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
+    val aprBps: Int? = null,
+    val minimumMonthlyPaymentPaise: Long? = null,
 )
 
 @Serializable

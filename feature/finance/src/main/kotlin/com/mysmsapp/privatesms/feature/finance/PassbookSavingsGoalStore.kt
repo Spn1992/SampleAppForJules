@@ -4,6 +4,7 @@ import android.content.Context
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalDao
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
+import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalLinkEntity
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Singleton
 
@@ -24,13 +26,16 @@ import javax.inject.Singleton
 interface PassbookSavingsGoalStore {
     val goals: StateFlow<List<PassbookSavingsGoal>>
     val contributions: StateFlow<List<PassbookSavingsGoalContribution>>
+    val links: StateFlow<List<PassbookSavingsGoalLink>>
 
+    @Suppress("LongParameterList")
     fun createGoal(
         name: String,
         targetAmountPaise: Long,
         currencyCode: String = "INR",
         targetDateEpochMillis: Long? = null,
         note: String? = null,
+        links: List<PassbookSavingsGoalLinkInput> = emptyList(),
     ): PassbookSavingsGoal?
 
     @Suppress("LongParameterList")
@@ -41,6 +46,12 @@ interface PassbookSavingsGoalStore {
         currencyCode: String? = null,
         targetDateEpochMillis: Long? = null,
         note: String? = null,
+        links: List<PassbookSavingsGoalLinkInput>? = null,
+    ): Boolean
+
+    fun setGoalLinks(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkInput>,
     ): Boolean
 
     fun setGoalArchived(
@@ -63,6 +74,7 @@ interface PassbookSavingsGoalStore {
 class InMemoryPassbookSavingsGoalStore(
     initialGoals: List<PassbookSavingsGoal> = emptyList(),
     initialContributions: List<PassbookSavingsGoalContribution> = emptyList(),
+    initialLinks: List<PassbookSavingsGoalLink> = emptyList(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
 ) : PassbookSavingsGoalStore {
@@ -72,17 +84,22 @@ class InMemoryPassbookSavingsGoalStore(
     private val _contributions = MutableStateFlow(initialContributions.sortedContributions())
     override val contributions: StateFlow<List<PassbookSavingsGoalContribution>> = _contributions.asStateFlow()
 
+    private val _links = MutableStateFlow(initialLinks.sortedLinks())
+    override val links: StateFlow<List<PassbookSavingsGoalLink>> = _links.asStateFlow()
+
     override fun createGoal(
         name: String,
         targetAmountPaise: Long,
         currencyCode: String,
         targetDateEpochMillis: Long?,
         note: String?,
+        links: List<PassbookSavingsGoalLinkInput>,
     ): PassbookSavingsGoal? {
         val transition =
             PassbookSavingsGoalStateTransitions.createGoal(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 name = name,
@@ -90,9 +107,11 @@ class InMemoryPassbookSavingsGoalStore(
                 currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = note,
+                linkInputs = links,
             )
         if (transition.value != null) {
             _goals.value = transition.goals
+            _links.value = transition.links
         }
         return transition.value
     }
@@ -104,11 +123,13 @@ class InMemoryPassbookSavingsGoalStore(
         currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
+        links: List<PassbookSavingsGoalLinkInput>?,
     ): Boolean {
         val transition =
             PassbookSavingsGoalStateTransitions.updateGoal(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 goalId = goalId,
@@ -117,9 +138,32 @@ class InMemoryPassbookSavingsGoalStore(
                 currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = note,
+                linkInputs = links,
             )
         if (transition.value) {
             _goals.value = transition.goals
+            _links.value = transition.links
+        }
+        return transition.value
+    }
+
+    override fun setGoalLinks(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkInput>,
+    ): Boolean {
+        val transition =
+            PassbookSavingsGoalStateTransitions.setGoalLinks(
+                goals = _goals.value,
+                contributions = _contributions.value,
+                links = _links.value,
+                clockMillis = clockMillis,
+                idGenerator = idGenerator,
+                goalId = goalId,
+                linkInputs = links,
+            )
+        if (transition.value) {
+            _goals.value = transition.goals
+            _links.value = transition.links
         }
         return transition.value
     }
@@ -132,6 +176,7 @@ class InMemoryPassbookSavingsGoalStore(
             PassbookSavingsGoalStateTransitions.setGoalArchived(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 goalId = goalId,
@@ -148,6 +193,7 @@ class InMemoryPassbookSavingsGoalStore(
             PassbookSavingsGoalStateTransitions.deleteGoal(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 goalId = goalId,
@@ -155,6 +201,7 @@ class InMemoryPassbookSavingsGoalStore(
         if (transition.value) {
             _goals.value = transition.goals
             _contributions.value = transition.contributions
+            _links.value = transition.links
         }
         return transition.value
     }
@@ -169,6 +216,7 @@ class InMemoryPassbookSavingsGoalStore(
             PassbookSavingsGoalStateTransitions.logContribution(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 goalId = goalId,
@@ -188,6 +236,7 @@ class InMemoryPassbookSavingsGoalStore(
             PassbookSavingsGoalStateTransitions.deleteContribution(
                 goals = _goals.value,
                 contributions = _contributions.value,
+                links = _links.value,
                 clockMillis = clockMillis,
                 idGenerator = idGenerator,
                 contributionId = contributionId,
@@ -201,6 +250,7 @@ class InMemoryPassbookSavingsGoalStore(
     fun clearAllInMemory() {
         _goals.value = emptyList()
         _contributions.value = emptyList()
+        _links.value = emptyList()
     }
 }
 
@@ -216,12 +266,16 @@ class RoomPassbookSavingsGoalStore(
     private val _contributions = MutableStateFlow<List<PassbookSavingsGoalContribution>>(emptyList())
     override val contributions: StateFlow<List<PassbookSavingsGoalContribution>> = _contributions.asStateFlow()
 
+    private val _links = MutableStateFlow<List<PassbookSavingsGoalLink>>(emptyList())
+    override val links: StateFlow<List<PassbookSavingsGoalLink>> = _links.asStateFlow()
+
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
             onEraseLocked = {
                 _goals.value = emptyList()
                 _contributions.value = emptyList()
+                _links.value = emptyList()
             },
         )
 
@@ -238,6 +292,12 @@ class RoomPassbookSavingsGoalStore(
             map = { entities -> entities.map { it.toDomain() }.sortedContributions() },
             applyLocked = { mapped -> _contributions.value = mapped },
         )
+        coordinator.observeStream(
+            flow = dao.observeAllLinks(),
+            fetchSnapshot = { dao.getAllLinksSnapshot() },
+            map = { entities -> entities.mapNotNull { it.toDomain() }.sortedLinks() },
+            applyLocked = { mapped -> _links.value = mapped },
+        )
     }
 
     internal suspend fun awaitPendingWrites() {
@@ -250,6 +310,7 @@ class RoomPassbookSavingsGoalStore(
         currencyCode: String,
         targetDateEpochMillis: Long?,
         note: String?,
+        links: List<PassbookSavingsGoalLinkInput>,
     ): PassbookSavingsGoal? {
         if (PassbookSavingsGoalStateTransitions.parseCreateGoalName(name, targetAmountPaise) == null) {
             return null
@@ -259,6 +320,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.createGoal(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     name = name,
@@ -266,12 +328,19 @@ class RoomPassbookSavingsGoalStore(
                     currencyCode = currencyCode,
                     targetDateEpochMillis = targetDateEpochMillis,
                     note = note,
+                    linkInputs = links,
                 )
             val createdGoal = transition.affectedGoal ?: return@withLock null
             _goals.value = transition.goals
+            _links.value = transition.links
             val entity = createdGoal.toEntity()
+            val linkEntities = transition.affectedLinks?.map { it.toEntity() }
             coordinator.enqueuePersistLocked {
-                dao.upsertGoal(entity)
+                if (linkEntities != null) {
+                    dao.upsertGoalWithLinks(entity, linkEntities)
+                } else {
+                    dao.upsertGoal(entity)
+                }
             }
             transition.value
         }
@@ -284,6 +353,7 @@ class RoomPassbookSavingsGoalStore(
         currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
+        links: List<PassbookSavingsGoalLinkInput>?,
     ): Boolean {
         if (PassbookSavingsGoalStateTransitions.parseUpdateGoalInput(goalId, name, targetAmountPaise) == null) {
             return false
@@ -293,6 +363,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.updateGoal(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     goalId = goalId,
@@ -301,12 +372,47 @@ class RoomPassbookSavingsGoalStore(
                     currencyCode = currencyCode,
                     targetDateEpochMillis = targetDateEpochMillis,
                     note = note,
+                    linkInputs = links,
                 )
             val updatedGoal = transition.affectedGoal ?: return@withLock false
             _goals.value = transition.goals
+            _links.value = transition.links
             val entity = updatedGoal.toEntity()
+            val linkEntities = transition.affectedLinks?.map { it.toEntity() }
             coordinator.enqueuePersistLocked {
-                dao.upsertGoal(entity)
+                if (linkEntities != null) {
+                    dao.upsertGoalWithLinks(entity, linkEntities)
+                } else {
+                    dao.upsertGoal(entity)
+                }
+            }
+            transition.value
+        }
+    }
+
+    override fun setGoalLinks(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkInput>,
+    ): Boolean {
+        if (goalId.trim().isEmpty()) return false
+        return coordinator.withLock {
+            val transition =
+                PassbookSavingsGoalStateTransitions.setGoalLinks(
+                    goals = _goals.value,
+                    contributions = _contributions.value,
+                    links = _links.value,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
+                    goalId = goalId,
+                    linkInputs = links,
+                )
+            val updatedGoal = transition.affectedGoal ?: return@withLock false
+            _goals.value = transition.goals
+            _links.value = transition.links
+            val entity = updatedGoal.toEntity()
+            val linkEntities = transition.affectedLinks.orEmpty().map { it.toEntity() }
+            coordinator.enqueuePersistLocked {
+                dao.upsertGoalWithLinks(entity, linkEntities)
             }
             transition.value
         }
@@ -322,6 +428,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.setGoalArchived(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     goalId = goalId,
@@ -344,6 +451,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.deleteGoal(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     goalId = goalId,
@@ -351,6 +459,7 @@ class RoomPassbookSavingsGoalStore(
             val deletedGoal = transition.affectedGoal ?: return@withLock false
             _goals.value = transition.goals
             _contributions.value = transition.contributions
+            _links.value = transition.links
             val deletedId = deletedGoal.goalId
             coordinator.enqueuePersistLocked {
                 dao.deleteGoalById(deletedId)
@@ -371,6 +480,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.logContribution(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     goalId = goalId,
@@ -399,6 +509,7 @@ class RoomPassbookSavingsGoalStore(
                 PassbookSavingsGoalStateTransitions.deleteContribution(
                     goals = _goals.value,
                     contributions = _contributions.value,
+                    links = _links.value,
                     clockMillis = clockMillis,
                     idGenerator = idGenerator,
                     contributionId = contributionId,
@@ -417,9 +528,11 @@ class RoomPassbookSavingsGoalStore(
 private data class SavingsGoalTransitionResult<T>(
     val goals: List<PassbookSavingsGoal>,
     val contributions: List<PassbookSavingsGoalContribution>,
+    val links: List<PassbookSavingsGoalLink>,
     val value: T,
     val affectedGoal: PassbookSavingsGoal? = null,
     val affectedContribution: PassbookSavingsGoalContribution? = null,
+    val affectedLinks: List<PassbookSavingsGoalLink>? = null,
 )
 
 private object PassbookSavingsGoalStateTransitions {
@@ -447,6 +560,7 @@ private object PassbookSavingsGoalStateTransitions {
     fun createGoal(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         name: String,
@@ -454,14 +568,16 @@ private object PassbookSavingsGoalStateTransitions {
         currencyCode: String,
         targetDateEpochMillis: Long?,
         note: String?,
+        linkInputs: List<PassbookSavingsGoalLinkInput> = emptyList(),
     ): SavingsGoalTransitionResult<PassbookSavingsGoal?> {
         val sanitizedName =
             parseCreateGoalName(name, targetAmountPaise)
-                ?: return SavingsGoalTransitionResult(goals, contributions, null)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, null)
         val now = clockMillis()
+        val goalId = "goal_${idGenerator()}"
         val goal =
             PassbookSavingsGoal(
-                goalId = "goal_${idGenerator()}",
+                goalId = goalId,
                 name = sanitizedName,
                 targetAmountPaise = targetAmountPaise,
                 currencyCode = PassbookSavingsGoalCalculator.normalizeCurrencyCode(currencyCode),
@@ -471,18 +587,28 @@ private object PassbookSavingsGoalStateTransitions {
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
+        val createdLinks =
+            sanitizeLinkInputs(
+                goalId = goalId,
+                rawLinks = linkInputs,
+                nowMillis = now,
+                idGenerator = idGenerator,
+            )
         return SavingsGoalTransitionResult(
             goals = (goals + goal).sortedGoals(),
             contributions = contributions,
+            links = (links + createdLinks).sortedLinks(),
             value = goal,
             affectedGoal = goal,
+            affectedLinks = createdLinks.takeIf { it.isNotEmpty() },
         )
     }
 
-    @Suppress("LongParameterList", "UnusedParameter")
+    @Suppress("LongParameterList")
     fun updateGoal(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         goalId: String,
@@ -491,13 +617,15 @@ private object PassbookSavingsGoalStateTransitions {
         currencyCode: String?,
         targetDateEpochMillis: Long?,
         note: String?,
+        linkInputs: List<PassbookSavingsGoalLinkInput>? = null,
     ): SavingsGoalTransitionResult<Boolean> {
         val (normalizedId, sanitizedName) =
             parseUpdateGoalInput(goalId, name, targetAmountPaise)
-                ?: return SavingsGoalTransitionResult(goals, contributions, false)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
         val existing =
             goals.firstOrNull { it.goalId == normalizedId }
-                ?: return SavingsGoalTransitionResult(goals, contributions, false)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
+        val now = clockMillis()
         val resolvedCurrencyCode =
             currencyCode?.let(PassbookSavingsGoalCalculator::normalizeCurrencyCode)
                 ?: PassbookSavingsGoalCalculator.normalizeCurrencyCode(existing.currencyCode)
@@ -508,13 +636,64 @@ private object PassbookSavingsGoalStateTransitions {
                 currencyCode = resolvedCurrencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = PassbookSavingsGoalCalculator.sanitizeNote(note),
-                updatedAtEpochMillis = clockMillis(),
+                updatedAtEpochMillis = now,
             )
+        val replacedLinks =
+            linkInputs?.let { inputs ->
+                sanitizeLinkInputs(
+                    goalId = normalizedId,
+                    rawLinks = inputs,
+                    nowMillis = now,
+                    idGenerator = idGenerator,
+                )
+            }
+        val nextLinks =
+            if (replacedLinks != null) {
+                (links.filterNot { it.goalId == normalizedId } + replacedLinks).sortedLinks()
+            } else {
+                links
+            }
         return SavingsGoalTransitionResult(
             goals = (goals.filterNot { it.goalId == normalizedId } + updated).sortedGoals(),
             contributions = contributions,
+            links = nextLinks,
             value = true,
             affectedGoal = updated,
+            affectedLinks = replacedLinks,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    fun setGoalLinks(
+        goals: List<PassbookSavingsGoal>,
+        contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
+        clockMillis: () -> Long,
+        idGenerator: () -> String,
+        goalId: String,
+        linkInputs: List<PassbookSavingsGoalLinkInput>,
+    ): SavingsGoalTransitionResult<Boolean> {
+        val normalizedId = goalId.trim()
+        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, links, false)
+        val existing =
+            goals.firstOrNull { it.goalId == normalizedId }
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
+        val now = clockMillis()
+        val updatedGoal = existing.copy(updatedAtEpochMillis = now)
+        val sanitizedLinks =
+            sanitizeLinkInputs(
+                goalId = normalizedId,
+                rawLinks = linkInputs,
+                nowMillis = now,
+                idGenerator = idGenerator,
+            )
+        return SavingsGoalTransitionResult(
+            goals = (goals.filterNot { it.goalId == normalizedId } + updatedGoal).sortedGoals(),
+            contributions = contributions,
+            links = (links.filterNot { it.goalId == normalizedId } + sanitizedLinks).sortedLinks(),
+            value = true,
+            affectedGoal = updatedGoal,
+            affectedLinks = sanitizedLinks,
         )
     }
 
@@ -522,16 +701,17 @@ private object PassbookSavingsGoalStateTransitions {
     fun setGoalArchived(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         goalId: String,
         archived: Boolean,
     ): SavingsGoalTransitionResult<Boolean> {
         val normalizedId = goalId.trim()
-        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, false)
+        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, links, false)
         val existing =
             goals.firstOrNull { it.goalId == normalizedId }
-                ?: return SavingsGoalTransitionResult(goals, contributions, false)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
         val updated =
             existing.copy(
                 isArchived = archived,
@@ -540,27 +720,30 @@ private object PassbookSavingsGoalStateTransitions {
         return SavingsGoalTransitionResult(
             goals = (goals.filterNot { it.goalId == normalizedId } + updated).sortedGoals(),
             contributions = contributions,
+            links = links,
             value = true,
             affectedGoal = updated,
         )
     }
 
-    @Suppress("UnusedParameter")
+    @Suppress("LongParameterList", "UnusedParameter")
     fun deleteGoal(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         goalId: String,
     ): SavingsGoalTransitionResult<Boolean> {
         val normalizedId = goalId.trim()
-        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, false)
+        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, links, false)
         val existing =
             goals.firstOrNull { it.goalId == normalizedId }
-                ?: return SavingsGoalTransitionResult(goals, contributions, false)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
         return SavingsGoalTransitionResult(
             goals = goals.filterNot { it.goalId == normalizedId },
             contributions = contributions.filterNot { it.goalId == normalizedId },
+            links = links.filterNot { it.goalId == normalizedId },
             value = true,
             affectedGoal = existing,
         )
@@ -570,6 +753,7 @@ private object PassbookSavingsGoalStateTransitions {
     fun logContribution(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         goalId: String,
@@ -579,11 +763,11 @@ private object PassbookSavingsGoalStateTransitions {
     ): SavingsGoalTransitionResult<PassbookSavingsGoalContribution?> {
         val normalizedGoalId = goalId.trim()
         if (normalizedGoalId.isEmpty() || amountPaise == 0L) {
-            return SavingsGoalTransitionResult(goals, contributions, null)
+            return SavingsGoalTransitionResult(goals, contributions, links, null)
         }
         val goal =
             goals.firstOrNull { it.goalId == normalizedGoalId }
-                ?: return SavingsGoalTransitionResult(goals, contributions, null)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, null)
         val now = clockMillis()
         val contribution =
             PassbookSavingsGoalContribution(
@@ -599,31 +783,78 @@ private object PassbookSavingsGoalStateTransitions {
         return SavingsGoalTransitionResult(
             goals = (goals.filterNot { it.goalId == normalizedGoalId } + updatedGoal).sortedGoals(),
             contributions = (contributions + contribution).sortedContributions(),
+            links = links,
             value = contribution,
             affectedGoal = updatedGoal,
             affectedContribution = contribution,
         )
     }
 
-    @Suppress("UnusedParameter")
+    @Suppress("LongParameterList", "UnusedParameter")
     fun deleteContribution(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
+        links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
         idGenerator: () -> String,
         contributionId: String,
     ): SavingsGoalTransitionResult<Boolean> {
         val normalizedId = contributionId.trim()
-        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, false)
+        if (normalizedId.isEmpty()) return SavingsGoalTransitionResult(goals, contributions, links, false)
         val existing =
             contributions.firstOrNull { it.contributionId == normalizedId }
-                ?: return SavingsGoalTransitionResult(goals, contributions, false)
+                ?: return SavingsGoalTransitionResult(goals, contributions, links, false)
         return SavingsGoalTransitionResult(
             goals = goals,
             contributions = contributions.filterNot { it.contributionId == normalizedId },
+            links = links,
             value = true,
             affectedContribution = existing,
         )
+    }
+
+    private fun sanitizeLinkInputs(
+        goalId: String,
+        rawLinks: List<PassbookSavingsGoalLinkInput>,
+        nowMillis: Long,
+        idGenerator: () -> String,
+    ): List<PassbookSavingsGoalLink> {
+        if (rawLinks.isEmpty()) return emptyList()
+        val deduped = LinkedHashMap<Pair<PassbookSavingsGoalLinkType, String>, PassbookSavingsGoalLink>()
+        for (input in rawLinks) {
+            val sanitizedTarget =
+                PassbookSavingsGoalCalculator.sanitizeLinkTargetId(input.linkType, input.targetId)
+            if (sanitizedTarget.isEmpty()) continue
+            val isTagRule = input.linkType == PassbookSavingsGoalLinkType.TAG_RULE
+            val key =
+                input.linkType to
+                    if (isTagRule) {
+                        sanitizedTarget.lowercase(Locale.ROOT)
+                    } else {
+                        sanitizedTarget
+                    }
+            val capPaise = if (isTagRule) null else input.allocationCapPaise?.takeIf { it > 0L }
+            val percentBps =
+                if (isTagRule) {
+                    null
+                } else {
+                    input.allocationPercentBps?.takeIf {
+                        it in 1..PassbookSavingsGoalCalculator.MAX_ALLOCATION_PERCENT_BPS
+                    }
+                }
+            deduped[key] =
+                PassbookSavingsGoalLink(
+                    linkId = "glink_${idGenerator()}",
+                    goalId = goalId,
+                    linkType = input.linkType,
+                    targetId = sanitizedTarget,
+                    allocationCapPaise = capPaise,
+                    allocationPercentBps = percentBps,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                )
+        }
+        return deduped.values.toList().sortedLinks()
     }
 }
 
@@ -639,6 +870,50 @@ private fun List<PassbookSavingsGoalContribution>.sortedContributions(): List<Pa
         compareByDescending<PassbookSavingsGoalContribution> { it.occurredAtEpochMillis }
             .thenByDescending { it.updatedAtEpochMillis }
             .thenBy { it.contributionId },
+    )
+
+private fun List<PassbookSavingsGoalLink>.sortedLinks(): List<PassbookSavingsGoalLink> =
+    sortedWith(
+        compareBy<PassbookSavingsGoalLink> { it.goalId }
+            .thenBy { it.linkType.storageValue }
+            .thenBy { it.targetId }
+            .thenBy { it.linkId },
+    )
+
+private fun PassbookSavingsGoalLinkEntity.toDomain(): PassbookSavingsGoalLink? {
+    val parsedType = PassbookSavingsGoalLinkType.fromStorageValue(linkType) ?: return null
+    val sanitizedTarget = PassbookSavingsGoalCalculator.sanitizeLinkTargetId(parsedType, targetId)
+    if (sanitizedTarget.isEmpty()) return null
+    val isTagRule = parsedType == PassbookSavingsGoalLinkType.TAG_RULE
+    return PassbookSavingsGoalLink(
+        linkId = linkId,
+        goalId = goalId,
+        linkType = parsedType,
+        targetId = sanitizedTarget,
+        allocationCapPaise = if (isTagRule) null else allocationCapPaise?.takeIf { it > 0L },
+        allocationPercentBps =
+            if (isTagRule) {
+                null
+            } else {
+                allocationPercentBps?.takeIf {
+                    it in 1..PassbookSavingsGoalCalculator.MAX_ALLOCATION_PERCENT_BPS
+                }
+            },
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
+    )
+}
+
+private fun PassbookSavingsGoalLink.toEntity(): PassbookSavingsGoalLinkEntity =
+    PassbookSavingsGoalLinkEntity(
+        linkId = linkId,
+        goalId = goalId,
+        linkType = linkType.storageValue,
+        targetId = targetId,
+        allocationCapPaise = allocationCapPaise,
+        allocationPercentBps = allocationPercentBps,
+        createdAtEpochMillis = createdAtEpochMillis,
+        updatedAtEpochMillis = updatedAtEpochMillis,
     )
 
 private fun PassbookSavingsGoalEntity.toDomain(): PassbookSavingsGoal =

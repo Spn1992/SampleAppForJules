@@ -3771,6 +3771,65 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v67 -> v68: Non-destructive idempotent additive migration creating the normalized
+     * `passbook_savings_goal_links` table (with `ON DELETE CASCADE` to `passbook_savings_goals`)
+     * for SMS account, manual account, and tag rule links, and adding nullable `apr_bps` and
+     * `minimum_monthly_payment_paise` columns to `passbook_manual_accounts` for the Debt Payoff
+     * Planner while preserving all existing Passbook rows intact.
+     */
+    val MIGRATION_67_68: Migration =
+        object : Migration(67, 68) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `passbook_savings_goal_links` (
+                        `link_id` TEXT NOT NULL,
+                        `goal_id` TEXT NOT NULL,
+                        `link_type` TEXT NOT NULL,
+                        `target_id` TEXT NOT NULL,
+                        `allocation_cap_paise` INTEGER,
+                        `allocation_percent_bps` INTEGER,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`link_id`),
+                        FOREIGN KEY(`goal_id`) REFERENCES `passbook_savings_goals`(`goal_id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "`index_passbook_savings_goal_links_goal_id_link_type_target_id` " +
+                        "ON `passbook_savings_goal_links` (`goal_id`, `link_type`, `target_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goal_links_link_type_target_id` " +
+                        "ON `passbook_savings_goal_links` (`link_type`, `target_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_passbook_savings_goal_links_updated_at_epoch_millis` " +
+                        "ON `passbook_savings_goal_links` (`updated_at_epoch_millis`)",
+                )
+                val existingManualAccountColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`passbook_manual_accounts`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingManualAccountColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("apr_bps" !in existingManualAccountColumns) {
+                    db.execSQL("ALTER TABLE `passbook_manual_accounts` ADD COLUMN `apr_bps` INTEGER")
+                }
+                if ("minimum_monthly_payment_paise" !in existingManualAccountColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `passbook_manual_accounts` ADD COLUMN `minimum_monthly_payment_paise` INTEGER",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3839,6 +3898,7 @@ object DatabaseMigrations {
             MIGRATION_64_65,
             MIGRATION_65_66,
             MIGRATION_66_67,
+            MIGRATION_67_68,
         )
 }
 
@@ -3882,6 +3942,7 @@ object DatabaseMigrations {
         PassbookManualRecurringOccurrenceEntity::class,
         PassbookSavingsGoalEntity::class,
         PassbookSavingsGoalContributionEntity::class,
+        PassbookSavingsGoalLinkEntity::class,
         PassbookIouEntryEntity::class,
         PassbookIouSettlementLinkEntity::class,
         PassbookManualAccountEntity::class,
@@ -3897,7 +3958,7 @@ object DatabaseMigrations {
         Trai1909ReportEntity::class,
         CustomSmsParserRuleEntity::class,
     ],
-    version = 67,
+    version = 68,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

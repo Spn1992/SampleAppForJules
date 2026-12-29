@@ -61,6 +61,10 @@ enum class PassbookManualAccountCategory(
     }
 }
 
+const val MIN_LIABILITY_APR_BPS: Int = 0
+const val MAX_LIABILITY_APR_BPS: Int = 10_000
+private const val APR_BPS_PER_PERCENT = 100
+
 data class PassbookManualAccount(
     val accountId: String,
     val name: String,
@@ -70,6 +74,8 @@ data class PassbookManualAccount(
     val currencyCode: String = "INR",
     val note: String? = null,
     val isHidden: Boolean = false,
+    val aprBps: Int? = null,
+    val minimumMonthlyPaymentPaise: Long? = null,
     val createdAtEpochMillis: Long,
     val updatedAtEpochMillis: Long,
 ) {
@@ -81,6 +87,52 @@ data class PassbookManualAccount(
             currentBalancePaise = (currentBalancePaise + deltaPaise).coerceAtLeast(0L),
             updatedAtEpochMillis = updatedAtEpochMillis,
         )
+}
+
+internal sealed interface OptionalAprParseResult {
+    data class Valid(
+        val aprBps: Int?,
+    ) : OptionalAprParseResult
+
+    data object Invalid : OptionalAprParseResult
+}
+
+internal fun parseOptionalAprPercentToBps(raw: String): OptionalAprParseResult {
+    val trimmed = raw.trim().removeSuffix("%").trim()
+    if (trimmed.isEmpty()) return OptionalAprParseResult.Valid(null)
+    val parsed =
+        try {
+            java.math.BigDecimal(trimmed)
+        } catch (_: NumberFormatException) {
+            return OptionalAprParseResult.Invalid
+        }
+    if (parsed.signum() < 0) return OptionalAprParseResult.Invalid
+    val bpsDecimal =
+        parsed
+            .movePointRight(2)
+            .setScale(0, java.math.RoundingMode.HALF_UP)
+    val bps =
+        try {
+            bpsDecimal.intValueExact()
+        } catch (_: ArithmeticException) {
+            return OptionalAprParseResult.Invalid
+        }
+    return if (bps in MIN_LIABILITY_APR_BPS..MAX_LIABILITY_APR_BPS) {
+        OptionalAprParseResult.Valid(bps)
+    } else {
+        OptionalAprParseResult.Invalid
+    }
+}
+
+internal fun formatAprPercentFromBps(aprBps: Int): String {
+    val clamped = aprBps.coerceIn(MIN_LIABILITY_APR_BPS, MAX_LIABILITY_APR_BPS)
+    val whole = clamped / APR_BPS_PER_PERCENT
+    val frac = clamped % APR_BPS_PER_PERCENT
+    return when {
+        frac == 0 -> "$whole"
+        frac % 10 == 0 -> "$whole.${frac / 10}"
+        else -> String.format(Locale.US, "%d.%02d", whole, frac)
+    }
 }
 
 /**

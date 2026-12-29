@@ -41,6 +41,7 @@ import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalContributionEntity
 import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalEntity
+import com.mysmsapp.privatesms.core.database.PassbookSavingsGoalLinkEntity
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
@@ -143,6 +144,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookRecurringCommitmentBackupR
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSmartReminderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
@@ -3414,15 +3416,25 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     .getGoalsByIds(validGoals.map { it.goalId.trim() })
                     .associateByTo(mutableMapOf()) { it.goalId }
             val pendingById = LinkedHashMap<String, PassbookSavingsGoalEntity>()
+            val pendingLinksByGoalId = LinkedHashMap<String, List<PassbookSavingsGoalLinkEntity>>()
             var restored = 0
             for (record in validGoals) {
                 val entity = toSanitizedSavingsGoalEntity(record, existingById) ?: continue
                 existingById[entity.goalId] = entity
                 pendingById[entity.goalId] = entity
+                pendingLinksByGoalId[entity.goalId] =
+                    toSanitizedSavingsGoalLinkEntities(
+                        goalId = entity.goalId,
+                        links = record.links,
+                        fallbackTimestampMillis = entity.updatedAtEpochMillis,
+                    )
                 restored++
             }
             for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
                 dao.upsertGoals(chunk)
+            }
+            for ((goalId, links) in pendingLinksByGoalId) {
+                dao.replaceLinksForGoal(goalId = goalId, links = links)
             }
             restored
         }
@@ -3454,6 +3466,48 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             createdAtEpochMillis = record.createdAtEpochMillis,
             updatedAtEpochMillis = record.updatedAtEpochMillis,
         )
+    }
+
+    private fun toSanitizedSavingsGoalLinkEntities(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkBackupRecord>,
+        fallbackTimestampMillis: Long,
+    ): List<PassbookSavingsGoalLinkEntity> {
+        if (links.isEmpty()) return emptyList()
+        val deduped = LinkedHashMap<Pair<String, String>, PassbookSavingsGoalLinkEntity>()
+        for (link in links) {
+            val linkId = link.linkId.trim()
+            val linkType = link.linkType.trim().uppercase()
+            if (linkId.isEmpty() || linkType !in VALID_SAVINGS_GOAL_LINK_TYPES) continue
+            val isTagRule = linkType == SAVINGS_GOAL_LINK_TYPE_TAG_RULE
+            val targetId =
+                if (isTagRule) {
+                    AccountMaskValidator.redactAccountRuns(link.targetId).trim().take(MAX_SAVINGS_GOAL_LINK_TARGET_LENGTH)
+                } else {
+                    link.targetId.trim().take(MAX_SAVINGS_GOAL_LINK_TARGET_LENGTH)
+                }
+            if (targetId.isEmpty()) continue
+            val key = linkType to if (isTagRule) targetId.lowercase() else targetId
+            val createdAt = link.createdAtEpochMillis.takeIf { it > 0L } ?: fallbackTimestampMillis
+            val updatedAt = link.updatedAtEpochMillis.takeIf { it > 0L } ?: createdAt
+            deduped[key] =
+                PassbookSavingsGoalLinkEntity(
+                    linkId = linkId,
+                    goalId = goalId,
+                    linkType = linkType,
+                    targetId = targetId,
+                    allocationCapPaise = if (isTagRule) null else link.allocationCapPaise?.takeIf { it > 0L },
+                    allocationPercentBps =
+                        if (isTagRule) {
+                            null
+                        } else {
+                            link.allocationPercentBps?.takeIf { it in 1..MAX_SAVINGS_GOAL_ALLOCATION_BPS }
+                        },
+                    createdAtEpochMillis = createdAt,
+                    updatedAtEpochMillis = updatedAt,
+                )
+        }
+        return deduped.values.toList()
     }
 
     override suspend fun restorePassbookSavingsGoalContributionsBatch(
@@ -5418,3 +5472,7 @@ internal object ManualRecurringRestoreReconciler {
 }
 
 private const val MAX_SPLIT_GROUP_ID_LENGTH = 128
+private const val SAVINGS_GOAL_LINK_TYPE_TAG_RULE = "TAG_RULE"
+private const val MAX_SAVINGS_GOAL_LINK_TARGET_LENGTH = 128
+private const val MAX_SAVINGS_GOAL_ALLOCATION_BPS = 10_000
+private val VALID_SAVINGS_GOAL_LINK_TYPES = setOf("SMS_ACCOUNT", "MANUAL_ACCOUNT", "TAG_RULE")

@@ -1207,6 +1207,30 @@ internal fun PassbookManageAccountsSheet(
     onSetManualAccountHidden: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteManualAccount: (String) -> Unit = {},
     initialAddManualAccount: Boolean = false,
+    initialEditManualAccountId: String? = null,
+    onCreateManualAccountWithTerms: (
+        (
+            String,
+            PassbookManualAccountSide,
+            PassbookManualAccountCategory,
+            Long,
+            String?,
+            Int?,
+            Long?,
+        ) -> Unit
+    )? = null,
+    onUpdateManualAccountWithTerms: (
+        (
+            String,
+            String,
+            PassbookManualAccountSide,
+            PassbookManualAccountCategory,
+            Long,
+            String?,
+            Int?,
+            Long?,
+        ) -> Unit
+    )? = null,
     offlineFxRateCount: Int = 0,
     onOpenOfflineFxRates: (() -> Unit)? = null,
 ) {
@@ -1249,15 +1273,36 @@ internal fun PassbookManageAccountsSheet(
     var showClearCashConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var pendingClearCardConfigAccount by remember { mutableStateOf<FinancialAccountRef?>(null) }
-    var isManualAccountEditorOpen by remember(initialAddManualAccount) {
-        mutableStateOf(initialAddManualAccount)
+    var isManualAccountEditorOpen by remember(initialAddManualAccount, initialEditManualAccountId) {
+        mutableStateOf(initialAddManualAccount || initialEditManualAccountId != null)
     }
     var manualAccountEditSession by remember { mutableIntStateOf(0) }
-    var manualAccountDraft by remember { mutableStateOf(ManualAccountEditorDraft()) }
+    val initialEditingManualAccount =
+        remember(initialEditManualAccountId, manualAccounts) {
+            initialEditManualAccountId?.let { targetId ->
+                manualAccounts.firstOrNull { it.accountId == targetId }
+            }
+        }
+    var manualAccountDraft by remember(initialEditingManualAccount?.accountId) {
+        mutableStateOf(
+            initialEditingManualAccount?.let { account ->
+                ManualAccountEditorDraft(
+                    editingAccountId = account.accountId,
+                    side = account.side,
+                    category = account.category,
+                    name = account.name,
+                    note = account.note.orEmpty(),
+                    savedBalancePaise = account.currentBalancePaise,
+                    aprInput = account.aprBps?.let(::formatAprPercentFromBps).orEmpty(),
+                    savedMinMonthlyPaymentPaise = account.minimumMonthlyPaymentPaise,
+                )
+            } ?: ManualAccountEditorDraft(),
+        )
+    }
     var pendingDeleteManualAccount by remember { mutableStateOf<PassbookManualAccount?>(null) }
     val manualSectionBringIntoViewRequester = remember { BringIntoViewRequester() }
-    LaunchedEffect(initialAddManualAccount) {
-        if (initialAddManualAccount) {
+    LaunchedEffect(initialAddManualAccount, initialEditManualAccountId) {
+        if (initialAddManualAccount || initialEditManualAccountId != null) {
             withFrameNanos {}
             manualSectionBringIntoViewRequester.bringIntoView()
         }
@@ -1288,6 +1333,16 @@ internal fun PassbookManageAccountsSheet(
             manualAccountEditSession,
             allowZero = true,
         )
+    val manualMinPaymentState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = manualAccountDraft.savedMinMonthlyPaymentPaise,
+            hideBalances = hideBalances,
+            isManualAccountEditorOpen,
+            manualAccountDraft.editingAccountId,
+            manualAccountDraft.side,
+            manualAccountEditSession,
+            allowZero = true,
+        )
 
     val hasUnsavedNicknameEdit =
         editingAccountId?.let { activeId ->
@@ -1304,7 +1359,13 @@ internal fun PassbookManageAccountsSheet(
             (cashOpeningBalanceState.isDirty || cashEffectiveDateDraft != defaultCashEffectiveDateMillis)
     val hasUnsavedManualAccountEdit =
         isManualAccountEditorOpen &&
-            (manualAccountDraft.name.isNotBlank() || manualAccountDraft.note.isNotBlank() || manualBalanceState.isDirty)
+            (
+                manualAccountDraft.name.isNotBlank() ||
+                    manualAccountDraft.note.isNotBlank() ||
+                    manualAccountDraft.aprInput.isNotBlank() ||
+                    manualBalanceState.isDirty ||
+                    manualMinPaymentState.isDirty
+            )
 
     val hasUnsavedEdits =
         listOf(
@@ -1513,6 +1574,7 @@ internal fun PassbookManageAccountsSheet(
                 isEditorOpen = isManualAccountEditorOpen,
                 draft = manualAccountDraft,
                 balanceState = manualBalanceState,
+                minPaymentState = manualMinPaymentState,
                 onOpenCreateEditor = {
                     editingAccountId = null
                     editingCardConfigAccountId = null
@@ -1533,6 +1595,8 @@ internal fun PassbookManageAccountsSheet(
                             name = account.name,
                             note = account.note.orEmpty(),
                             savedBalancePaise = account.currentBalancePaise,
+                            aprInput = account.aprBps?.let(::formatAprPercentFromBps).orEmpty(),
+                            savedMinMonthlyPaymentPaise = account.minimumMonthlyPaymentPaise,
                         )
                     isManualAccountEditorOpen = true
                     manualAccountEditSession++
@@ -1541,34 +1605,83 @@ internal fun PassbookManageAccountsSheet(
                 onSaveDraft = {
                     val trimmedName = manualAccountDraft.name.trim()
                     val resolvedPaise = manualBalanceState.resolveRequiredPaise()
+                    val isLiability = manualAccountDraft.side == PassbookManualAccountSide.LIABILITY
+                    val trimmedApr = manualAccountDraft.aprInput.trim()
+                    val aprParseResult =
+                        if (!isLiability || trimmedApr.isEmpty()) {
+                            OptionalAprParseResult.Valid(null)
+                        } else {
+                            parseOptionalAprPercentToBps(trimmedApr)
+                        }
+                    val parsedAprBps = (aprParseResult as? OptionalAprParseResult.Valid)?.aprBps
+                    val aprInvalid = isLiability && aprParseResult is OptionalAprParseResult.Invalid
+                    val minPaymentResolution =
+                        if (!isLiability) {
+                            PassbookOptionalAmountResolution.Valid(null)
+                        } else {
+                            manualMinPaymentState.resolveOptionalPaise()
+                        }
+                    val parsedMinPaymentPaise =
+                        (minPaymentResolution as? PassbookOptionalAmountResolution.Valid)?.paise
+                    val minPaymentInvalid =
+                        isLiability && minPaymentResolution is PassbookOptionalAmountResolution.Invalid
                     val nameInvalid = trimmedName.isEmpty()
                     val balanceInvalid = resolvedPaise == null
-                    if (nameInvalid || balanceInvalid) {
+                    val hasBaseError = nameInvalid || balanceInvalid
+                    val hasLiabilityTermsError = aprInvalid || minPaymentInvalid
+                    if (hasBaseError || hasLiabilityTermsError) {
                         manualAccountDraft =
                             manualAccountDraft.copy(
                                 nameInvalid = nameInvalid,
                                 balanceInvalid = balanceInvalid,
+                                aprInvalid = aprInvalid,
+                                minPaymentInvalid = minPaymentInvalid,
                             )
                     } else {
                         val editingId = manualAccountDraft.editingAccountId
                         val noteOrNull = manualAccountDraft.note.trim().takeIf { it.isNotEmpty() }
                         if (editingId == null) {
-                            onCreateManualAccount(
-                                trimmedName,
-                                manualAccountDraft.side,
-                                manualAccountDraft.category,
-                                resolvedPaise,
-                                noteOrNull,
-                            )
+                            if (onCreateManualAccountWithTerms != null) {
+                                onCreateManualAccountWithTerms(
+                                    trimmedName,
+                                    manualAccountDraft.side,
+                                    manualAccountDraft.category,
+                                    resolvedPaise,
+                                    noteOrNull,
+                                    parsedAprBps,
+                                    parsedMinPaymentPaise,
+                                )
+                            } else {
+                                onCreateManualAccount(
+                                    trimmedName,
+                                    manualAccountDraft.side,
+                                    manualAccountDraft.category,
+                                    resolvedPaise,
+                                    noteOrNull,
+                                )
+                            }
                         } else {
-                            onUpdateManualAccount(
-                                editingId,
-                                trimmedName,
-                                manualAccountDraft.side,
-                                manualAccountDraft.category,
-                                resolvedPaise,
-                                noteOrNull,
-                            )
+                            if (onUpdateManualAccountWithTerms != null) {
+                                onUpdateManualAccountWithTerms(
+                                    editingId,
+                                    trimmedName,
+                                    manualAccountDraft.side,
+                                    manualAccountDraft.category,
+                                    resolvedPaise,
+                                    noteOrNull,
+                                    parsedAprBps,
+                                    parsedMinPaymentPaise,
+                                )
+                            } else {
+                                onUpdateManualAccount(
+                                    editingId,
+                                    trimmedName,
+                                    manualAccountDraft.side,
+                                    manualAccountDraft.category,
+                                    resolvedPaise,
+                                    noteOrNull,
+                                )
+                            }
                         }
                         isManualAccountEditorOpen = false
                         manualAccountDraft = ManualAccountEditorDraft()
