@@ -38,7 +38,6 @@ plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.jvm) apply false
-    alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
@@ -104,10 +103,12 @@ dependencies.attributesSchema {
     }
 }
 
-val nativeAlignmentAudit: Configuration =
-    configurations.create("nativeAlignmentAudit") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
+val nativeAlignmentAuditDependencies =
+    configurations.dependencyScope("nativeAlignmentAuditDependencies")
+
+val nativeAlignmentAudit =
+    configurations.resolvable("nativeAlignmentAudit") {
+        extendsFrom(nativeAlignmentAuditDependencies.get())
         attributes {
             attribute(
                 Usage.USAGE_ATTRIBUTE,
@@ -125,15 +126,17 @@ val nativeAlignmentAudit: Configuration =
     }
 
 dependencies {
-    nativeAlignmentAudit(libs.sqlcipher.android)
-    nativeAlignmentAudit(libs.argon2kt)
-    nativeAlignmentAudit(libs.litert)
+    nativeAlignmentAuditDependencies(libs.sqlcipher.android)
+    nativeAlignmentAuditDependencies(libs.argon2kt)
+    nativeAlignmentAuditDependencies(libs.litert)
 }
 
-val androidLintVerificationAudit: Configuration =
-    configurations.create("androidLintVerificationAudit") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
+val androidLintVerificationAuditDependencies =
+    configurations.dependencyScope("androidLintVerificationAuditDependencies")
+
+val androidLintVerificationAudit =
+    configurations.resolvable("androidLintVerificationAudit") {
+        extendsFrom(androidLintVerificationAuditDependencies.get())
         attributes {
             attribute(
                 Usage.USAGE_ATTRIBUTE,
@@ -158,10 +161,12 @@ val androidLintVerificationAudit: Configuration =
         }
     }
 
-val spotlessKtlintVerificationAudit: Configuration =
-    configurations.create("spotlessKtlintVerificationAudit") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
+val spotlessKtlintVerificationAuditDependencies =
+    configurations.dependencyScope("spotlessKtlintVerificationAuditDependencies")
+
+val spotlessKtlintVerificationAudit =
+    configurations.resolvable("spotlessKtlintVerificationAudit") {
+        extendsFrom(spotlessKtlintVerificationAuditDependencies.get())
         attributes {
             attribute(
                 Usage.USAGE_ATTRIBUTE,
@@ -186,17 +191,21 @@ val spotlessKtlintVerificationAudit: Configuration =
         }
     }
 
-val androidAapt2VerificationAudit: Configuration =
-    configurations.create("androidAapt2VerificationAudit") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
+val androidAapt2VerificationAuditDependencies =
+    configurations.dependencyScope("androidAapt2VerificationAuditDependencies")
+
+val androidAapt2VerificationAudit =
+    configurations.resolvable("androidAapt2VerificationAudit") {
+        extendsFrom(androidAapt2VerificationAuditDependencies.get())
         isTransitive = false
     }
 
-val kspVerificationAudit: Configuration =
-    configurations.create("kspVerificationAudit") {
-        isCanBeConsumed = false
-        isCanBeResolved = true
+val kspVerificationAuditDependencies =
+    configurations.dependencyScope("kspVerificationAuditDependencies")
+
+val kspVerificationAudit =
+    configurations.resolvable("kspVerificationAudit") {
+        extendsFrom(kspVerificationAuditDependencies.get())
         attributes {
             attribute(
                 Usage.USAGE_ATTRIBUTE,
@@ -246,14 +255,14 @@ val aapt2Classifier: String =
     }
 
 dependencies {
-    androidLintVerificationAudit("com.android.tools.lint:lint-gradle:${Version.ANDROID_TOOLS_BASE_VERSION}")
-    spotlessKtlintVerificationAudit("com.pinterest.ktlint:ktlint-cli:${libs.versions.ktlint.get()}")
-    androidAapt2VerificationAudit(
+    androidLintVerificationAuditDependencies("com.android.tools.lint:lint-gradle:${Version.ANDROID_TOOLS_BASE_VERSION}")
+    spotlessKtlintVerificationAuditDependencies("com.pinterest.ktlint:ktlint-cli:${libs.versions.ktlint.get()}")
+    androidAapt2VerificationAuditDependencies(
         "com.android.tools.build:aapt2:${Version.ANDROID_GRADLE_PLUGIN_VERSION}-$aapt2BuildNumber:$aapt2Classifier",
     )
-    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-api:$KSP_VERSION")
-    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-common-deps:$KSP_VERSION")
-    kspVerificationAudit("com.google.devtools.ksp:symbol-processing-aa-embeddable:$KSP_VERSION")
+    kspVerificationAuditDependencies("com.google.devtools.ksp:symbol-processing-api:$KSP_VERSION")
+    kspVerificationAuditDependencies("com.google.devtools.ksp:symbol-processing-common-deps:$KSP_VERSION")
+    kspVerificationAuditDependencies("com.google.devtools.ksp:symbol-processing-aa-embeddable:$KSP_VERSION")
 }
 
 @CacheableTask
