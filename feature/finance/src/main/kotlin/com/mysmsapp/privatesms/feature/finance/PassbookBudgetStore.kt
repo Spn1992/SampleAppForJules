@@ -17,13 +17,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import javax.inject.Singleton
 
+private val EMPTY_WARNING_THRESHOLDS_FLOW: StateFlow<Map<String, Int>> =
+    MutableStateFlow<Map<String, Int>>(emptyMap()).asStateFlow()
+
 /**
  * Local-only persistence for monthly spend budgets (overall and per-category) stored inside
- * SQLCipher (`passbook_monthly_budgets`).
+ * SQLCipher (`passbook_monthly_budgets`) and budget alert preferences stored inside `app_metadata`.
  */
 interface PassbookBudgetStore {
     val budgets: StateFlow<List<PassbookBudgetConfig>>
     val budgetAlertNotificationsEnabled: StateFlow<Boolean>
+    val warningThresholdsByScope: StateFlow<Map<String, Int>>
+        get() = EMPTY_WARNING_THRESHOLDS_FLOW
 
     fun setBudget(
         scopeKey: String,
@@ -48,17 +53,27 @@ interface PassbookBudgetStore {
     )
 
     fun setBudgetAlertNotificationsEnabled(enabled: Boolean)
+
+    fun setWarningThresholdPercent(
+        scopeKey: String,
+        thresholdPercent: Int?,
+    ) {}
 }
 
 class InMemoryPassbookBudgetStore(
     initialBudgets: List<PassbookBudgetConfig> = emptyList(),
     initialBudgetAlertNotificationsEnabled: Boolean = true,
+    initialWarningThresholdsByScope: Map<String, Int> = emptyMap(),
 ) : PassbookBudgetStore {
     private val _budgets = MutableStateFlow(initialBudgets.canonicalizeBudgetConfigs())
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
 
     private val _budgetAlertNotificationsEnabled = MutableStateFlow(initialBudgetAlertNotificationsEnabled)
     override val budgetAlertNotificationsEnabled: StateFlow<Boolean> = _budgetAlertNotificationsEnabled.asStateFlow()
+
+    private val _warningThresholdsByScope =
+        MutableStateFlow(initialWarningThresholdsByScope.canonicalizeWarningThresholds())
+    override val warningThresholdsByScope: StateFlow<Map<String, Int>> = _warningThresholdsByScope.asStateFlow()
 
     override fun setBudget(
         scopeKey: String,
@@ -113,6 +128,7 @@ class InMemoryPassbookBudgetStore(
         _budgets.update { current ->
             current.filterNot { PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey }
         }
+        _warningThresholdsByScope.update { current -> current - canonicalScopeKey }
     }
 
     override fun dismissAlert(
@@ -146,9 +162,21 @@ class InMemoryPassbookBudgetStore(
         _budgetAlertNotificationsEnabled.value = enabled
     }
 
+    override fun setWarningThresholdPercent(
+        scopeKey: String,
+        thresholdPercent: Int?,
+    ) {
+        if (!isValidBudgetScopeKey(scopeKey)) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
+        _warningThresholdsByScope.update { current ->
+            updateWarningThresholdsMap(current, canonicalScopeKey, thresholdPercent)
+        }
+    }
+
     fun clearAllInMemory() {
         _budgets.value = emptyList()
         _budgetAlertNotificationsEnabled.value = true
+        _warningThresholdsByScope.value = emptyMap()
     }
 }
 
@@ -162,6 +190,8 @@ class RoomPassbookBudgetStore(
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
     private val _budgetAlertNotificationsEnabled = MutableStateFlow(true)
     override val budgetAlertNotificationsEnabled: StateFlow<Boolean> = _budgetAlertNotificationsEnabled.asStateFlow()
+    private val _warningThresholdsByScope = MutableStateFlow<Map<String, Int>>(emptyMap())
+    override val warningThresholdsByScope: StateFlow<Map<String, Int>> = _warningThresholdsByScope.asStateFlow()
 
     private val coordinator =
         PassbookRoomStoreCoordinator(
@@ -169,6 +199,7 @@ class RoomPassbookBudgetStore(
             onEraseLocked = {
                 _budgets.value = emptyList()
                 _budgetAlertNotificationsEnabled.value = true
+                _warningThresholdsByScope.value = emptyMap()
             },
         )
 
@@ -185,6 +216,12 @@ class RoomPassbookBudgetStore(
                 fetchSnapshot = { appMetadataDao.getByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED) },
                 map = { entity -> PassbookBudgetAlertKeys.isNotificationsEnabled(entity?.metadataValue) },
                 applyLocked = { enabled -> _budgetAlertNotificationsEnabled.value = enabled },
+            )
+            coordinator.observeStream(
+                flow = appMetadataDao.observeByKey(PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE),
+                fetchSnapshot = { appMetadataDao.getByKey(PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE) },
+                map = { entity -> PassbookBudgetAlertKeys.decodeWarningThresholds(entity?.metadataValue) },
+                applyLocked = { thresholds -> _warningThresholdsByScope.value = thresholds },
             )
         }
     }
@@ -278,6 +315,12 @@ class RoomPassbookBudgetStore(
                 _budgets.value.filterNot {
                     PassbookMonthlyBudgetEntity.canonicalizeScopeKey(it.scopeKey) == canonicalScopeKey
                 }
+            val updatedThresholds = _warningThresholdsByScope.value - canonicalScopeKey
+            val thresholdsChanged = updatedThresholds != _warningThresholdsByScope.value
+            if (thresholdsChanged) {
+                _warningThresholdsByScope.value = updatedThresholds
+            }
+            val now = clockMillis()
             coordinator.enqueuePersistLocked {
                 dao.deleteBudgetsForScope(scopeKey = canonicalScopeKey)
                 deleteSupersededLegacyMerchantRows(
@@ -285,6 +328,13 @@ class RoomPassbookBudgetStore(
                     canonicalScopeKey = canonicalScopeKey,
                     yearMonth = null,
                 )
+                if (thresholdsChanged && appMetadataDao != null) {
+                    appMetadataDao.upsertValue(
+                        key = PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE,
+                        value = PassbookBudgetAlertKeys.encodeWarningThresholds(updatedThresholds),
+                        nowMillis = now,
+                    )
+                }
             }
         }
     }
@@ -342,6 +392,58 @@ class RoomPassbookBudgetStore(
             }
         }
     }
+
+    override fun setWarningThresholdPercent(
+        scopeKey: String,
+        thresholdPercent: Int?,
+    ) {
+        if (!isValidBudgetScopeKey(scopeKey)) return
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
+        coordinator.withLock {
+            val updated = updateWarningThresholdsMap(_warningThresholdsByScope.value, canonicalScopeKey, thresholdPercent)
+            _warningThresholdsByScope.value = updated
+            val metadataDao = appMetadataDao ?: return@withLock
+            val now = clockMillis()
+            coordinator.enqueuePersistLocked {
+                metadataDao.upsertValue(
+                    key = PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE,
+                    value = PassbookBudgetAlertKeys.encodeWarningThresholds(updated),
+                    nowMillis = now,
+                )
+            }
+        }
+    }
+}
+
+private fun updateWarningThresholdsMap(
+    current: Map<String, Int>,
+    canonicalScopeKey: String,
+    thresholdPercent: Int?,
+): Map<String, Int> {
+    val normalized =
+        thresholdPercent?.takeIf {
+            it in
+                PassbookBudgetCalculator.MIN_WARNING_THRESHOLD_PERCENT..PassbookBudgetCalculator.MAX_WARNING_THRESHOLD_PERCENT
+        }
+    return if (normalized == null || normalized == PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT) {
+        current - canonicalScopeKey
+    } else {
+        current + (canonicalScopeKey to normalized)
+    }
+}
+
+private fun Map<String, Int>.canonicalizeWarningThresholds(): Map<String, Int> {
+    val result = LinkedHashMap<String, Int>(size)
+    for ((scopeKey, percent) in this) {
+        if (!isValidBudgetScopeKey(scopeKey)) continue
+        if (percent in
+            PassbookBudgetCalculator.MIN_WARNING_THRESHOLD_PERCENT..PassbookBudgetCalculator.MAX_WARNING_THRESHOLD_PERCENT &&
+            percent != PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT
+        ) {
+            result[PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)] = percent
+        }
+    }
+    return result
 }
 
 private fun isValidBudgetScopeKey(scopeKey: String): Boolean {

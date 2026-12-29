@@ -56,6 +56,7 @@ object PassbookBudgetAlertEvaluationSupport {
             RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES,
+            PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE,
         )
 
     private val BUDGET_EVALUATION_METADATA_KEYS_WITH_CYCLE_START: List<String> =
@@ -77,11 +78,14 @@ object PassbookBudgetAlertEvaluationSupport {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
         }
         val includeFinancialMonthStartDay = monthBounds == null && financialMonthStartDay == null
-        val (customMeta, localMeta) =
+        val evaluationMeta =
             readEvaluationMetadata(
                 appMetadataDao = daos.appMetadataDao,
                 includeFinancialMonthStartDay = includeFinancialMonthStartDay,
             )
+        val customMeta = evaluationMeta.customMeta
+        val localMeta = evaluationMeta.localMeta
+        val warningThresholdsByScope = evaluationMeta.warningThresholdsByScope
         val resolvedStartDay =
             financialMonthStartDay?.let(SmsDateFormatter::normalizeFinancialMonthStartDay)
                 ?: localMeta.financialMonthStartDay
@@ -210,13 +214,20 @@ object PassbookBudgetAlertEvaluationSupport {
             loadedLookbackMonths = rolloverHistory.loadedLookbackMonths,
             merchantTotalsByKeyPaise = aggregatedSpend.merchantTotalsByKeyPaise,
             merchantDisplayNamesByKey = aggregatedSpend.merchantDisplayNamesByKey,
+            warningThresholdsByScope = warningThresholdsByScope,
         )
     }
+
+    private data class EvaluationMetadata(
+        val customMeta: PersistedPassbookCustomCategoryMetadata,
+        val localMeta: PersistedPassbookLocalMetadata,
+        val warningThresholdsByScope: Map<String, Int>,
+    )
 
     private suspend fun readEvaluationMetadata(
         appMetadataDao: AppMetadataDao,
         includeFinancialMonthStartDay: Boolean,
-    ): Pair<PersistedPassbookCustomCategoryMetadata, PersistedPassbookLocalMetadata> {
+    ): EvaluationMetadata {
         val keys =
             if (includeFinancialMonthStartDay) {
                 BUDGET_EVALUATION_METADATA_KEYS_WITH_CYCLE_START
@@ -233,7 +244,15 @@ object PassbookBudgetAlertEvaluationSupport {
                 valuesByKey = valuesByKey,
                 includeFinancialMonthStartDay = includeFinancialMonthStartDay,
             )
-        return customMeta to localMeta
+        val warningThresholdsByScope =
+            PassbookBudgetAlertKeys.decodeWarningThresholds(
+                valuesByKey[PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE],
+            )
+        return EvaluationMetadata(
+            customMeta = customMeta,
+            localMeta = localMeta,
+            warningThresholdsByScope = warningThresholdsByScope,
+        )
     }
 
     private suspend fun loadBudgetConfigs(
