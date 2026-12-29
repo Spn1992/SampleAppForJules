@@ -72,6 +72,21 @@
     <string name="sms_send_failure_inactive_sim">The selected SIM is no longer active. Switch to an active SIM and try again.</string>
     <string name="sms_send_failure_generic">Could not send this text message. Check your signal or retry with another SIM.</string>
 
+    <!-- Plain-language Private Vault MMS custody guard failure messages -->
+    <string name="vault_mms_error_default_sms_role_required">Set this app as your default SMS app to send multimedia messages from Private Vault.</string>
+    <string name="vault_mms_error_missing_content">Enter a message or attach a file before sending.</string>
+    <string name="vault_mms_error_single_recipient_required">Private Vault multimedia replies require a single valid recipient.</string>
+    <string name="vault_mms_error_storage_unavailable">Encrypted Private Vault storage is unavailable right now.</string>
+    <string name="vault_mms_error_transport_unavailable">Multimedia messaging transport is unavailable right now.</string>
+    <string name="vault_mms_error_attachment_storage_unavailable">Encrypted attachment storage is unavailable right now.</string>
+    <string name="vault_mms_error_carrier_config_unavailable">Carrier multimedia messaging settings are unavailable right now.</string>
+    <string name="vault_mms_error_attachment_prepare_failed">Could not prepare the attachment for sending. Choose another file and try again.</string>
+    <string name="vault_mms_error_storage_failed">Could not save this multimedia message in Private Vault.</string>
+    <string name="vault_mms_error_retry_not_found">This failed multimedia message could not be found in Private Vault.</string>
+    <string name="vault_mms_error_retry_ineligible">This multimedia message is no longer eligible for retry.</string>
+    <string name="vault_mms_error_decrypt_failed">Could not decrypt the vaulted multimedia attachments for retry.</string>
+    <string name="vault_mms_error_parts_unavailable">This vaulted multimedia message is missing recipient or attachment data.</string>
+
     <!-- Ongoing Away Mode auto-reply status notification -->
     <string name="away_mode_notification_channel_name">Away Mode Status</string>
     <string name="away_mode_notification_channel_description">Ongoing local indicator while offline Away Mode auto-reply is active.</string>

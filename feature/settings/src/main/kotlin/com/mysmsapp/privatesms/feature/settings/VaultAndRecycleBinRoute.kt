@@ -3,10 +3,12 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,7 +73,9 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureReason
 import com.mysmsapp.privatesms.core.telephony.custody.VaultMmsUriContract
 import com.mysmsapp.privatesms.core.telephony.custody.VaultSmsUriContract
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
@@ -1265,11 +1269,14 @@ private fun VaultDestinationContent(
                             authSessionManager.onVaultUserInteraction()
                             val replyAddress = thread.replyAddress?.trim()
                             if (!authSessionManager.isUnlocked.value) {
-                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                                vaultRouteGuardFailure(
+                                    reason = "Vault locked",
+                                    messageResId = R.string.private_vault_send_error_vault_locked,
+                                )
                             } else if (replyAddress.isNullOrBlank()) {
-                                OutboundSmsResult.Failed(
-                                    emptyList(),
-                                    "Inline replies require a single SMS recipient",
+                                vaultRouteGuardFailure(
+                                    reason = "Inline replies require a single SMS recipient",
+                                    messageResId = R.string.private_vault_send_error_single_recipient_required,
                                 )
                             } else {
                                 runVaultGuarded {
@@ -1306,11 +1313,14 @@ private fun VaultDestinationContent(
                             authSessionManager.onVaultUserInteraction()
                             val replyAddress = thread.replyAddress?.trim()
                             if (!authSessionManager.isUnlocked.value) {
-                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                                vaultRouteGuardFailure(
+                                    reason = "Vault locked",
+                                    messageResId = R.string.private_vault_send_error_vault_locked,
+                                )
                             } else if (replyAddress.isNullOrBlank()) {
-                                OutboundSmsResult.Failed(
-                                    emptyList(),
-                                    "Inline replies require a single recipient",
+                                vaultRouteGuardFailure(
+                                    reason = "Inline replies require a single recipient",
+                                    messageResId = R.string.private_vault_send_error_single_recipient_required,
                                 )
                             } else {
                                 runVaultGuarded {
@@ -1347,7 +1357,10 @@ private fun VaultDestinationContent(
                         { messageMetaId, subIdOverride ->
                             authSessionManager.onVaultUserInteraction()
                             if (!authSessionManager.isUnlocked.value) {
-                                OutboundSmsResult.Failed(emptyList(), "Vault locked")
+                                vaultRouteGuardFailure(
+                                    reason = "Vault locked",
+                                    messageResId = R.string.private_vault_send_error_vault_locked,
+                                )
                             } else {
                                 runVaultGuarded {
                                     withContext(Dispatchers.IO) {
@@ -1870,3 +1883,19 @@ private fun EmptyRecycleBinConfirmDialogHost(
         },
     )
 }
+
+private fun vaultRouteGuardFailure(
+    reason: String,
+    @StringRes messageResId: Int,
+): OutboundSmsResult.Failed =
+    OutboundSmsResult.Failed(
+        failedUris = emptyList(),
+        reason = reason,
+        failureDetails =
+            SmsSendFailureDetails(
+                reason = SmsSendFailureReason.GENERIC_FAILURE,
+                resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                suggestsAlternateSim = false,
+                messageResId = messageResId,
+            ),
+    )

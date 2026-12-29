@@ -1176,6 +1176,7 @@ fun PrivateVaultManagementScreen(
             fun reportVaultSendFailure(
                 details: SmsSendFailureDetails?,
                 fallbackReason: String?,
+                mmsFailureState: MmsUiErrorState? = null,
             ) {
                 failureRefreshNonce += 1
                 val failureMessage =
@@ -1184,13 +1185,14 @@ fun PrivateVaultManagementScreen(
                         details = details,
                         fallbackReason = fallbackReason,
                         defaultMessage = latestReplySendFailedMsg,
+                        mmsFailureState = mmsFailureState,
                     )
                 latestOnShowTransientMessage?.invoke(failureMessage)
             }
 
             suspend fun executeVaultOutboundSend(
                 onSent: () -> Unit = {},
-                onFailedWithUris: () -> Unit = {},
+                onFailedWithUris: (OutboundSmsResult.Failed) -> Unit = {},
                 sendAction: suspend () -> OutboundSmsResult?,
             ) {
                 try {
@@ -1198,11 +1200,12 @@ fun PrivateVaultManagementScreen(
                         is OutboundSmsResult.Sent -> onSent()
                         is OutboundSmsResult.Failed -> {
                             if (result.failedUris.isNotEmpty()) {
-                                onFailedWithUris()
+                                onFailedWithUris(result)
                             }
                             reportVaultSendFailure(
                                 details = result.failureDetails,
                                 fallbackReason = result.reason,
+                                mmsFailureState = result.mmsFailureState,
                             )
                         }
                         null -> Unit
@@ -1309,9 +1312,11 @@ fun PrivateVaultManagementScreen(
                                                     pendingAttachments = emptyList()
                                                     attachmentErrorMessage = null
                                                 },
-                                                onFailedWithUris = {
-                                                    composerDraftState.value = ""
-                                                    pendingAttachments = emptyList()
+                                                onFailedWithUris = { failed ->
+                                                    if (failed.mmsFailureState?.canRetry != false) {
+                                                        composerDraftState.value = ""
+                                                        pendingAttachments = emptyList()
+                                                    }
                                                 },
                                             ) {
                                                 when (
@@ -1353,7 +1358,11 @@ fun PrivateVaultManagementScreen(
                                         try {
                                             executeVaultOutboundSend(
                                                 onSent = { composerDraftState.value = "" },
-                                                onFailedWithUris = { composerDraftState.value = "" },
+                                                onFailedWithUris = { failed ->
+                                                    if (failed.mmsFailureState?.canRetry != false) {
+                                                        composerDraftState.value = ""
+                                                    }
+                                                },
                                             ) {
                                                 sender(currentThread, trimmed, chosenSubId)
                                             }
@@ -1470,6 +1479,7 @@ fun PrivateVaultManagementScreen(
                 onRemoveAttachment = onRemoveComposerAttachment,
                 onSendReply = onSendConversationReply,
                 onRetryFailedMessage = onRetryConversationFailedMessage,
+                onDeleteFailedMessage = onMoveVaultMessageToTrash,
                 onOpenMessageDetails = onOpenConversationMessageDetails,
                 onNavigateBack = onNavigateBackFromConversation,
                 onUserInteraction = onConversationUserInteraction,
