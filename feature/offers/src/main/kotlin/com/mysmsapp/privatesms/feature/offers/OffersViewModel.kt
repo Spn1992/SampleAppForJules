@@ -254,18 +254,25 @@ private fun resolveScopedExpiredOfferIdsForClear(
     return mapper.filterSnapshot(snapshot = snapshot, criteria = criteria).visibleOffers.map { it.offerId }
 }
 
+private data class OffersReminderCallbacks(
+    val scheduleSingle: () -> (suspend (OfferExpiryReminderRequest) -> Unit)?,
+    val cancelSingle: () -> (suspend (String) -> Unit)?,
+    val scheduleBatch: () -> (suspend (List<OfferExpiryReminderRequest>) -> Unit)?,
+    val cancelBatch: () -> (suspend (List<String>) -> Unit)?,
+)
+
 private class OffersReminderCoordinator(
-    private val scheduleCallbackProvider: () -> (suspend (OfferExpiryReminderRequest) -> Unit)?,
-    private val cancelCallbackProvider: () -> (suspend (String) -> Unit)?,
+    private val callbacks: OffersReminderCallbacks,
     private val isAutoRemindEnabled: () -> Boolean,
     private val clockMillis: () -> Long,
     private val resolveOfferCard: suspend (offerId: String, nowMillis: Long) -> OfferCardItem?,
+    private val resolveOfferCardsBatch: suspend (offerIds: List<String>, nowMillis: Long) -> Map<String, OfferCardItem>,
 ) {
     suspend fun scheduleIfEligible(
         offerId: String,
         forceActive: Boolean = false,
     ): Boolean {
-        val scheduler = scheduleCallbackProvider() ?: return true
+        val scheduler = callbacks.scheduleSingle() ?: return true
         if (!isAutoRemindEnabled()) return true
         val nowMillis = clockMillis()
         val candidateOffer =
@@ -286,7 +293,7 @@ private class OffersReminderCoordinator(
     }
 
     suspend fun cancelSafely(offerId: String): Boolean {
-        val canceller = cancelCallbackProvider() ?: return true
+        val canceller = callbacks.cancelSingle() ?: return true
         val reminderId = OfferShareAndReminderHelper.deterministicReminderUuid(offerId)
         return runCatching {
             canceller(reminderId)
@@ -300,14 +307,85 @@ private class OffersReminderCoordinator(
         offerIds: List<String>,
         forceActive: Boolean = false,
     ): List<String> {
+        val distinctIds = offerIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        return when (action) {
+            ReminderSyncAction.SCHEDULE -> runScheduleBatch(distinctIds, forceActive)
+            ReminderSyncAction.CANCEL -> runCancelBatch(distinctIds)
+        }
+    }
+
+    private suspend fun runScheduleBatch(
+        distinctIds: List<String>,
+        forceActive: Boolean,
+    ): List<String> {
+        val batchScheduler = callbacks.scheduleBatch()
+        val singleScheduler = callbacks.scheduleSingle()
+        if (batchScheduler == null && singleScheduler == null) return emptyList()
+        if (!isAutoRemindEnabled()) return emptyList()
+
+        val nowMillis = clockMillis()
+        val cardsById = resolveOfferCardsBatch(distinctIds, nowMillis)
+        val eligibleEntries =
+            distinctIds.mapNotNull { offerId ->
+                val candidateOffer =
+                    cardsById[offerId]
+                        ?.let { offer -> if (forceActive) offer.copy(isUsed = false) else offer }
+                        ?: return@mapNotNull null
+                val request =
+                    OfferShareAndReminderHelper.buildAutoBookmarkExpiryReminderRequest(
+                        offer = candidateOffer,
+                        autoRemindEnabled = isAutoRemindEnabled(),
+                        nowEpochMillis = nowMillis,
+                    ) ?: return@mapNotNull null
+                offerId to request
+            }
+        if (eligibleEntries.isEmpty()) return emptyList()
+
+        if (batchScheduler != null) {
+            return runCatching {
+                batchScheduler(eligibleEntries.map { it.second })
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.fold(
+                onSuccess = { emptyList() },
+                onFailure = { eligibleEntries.map { it.first } },
+            )
+        }
+
         val failedIds = ArrayList<String>()
-        for (offerId in offerIds.distinct()) {
+        val scheduler = checkNotNull(singleScheduler)
+        for ((offerId, request) in eligibleEntries) {
             val succeeded =
-                when (action) {
-                    ReminderSyncAction.SCHEDULE -> scheduleIfEligible(offerId, forceActive)
-                    ReminderSyncAction.CANCEL -> cancelSafely(offerId)
-                }
+                runCatching {
+                    scheduler(request)
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.isSuccess
             if (!succeeded) {
+                failedIds.add(offerId)
+            }
+        }
+        return failedIds
+    }
+
+    private suspend fun runCancelBatch(distinctIds: List<String>): List<String> {
+        val batchCanceller = callbacks.cancelBatch()
+        if (batchCanceller != null) {
+            val reminderIds = distinctIds.map { OfferShareAndReminderHelper.deterministicReminderUuid(it) }
+            return runCatching {
+                batchCanceller(reminderIds)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.fold(
+                onSuccess = { emptyList() },
+                onFailure = { distinctIds },
+            )
+        }
+
+        val failedIds = ArrayList<String>()
+        for (offerId in distinctIds) {
+            if (!cancelSafely(offerId)) {
                 failedIds.add(offerId)
             }
         }
@@ -475,6 +553,8 @@ class OffersViewModel
         private val persistAutoRemindBookmarkedOffers: (Boolean) -> Unit = {},
         onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
         onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
+        onScheduleExpiryRemindersBatch: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? = null,
+        onCancelExpiryRemindersBatch: (suspend (reminderIds: List<String>) -> Unit)? = null,
         private val promoOptOutStore: PromoOptOutStore? = null,
     ) : ViewModel() {
         internal constructor(
@@ -557,6 +637,14 @@ class OffersViewModel
         @Volatile
         private var cancelExpiryReminderCallback: (suspend (reminderId: String) -> Unit)? =
             onCancelExpiryReminder
+
+        @Volatile
+        private var scheduleExpiryRemindersBatchCallback: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? =
+            onScheduleExpiryRemindersBatch
+
+        @Volatile
+        private var cancelExpiryRemindersBatchCallback: (suspend (reminderIds: List<String>) -> Unit)? =
+            onCancelExpiryRemindersBatch
 
         @Volatile
         private var latestStatusByOfferId: Map<String, String> = emptyMap()
@@ -866,9 +954,13 @@ class OffersViewModel
         fun attachReminderBridge(
             onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
             onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)?,
+            onScheduleExpiryRemindersBatch: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? = null,
+            onCancelExpiryRemindersBatch: (suspend (reminderIds: List<String>) -> Unit)? = null,
         ) {
             scheduleExpiryReminderCallback = onScheduleExpiryReminder
             cancelExpiryReminderCallback = onCancelExpiryReminder
+            scheduleExpiryRemindersBatchCallback = onScheduleExpiryRemindersBatch
+            cancelExpiryRemindersBatchCallback = onCancelExpiryRemindersBatch
         }
 
         fun setAutoRemindBookmarkedOffers(enabled: Boolean) {
@@ -1001,9 +1093,10 @@ class OffersViewModel
                             selectedOfferIdFlow.value = null
                         }
                         val failedCancelIds =
-                            clearedIds.filterNot { clearedId ->
-                                cancelReminderSafely(offerId = clearedId, reportFailure = false)
-                            }
+                            reminderCoordinator.runBatch(
+                                action = ReminderSyncAction.CANCEL,
+                                offerIds = clearedIds,
+                            )
                         if (failedCancelIds.isNotEmpty()) {
                             reportReminderSyncFailure(
                                 FailedReminderSync(
@@ -1200,14 +1293,21 @@ class OffersViewModel
 
         private val reminderCoordinator by lazy {
             OffersReminderCoordinator(
-                scheduleCallbackProvider = { scheduleExpiryReminderCallback },
-                cancelCallbackProvider = { cancelExpiryReminderCallback },
+                callbacks =
+                    OffersReminderCallbacks(
+                        scheduleSingle = { scheduleExpiryReminderCallback },
+                        cancelSingle = { cancelExpiryReminderCallback },
+                        scheduleBatch = { scheduleExpiryRemindersBatchCallback },
+                        cancelBatch = { cancelExpiryRemindersBatchCallback },
+                    ),
                 isAutoRemindEnabled = { autoRemindBookmarkedOffersFlow.value },
                 clockMillis = clockMillis,
                 resolveOfferCard = { offerId, nowMillis ->
                     latestCardItemsById[offerId]
                         ?: runCatching { extractedOfferDao.getById(offerId) }
-                            .getOrNull()
+                            .onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrNull()
                             ?.let { entity ->
                                 mapper
                                     .mapEntities(
@@ -1218,7 +1318,51 @@ class OffersViewModel
                                     ).findById(offerId)
                             }
                 },
+                resolveOfferCardsBatch = { offerIds, nowMillis ->
+                    resolveOfferCardsInBatch(offerIds = offerIds, nowMillis = nowMillis)
+                },
             )
+        }
+
+        private suspend fun resolveOfferCardsInBatch(
+            offerIds: List<String>,
+            nowMillis: Long,
+        ): Map<String, OfferCardItem> {
+            val distinctIds = offerIds.distinct()
+            if (distinctIds.isEmpty()) return emptyMap()
+            val resolved = HashMap<String, OfferCardItem>(distinctIds.size)
+            val missingIds = ArrayList<String>()
+            val cachedSnapshot = latestCardItemsById
+            for (offerId in distinctIds) {
+                val card = cachedSnapshot[offerId]
+                if (card != null) {
+                    resolved[offerId] = card
+                } else {
+                    missingIds.add(offerId)
+                }
+            }
+            if (missingIds.isEmpty()) return resolved
+
+            val fetchedEntities =
+                runCatching { extractedOfferDao.getByIds(missingIds) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyList())
+            if (fetchedEntities.isEmpty()) return resolved
+
+            val mapped =
+                mapper.mapEntities(
+                    entities = fetchedEntities,
+                    nowMillis = nowMillis,
+                    zoneId = zoneId(),
+                    resources = resources,
+                )
+            for (entity in fetchedEntities) {
+                mapped.findById(entity.offerId)?.let { card ->
+                    resolved[entity.offerId] = card
+                }
+            }
+            return resolved
         }
 
         private fun reconcileBookmarkedOfferReminders(

@@ -630,6 +630,28 @@ interface ReminderScheduleDao {
     )
     suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
 
+    @Transaction
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.reminder_id IN (:reminderIds)
+          AND $REMINDER_NOT_SUPPRESSED_SQL
+        """,
+    )
+    suspend fun getRemindersWithSchedulesByIdsChunk(reminderIds: List<String>): List<ReminderWithSchedules>
+
+    @Transaction
+    suspend fun getRemindersWithSchedulesByIds(reminderIds: List<String>): List<ReminderWithSchedules> {
+        val distinctIds = reminderIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return getRemindersWithSchedulesByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE).flatMap { chunk ->
+            getRemindersWithSchedulesByIdsChunk(chunk)
+        }
+    }
+
     @Query(
         """
         SELECT r.* FROM reminders r
@@ -750,6 +772,47 @@ interface ReminderScheduleDao {
         status: String,
         updatedAtEpochMillis: Long,
     )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = :status,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id IN (:reminderIds)
+        """,
+    )
+    suspend fun updateReminderStatusByIdsChunk(
+        reminderIds: List<String>,
+        status: String,
+        updatedAtEpochMillis: Long,
+    ): Int
+
+    @Transaction
+    suspend fun updateReminderStatusByIds(
+        reminderIds: List<String>,
+        status: String,
+        updatedAtEpochMillis: Long,
+    ): Int {
+        val distinctIds = reminderIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        if (distinctIds.size <= SQLITE_BIND_CHUNK_SIZE) {
+            return updateReminderStatusByIdsChunk(
+                reminderIds = distinctIds,
+                status = status,
+                updatedAtEpochMillis = updatedAtEpochMillis,
+            )
+        }
+        var updated = 0
+        for (chunk in distinctIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            updated +=
+                updateReminderStatusByIdsChunk(
+                    reminderIds = chunk,
+                    status = status,
+                    updatedAtEpochMillis = updatedAtEpochMillis,
+                )
+        }
+        return updated
+    }
 
     @Query(
         """

@@ -200,6 +200,7 @@ object OffersTestTags {
 }
 
 @Composable
+@Suppress("LongParameterList")
 fun OffersRoute(
     onBackClick: () -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
@@ -207,6 +208,8 @@ fun OffersRoute(
     modifier: Modifier = Modifier,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
     onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
+    onScheduleExpiryRemindersBatch: (suspend (List<OfferExpiryReminderRequest>) -> Unit)? = null,
+    onCancelExpiryRemindersBatch: (suspend (reminderIds: List<String>) -> Unit)? = null,
     isSmsRoleHeld: Boolean = true,
     activeSimLabel: String? = null,
     resolveOfferStopSim: (suspend (sourceSmsId: String) -> OfferStopSimTarget?)? = null,
@@ -219,6 +222,8 @@ fun OffersRoute(
         viewModel.attachReminderBridge(
             onScheduleExpiryReminder = onScheduleExpiryReminder,
             onCancelExpiryReminder = onCancelExpiryReminder,
+            onScheduleExpiryRemindersBatch = onScheduleExpiryRemindersBatch,
+            onCancelExpiryRemindersBatch = onCancelExpiryRemindersBatch,
         )
     }
 
