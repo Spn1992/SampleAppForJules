@@ -57,6 +57,8 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionGuard
@@ -161,9 +163,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -1676,49 +1680,95 @@ class LiveConversationViewModel(
             _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
             return
         }
+        val vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) }
+        val preRegisteredVaultFlow =
+            appMetadataDao
+                ?.observeByKey(VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS)
+                ?.map { it?.metadataValue }
+                ?.distinctUntilChanged()
+                ?: flowOf(null)
         pinnedObserveJob =
             viewModelScope.launch {
-                dao
-                    .observePinnedMessages(resolvedThreadId)
+                combine(
+                    dao.observePinnedMessages(resolvedThreadId),
+                    preRegisteredVaultFlow,
+                ) { entities, _ -> entities }
                     .flowOn(ioDispatcher)
-                    .distinctUntilChanged()
-                    .collect { entities ->
-                        if (bindGeneration.get() != expectedGeneration) return@collect
-                        if (entities.isEmpty()) {
+                    .catch {
+                        if (bindGeneration.get() == expectedGeneration) {
                             _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
-                            return@collect
                         }
-                        val resolved =
-                            withContext(ioDispatcher) {
-                                entities.mapNotNull { entity ->
-                                    resolveObservedPinnedMessage(dao, entity, resolvedThreadId)
-                                }
-                            }
-                        if (bindGeneration.get() != expectedGeneration) return@collect
-                        _uiState.update { current ->
-                            current.copy(
-                                pinnedMessages = resolved,
-                                activePinnedMessageIndex =
-                                    resolveNextActivePinnedIndex(
-                                        previousPins = current.pinnedMessages,
-                                        previousIndex = current.activePinnedMessageIndex,
-                                        nextPins = resolved,
-                                    ),
-                            )
-                        }
+                    }.collect { entities ->
+                        handleObservedPinnedEntities(
+                            dao = dao,
+                            entities = entities,
+                            resolvedThreadId = resolvedThreadId,
+                            expectedGeneration = expectedGeneration,
+                            vaultMembershipResolver = vaultMembershipResolver,
+                        )
                     }
             }
+    }
+
+    private suspend fun handleObservedPinnedEntities(
+        dao: PinnedMessageDao,
+        entities: List<PinnedMessageEntity>,
+        resolvedThreadId: Long,
+        expectedGeneration: Long,
+        vaultMembershipResolver: VaultMembershipResolver?,
+    ) {
+        if (bindGeneration.get() != expectedGeneration) return
+        if (entities.isEmpty()) {
+            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
+            return
+        }
+        val isThreadVaulted =
+            vaultMembershipResolver != null &&
+                withContext(ioDispatcher) {
+                    vaultMembershipResolver.isThreadOrAddressVaulted(
+                        threadId = resolvedThreadId,
+                        address = boundSenderAddress,
+                        failClosed = true,
+                    )
+                }
+        if (bindGeneration.get() != expectedGeneration) return
+        if (isThreadVaulted) {
+            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
+            return
+        }
+        val resolved =
+            withContext(ioDispatcher) {
+                entities.mapNotNull { entity ->
+                    resolveObservedPinnedMessage(dao, entity, resolvedThreadId, vaultMembershipResolver)
+                }
+            }
+        if (bindGeneration.get() != expectedGeneration) return
+        _uiState.update { current ->
+            current.copy(
+                pinnedMessages = resolved,
+                activePinnedMessageIndex =
+                    resolveNextActivePinnedIndex(
+                        previousPins = current.pinnedMessages,
+                        previousIndex = current.activePinnedMessageIndex,
+                        nextPins = resolved,
+                    ),
+            )
+        }
     }
 
     private suspend fun resolveObservedPinnedMessage(
         dao: PinnedMessageDao,
         entity: PinnedMessageEntity,
         resolvedThreadId: Long,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
     ): PinnedConversationMessageUiModel? {
         val inLoaded = hasLoadedRecordWithId(loadedThreadRecords, entity.messageId)
         val isInitialLoading = _uiState.value.isInitialLoading
         val trashDao = vaultTrashDao
         if (trashDao != null) {
+            if (isPinnedMessageVaulted(trashDao, entity.messageId, vaultMembershipResolver)) {
+                return null
+            }
             val isVisible =
                 isPinnedMessageProviderBackedAndUnsuppressed(
                     vaultTrashDao = trashDao,
@@ -1740,6 +1790,21 @@ class LiveConversationViewModel(
             return null
         }
         return entity.toUiModel(isVerifiedProviderBacked = false)
+    }
+
+    private suspend fun isPinnedMessageVaulted(
+        vaultTrashDao: VaultTrashDao,
+        messageId: String,
+        vaultMembershipResolver: VaultMembershipResolver?,
+    ): Boolean {
+        val resolver = vaultMembershipResolver ?: return false
+        val (protocol, providerId) = parseCanonicalPinnedMessageId(messageId) ?: return false
+        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId) ?: return false
+        return resolver.isThreadOrAddressVaulted(
+            threadId = meta.threadId,
+            address = meta.address,
+            failClosed = true,
+        )
     }
 
     private suspend fun isPinnedMessageProviderBackedAndUnsuppressed(

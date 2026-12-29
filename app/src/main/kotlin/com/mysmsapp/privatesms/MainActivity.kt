@@ -174,6 +174,7 @@ import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
@@ -3995,6 +3996,10 @@ class MainActivity : FragmentActivity() {
             vaultTrashDaoProvider = { privateSmsDatabase.get().vaultTrashDao() },
             blockRuleMatcherProvider = { blockRuleMatcher.get() },
             lastSyncedSignature = lastSyncedShortcutSignature,
+            vaultMembershipResolverProvider = {
+                val db = privateSmsDatabase.get()
+                VaultMembershipResolver(db.vaultTrashDao(), db.appMetadataDao())
+            },
         )
     }
 
@@ -4051,17 +4056,19 @@ private data class ShortcutFilterInputs(
 private suspend fun loadShortcutFilterInputs(
     vaultTrashDaoProvider: () -> VaultTrashDao,
     blockRuleMatcherProvider: () -> BlockRuleMatcher,
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
 ): ShortcutFilterInputs? {
     val vaultTrashDao = runCatchingNonCancellation { vaultTrashDaoProvider() }.getOrNull() ?: return null
-    val vaultedThreads = runCatchingNonCancellation { vaultTrashDao.getAllVaultedThreads() }.getOrNull() ?: return null
+    val vaultSnapshot =
+        runCatchingNonCancellation {
+            val resolver =
+                vaultMembershipResolverProvider?.invoke()
+                    ?: VaultMembershipResolver(vaultTrashDao = vaultTrashDao, appMetadataDao = null)
+            resolver.loadSnapshot()
+        }.getOrNull() ?: return null
     val trashedMessages = runCatchingNonCancellation { vaultTrashDao.getDistinctTrashedThreadAddresses() }.getOrNull() ?: return null
     val matcher = runCatchingNonCancellation { blockRuleMatcherProvider() }.getOrNull() ?: return null
     val blockSnapshot = runCatchingNonCancellation { matcher.loadCompiledSnapshot() }.getOrNull() ?: return null
-    val vaultedIds = vaultedThreads.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
-    val vaultedAddresses =
-        vaultedThreads
-            .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
-            .toHashSet()
     val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
     val trashedAddresses =
         trashedMessages
@@ -4070,8 +4077,8 @@ private suspend fun loadShortcutFilterInputs(
     return ShortcutFilterInputs(
         matcher = matcher,
         blockSnapshot = blockSnapshot,
-        vaultedIds = vaultedIds,
-        vaultedAddresses = vaultedAddresses,
+        vaultedIds = vaultSnapshot.vaultedThreadIds,
+        vaultedAddresses = vaultSnapshot.vaultedNormalizedAddresses,
         trashedIds = trashedIds,
         trashedAddresses = trashedAddresses,
     )
@@ -4125,6 +4132,7 @@ internal suspend fun syncLauncherShortcuts(
             revokedSenderAddresses = revokedSenders,
         )
     },
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
 ): Boolean {
     fun failClosed(): Boolean {
         lastSyncedSignature.set(null)
@@ -4132,7 +4140,12 @@ internal suspend fun syncLauncherShortcuts(
         return false
     }
     if (!isAuthStateHydrated || isAppLockEnabled) return failClosed()
-    val inputs = loadShortcutFilterInputs(vaultTrashDaoProvider, blockRuleMatcherProvider) ?: return failClosed()
+    val inputs =
+        loadShortcutFilterInputs(
+            vaultTrashDaoProvider = vaultTrashDaoProvider,
+            blockRuleMatcherProvider = blockRuleMatcherProvider,
+            vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+        ) ?: return failClosed()
     val candidates =
         ConversationShortcutManager.selectCandidates(
             threads = threads,

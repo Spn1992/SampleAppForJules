@@ -7,10 +7,13 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -260,9 +263,62 @@ class RemindersViewModelVaultIsolationTest {
             )
         }
 
+    @Test
+    fun lockedVault_hidesPreRegisteredContactNeedsAttentionAndFailsClosedOnCorruptedJson() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val preRegStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+            preRegStore.registerContact(rawAddress = "+15550107788", nowMillis = now)
+
+            insertAttentionMessage(
+                scheduleUuid = "pre-reg-failed-schedule",
+                conversationId = 81L,
+                recipientAddress = "+1 (555) 010-7788",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.FAILED,
+                now = now,
+            )
+            insertAttentionMessage(
+                scheduleUuid = "public-failed-schedule",
+                conversationId = 82L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.FAILED,
+                now = now,
+            )
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel =
+                buildViewModel(
+                    vaultAuthSessionManager = vaultAuth,
+                    vaultMembershipResolver = VaultMembershipResolver(database.vaultTrashDao(), preRegStore),
+                )
+
+            val uiState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading }
+                }
+            assertEquals(listOf("public-failed-schedule"), uiState.needsAttentionMessages.map { it.scheduleUuid })
+
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = VaultPreRegisteredContactsStore.KEY_VAULT_PRE_REGISTERED_CONTACTS,
+                    metadataValue = "broken-json",
+                    createdAtEpochMillis = now + 1L,
+                    updatedAtEpochMillis = now + 1L,
+                ),
+            )
+            val failClosedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading && it.needsAttentionMessages.isEmpty() }
+                }
+            assertEquals(emptyList<String>(), failClosedState.needsAttentionMessages.map { it.scheduleUuid })
+        }
+
     private fun buildViewModel(
         ledgerDao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao = database.scheduledMessageLedgerDao(),
         vaultAuthSessionManager: VaultAuthSessionManager,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
     ): RemindersViewModel =
         RemindersViewModel(
             reminderDao = database.reminderScheduleDao(),
@@ -280,6 +336,7 @@ class RemindersViewModelVaultIsolationTest {
                 },
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultTrashDao = database.vaultTrashDao(),
+            vaultMembershipResolver = vaultMembershipResolver,
         )
 
     private suspend fun insertAttentionMessage(

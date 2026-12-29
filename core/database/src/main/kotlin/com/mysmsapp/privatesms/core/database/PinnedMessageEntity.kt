@@ -20,6 +20,52 @@ internal const val VISIBLE_PINNED_MESSAGE_SQL = """
           WHERE vtr.thread_id = pm.thread_id
       )
       AND NOT EXISTS (
+          SELECT 1 FROM message_meta mm
+          INNER JOIN vaulted_thread_rule vtr
+              ON mm.normalized_address != ''
+              AND vtr.normalized_address_key = mm.normalized_address
+          WHERE mm.thread_id = pm.thread_id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM suppression_tombstone st
+          WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+            AND st.protocol = CASE
+                WHEN pm.message_id LIKE 'sms:%' THEN 'SMS'
+                WHEN pm.message_id LIKE 'mms:%' THEN 'MMS'
+            END
+            AND st.suppressed_provider_id = CAST(SUBSTR(pm.message_id, 5) AS INTEGER)
+            AND (
+                (st.protocol = 'SMS' AND pm.message_id = 'sms:' || st.suppressed_provider_id)
+                OR (st.protocol = 'MMS' AND pm.message_id = 'mms:' || st.suppressed_provider_id)
+            )
+      )
+    ORDER BY pm.pinned_at_epoch_millis DESC, pm.message_id ASC
+"""
+
+internal const val VISIBLE_PINNED_MESSAGE_WITH_EXCLUDED_ADDRESSES_SQL = """
+    SELECT pm.* FROM pinned_messages pm
+    WHERE pm.thread_id = :threadId
+      AND NOT EXISTS (
+          SELECT 1 FROM vaulted_thread_rule vtr
+          WHERE vtr.thread_id = pm.thread_id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM message_meta mm
+          INNER JOIN vaulted_thread_rule vtr
+              ON mm.normalized_address != ''
+              AND vtr.normalized_address_key = mm.normalized_address
+          WHERE mm.thread_id = pm.thread_id
+      )
+      AND (
+          :hasExcludedVaultAddresses = 0
+          OR NOT EXISTS (
+              SELECT 1 FROM message_meta mm
+              WHERE mm.thread_id = pm.thread_id
+                AND mm.normalized_address != ''
+                AND mm.normalized_address IN (:excludedVaultAddresses)
+          )
+      )
+      AND NOT EXISTS (
           SELECT 1 FROM suppression_tombstone st
           WHERE st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
             AND st.protocol = CASE
@@ -70,8 +116,22 @@ interface PinnedMessageDao {
     @Query(VISIBLE_PINNED_MESSAGE_SQL)
     fun observePinnedMessages(threadId: Long): Flow<List<PinnedMessageEntity>>
 
+    @Query(VISIBLE_PINNED_MESSAGE_WITH_EXCLUDED_ADDRESSES_SQL)
+    fun observeVisiblePinnedMessages(
+        threadId: Long,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL,
+    ): Flow<List<PinnedMessageEntity>>
+
     @Query(VISIBLE_PINNED_MESSAGE_SQL)
     suspend fun getPinnedMessages(threadId: Long): List<PinnedMessageEntity>
+
+    @Query(VISIBLE_PINNED_MESSAGE_WITH_EXCLUDED_ADDRESSES_SQL)
+    suspend fun getVisiblePinnedMessages(
+        threadId: Long,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = BoundedMessageQueryDao.EMPTY_VAULT_ADDRESS_SENTINEL,
+    ): List<PinnedMessageEntity>
 
     fun observePinnedMessage(threadId: Long): Flow<PinnedMessageEntity?> = observePinnedMessages(threadId).map { it.firstOrNull() }
 

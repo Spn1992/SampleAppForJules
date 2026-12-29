@@ -17,8 +17,9 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultGuard
 import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardMapper
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageInput
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartStatusInput
@@ -131,6 +132,7 @@ class RemindersViewModel(
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -145,6 +147,7 @@ class RemindersViewModel(
         dispatcherProvider: DispatcherProvider,
         vaultAuthSessionManager: VaultAuthSessionManager,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
+        vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
     ) : this(
         reminderDao = reminderDao,
         ledgerDao = ledgerDao,
@@ -157,6 +160,7 @@ class RemindersViewModel(
         dispatcherProvider = dispatcherProvider,
         vaultAuthSessionManager = vaultAuthSessionManager,
         vaultTrashDao = vaultTrashDaoProvider.get(),
+        vaultMembershipResolver = vaultMembershipResolverProvider.get(),
     )
 
     private val contactDisplayNameCache = ContactDisplayNameCache()
@@ -171,6 +175,7 @@ class RemindersViewModel(
             vaultAuthSessionManager = vaultAuthSessionManager,
             vaultTrashDao = vaultTrashDao,
             ioDispatcher = dispatcherProvider.io,
+            vaultMembershipResolver = vaultMembershipResolver,
         )
 
     private enum class LoadStream {
@@ -393,17 +398,23 @@ class RemindersViewModel(
             failingScheduledMessagesFlow,
             contactsPermissionTracker.refreshTrigger,
             vaultGuard.isVaultLockedFlow,
-            vaultGuard.vaultedThreadsFlow,
-        ) { messages, _, isVaultLocked, vaultedThreads ->
+            vaultGuard.vaultMembershipSnapshotFlow,
+        ) { messages, _, isVaultLocked, vaultSnapshot ->
             contactsPermissionTracker.recordCurrentPermission()
-            if (isVaultLocked && vaultedThreads == null) {
+            if (isVaultLocked && vaultSnapshot == null) {
                 emptyList()
             } else {
+                val effectiveVaultSnapshot =
+                    if (isVaultLocked) {
+                        vaultSnapshot ?: VaultMembershipSnapshot.EMPTY
+                    } else {
+                        VaultMembershipSnapshot.EMPTY
+                    }
                 mapNeedsAttentionMessages(
                     messages = messages,
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
-                    vaultedThreads = if (isVaultLocked) vaultedThreads.orEmpty() else emptyList(),
+                    vaultMembershipSnapshot = effectiveVaultSnapshot,
                     isVaultLocked = isVaultLocked,
                 )
             }
@@ -1374,13 +1385,13 @@ private fun mapNeedsAttentionMessages(
     messages: List<ScheduledMessageWithParts>,
     contactsResolver: ContactsResolver,
     contactDisplayNameCache: ContactDisplayNameCache,
-    vaultedThreads: List<VaultedThreadEntity> = emptyList(),
+    vaultMembershipSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     isVaultLocked: Boolean = true,
 ) = run {
     val emissionContactCache = HashMap<String, String?>()
     val visibleMessages =
-        if (isVaultLocked && vaultedThreads.isNotEmpty()) {
-            ScheduledMessageVaultMatcher.filterNonVaulted(messages, vaultedThreads)
+        if (isVaultLocked && !vaultMembershipSnapshot.isEmpty) {
+            ScheduledMessageVaultMatcher.filterNonVaulted(messages, vaultMembershipSnapshot)
         } else {
             messages
         }
