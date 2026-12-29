@@ -130,6 +130,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.OutputStream
 
 /**
  * Guided Default-SMS Offboarding Screen (Requirement 8 & Acceptance Criterion 5):
@@ -429,6 +430,8 @@ fun PrivateVaultManagementScreen(
     attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
     onBeginExternalPickerHandoff: () -> Unit = {},
     onEndExternalPickerHandoff: () -> Unit = {},
+    isVaultUnlockedNow: () -> Boolean = { isUnlocked && !isDecoyMode },
+    openExportOutputStream: ((Uri) -> OutputStream?)? = null,
     preRegisteredContacts: List<VaultPreRegisteredContact> = emptyList(),
     onRegisterPrivateContact: (suspend (String, String?) -> VaultPreRegisteredContactSaveResult)? = null,
     onRemovePrivateContact: ((String) -> Unit)? = null,
@@ -442,6 +445,9 @@ fun PrivateVaultManagementScreen(
     val replySendFailedMsg = stringResource(R.string.private_vault_reply_send_failed)
     val replyUnavailableMsg = stringResource(R.string.private_vault_reply_unavailable)
     val pickerUnavailableMsg = stringResource(R.string.private_vault_composer_picker_unavailable)
+    val exportAbortedLockedMsg = stringResource(R.string.private_vault_export_aborted_locked)
+    val exportFailedMsg = stringResource(R.string.private_vault_export_failed)
+    val youSenderLabel = stringResource(R.string.private_vault_msg_sender_you)
     val contactSavedStatusMsg = stringResource(R.string.private_vault_contact_saved_status)
     val contactSaveFailedMsg = stringResource(R.string.private_vault_contact_save_failed)
 
@@ -495,6 +501,8 @@ fun PrivateVaultManagementScreen(
     val latestAttachmentUriLoader by rememberUpdatedState(attachmentUriLoader)
     val latestOnBeginExternalPickerHandoff by rememberUpdatedState(onBeginExternalPickerHandoff)
     val latestOnEndExternalPickerHandoff by rememberUpdatedState(onEndExternalPickerHandoff)
+    val latestIsVaultUnlockedNow by rememberUpdatedState(isVaultUnlockedNow)
+    val latestOpenExportOutputStream by rememberUpdatedState(openExportOutputStream)
     val latestOnShowTransientMessage by rememberUpdatedState(onShowTransientMessage)
     val latestOnSendVaultReply by rememberUpdatedState(onSendVaultReply)
     val latestOnSendVaultMmsReply by rememberUpdatedState(onSendVaultMmsReply)
@@ -770,8 +778,84 @@ fun PrivateVaultManagementScreen(
             var pendingAttachments by remember { mutableStateOf<List<DraftMmsAttachment>>(emptyList()) }
             var attachmentErrorMessage by remember { mutableStateOf<String?>(null) }
             var isSendingReply by remember { mutableStateOf(false) }
+            var selectionClearNonce by remember { mutableIntStateOf(0) }
+            var pendingExportJob by remember {
+                mutableStateOf<PendingVaultConversationExport?>(null)
+            }
             val attachmentStagingScope = rememberCoroutineScope()
             val latestIsRealUnlocked by rememberUpdatedState(isRealUnlocked)
+            LaunchedEffect(isRealUnlocked) {
+                if (!isRealUnlocked) {
+                    pendingExportJob = null
+                }
+            }
+            val exportDocumentLauncher =
+                rememberLauncherForActivityResult(
+                    contract = CreateVaultExportDocumentContract(),
+                ) { uri ->
+                    latestOnEndExternalPickerHandoff()
+                    val job = pendingExportJob
+                    pendingExportJob = null
+                    if (job == null) {
+                        return@rememberLauncherForActivityResult
+                    }
+                    if (!latestIsRealUnlocked || !latestIsVaultUnlockedNow()) {
+                        latestOnShowTransientMessage?.invoke(exportAbortedLockedMsg)
+                        return@rememberLauncherForActivityResult
+                    }
+                    if (uri == null) {
+                        return@rememberLauncherForActivityResult
+                    }
+                    latestOnUserInteraction()
+                    attachmentStagingScope.launch {
+                        val outcome =
+                            exportVaultSelectionToUri(
+                                payload =
+                                    VaultSelectionExportPayload(
+                                        threadTitle = job.threadTitle,
+                                        messages = job.messages,
+                                        format = job.format,
+                                        youLabel = youSenderLabel,
+                                    ),
+                                uri = uri,
+                                isVaultUnlocked = { latestIsRealUnlocked && latestIsVaultUnlockedNow() },
+                                openOutputStream = { targetUri ->
+                                    latestOpenExportOutputStream?.invoke(targetUri)
+                                        ?: context.contentResolver.openOutputStream(targetUri, "wt")
+                                },
+                            )
+                        when (outcome) {
+                            is VaultSelectionExportOutcome.Success -> {
+                                selectionClearNonce += 1
+                                val res = outcome.result
+                                val statusMsg =
+                                    if (res.redactedOtpMessageCount > 0) {
+                                        context.resources.getQuantityString(
+                                            R.plurals.private_vault_export_success_redacted_status,
+                                            res.redactedOtpMessageCount,
+                                            res.exportedMessageCount,
+                                            res.format.displayName,
+                                            res.redactedOtpMessageCount,
+                                        )
+                                    } else {
+                                        context.resources.getQuantityString(
+                                            R.plurals.private_vault_export_success_status,
+                                            res.exportedMessageCount,
+                                            res.exportedMessageCount,
+                                            res.format.displayName,
+                                        )
+                                    }
+                                latestOnShowTransientMessage?.invoke(statusMsg)
+                            }
+                            VaultSelectionExportOutcome.AbortedVaultLocked -> {
+                                latestOnShowTransientMessage?.invoke(exportAbortedLockedMsg)
+                            }
+                            VaultSelectionExportOutcome.Failed -> {
+                                latestOnShowTransientMessage?.invoke(exportFailedMsg)
+                            }
+                        }
+                    }
+                }
             val stagePickedUris: (List<Uri>) -> Unit = { uris ->
                 if (latestIsRealUnlocked && uris.isNotEmpty()) {
                     attachmentErrorMessage = null
@@ -1376,6 +1460,56 @@ fun PrivateVaultManagementScreen(
                 onOpenPhotoPreview = onOpenConversationPhotoPreview,
                 onLoadVaultThumbnail = onLoadConversationVaultThumbnail,
                 snackbarHostState = snackbarHostState,
+                isVaultUnlocked = isRealUnlocked,
+                selectionClearNonce = selectionClearNonce,
+                onMoveSelectedMessagesToTrash = { ids ->
+                    if (ids.size == 1) {
+                        onMoveVaultMessageToTrash(ids.first())
+                    } else if (ids.isNotEmpty()) {
+                        onMoveVaultMessagesToTrash(ids)
+                    }
+                },
+                onUnvaultSelectedMessages = { ids ->
+                    if (ids.isNotEmpty()) {
+                        onUserInteraction()
+                        pendingUnvaultTarget =
+                            PendingPrivateVaultUnvaultTarget(
+                                messageIds = ids,
+                                displayTitle = latestActiveThread.displayTitle,
+                                useSingleCallback = ids.size == 1,
+                                onConfirmed = { selectionClearNonce += 1 },
+                            )
+                    }
+                },
+                onExportSelectedMessages = { selectedMessages, format ->
+                    if (selectedMessages.isNotEmpty() && latestIsRealUnlocked && latestIsVaultUnlockedNow()) {
+                        val currentTitle = latestActiveThread.displayTitle
+                        pendingExportJob =
+                            PendingVaultConversationExport(
+                                threadTitle = currentTitle,
+                                messages = selectedMessages,
+                                format = format,
+                            )
+                        val fileName =
+                            buildSanitizedVaultExportFilename(
+                                threadTitle = currentTitle,
+                                format = format,
+                            )
+                        latestOnBeginExternalPickerHandoff()
+                        runCatching {
+                            exportDocumentLauncher.launch(
+                                VaultCreateExportDocumentRequest(
+                                    format = format,
+                                    fileName = fileName,
+                                ),
+                            )
+                        }.onFailure {
+                            latestOnEndExternalPickerHandoff()
+                            pendingExportJob = null
+                            latestOnShowTransientMessage?.invoke(latestPickerUnavailableMsg)
+                        }
+                    }
+                },
                 modifier = modifier,
             )
         }
@@ -1865,6 +1999,7 @@ fun PrivateVaultManagementScreen(
                         lightboxPhotos = emptyList()
                         lightboxInitialIndex = 0
                     }
+                    target.onConfirmed?.invoke()
                 },
                 onDismiss = { pendingUnvaultTarget = null },
             )
@@ -1872,12 +2007,19 @@ fun PrivateVaultManagementScreen(
     }
 }
 
+private data class PendingVaultConversationExport(
+    val threadTitle: String,
+    val messages: List<PrivateVaultConversationItem>,
+    val format: VaultSelectionExportFormat,
+)
+
 private data class PendingPrivateVaultUnvaultTarget(
     val messageIds: List<Long>,
     val displayTitle: String?,
     val useSingleCallback: Boolean,
     val clearSelectionOnConfirm: Boolean = false,
     val dismissReaderOnConfirm: Boolean = false,
+    val onConfirmed: (() -> Unit)? = null,
 )
 
 @Composable

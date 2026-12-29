@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.telephony.SubscriptionManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,11 +30,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilledIconButton
@@ -60,6 +65,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -67,14 +73,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -84,7 +94,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.JumpToLatestButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
-import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -154,8 +163,16 @@ fun PrivateVaultConversationScreen(
     draftTextState: State<String>? = null,
     searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
     searchDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    isVaultUnlocked: Boolean = true,
+    selectionClearNonce: Int = 0,
+    onCopySelectedText: ((String) -> ClipboardCopyResult)? = null,
+    onMoveSelectedMessagesToTrash: ((List<Long>) -> Unit)? = null,
+    onUnvaultSelectedMessages: ((List<Long>) -> Unit)? = null,
+    onExportSelectedMessages: ((List<PrivateVaultConversationItem>, VaultSelectionExportFormat) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
+    val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val fallbackDraftTextState = rememberUpdatedState(draftText)
@@ -163,9 +180,15 @@ fun PrivateVaultConversationScreen(
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val latestOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
     val latestOnOpenMessageDetails by rememberUpdatedState(onOpenMessageDetails)
+    val latestOnCopySelectedText by rememberUpdatedState(onCopySelectedText)
     val locale = LocalLocale.current.platformLocale
     val todayLabel = stringResource(R.string.private_vault_date_today)
     val yesterdayLabel = stringResource(R.string.private_vault_date_yesterday)
+    val youSenderLabel = stringResource(R.string.private_vault_msg_sender_you)
+    val copyClipLabel = stringResource(R.string.private_vault_reader_copy_clip_label)
+    val copySuccessMessage =
+        stringResource(R.string.private_vault_reader_copy_success, VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS)
+    val copyFailedMessage = stringResource(R.string.private_vault_reader_copy_failed)
     val reversedMessages = remember(messages) { messages.asReversed() }
     val reversedTimeline =
         remember(messages, locale, todayLabel, yesterdayLabel) {
@@ -197,6 +220,79 @@ fun PrivateVaultConversationScreen(
     var activeMatchIndex by remember(thread.threadKey) { mutableIntStateOf(-1) }
     var searchJumpNonce by remember(thread.threadKey) { mutableIntStateOf(0) }
     var completedSearchQuery by remember(thread.threadKey) { mutableStateOf("") }
+    // In-memory only (never rememberSaveable) multi-select state keyed to thread.threadKey.
+    var isMultiSelectMode by remember(thread.threadKey) { mutableStateOf(false) }
+    var selectedMessageIds by remember(thread.threadKey) { mutableStateOf<Set<Long>>(emptySet()) }
+    var copyFeedback by remember(thread.threadKey) {
+        mutableStateOf<Pair<String, AccessibleStatusBannerSeverity>?>(null)
+    }
+    var pendingExportMessages by remember(thread.threadKey) {
+        mutableStateOf<List<PrivateVaultConversationItem>>(emptyList())
+    }
+
+    val clearSearchState = {
+        isSearchOpen = false
+        searchQuery = ""
+        searchMatchIds = emptyList()
+        activeMatchIndex = -1
+        completedSearchQuery = ""
+    }
+    val clearMultiSelectState = {
+        isMultiSelectMode = false
+        selectedMessageIds = emptySet()
+        pendingExportMessages = emptyList()
+    }
+    val enterMultiSelectMode: (Long?) -> Unit = { initialMessageId ->
+        latestOnUserInteraction()
+        clearSearchState()
+        isMultiSelectMode = true
+        if (initialMessageId != null) {
+            selectedMessageIds = selectedMessageIds + initialMessageId
+        }
+    }
+    val toggleMessageSelection: (Long) -> Unit = { messageMetaId ->
+        latestOnUserInteraction()
+        selectedMessageIds =
+            if (messageMetaId in selectedMessageIds) {
+                selectedMessageIds - messageMetaId
+            } else {
+                selectedMessageIds + messageMetaId
+            }
+    }
+
+    LaunchedEffect(isVaultUnlocked) {
+        if (!isVaultUnlocked) {
+            clearMultiSelectState()
+            clearSearchState()
+            copyFeedback = null
+        }
+    }
+    LaunchedEffect(selectionClearNonce) {
+        if (selectionClearNonce > 0) {
+            clearMultiSelectState()
+        }
+    }
+    LaunchedEffect(messages) {
+        val validIds = messages.mapTo(HashSet()) { it.meta.messageMetaId }
+        val pruned = selectedMessageIds.intersect(validIds)
+        if (pruned.size != selectedMessageIds.size) {
+            selectedMessageIds = pruned
+        }
+        if (messages.isEmpty() && isMultiSelectMode) {
+            clearMultiSelectState()
+        }
+    }
+    LaunchedEffect(copyFeedback, accessibilityManager) {
+        val autoDismissMillis =
+            copyFeedback?.let { (_, severity) ->
+                PrivateVaultReaderCopyFeedbackHelper.resolveAutoDismissMillis(
+                    severity = severity,
+                    accessibilityManager = accessibilityManager,
+                )
+            } ?: return@LaunchedEffect
+        delay(autoDismissMillis)
+        copyFeedback = null
+    }
     val trimmedSearchQuery = searchQuery.trim()
     val isSearchPending =
         isSearchOpen && trimmedSearchQuery.isNotEmpty() && completedSearchQuery != trimmedSearchQuery
@@ -258,13 +354,13 @@ fun PrivateVaultConversationScreen(
         },
         onClearFilters = {
             onUserInteraction()
-            isSearchOpen = false
-            searchQuery = ""
-            searchMatchIds = emptyList()
-            activeMatchIndex = -1
-            completedSearchQuery = ""
+            clearSearchState()
         },
     )
+    BackHandler(enabled = isMultiSelectMode) {
+        onUserInteraction()
+        clearMultiSelectState()
+    }
 
     LaunchedEffect(thread.threadKey, latestMessageId, reversedMessages.size, isLoading) {
         if (isLoading || latestMessageId == null) {
@@ -344,7 +440,100 @@ fun PrivateVaultConversationScreen(
             }
         },
         topBar = {
-            if (isSearchOpen) {
+            if (isMultiSelectMode) {
+                val allSelected = messages.isNotEmpty() && selectedMessageIds.size >= messages.size
+                PrivateVaultConversationMultiSelectTopBar(
+                    selectedCount = selectedMessageIds.size,
+                    totalCount = messages.size,
+                    callbacks =
+                        VaultConversationMultiSelectCallbacks(
+                            onClose = {
+                                onUserInteraction()
+                                clearMultiSelectState()
+                            },
+                            onToggleSelectAll = {
+                                onUserInteraction()
+                                selectedMessageIds =
+                                    if (allSelected) {
+                                        emptySet()
+                                    } else {
+                                        messages.mapTo(LinkedHashSet()) { it.meta.messageMetaId }
+                                    }
+                            },
+                            onCopySelected = {
+                                val selectedItems = messages.filter { it.meta.messageMetaId in selectedMessageIds }
+                                if (selectedItems.isNotEmpty()) {
+                                    onUserInteraction()
+                                    val formatted =
+                                        formatVaultMessagesForClipboard(
+                                            context = context,
+                                            messages = selectedItems,
+                                            youLabel = youSenderLabel,
+                                            locale = locale,
+                                        )
+                                    val customCopier = latestOnCopySelectedText
+                                    val result =
+                                        if (customCopier != null) {
+                                            customCopier(formatted)
+                                        } else {
+                                            SensitiveClipboardCopier.copyTextWithResult(
+                                                context = context,
+                                                label = copyClipLabel,
+                                                text = formatted,
+                                                isSensitive = true,
+                                                autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                                            )
+                                        }
+                                    copyFeedback =
+                                        if (result.isSuccess) {
+                                            clearMultiSelectState()
+                                            copySuccessMessage to AccessibleStatusBannerSeverity.Info
+                                        } else {
+                                            copyFailedMessage to AccessibleStatusBannerSeverity.Error
+                                        }
+                                }
+                            },
+                            onExportSelected =
+                                onExportSelectedMessages?.let {
+                                    {
+                                        val selectedItems =
+                                            messages.filter { it.meta.messageMetaId in selectedMessageIds }
+                                        if (selectedItems.isNotEmpty()) {
+                                            onUserInteraction()
+                                            pendingExportMessages = selectedItems
+                                        }
+                                    }
+                                },
+                            onUnvaultSelected =
+                                onUnvaultSelectedMessages?.let { onUnvault ->
+                                    {
+                                        val selectedIds =
+                                            messages
+                                                .filter { it.meta.messageMetaId in selectedMessageIds }
+                                                .map { it.meta.messageMetaId }
+                                        if (selectedIds.isNotEmpty()) {
+                                            onUserInteraction()
+                                            onUnvault(selectedIds)
+                                        }
+                                    }
+                                },
+                            onMoveSelectedToTrash =
+                                onMoveSelectedMessagesToTrash?.let { onTrash ->
+                                    {
+                                        val selectedIds =
+                                            messages
+                                                .filter { it.meta.messageMetaId in selectedMessageIds }
+                                                .map { it.meta.messageMetaId }
+                                        if (selectedIds.isNotEmpty()) {
+                                            onUserInteraction()
+                                            onTrash(selectedIds)
+                                            clearMultiSelectState()
+                                        }
+                                    }
+                                },
+                        ),
+                )
+            } else if (isSearchOpen) {
                 PrivateVaultConversationSearchTopBar(
                     query = searchQuery,
                     matchCount = searchMatchIds.size,
@@ -356,11 +545,7 @@ fun PrivateVaultConversationScreen(
                     },
                     onCloseClick = {
                         onUserInteraction()
-                        isSearchOpen = false
-                        searchQuery = ""
-                        searchMatchIds = emptyList()
-                        activeMatchIndex = -1
-                        completedSearchQuery = ""
+                        clearSearchState()
                     },
                     onPreviousMatchClick = {
                         onUserInteraction()
@@ -391,21 +576,39 @@ fun PrivateVaultConversationScreen(
                         onNavigateBack()
                     },
                     trailingAction = {
-                        IconButton(
-                            onClick = {
-                                onUserInteraction()
-                                isSearchOpen = true
-                            },
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("vault_thread_search_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = stringResource(R.string.private_vault_thread_search_open_cd),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (messages.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { enterMultiSelectMode(null) },
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("vault_thread_select_btn"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Checklist,
+                                        contentDescription = stringResource(R.string.private_vault_thread_select_open_cd),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    onUserInteraction()
+                                    clearMultiSelectState()
+                                    isSearchOpen = true
+                                },
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("vault_thread_search_btn"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = stringResource(R.string.private_vault_thread_search_open_cd),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     },
                 )
@@ -473,6 +676,17 @@ fun PrivateVaultConversationScreen(
             VaultConversationCustodyNoticeBanner(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (copyFeedback != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    PrivateVaultReaderCopyFeedbackHelper.Banner(
+                        feedback = copyFeedback,
+                        onDismiss = {
+                            onUserInteraction()
+                            copyFeedback = null
+                        },
+                    )
+                }
+            }
 
             if (isLoading && messages.isEmpty()) {
                 AccessibleStatePlaceholder(
@@ -548,11 +762,23 @@ fun PrivateVaultConversationScreen(
                                                 latestOnOpenMessageDetails(latestItemMeta)
                                             }
                                         }
+                                    val onEnterItemMultiSelect =
+                                        remember(messageMetaId) {
+                                            { enterMultiSelectMode(messageMetaId) }
+                                        }
+                                    val onToggleItemSelect =
+                                        remember(messageMetaId) {
+                                            { toggleMessageSelection(messageMetaId) }
+                                        }
                                     PrivateVaultConversationBubble(
                                         item = item,
                                         isDefaultSmsApp = isDefaultSmsApp,
                                         isRetrying = messageMetaId in retryingMessageIds,
                                         isActiveSearchMatch = messageMetaId == activeMatchMessageId,
+                                        isMultiSelectMode = isMultiSelectMode,
+                                        isSelected = messageMetaId in selectedMessageIds,
+                                        onEnterMultiSelect = onEnterItemMultiSelect,
+                                        onToggleSelect = onToggleItemSelect,
                                         onRetryFailedMessage = onRetryItem,
                                         onOpenMessageDetails = onOpenItemDetails,
                                         onUserInteraction = latestOnUserInteraction,
@@ -583,6 +809,22 @@ fun PrivateVaultConversationScreen(
                 }
             }
         }
+    }
+
+    if (isVaultUnlocked && pendingExportMessages.isNotEmpty() && onExportSelectedMessages != null) {
+        val messagesToExport = pendingExportMessages
+        PrivateVaultExportConfirmDialog(
+            selectedCount = messagesToExport.size,
+            onDismiss = {
+                onUserInteraction()
+                pendingExportMessages = emptyList()
+            },
+            onConfirm = { format ->
+                onUserInteraction()
+                pendingExportMessages = emptyList()
+                onExportSelectedMessages(messagesToExport, format)
+            },
+        )
     }
 }
 
@@ -677,6 +919,10 @@ private fun PrivateVaultConversationBubble(
     isDefaultSmsApp: Boolean,
     isRetrying: Boolean,
     isActiveSearchMatch: Boolean = false,
+    isMultiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onEnterMultiSelect: () -> Unit = {},
+    onToggleSelect: () -> Unit = {},
     onRetryFailedMessage: () -> Unit,
     onOpenMessageDetails: () -> Unit,
     onUserInteraction: () -> Unit,
@@ -694,8 +940,21 @@ private fun PrivateVaultConversationBubble(
         } else {
             null
         }
+    val selectionStateLabel =
+        if (isMultiSelectMode) {
+            if (isSelected) {
+                stringResource(R.string.private_vault_multiselect_bubble_selected_state)
+            } else {
+                stringResource(R.string.private_vault_multiselect_bubble_not_selected_state)
+            }
+        } else {
+            null
+        }
+    val toggleActionLabel = stringResource(R.string.private_vault_multiselect_toggle_action_label)
+    val longPressActionLabel = stringResource(R.string.private_vault_multiselect_long_press_label)
     val bubbleContainerColor =
         when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
             isFailed -> MaterialTheme.colorScheme.errorContainer
             isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.tertiaryContainer
             isActiveSearchMatch -> MaterialTheme.colorScheme.secondaryContainer
@@ -704,6 +963,7 @@ private fun PrivateVaultConversationBubble(
         }
     val bubbleContentColor =
         when {
+            isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
             isFailed -> MaterialTheme.colorScheme.onErrorContainer
             isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.onTertiaryContainer
             isActiveSearchMatch -> MaterialTheme.colorScheme.onSecondaryContainer
@@ -712,6 +972,7 @@ private fun PrivateVaultConversationBubble(
         }
     val bubbleBorder =
         when {
+            isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             isActiveSearchMatch -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             !isOutbound && !isFailed -> BorderStroke(1.dp, extended.cardBorder)
             else -> null
@@ -758,7 +1019,7 @@ private fun PrivateVaultConversationBubble(
             shape = bubbleShape,
             color = bubbleContainerColor,
             border = bubbleBorder,
-            shadowElevation = if (isActiveSearchMatch) 2.dp else 0.dp,
+            shadowElevation = if (isActiveSearchMatch || isSelected) 2.dp else 0.dp,
             modifier = Modifier.widthIn(max = 312.dp),
         ) {
             Column(
@@ -766,7 +1027,35 @@ private fun PrivateVaultConversationBubble(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                if (isMultiSelectMode) {
+                                    selected = isSelected
+                                    if (selectionStateLabel != null) {
+                                        stateDescription = selectionStateLabel
+                                    }
+                                }
+                            }.combinedClickable(
+                                role = if (isMultiSelectMode) Role.Checkbox else null,
+                                onClickLabel = if (isMultiSelectMode) toggleActionLabel else null,
+                                onLongClickLabel = if (!isMultiSelectMode) longPressActionLabel else null,
+                                onClick = {
+                                    if (isMultiSelectMode) {
+                                        onToggleSelect()
+                                    } else {
+                                        onUserInteraction()
+                                    }
+                                },
+                                onLongClick = {
+                                    if (isMultiSelectMode) {
+                                        onToggleSelect()
+                                    } else {
+                                        onEnterMultiSelect()
+                                    }
+                                },
+                            ).testTag("vault_thread_msg_bubble_${item.meta.messageMetaId}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
@@ -790,17 +1079,11 @@ private fun PrivateVaultConversationBubble(
                             )
                         }
                         if (item.bodyText.isNotBlank()) {
-                            SensitiveSelectionContainer(
-                                isSensitive = true,
-                                autoClearDelaySeconds = VAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                                clipLabel = stringResource(R.string.private_vault_reader_copy_clip_label),
-                            ) {
-                                Text(
-                                    text = item.bodyText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = bubbleContentColor,
-                                )
-                            }
+                            Text(
+                                text = item.bodyText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = bubbleContentColor,
+                            )
                         } else if (item.attachments.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.private_vault_reader_no_text),
@@ -809,19 +1092,42 @@ private fun PrivateVaultConversationBubble(
                             )
                         }
                     }
-                    IconButton(
-                        onClick = onOpenMessageDetails,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("vault_msg_details_btn_${item.meta.messageMetaId}"),
-                    ) {
+                    if (isMultiSelectMode) {
                         Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = detailsContentDescription,
-                            tint = bubbleContentColor.copy(alpha = 0.8f),
-                            modifier = Modifier.size(18.dp),
+                            imageVector =
+                                if (isSelected) {
+                                    Icons.Outlined.CheckCircle
+                                } else {
+                                    Icons.Outlined.RadioButtonUnchecked
+                                },
+                            contentDescription = null,
+                            tint =
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    bubbleContentColor.copy(alpha = 0.65f)
+                                },
+                            modifier =
+                                Modifier
+                                    .padding(start = 8.dp, top = 2.dp)
+                                    .size(22.dp)
+                                    .testTag("vault_msg_selection_icon_${item.meta.messageMetaId}"),
                         )
+                    } else {
+                        IconButton(
+                            onClick = onOpenMessageDetails,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("vault_msg_details_btn_${item.meta.messageMetaId}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = detailsContentDescription,
+                                tint = bubbleContentColor.copy(alpha = 0.8f),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
 

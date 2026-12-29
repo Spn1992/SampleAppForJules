@@ -1444,4 +1444,44 @@
     <string name="private_vault_thread_search_prev_cd">Previous match</string>
     <string name="private_vault_thread_search_next_cd">Next match</string>
     <string name="private_vault_thread_search_active_match_state">Current search match</string>
+
+    <!-- Private Vault conversation multi-select & guarded SAF export -->
+    <string name="private_vault_thread_select_open_cd">Select messages</string>
+    <string name="private_vault_multiselect_close_cd">Exit selection mode</string>
+    <plurals name="private_vault_multiselect_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="private_vault_multiselect_select_all_cd">Select all messages</string>
+    <string name="private_vault_multiselect_deselect_all_cd">Deselect all messages</string>
+    <string name="private_vault_multiselect_copy_cd">Copy selected messages</string>
+    <string name="private_vault_multiselect_export_cd">Export selected messages</string>
+    <string name="private_vault_multiselect_unvault_cd">Restore selected messages to Inbox</string>
+    <string name="private_vault_multiselect_trash_cd">Move selected messages to Recycle Bin</string>
+    <string name="private_vault_multiselect_bubble_selected_state">Selected</string>
+    <string name="private_vault_multiselect_bubble_not_selected_state">Not selected</string>
+    <string name="private_vault_multiselect_toggle_action_label">Toggle selection</string>
+    <string name="private_vault_multiselect_long_press_label">Select message</string>
+    <string name="private_vault_export_dialog_title">Export selected messages?</string>
+    <plurals name="private_vault_export_dialog_body">
+        <item quantity="one">You are about to export %1$d vaulted message to an unencrypted file outside Private Vault. Detected OTP verification codes are automatically redacted, and encrypted MMS media attachments are omitted as placeholders.</item>
+        <item quantity="other">You are about to export %1$d vaulted messages to an unencrypted file outside Private Vault. Detected OTP verification codes are automatically redacted, and encrypted MMS media attachments are omitted as placeholders.</item>
+    </plurals>
+    <string name="private_vault_export_format_heading">Export format</string>
+    <string name="private_vault_export_format_txt_label">Plain text (.txt)</string>
+    <string name="private_vault_export_format_txt_subtitle">Readable chronological transcript with sender and timestamp headers</string>
+    <string name="private_vault_export_format_json_label">JSON (.json)</string>
+    <string name="private_vault_export_format_json_subtitle">Structured archive with timestamps, directions, and attachment placeholders</string>
+    <string name="private_vault_export_confirm_cta">Choose file &amp; export</string>
+    <string name="private_vault_export_cancel_cta">Cancel</string>
+    <plurals name="private_vault_export_success_status">
+        <item quantity="one">Exported %1$d message (%2$s).</item>
+        <item quantity="other">Exported %1$d messages (%2$s).</item>
+    </plurals>
+    <plurals name="private_vault_export_success_redacted_status">
+        <item quantity="one">Exported %1$d message (%2$s). OTP codes redacted in %3$d message.</item>
+        <item quantity="other">Exported %1$d messages (%2$s). OTP codes redacted in %3$d messages.</item>
+    </plurals>
+    <string name="private_vault_export_aborted_locked">Private Vault locked before export could finish. Nothing was written.</string>
+    <string name="private_vault_export_failed">Could not export selected messages. Please try again.</string>
 </resources>
