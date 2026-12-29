@@ -1432,6 +1432,22 @@ fun PrivateVaultManagementScreen(
                     }
                 }
 
+            val latestOnDecodeVaultImage by rememberUpdatedState(onDecodeVaultImage)
+            val onDecodeConversationVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? =
+                remember(hasVaultImageDecoder) {
+                    if (hasVaultImageDecoder) {
+                        { metadata, maxDimensionPx ->
+                            if (!latestIsRealUnlocked) {
+                                null
+                            } else {
+                                latestOnDecodeVaultImage?.invoke(metadata, maxDimensionPx)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                }
+
             PrivateVaultConversationScreen(
                 thread = activeThread,
                 messages = displayedConversationItems,
@@ -1459,6 +1475,7 @@ fun PrivateVaultManagementScreen(
                 onUserInteraction = onConversationUserInteraction,
                 onOpenPhotoPreview = onOpenConversationPhotoPreview,
                 onLoadVaultThumbnail = onLoadConversationVaultThumbnail,
+                onDecodeVaultImage = onDecodeConversationVaultImage,
                 snackbarHostState = snackbarHostState,
                 isVaultUnlocked = isRealUnlocked,
                 selectionClearNonce = selectionClearNonce,

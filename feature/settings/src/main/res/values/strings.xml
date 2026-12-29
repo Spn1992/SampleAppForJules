@@ -1444,6 +1444,32 @@
     <string name="private_vault_thread_search_prev_cd">Previous match</string>
     <string name="private_vault_thread_search_next_cd">Next match</string>
     <string name="private_vault_thread_search_active_match_state">Current search match</string>
+    <string name="private_vault_thread_gallery_open_cd">Open encrypted media, files, and links</string>
+    <string name="private_vault_gallery_title">Media, files &amp; links</string>
+    <string name="private_vault_gallery_close_cd">Close encrypted thread gallery</string>
+    <string name="private_vault_gallery_search_open_cd">Filter gallery items</string>
+    <string name="private_vault_gallery_search_label">Filter gallery</string>
+    <string name="private_vault_gallery_search_placeholder">Filter by filename or link</string>
+    <string name="private_vault_gallery_tab_media">Media</string>
+    <string name="private_vault_gallery_tab_media_count">Media (%1$d)</string>
+    <string name="private_vault_gallery_tab_files">Files</string>
+    <string name="private_vault_gallery_tab_files_count">Files (%1$d)</string>
+    <string name="private_vault_gallery_tab_links">Links</string>
+    <string name="private_vault_gallery_tab_links_count">Links (%1$d)</string>
+    <string name="private_vault_gallery_filter_count_format">Showing %1$d of %2$d items</string>
+    <string name="private_vault_gallery_show_in_chat">Show in chat</string>
+    <string name="private_vault_gallery_show_in_chat_cd">Show %1$s in chat</string>
+    <string name="private_vault_gallery_open_photo_action">Open %1$s</string>
+    <string name="private_vault_gallery_photo_unavailable_cd">Encrypted photo unavailable</string>
+    <string name="private_vault_gallery_unnamed_file">Encrypted file</string>
+    <string name="private_vault_gallery_empty_media_title">No encrypted photos yet</string>
+    <string name="private_vault_gallery_empty_media_body">Photos shared in this Private Vault thread will appear here and decrypt strictly in memory.</string>
+    <string name="private_vault_gallery_empty_files_title">No encrypted files yet</string>
+    <string name="private_vault_gallery_empty_files_body">Documents and other attachments shared in this Private Vault thread will appear here.</string>
+    <string name="private_vault_gallery_empty_links_title">No links shared yet</string>
+    <string name="private_vault_gallery_empty_links_body">Links mentioned in this Private Vault thread will appear here without fetching external previews.</string>
+    <string name="private_vault_gallery_filtered_empty_title">No matching items</string>
+    <string name="private_vault_gallery_filtered_empty_body">Try a different filename or link filter.</string>
 
     <!-- Private Vault conversation multi-select & guarded SAF export -->
     <string name="private_vault_thread_select_open_cd">Select messages</string>
