@@ -40,6 +40,19 @@ data class RolloverHistoryResult(
 }
 
 /**
+ * Scope-specific historical spend auto-fill suggestions (prior-month spend and 3-month average
+ * spend) derived from unfiltered all-accounts [PassbookMonthlySpendSnapshot] history.
+ */
+data class BudgetAutoFillSuggestions(
+    val lastMonthSpendPaise: Long? = null,
+    val threeMonthAverageSpendPaise: Long? = null,
+    val threeMonthSampleCount: Int = 0,
+) {
+    val hasAnySuggestion: Boolean
+        get() = lastMonthSpendPaise != null || threeMonthAverageSpendPaise != null
+}
+
+/**
  * Inputs for resolving unfiltered all-accounts historical spend snapshots across rollover lookback
  * cycles. Intentionally omits any `selectedAccountId` parameter so account-filtered UI views can
  * never distort global budget rollover carryovers.
@@ -72,6 +85,59 @@ data class RolloverHistoryResolutionInput(
  */
 @Suppress("TooManyFunctions")
 object BudgetRolloverHistoryResolver {
+    private const val AUTO_FILL_AVERAGE_MONTH_WINDOW: Long = 3L
+
+    /**
+     * Computes scope-specific one-tap auto-fill suggestions (prior-month spend and 3-month average
+     * spend) from historical [PassbookMonthlySpendSnapshot] data. Only positive spend suggestions
+     * are returned.
+     */
+    fun resolveAutoFillSuggestions(
+        scopeKey: String,
+        activeYearMonth: String,
+        historicalSpendByYearMonth: Map<String, PassbookMonthlySpendSnapshot>,
+        loadedLookbackMonths: Set<YearMonth>? = null,
+    ): BudgetAutoFillSuggestions {
+        if (scopeKey.isBlank() || historicalSpendByYearMonth.isEmpty()) return BudgetAutoFillSuggestions()
+        val activeYm = PassbookBudgetCalculator.parseYearMonthOrNull(activeYearMonth) ?: return BudgetAutoFillSuggestions()
+        val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(scopeKey)
+        val priorMonth = activeYm.minusMonths(1L)
+        val lastMonthSpend =
+            if (loadedLookbackMonths == null || priorMonth in loadedLookbackMonths) {
+                historicalSpendByYearMonth[priorMonth.toString()]
+                    ?.spendForScope(canonicalScopeKey)
+                    ?.takeIf { it > 0L }
+            } else {
+                null
+            }
+
+        val candidateThreeMonths =
+            (1L..AUTO_FILL_AVERAGE_MONTH_WINDOW).map { offset -> activeYm.minusMonths(offset) }
+        val eligibleThreeMonths =
+            if (loadedLookbackMonths != null) {
+                candidateThreeMonths.filter { it in loadedLookbackMonths }
+            } else {
+                candidateThreeMonths.filter { historicalSpendByYearMonth.containsKey(it.toString()) }
+            }
+        var totalThreeMonthSpend = 0L
+        for (ym in eligibleThreeMonths) {
+            totalThreeMonthSpend += historicalSpendByYearMonth[ym.toString()]?.spendForScope(canonicalScopeKey) ?: 0L
+        }
+        val sampleCount = eligibleThreeMonths.size
+        val threeMonthAverage =
+            if (sampleCount > 0 && totalThreeMonthSpend > 0L) {
+                ((totalThreeMonthSpend + (sampleCount / 2L)) / sampleCount).coerceAtLeast(1L)
+            } else {
+                null
+            }
+
+        return BudgetAutoFillSuggestions(
+            lastMonthSpendPaise = lastMonthSpend,
+            threeMonthAverageSpendPaise = threeMonthAverage,
+            threeMonthSampleCount = if (threeMonthAverage != null) sampleCount else 0,
+        )
+    }
+
     fun resolveWindowRequirement(
         budgets: List<PassbookBudgetConfig>,
         activeYearMonth: YearMonth? = null,
