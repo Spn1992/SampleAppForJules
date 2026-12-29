@@ -76,7 +76,14 @@ class VaultAuthOrchestratorTest {
     @Test
     fun findHostActivity_unwrapsNestedContextWrappers_andReturnsNullForApplicationContext() {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val emptyWrapper = ContextWrapper(null)
+        val selfReferentialWrapper =
+            object : ContextWrapper(null) {
+                override fun getBaseContext(): Context = this
+            }
         assertNull(appContext.findHostActivity())
+        assertNull(emptyWrapper.findHostActivity())
+        assertNull(selfReferentialWrapper.findHostActivity())
 
         val activity = Robolectric.buildActivity(Activity::class.java).create().get()
         val wrapped = ContextWrapper(ContextWrapper(activity))

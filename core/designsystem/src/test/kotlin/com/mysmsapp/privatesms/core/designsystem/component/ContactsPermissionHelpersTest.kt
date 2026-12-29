@@ -33,7 +33,6 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -63,21 +62,6 @@ class ContactsPermissionHelpersTest {
 
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
-
-    @Test
-    fun findActivity_unwrapsNestedContextWrappersAndReturnsNullForNonActivityContexts() {
-        val activity = composeRule.activity
-        val wrappedOnce = ContextWrapper(activity)
-        val wrappedTwice = ContextWrapper(wrappedOnce)
-        val appContext = ApplicationProvider.getApplicationContext<Application>()
-        val emptyWrapper = ContextWrapper(null)
-
-        assertSame(activity, activity.findActivity())
-        assertSame(activity, wrappedOnce.findActivity())
-        assertSame(activity, wrappedTwice.findActivity())
-        assertNull(appContext.findActivity())
-        assertNull(emptyWrapper.findActivity())
-    }
 
     @Test
     fun openAppDetailsSettings_launchesAppDetailsIntentWithNewTaskFlag() {

@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -303,7 +302,7 @@ internal data class VaultObservedData(
 
 @Suppress("LongParameterList", "TooManyFunctions")
 internal class VaultRouteAuthCoordinator(
-    private val context: Context,
+    private val hostActivity: Activity?,
     private val dao: VaultTrashDao,
     private val authSessionManager: VaultAuthSessionManager,
     private val biometricAuthenticator: VaultBiometricAuthenticator,
@@ -537,7 +536,7 @@ internal class VaultRouteAuthCoordinator(
         authUi: VaultAuthUiSnapshot,
         canBootstrapInitialPin: Boolean,
     ) {
-        val activity = context.findHostActivity()
+        val activity = hostActivity
         if (activity == null) {
             handleBiometricUnavailable(
                 requestedPinSetup = openPinSetupOnSuccess,
@@ -805,13 +804,6 @@ internal fun computeThrottleSeconds(
         0L
     }
 }
-
-private tailrec fun Context.findHostActivity(): Activity? =
-    when (this) {
-        is Activity -> this
-        is ContextWrapper -> baseContext.findHostActivity()
-        else -> null
-    }
 
 internal fun formatLockedPurgeResultMessage(
     context: Context,

@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.PluralsRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -134,6 +135,7 @@ fun VaultAndRecycleBinStatefulRoute(
     contactsResolver: ContactsResolver? = null,
 ) {
     val context = LocalContext.current
+    val hostActivity = LocalActivity.current
     val resources = LocalResources.current
     val accessibilityManager = LocalAccessibilityManager.current
     val scope = rememberCoroutineScope()
@@ -154,9 +156,9 @@ fun VaultAndRecycleBinStatefulRoute(
             )
         }
     val authCoordinator =
-        remember(context, dao, authSessionManager, biometricAuthenticator, feedback, strings) {
+        remember(hostActivity, dao, authSessionManager, biometricAuthenticator, feedback, strings) {
             VaultRouteAuthCoordinator(
-                context = context,
+                hostActivity = hostActivity,
                 dao = dao,
                 authSessionManager = authSessionManager,
                 biometricAuthenticator = biometricAuthenticator,
