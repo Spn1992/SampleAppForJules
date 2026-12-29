@@ -1,9 +1,13 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
@@ -122,5 +126,52 @@ class WaveN1054SettingsSmsParserTesterUiTest {
         composeRule
             .onNodeWithTag(SettingsSmsParserTesterTestTags.SAVED_FEEDBACK)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun `toggling isFinanceLocked from false to true clears sender and body fields and shows locked notice`() {
+        val engine = PassbookLedgerEngine()
+        var locked by mutableStateOf(false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsSmsParserTesterSheet(
+                    isFinanceLocked = locked,
+                    recentLocalSms = emptyList(),
+                    onDiagnoseSms = { sender, body ->
+                        engine.diagnoseSms(
+                            PassbookSmsRecord("diag", sender, body, 1_700_000_000_000L),
+                        )
+                    },
+                    onSaveCustomRule = { rule, cb -> cb(CustomSmsParserRuleSaveResult.Saved(rule)) },
+                    onLoadRecentLocalSms = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.SENDER_INPUT).performTextInput("VM-HDFCBK-S")
+        composeRule
+            .onNodeWithTag(SettingsSmsParserTesterTestTags.BODY_INPUT)
+            .performTextInput("A/c xx9012 debited Rs 850.00 at Local Mart")
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RUN_BUTTON).performClick()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RESULT_CARD).assertIsDisplayed()
+
+        composeRule.runOnUiThread { locked = true }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.LOCKED_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.SENDER_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.BODY_INPUT).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RESULT_CARD).assertDoesNotExist()
+
+        composeRule.runOnUiThread { locked = false }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.SENDER_INPUT).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.BODY_INPUT).assertIsDisplayed()
+        composeRule.onNodeWithText("VM-HDFCBK-S", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("A/c xx9012 debited Rs 850.00 at Local Mart", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsSmsParserTesterTestTags.RESULT_CARD).assertDoesNotExist()
     }
 }
