@@ -267,10 +267,25 @@ interface PassbookDao {
     @Query("DELETE FROM financial_transactions WHERE sourceSmsId = :sourceSmsId")
     suspend fun deleteTransactionsBySourceSmsId(sourceSmsId: String)
 
-    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
+        """,
+    )
     fun observeAllMessages(): Flow<List<SmsMessageMetaEntity>>
 
-    @Query("SELECT * FROM sms_message_meta ORDER BY timestampEpochMillis DESC LIMIT :limit")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
+        LIMIT :limit
+        """,
+    )
     fun observeRecentMessages(limit: Int = DEFAULT_SEARCH_LIMIT): Flow<List<SmsMessageMetaEntity>>
 
     @Query(
@@ -337,10 +352,25 @@ interface PassbookDao {
             .sortedByDescending { it.timestampEpochMillis }
     }
 
-    @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE m.smsId = :smsId
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        LIMIT 1
+        """,
+    )
     suspend fun getSmsById(smsId: String): SmsMessageMetaEntity?
 
-    @Query("SELECT * FROM sms_message_meta WHERE smsId IN (:smsIds)")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE m.smsId IN (:smsIds)
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        """,
+    )
     suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity>
 
     suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> {
@@ -352,7 +382,15 @@ interface PassbookDao {
         return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getSmsByIdsChunk(chunk) }
     }
 
-    @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
+    @Query(
+        """
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE m.smsId = :smsId
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        LIMIT 1
+        """,
+    )
     fun observeSmsById(smsId: String): Flow<SmsMessageMetaEntity?>
 
     @Query(
@@ -720,11 +758,15 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT * FROM sms_message_meta
-        WHERE previewBody LIKE '%' || :query || '%' COLLATE NOCASE
-           OR senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
-           OR smsId LIKE '%' || :query || '%' COLLATE NOCASE
-        ORDER BY timestampEpochMillis DESC
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE (
+            m.previewBody LIKE '%' || :query || '%' COLLATE NOCASE
+            OR m.senderAddress LIKE '%' || :query || '%' COLLATE NOCASE
+            OR m.smsId LIKE '%' || :query || '%' COLLATE NOCASE
+        )
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis DESC
         LIMIT :limit
         """,
     )
@@ -735,9 +777,11 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT * FROM sms_message_meta
-        WHERE senderAddress = :senderAddress COLLATE NOCASE
-        ORDER BY timestampEpochMillis ASC
+        SELECT m.*
+        FROM sms_message_meta AS m
+        WHERE m.senderAddress = :senderAddress COLLATE NOCASE
+          AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        ORDER BY m.timestampEpochMillis ASC
         """,
     )
     fun observeMessagesBySender(senderAddress: String): Flow<List<SmsMessageMetaEntity>>
