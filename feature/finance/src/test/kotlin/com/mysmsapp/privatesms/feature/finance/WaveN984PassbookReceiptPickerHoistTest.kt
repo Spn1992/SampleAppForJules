@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -13,8 +14,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -58,7 +61,9 @@ class WaveN984PassbookReceiptPickerHoistTest {
     @get:Rule(order = 1)
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private class CapturingActivityResultRegistry : ActivityResultRegistry() {
+    private class CapturingActivityResultRegistry(
+        var throwActivityNotFound: Boolean = false,
+    ) : ActivityResultRegistry() {
         var lastRequestCode: Int? = null
             private set
         var launchCount: Int = 0
@@ -70,6 +75,9 @@ class WaveN984PassbookReceiptPickerHoistTest {
             input: I,
             options: ActivityOptionsCompat?,
         ) {
+            if (throwActivityNotFound) {
+                throw ActivityNotFoundException("No picker installed")
+            }
             lastRequestCode = requestCode
             launchCount += 1
         }
@@ -236,5 +244,112 @@ class WaveN984PassbookReceiptPickerHoistTest {
         assertEquals(1, pickerReturnedCalls)
         assertTrue(attachedTxnIds.isEmpty())
         assertTrue(composeRule.onAllNodesWithTag("passbook_auth_feedback").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun activityNotFoundShowsLocalizedTransactionScopedFeedbackWithoutCrashingAndClearsOnDismissOrNextLaunch() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val txnA = sampleTransaction()
+        val txnB = txnA.copy(id = "txn_hoist_2", sourceSmsId = "sms_hoist_2", merchantDisplayName = "Third Wave")
+        val registry = CapturingActivityResultRegistry(throwActivityNotFound = true)
+        val registryOwner =
+            object : ActivityResultRegistryOwner {
+                override val activityResultRegistry: ActivityResultRegistry = registry
+            }
+        var selectedTxnId by mutableStateOf<String?>(txnA.id)
+        var beforeLaunchCalls = 0
+        var pickerReturnedCalls = 0
+        val emptyState = PassbookUiState.empty()
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides registryOwner,
+                    LocalPassbookReceiptHostCallbacks provides
+                        PassbookReceiptHostCallbacks(
+                            isFinanceLocked = false,
+                            onAttachReceipt = { _, _, _, _ -> },
+                            onDeleteReceipt = {},
+                            onLoadReceiptBytes = { Result.failure(IllegalStateException("unused")) },
+                            onDismissFeedback = {},
+                        ),
+                    LocalPassbookReceiptPickerGraceCallbacks provides
+                        PassbookReceiptPickerGraceCallbacks(
+                            onBeforeLaunchPicker = { beforeLaunchCalls += 1 },
+                            onPickerReturned = {
+                                pickerReturnedCalls += 1
+                                true
+                            },
+                        ),
+                ) {
+                    PassbookScreen(
+                        state =
+                            emptyState.copy(
+                                isFinanceLockEnabled = true,
+                                isFinanceLocked = false,
+                                summary =
+                                    emptyState.summary.copy(
+                                        settledActivity = listOf(txnA, txnB),
+                                        allTransactions = listOf(txnA, txnB),
+                                    ),
+                                selectedTransactionId = selectedTxnId,
+                            ),
+                        onToggleHideBalances = {},
+                        onHeaderLockClick = {},
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
+                        onSelectTransaction = { selectedTxnId = it },
+                        onApplyOverride = { _, _, _ -> },
+                        onOpenSourceSms = {},
+                    )
+                }
+            }
+        }
+
+        // Photo picker unavailable -> does not crash, restores grace state, shows localized inline feedback
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.ADD_PHOTO_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, beforeLaunchCalls)
+        assertEquals(1, pickerReturnedCalls)
+        composeRule
+            .onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals(context.getString(R.string.passbook_receipt_error_photo_picker_unavailable))
+
+        // Switching to another transaction hides txnA's picker unavailable feedback
+        selectedTxnId = txnB.id
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).fetchSemanticsNodes().isEmpty())
+
+        // Switching back to txnA still shows it and dismissing clears it
+        selectedTxnId = txnA.id
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription(context.getString(R.string.passbook_receipt_dismiss_feedback_cd))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).fetchSemanticsNodes().isEmpty())
+
+        // PDF picker unavailable -> shows PDF-specific localized message
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.ADD_PDF_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(2, beforeLaunchCalls)
+        assertEquals(2, pickerReturnedCalls)
+        composeRule
+            .onNodeWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextEquals(context.getString(R.string.passbook_receipt_error_pdf_picker_unavailable))
+
+        // Next successful picker launch clears prior unavailable feedback
+        registry.throwActivityNotFound = false
+        composeRule.onNodeWithTag(PassbookReceiptTestTags.ADD_PHOTO_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, registry.launchCount)
+        assertTrue(composeRule.onAllNodesWithTag(PassbookReceiptTestTags.FEEDBACK_TEXT).fetchSemanticsNodes().isEmpty())
     }
 }
