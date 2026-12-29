@@ -66,7 +66,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,6 +77,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -236,6 +238,7 @@ internal fun AccountAndCardGrid(
                                     isSelected = isSelected,
                                     hideBalances = hideBalances,
                                     legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
+                                    viewportWidth = carouselViewportWidth,
                                     onClick = { onToggleAccountFilter(account.accountId) },
                                 )
 
@@ -452,23 +455,26 @@ private fun AccountCardNicknameHeader(
     displayLabel: String,
     originalDisplayLabel: String?,
     verticalSpacing: Dp,
+    availableWidth: Dp,
     trailingBadge: (@Composable () -> Unit)? = null,
 ) {
+    val textMaxLines = adaptiveMaxLines(standardMaxLines = 2, availableWidth = availableWidth)
+    val textOverflow = adaptiveTextOverflow(availableWidth = availableWidth)
     Column(verticalArrangement = Arrangement.spacedBy(verticalSpacing)) {
         Text(
             text = displayLabel,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = textMaxLines,
+            overflow = textOverflow,
         )
         if (originalDisplayLabel != null) {
             Text(
                 text = originalDisplayLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = textMaxLines,
+                overflow = textOverflow,
             )
         }
         trailingBadge?.invoke()
@@ -483,6 +489,7 @@ private fun BankAccountCarouselCard(
     isSelected: Boolean,
     hideBalances: Boolean,
     legacyTestTag: String?,
+    viewportWidth: Dp,
     onClick: () -> Unit,
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
@@ -513,13 +520,20 @@ private fun BankAccountCarouselCard(
             dateDisclosure,
             filterActionHint,
         )
+    val cardMaxWidth =
+        computeCreditCardCarouselMaxWidth(
+            viewportWidth = viewportWidth,
+            fontScale = LocalDensity.current.fontScale,
+        )
+    val textMaxLines = adaptiveMaxLines(standardMaxLines = 2, availableWidth = viewportWidth)
+    val textOverflow = adaptiveTextOverflow(availableWidth = viewportWidth)
 
     PassbookAccountCarouselCardShell(
         isSelected = isSelected,
         legacyTestTag = legacyTestTag,
         surfaceModifier =
             Modifier
-                .widthIn(min = 168.dp, max = 260.dp)
+                .widthIn(min = CREDIT_CARD_MIN_WIDTH, max = cardMaxWidth)
                 .heightIn(min = 128.dp)
                 .testTag("account_card_${account.accountId}")
                 .clickable(onClick = onClick)
@@ -537,6 +551,7 @@ private fun BankAccountCarouselCard(
                 displayLabel = displayLabel,
                 originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
                 verticalSpacing = 2.dp,
+                availableWidth = viewportWidth,
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -548,15 +563,15 @@ private fun BankAccountCarouselCard(
                     text = balanceText,
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.primary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = textMaxLines,
+                    overflow = textOverflow,
                 )
                 Text(
                     text = dateDisclosure,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = textMaxLines,
+                    overflow = textOverflow,
                 )
             }
         }
@@ -707,6 +722,8 @@ private fun CreditCardCarouselCard(
             viewportWidth = viewportWidth,
             fontScale = LocalDensity.current.fontScale,
         )
+    val textMaxLines = adaptiveMaxLines(standardMaxLines = 2, availableWidth = viewportWidth)
+    val textOverflow = adaptiveTextOverflow(availableWidth = viewportWidth)
 
     PassbookAccountCarouselCardShell(
         isSelected = isSelected,
@@ -737,6 +754,7 @@ private fun CreditCardCarouselCard(
                     displayLabel = displayLabel,
                     originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
                     verticalSpacing = 4.dp,
+                    availableWidth = viewportWidth,
                     trailingBadge = {
                         StateBadgePill(
                             text = stringResource(R.string.passbook_account_card_liability),
@@ -761,8 +779,8 @@ private fun CreditCardCarouselCard(
                             },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
                     )
                     if (showSeparateUpiBreakdown && account.cycleUpiSpendPaise > 0L) {
                         val upiPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
@@ -776,8 +794,8 @@ private fun CreditCardCarouselCard(
                         text = stringResource(R.string.passbook_account_avl_limit, limitText),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
                     )
                     if (totalLimitText != null) {
                         Text(
@@ -838,8 +856,8 @@ private fun CreditCardCarouselCard(
                         text = dateDisclosure,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
                     )
                 }
             }
@@ -1730,19 +1748,22 @@ internal fun PassbookManageAccountsSheet(
 
             if (onOpenOfflineFxRates != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
+                FlowRow(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = stringResource(R.string.passbook_manage_offline_fx_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                    Column(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        SectionHeader(
+                            title = stringResource(R.string.passbook_manage_offline_fx_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
@@ -2036,42 +2057,64 @@ private fun ManageAccountRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isManualCash) {
+                    val openingBalanceCd =
+                        stringResource(R.string.passbook_accounts_cash_opening_balance_action_cd, displayLabel)
                     TextButton(
                         onClick = onStartEditCashOpeningBalance,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
+                                .semantics {
+                                    contentDescription = openingBalanceCd
+                                }.testTag(PassbookAccountCardsTestTags.CASH_OPENING_BALANCE_BUTTON),
                     ) {
                         Text(text = stringResource(R.string.passbook_accounts_cash_opening_balance_action))
                     }
                 }
                 if (account.accountKind.isCreditCard) {
+                    val cardSettingsCd =
+                        stringResource(R.string.passbook_accounts_card_settings_action_cd, displayLabel)
                     TextButton(
                         onClick = onStartEditCardConfig,
                         modifier =
                             Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag(PassbookAccountCardsTestTags.accountCardSettingsButton(account.accountId)),
+                                .semantics {
+                                    contentDescription = cardSettingsCd
+                                }.testTag(PassbookAccountCardsTestTags.accountCardSettingsButton(account.accountId)),
                     ) {
                         Text(text = stringResource(R.string.passbook_accounts_card_settings_action))
                     }
                 }
+                val renameCd = stringResource(R.string.passbook_accounts_rename_action_cd, displayLabel)
                 TextButton(
                     onClick = onStartEdit,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)),
+                            .semantics {
+                                contentDescription = renameCd
+                            }.testTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)),
                 ) {
                     Text(text = stringResource(R.string.passbook_accounts_rename_action))
                 }
+                val toggleHiddenCd =
+                    stringResource(
+                        if (isHidden) {
+                            R.string.passbook_accounts_restore_action_cd
+                        } else {
+                            R.string.passbook_accounts_hide_action_cd
+                        },
+                        displayLabel,
+                    )
                 OutlinedButton(
                     onClick = onToggleHidden,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
+                            .semantics {
+                                contentDescription = toggleHiddenCd
+                            }.testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
                 ) {
                     Text(
                         text =
