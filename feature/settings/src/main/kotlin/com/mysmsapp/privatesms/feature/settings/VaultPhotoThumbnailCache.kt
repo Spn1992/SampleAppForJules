@@ -449,7 +449,6 @@ internal fun VaultConversationAttachmentItem(
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
     onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
     isMultiSelectMode: Boolean = false,
-    onToggleSelect: () -> Unit = {},
     onEnterMultiSelect: () -> Unit = {},
 ) {
     val photoIndex =
@@ -467,7 +466,6 @@ internal fun VaultConversationAttachmentItem(
             R.string.private_vault_reader_attachment_preview_cd,
             displayName,
         )
-    val toggleActionLabel = stringResource(R.string.private_vault_multiselect_toggle_action_label)
     val longPressActionLabel = stringResource(R.string.private_vault_multiselect_long_press_label)
     val thumbnailState =
         if (attachment.isPreviewableImage) {
@@ -484,9 +482,7 @@ internal fun VaultConversationAttachmentItem(
             isMultiSelectMode = isMultiSelectMode,
             canPreview = canPreview,
             previewActionLabel = previewActionLabel,
-            toggleActionLabel = toggleActionLabel,
             longPressActionLabel = longPressActionLabel,
-            onToggleSelect = onToggleSelect,
             onEnterMultiSelect = onEnterMultiSelect,
             onUserInteraction = onUserInteraction,
             onOpenPreview = { onOpenPhotoPreview?.invoke(previewablePhotos, photoIndex) },
@@ -570,21 +566,13 @@ private fun vaultAttachmentInteractionModifier(
     isMultiSelectMode: Boolean,
     canPreview: Boolean,
     previewActionLabel: String,
-    toggleActionLabel: String,
     longPressActionLabel: String,
-    onToggleSelect: () -> Unit,
     onEnterMultiSelect: () -> Unit,
     onUserInteraction: () -> Unit,
     onOpenPreview: () -> Unit,
 ): Modifier =
     when {
-        isMultiSelectMode ->
-            Modifier.combinedClickable(
-                role = Role.Checkbox,
-                onClickLabel = toggleActionLabel,
-                onClick = onToggleSelect,
-                onLongClick = onToggleSelect,
-            )
+        isMultiSelectMode -> Modifier
         canPreview ->
             Modifier.combinedClickable(
                 role = Role.Button,
