@@ -4470,7 +4470,7 @@ class LiveConversationViewModel(
     suspend fun loadForwardRecentChats(isPrivateVaultLocked: Boolean): List<ForwardRecentChatItem> =
         RecentForwardChatsResolver.loadRecentChats(
             boundedMessageQueryDao = boundedMessageQueryDao,
-            vaultedThreadLookupDao = vaultTrashDao,
+            vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) },
             isPrivateVaultLocked = isPrivateVaultLocked,
             telephonyThreadRepository = telephonyThreadRepository,
             activeSimProvider = activeSimProvider,

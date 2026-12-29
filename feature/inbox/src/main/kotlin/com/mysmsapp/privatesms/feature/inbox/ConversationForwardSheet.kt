@@ -49,14 +49,17 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultedThreadLookupDao
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
-import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -142,7 +145,9 @@ object RecentForwardChatsResolver {
     suspend fun loadRecentChats(
         boundedMessageQueryDao: BoundedMessageQueryDao? = null,
         inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
         vaultedThreadLookupDao: VaultedThreadLookupDao? = null,
+        appMetadataDao: AppMetadataDao? = null,
         isPrivateVaultLocked: Boolean = true,
         telephonyThreadRepository: TelephonyThreadRepository,
         activeSimProvider: ActiveSimProvider,
@@ -150,15 +155,22 @@ object RecentForwardChatsResolver {
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): List<ForwardRecentChatItem> =
         withContext(ioDispatcher) {
+            val vaultSnapshot =
+                loadVaultMembershipSnapshotOrNull(
+                    vaultMembershipResolver = vaultMembershipResolver,
+                    vaultedThreadLookupDao = vaultedThreadLookupDao,
+                    appMetadataDao = appMetadataDao,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                ) ?: return@withContext emptyList()
+
             val rawSummaries = fetchRecentThreadSummaries(boundedMessageQueryDao, inboxThreadSummaryDao)
             if (rawSummaries.isEmpty()) return@withContext emptyList()
 
-            val vaultedFilter = loadVaultedThreadFilter(vaultedThreadLookupDao, isPrivateVaultLocked)
             val selfNumbers = loadSelfNumbers(activeSimProvider)
             val candidates =
                 resolveCandidateThreads(
                     summaries = rawSummaries,
-                    vaultedFilter = vaultedFilter,
+                    vaultSnapshot = vaultSnapshot,
                     selfNumbers = selfNumbers,
                     telephonyThreadRepository = telephonyThreadRepository,
                 )
@@ -250,27 +262,37 @@ object RecentForwardChatsResolver {
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun loadVaultedThreadFilter(
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadVaultMembershipSnapshotOrNull(
+        vaultMembershipResolver: VaultMembershipResolver?,
         vaultedThreadLookupDao: VaultedThreadLookupDao?,
+        appMetadataDao: AppMetadataDao?,
         isPrivateVaultLocked: Boolean,
-    ): VaultedThreadFilter {
-        if (!isPrivateVaultLocked || vaultedThreadLookupDao == null) {
-            return VaultedThreadFilter.EMPTY
+    ): VaultMembershipSnapshot? {
+        if (!isPrivateVaultLocked) {
+            return VaultMembershipSnapshot.EMPTY
         }
-        val vaulted = runCatching { vaultedThreadLookupDao.getAllVaultedThreads() }.getOrDefault(emptyList())
-        if (vaulted.isEmpty()) return VaultedThreadFilter.EMPTY
-        val threadIds = HashSet<Long>(vaulted.size)
-        val normalizedAddresses = HashSet<String>(vaulted.size)
-        for (entry in vaulted) {
-            if (entry.threadId > 0L) {
-                threadIds += entry.threadId
+        return try {
+            when {
+                vaultMembershipResolver != null -> vaultMembershipResolver.loadSnapshot()
+                vaultedThreadLookupDao != null -> {
+                    val vaultedThreads = vaultedThreadLookupDao.getAllVaultedThreads()
+                    val preRegistered =
+                        appMetadataDao
+                            ?.let { VaultPreRegisteredContactsStore(it).getNormalizedAddressesStrict() }
+                            .orEmpty()
+                    VaultMembershipResolver.buildSnapshot(
+                        vaultedThreads = vaultedThreads,
+                        preRegisteredAddresses = preRegistered,
+                    )
+                }
+                else -> null
             }
-            val key = entry.normalizedAddressKey.trim()
-            if (key.isNotEmpty()) {
-                normalizedAddresses += key
-            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
         }
-        return VaultedThreadFilter(threadIds = threadIds, normalizedAddresses = normalizedAddresses)
     }
 
     private fun loadSelfNumbers(activeSimProvider: ActiveSimProvider): List<String> =
@@ -282,12 +304,14 @@ object RecentForwardChatsResolver {
 
     private suspend fun resolveCandidateThreads(
         summaries: List<InboxThreadSummaryEntity>,
-        vaultedFilter: VaultedThreadFilter,
+        vaultSnapshot: VaultMembershipSnapshot,
         selfNumbers: List<String>,
         telephonyThreadRepository: TelephonyThreadRepository,
     ): List<ResolvedCandidateThread> {
         val eligibleSummaries =
-            summaries.filter { summary -> !summary.isOtp && !vaultedFilter.matches(summary) }
+            summaries.filter { summary ->
+                !summary.isOtp && !vaultSnapshot.matchesVaultedAddressOrTokens(summary.threadId, summary.senderAddress)
+            }
         if (eligibleSummaries.isEmpty()) return emptyList()
 
         val threadIdsNeedingLookup =
@@ -310,7 +334,7 @@ object RecentForwardChatsResolver {
         val seenKeys = HashSet<String>()
         for (summary in eligibleSummaries) {
             if (resolved.size >= MAX_RECENT_CHATS_TO_DISPLAY) break
-            val recipients = resolveThreadRecipients(summary, selfNumbers, participantsByThreadId)
+            val recipients = resolveThreadRecipients(summary, vaultSnapshot, selfNumbers, participantsByThreadId)
             if (recipients.isEmpty()) continue
             val dedupKey = recipients.map(::normalizeRecipientKey).sorted().joinToString("|")
             if (dedupKey.isNotEmpty() && !seenKeys.add(dedupKey)) continue
@@ -327,22 +351,29 @@ object RecentForwardChatsResolver {
 
     private fun resolveThreadRecipients(
         summary: InboxThreadSummaryEntity,
+        vaultSnapshot: VaultMembershipSnapshot,
         selfNumbers: List<String>,
         participantsByThreadId: Map<Long, List<String>>,
     ): List<String> {
         val trimmedSender = summary.senderAddress.trim()
-        if (needsParticipantLookup(summary)) {
-            val rawParticipants = participantsByThreadId[summary.threadId].orEmpty()
-            val nonSelf = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
-            if (nonSelf.isNotEmpty()) {
-                return nonSelf
+        val resolved =
+            if (needsParticipantLookup(summary)) {
+                val rawParticipants = participantsByThreadId[summary.threadId].orEmpty()
+                ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
+            } else {
+                emptyList()
+            }.ifEmpty {
+                if (trimmedSender.isEmpty() || trimmedSender.equals("Group MMS", ignoreCase = true)) {
+                    emptyList()
+                } else {
+                    ActiveSimProvider.filterOutSelfNumbers(listOf(trimmedSender), selfNumbers).ifEmpty { listOf(trimmedSender) }
+                }
             }
+        return if (resolved.any { address -> vaultSnapshot.matchesVaultedAddressOrTokens(null, address) }) {
+            emptyList()
+        } else {
+            resolved
         }
-        if (trimmedSender.isEmpty() || trimmedSender.equals("Group MMS", ignoreCase = true)) {
-            return emptyList()
-        }
-        val filteredSingle = ActiveSimProvider.filterOutSelfNumbers(listOf(trimmedSender), selfNumbers)
-        return filteredSingle.ifEmpty { listOf(trimmedSender) }
     }
 
     private fun buildForwardChatItems(
@@ -380,21 +411,16 @@ object RecentForwardChatsResolver {
                 )
             }
         }
+}
 
-    private data class VaultedThreadFilter(
-        val threadIds: Set<Long>,
-        val normalizedAddresses: Set<String>,
-    ) {
-        fun matches(summary: InboxThreadSummaryEntity): Boolean {
-            if (summary.threadId > 0L && summary.threadId in threadIds) return true
-            val normalized = SenderAddressNormalizer.DEFAULT.normalize(summary.senderAddress)
-            return normalized.isNotEmpty() && normalized in normalizedAddresses
-        }
-
-        companion object {
-            val EMPTY = VaultedThreadFilter(emptySet(), emptySet())
-        }
-    }
+private fun VaultMembershipSnapshot.matchesVaultedAddressOrTokens(
+    threadId: Long?,
+    address: String,
+): Boolean {
+    if (isVaulted(threadId, address)) return true
+    return VaultMembershipResolver
+        .extractNormalizedAddressTokens(address)
+        .any { token -> isVaulted(null, token) }
 }
 
 private fun resolveContactName(
