@@ -176,9 +176,14 @@ class SettingsSubScreenContentTypeTest {
         )
         assertEquals(
             SettingsListContentType.SECTION_HEADER,
+            byKey[SettingsSectionGroup.PROMOTIONAL_CONTROLS.headerKey],
+        )
+        assertEquals(
+            SettingsListContentType.SECTION_HEADER,
             byKey[SettingsSectionGroup.VAULT_SPAM_ACCESS.headerKey],
         )
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_DRILLDOWN_QUIET_HOURS])
+        assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_DRILLDOWN_PROMO_OPT_OUTS])
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.BS_DRILLDOWN_AUTO_DELETE])
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_APP_LOCK])
         assertEquals(SettingsListContentType.DRILL_DOWN_CARD, byKey[SettingsItemKeys.NP_VAULT_BIN])
