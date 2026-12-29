@@ -1032,6 +1032,7 @@ class BackupSettingsViewModel
                         it.copy(
                             isDeletingDriveBackups = false,
                             isLoadingDriveArchives = false,
+                            driveStatus = result.updatedDriveStatus ?: it.driveStatus,
                             driveRemoteArchives = result.remainingArchives,
                             statusMessage = BackupStatusMessageFormatter.singleDriveDeleteSuccess(result, resources),
                             statusKind = BackupStatusKind.SUCCESS,
@@ -1194,17 +1195,24 @@ class BackupSettingsViewModel
                 }
             }
 
-        private fun applySingleSafDeleteOutcome(
+        private suspend fun applySingleSafDeleteOutcome(
             archive: SafArchiveEntry,
             treeUri: String,
             outcome: SafSingleDeleteOutcome,
         ) {
             when (outcome) {
                 is SafSingleDeleteOutcome.Success -> {
+                    val reconciledSafFolder =
+                        reconcilePrimarySafFolderAfterDelete(
+                            archive = archive,
+                            treeUri = treeUri,
+                            remainingArchives = outcome.result.remainingArchives,
+                        )
                     _uiState.update {
                         it.copy(
                             isDeletingSafBackups = false,
                             isLoadingSafArchives = false,
+                            safFolder = reconciledSafFolder ?: it.safFolder,
                             safLocalArchives = outcome.result.remainingArchives,
                             safArchivePickerError = null,
                             statusMessage = BackupStatusMessageFormatter.singleSafDeleteSuccess(outcome.result, resources),
@@ -1228,6 +1236,47 @@ class BackupSettingsViewModel
                 }
             }
         }
+
+        private suspend fun reconcilePrimarySafFolderAfterDelete(
+            archive: SafArchiveEntry,
+            treeUri: String,
+            remainingArchives: List<SafArchiveEntry>,
+        ): SafFolderConfig? =
+            withContext(effectiveIoDispatcher) {
+                val safConfig = configRepository.getSafFolderConfig() ?: return@withContext null
+                if (treeUri != safConfig.treeUri) return@withContext safConfig
+                val removedLatestTracked =
+                    (safConfig.lastArchiveFileName != null && archive.name == safConfig.lastArchiveFileName) ||
+                        (
+                            safConfig.lastArchiveFileName == null &&
+                                remainingArchives.none { it.lastModifiedEpochMs > archive.lastModifiedEpochMs }
+                        )
+                if (remainingArchives.isEmpty()) {
+                    configRepository.updateLastSafBackupWatermark(null)
+                    val reconciled =
+                        safConfig.copy(
+                            lastArchiveFileName = null,
+                            lastArchiveSizeBytes = null,
+                            lastVerifiedEpochMs = null,
+                        )
+                    configRepository.updateSafFolderConfig(reconciled)
+                    return@withContext reconciled
+                }
+                if (!removedLatestTracked) {
+                    return@withContext safConfig
+                }
+                configRepository.updateLastSafBackupWatermark(null)
+                val newestRemaining =
+                    remainingArchives.maxByOrNull { it.lastModifiedEpochMs } ?: remainingArchives.first()
+                val reconciled =
+                    safConfig.copy(
+                        lastArchiveFileName = newestRemaining.name,
+                        lastArchiveSizeBytes = newestRemaining.sizeBytes,
+                        lastVerifiedEpochMs = newestRemaining.lastModifiedEpochMs.takeIf { it > 0L },
+                    )
+                configRepository.updateSafFolderConfig(reconciled)
+                reconciled
+            }
 
         fun onRequestDeleteAllDriveBackups() {
             if (!_uiState.value.isDriveSupportedInFlavor) return
@@ -1302,6 +1351,7 @@ class BackupSettingsViewModel
                         _uiState.update {
                             it.copy(
                                 isDeletingDriveBackups = false,
+                                driveStatus = result.updatedDriveStatus ?: it.driveStatus,
                                 driveRemoteArchives = emptyList(),
                                 statusMessage = BackupStatusMessageFormatter.deleteAllDriveSuccess(result, resources),
                                 statusKind = BackupStatusKind.SUCCESS,

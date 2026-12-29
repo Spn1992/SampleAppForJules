@@ -448,7 +448,25 @@ class SharedPrefsBackupConfigRepository(
     }
 }
 
-private object StreamingBackupWatermarkHasher {
+internal data class PassbookReceiptAttachmentWatermarkMetadata(
+    val attachmentId: String,
+    val transactionId: String,
+    val displayName: String,
+    val mimeType: String,
+    val plaintextByteSize: Long,
+    val sha256Hex: String,
+    val imageWidth: Int?,
+    val imageHeight: Int?,
+    val pageCount: Int?,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+internal interface PassbookReceiptMetadataWatermarkSource {
+    fun passbookReceiptAttachmentMetadata(): Flow<PassbookReceiptAttachmentWatermarkMetadata>
+}
+
+internal object StreamingBackupWatermarkHasher {
     private const val STREAM_BUFFER_BYTES = 8 * 1024
 
     suspend fun compute(
@@ -465,15 +483,53 @@ private object StreamingBackupWatermarkHasher {
         digest.updateField(json.encodeToString(contentSelection))
         hashHeaderDatasets(digest, dataSource, json, contentSelection)
         hashMessages(digest, dataSource, json, scopeFilter, contentSelection.includeMmsAttachments, streamBuffer)
+        hashRoomDatasets(
+            digest = digest,
+            dataSource = dataSource,
+            json = json,
+            nowEpochMs = nowEpochMs,
+            contentSelection = contentSelection,
+            openBinaryAttachments = true,
+            includeThreadAddressLookup = true,
+            streamBuffer = streamBuffer,
+        )
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Suppress("LongParameterList")
+    suspend fun hashRoomDatasets(
+        digest: MessageDigest,
+        dataSource: StreamingBackupDataSource,
+        json: Json,
+        nowEpochMs: Long,
+        contentSelection: BackupContentSelection,
+        openBinaryAttachments: Boolean = false,
+        includeThreadAddressLookup: Boolean = false,
+        streamBuffer: ByteArray = ByteArray(if (openBinaryAttachments) STREAM_BUFFER_BYTES else 0),
+    ) {
+        val scopeFilter = contentSelection.resolveScopeFilter(nowEpochMs)
         if (contentSelection.includeRules) {
             hashRulesAndOrganization(digest, dataSource, json)
         }
-        hashConversationMetadata(digest, dataSource, json, contentSelection.includeMmsAttachments, streamBuffer)
+        hashConversationMetadata(
+            digest = digest,
+            dataSource = dataSource,
+            json = json,
+            includeMmsAttachments = contentSelection.includeMmsAttachments,
+            streamBuffer = streamBuffer,
+            openBinaryAttachments = openBinaryAttachments,
+            includeThreadAddressLookup = includeThreadAddressLookup,
+        )
         if (contentSelection.includeReminders) {
             hashReminders(digest, dataSource, json)
         }
         if (contentSelection.includeFinance) {
-            PassbookBackupWatermarkHasher.hashPassbookDatasets(digest, dataSource, json)
+            PassbookBackupWatermarkHasher.hashPassbookDatasets(
+                digest = digest,
+                dataSource = dataSource,
+                json = json,
+                openBinaryAttachments = openBinaryAttachments,
+            )
         }
         VaultBackupWatermarkHasher.hashVaultAndTrash(
             digest = digest,
@@ -482,8 +538,8 @@ private object StreamingBackupWatermarkHasher {
             scopeFilter = scopeFilter,
             includeMmsAttachments = contentSelection.includeMmsAttachments,
             streamBuffer = streamBuffer,
+            openBinaryAttachments = openBinaryAttachments,
         )
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private suspend fun hashHeaderDatasets(
@@ -600,19 +656,24 @@ private object StreamingBackupWatermarkHasher {
         digest.hashSerializedFlow("trai1909Reports", dataSource.trai1909Reports(), json)
     }
 
+    @Suppress("LongParameterList")
     private suspend fun hashConversationMetadata(
         digest: MessageDigest,
         dataSource: StreamingBackupDataSource,
         json: Json,
         includeMmsAttachments: Boolean,
         streamBuffer: ByteArray,
+        openBinaryAttachments: Boolean,
+        includeThreadAddressLookup: Boolean,
     ) {
         digest.hashSerializedFlow("starredMessages", dataSource.starredMessages(), json)
         digest.updateField("pinnedMessages")
         dataSource.pinnedMessages().collect { pinned ->
             currentCoroutineContext().ensureActive()
             digest.updateField(json.encodeToString(pinned))
-            digest.updateField(dataSource.resolveThreadNormalizedAddressKey(pinned.threadId).orEmpty())
+            if (includeThreadAddressLookup) {
+                digest.updateField(dataSource.resolveThreadNormalizedAddressKey(pinned.threadId).orEmpty())
+            }
         }
         digest.hashSerializedFlow("singleMessageOverrides", dataSource.singleMessageOverrides(), json)
         digest.hashSerializedFlow("threadTriageStates", dataSource.threadTriageStates(), json)
@@ -623,23 +684,32 @@ private object StreamingBackupWatermarkHasher {
         )
         digest.hashSerializedFlow("threadCustomizations", dataSource.threadCustomizations(), json)
         digest.hashSerializedFlow("threadAutoDeleteTimers", dataSource.threadAutoDeleteTimers(), json)
-        hashPendingScheduledSms(digest, dataSource, json, includeMmsAttachments, streamBuffer)
+        hashPendingScheduledSms(
+            digest = digest,
+            dataSource = dataSource,
+            json = json,
+            includeMmsAttachments = includeMmsAttachments,
+            streamBuffer = streamBuffer,
+            openBinaryAttachments = openBinaryAttachments,
+        )
         digest.hashSerializedFlow("savedOfferBookmarks", dataSource.savedOfferBookmarks(), json)
     }
 
+    @Suppress("LongParameterList")
     private suspend fun hashPendingScheduledSms(
         digest: MessageDigest,
         dataSource: StreamingBackupDataSource,
         json: Json,
         includeMmsAttachments: Boolean,
         streamBuffer: ByteArray,
+        openBinaryAttachments: Boolean,
     ) {
         digest.updateField("pendingScheduledSms")
         val attachmentOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
         dataSource.pendingScheduledSms().collect { record ->
             currentCoroutineContext().ensureActive()
             digest.updateField(json.encodeToString(record))
-            if (includeMmsAttachments && attachmentOpener != null) {
+            if (openBinaryAttachments && includeMmsAttachments && attachmentOpener != null) {
                 for (att in record.attachments) {
                     if (att.blobSha256.isNullOrBlank()) {
                         attachmentOpener
@@ -670,14 +740,15 @@ private object StreamingBackupWatermarkHasher {
     }
 }
 
-private object PassbookBackupWatermarkHasher {
+internal object PassbookBackupWatermarkHasher {
     suspend fun hashPassbookDatasets(
         digest: MessageDigest,
         dataSource: StreamingBackupDataSource,
         json: Json,
+        openBinaryAttachments: Boolean = true,
     ) {
         hashCorePassbookTables(digest, dataSource, json)
-        hashExtendedPassbookTables(digest, dataSource, json)
+        hashExtendedPassbookTables(digest, dataSource, json, openBinaryAttachments)
     }
 
     private suspend fun hashCorePassbookTables(
@@ -703,6 +774,7 @@ private object PassbookBackupWatermarkHasher {
         digest: MessageDigest,
         dataSource: StreamingBackupDataSource,
         json: Json,
+        openBinaryAttachments: Boolean,
     ) {
         digest.hashSerializedFlow(
             "passbookManualRecurringTemplates",
@@ -726,12 +798,37 @@ private object PassbookBackupWatermarkHasher {
         digest.hashSerializedFlow("passbookNetWorthSnapshots", dataSource.passbookNetWorthSnapshots(), json)
         digest.hashSerializedFlow("passbookCsvImportBatches", dataSource.passbookCsvImportBatches(), json)
         digest.hashSerializedFlow("passbookCsvImportedTransactions", dataSource.passbookCsvImportedTransactions(), json)
-        digest.hashSerializedFlow("passbookReceiptAttachments", dataSource.passbookReceiptAttachments(), json)
+        if (!openBinaryAttachments && dataSource is PassbookReceiptMetadataWatermarkSource) {
+            hashReceiptAttachmentMetadata(digest, dataSource)
+        } else {
+            digest.hashSerializedFlow("passbookReceiptAttachments", dataSource.passbookReceiptAttachments(), json)
+        }
         digest.hashSerializedFlow("passbookSmartReminders", dataSource.passbookSmartReminders(), json)
+    }
+
+    private suspend fun hashReceiptAttachmentMetadata(
+        digest: MessageDigest,
+        dataSource: PassbookReceiptMetadataWatermarkSource,
+    ) {
+        digest.updateField("passbookReceiptAttachmentsMetadata")
+        dataSource.passbookReceiptAttachmentMetadata().collect { meta ->
+            currentCoroutineContext().ensureActive()
+            digest.updateField(meta.attachmentId)
+            digest.updateField(meta.transactionId)
+            digest.updateField(meta.displayName)
+            digest.updateField(meta.mimeType)
+            digest.updateField(meta.plaintextByteSize.toString())
+            digest.updateField(meta.sha256Hex)
+            digest.updateField(meta.imageWidth?.toString().orEmpty())
+            digest.updateField(meta.imageHeight?.toString().orEmpty())
+            digest.updateField(meta.pageCount?.toString().orEmpty())
+            digest.updateField(meta.createdAtEpochMillis.toString())
+            digest.updateField(meta.updatedAtEpochMillis.toString())
+        }
     }
 }
 
-private object VaultBackupWatermarkHasher {
+internal object VaultBackupWatermarkHasher {
     @Suppress("LongParameterList")
     suspend fun hashVaultAndTrash(
         digest: MessageDigest,
@@ -740,6 +837,7 @@ private object VaultBackupWatermarkHasher {
         scopeFilter: BackupScopeFilter,
         includeMmsAttachments: Boolean,
         streamBuffer: ByteArray,
+        openBinaryAttachments: Boolean = true,
     ) {
         digest.updateField("vaultTrashSms")
         dataSource.vaultTrashSmsMessages().collect { vaultSms ->
@@ -753,18 +851,20 @@ private object VaultBackupWatermarkHasher {
             currentCoroutineContext().ensureActive()
             val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
             if (!scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)) return@collect
-            hashVaultTrashMms(digest, json, vaultMms, includeMmsAttachments, streamBuffer)
+            hashVaultTrashMms(digest, json, vaultMms, includeMmsAttachments, streamBuffer, openBinaryAttachments)
         }
         digest.hashSerializedFlow("vaultedThreads", dataSource.vaultedThreads(), json)
         digest.hashSerializedFlow("suppressionTombstones", dataSource.suppressionTombstones(), json)
     }
 
+    @Suppress("LongParameterList")
     private fun hashVaultTrashMms(
         digest: MessageDigest,
         json: Json,
         vaultMms: VaultTrashMmsBackupSource,
         includeMmsAttachments: Boolean,
         streamBuffer: ByteArray,
+        openBinaryAttachments: Boolean,
     ) {
         digest.updateField(vaultMms.originalMessageMetaId.toString())
         digest.updateField(vaultMms.threadId.toString())
@@ -803,7 +903,9 @@ private object VaultBackupWatermarkHasher {
             digest.updateField(part.expectedPlaintextByteSize?.toString().orEmpty())
             digest.updateField(part.associatedData.orEmpty())
             val streamOpener = part.openBinaryStream
-            if (includeMmsAttachments && part.expectedPlaintextSha256.isNullOrBlank() && streamOpener != null) {
+            val allowBinaryHash = openBinaryAttachments && includeMmsAttachments
+            val needsStreamHash = part.expectedPlaintextSha256.isNullOrBlank() && streamOpener != null
+            if (allowBinaryHash && needsStreamHash) {
                 streamOpener().use { input -> digest.updateStream(input, streamBuffer) }
             }
         }

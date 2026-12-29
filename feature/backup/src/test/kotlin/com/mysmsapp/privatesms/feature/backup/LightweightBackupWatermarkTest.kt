@@ -46,9 +46,6 @@ import com.mysmsapp.privatesms.feature.backup.worker.StreamingBackupSourceProvid
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupLightweightSupport
 import com.mysmsapp.privatesms.feature.backup.worker.TelephonyWatermarkSummary
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.spyk
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -116,36 +113,26 @@ class LightweightBackupWatermarkTest {
     }
 
     @Test
-    fun lightweightWatermark_usesScalarAggregatesWithoutFullTableScansOrThreadRescans() =
+    fun lightweightWatermark_keepsTelephonyBoundedWhileStreamingRoomDatasets() =
         runBlocking {
             val baseMs = 1_710_000_000_000L
             val threadCustomizationKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}thread:42"
             seedWatermarkAggregateTables(baseMs, threadCustomizationKey)
 
-            val spiedRulesDao = spyk(database.scopedMoveRuleDao())
-            val spiedTriageDao = spyk(database.threadTriageStateDao())
-            val spiedMetadataDao = spyk(database.appMetadataDao())
-            val spiedDb = spyk(database)
-            every { spiedDb.scopedMoveRuleDao() } returns spiedRulesDao
-            every { spiedDb.threadTriageStateDao() } returns spiedTriageDao
-            every { spiedDb.appMetadataDao() } returns spiedMetadataDao
-
-            val dataSource = StreamingDeviceBackupDataSource(application, spiedDb, null, null, baseMs)
+            val dataSource = StreamingDeviceBackupDataSource(application, database, null, null, baseMs)
             val initialWatermark = dataSource.computeLightweightChangeWatermark(BackupContentSelection())
             assertNotNull(initialWatermark)
-
-            coVerify(exactly = 0) { spiedRulesDao.getAllRules() }
-            coVerify(exactly = 0) { spiedTriageDao.getAll() }
-            coVerify(exactly = 0) {
-                spiedMetadataDao.getByKeyPrefixRange(BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX, any())
-            }
-            coVerify(atLeast = 1) {
-                spiedMetadataDao.getAggregateByKeyPrefixRange(BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX, any())
-            }
+            assertEquals(
+                "Watermark must be deterministic across repeated calls",
+                initialWatermark,
+                dataSource.computeLightweightChangeWatermark(BackupContentSelection()),
+            )
             assertTrue(
-                "Watermark must never project THREAD_ID or ADDRESS for thread:* metadata",
+                "Watermark must never project THREAD_ID, ADDRESS, or BODY from Telephony",
                 smsProvider.recordedProjections.none { proj ->
-                    proj?.contains(Telephony.Sms.THREAD_ID) == true || proj?.contains(Telephony.Sms.ADDRESS) == true
+                    proj?.contains(Telephony.Sms.THREAD_ID) == true ||
+                        proj?.contains(Telephony.Sms.ADDRESS) == true ||
+                        proj?.contains(Telephony.Sms.BODY) == true
                 },
             )
 
