@@ -174,4 +174,29 @@
     <string name="reminder_editor_discard_confirm_cta">Discard</string>
     <string name="reminder_editor_discard_keep_cta">Keep editing</string>
     <string name="reminders_notification_permission_blocked">Notifications are turned off. Reminders are still saved, but alerts won\'t appear until you allow notifications in Settings.</string>
+    <string name="reminders_view_mode_cd">Reminders view mode</string>
+    <string name="reminders_view_mode_list">List</string>
+    <string name="reminders_view_mode_calendar">Calendar</string>
+    <string name="reminders_calendar_prev_month_cd">Previous month</string>
+    <string name="reminders_calendar_next_month_cd">Next month</string>
+    <string name="reminders_calendar_today_action">Today</string>
+    <string name="reminders_calendar_legend_overdue">Overdue</string>
+    <string name="reminders_calendar_legend_due_today">Due today</string>
+    <string name="reminders_calendar_legend_upcoming">Upcoming</string>
+    <string name="reminders_calendar_legend_completed">Completed</string>
+    <string name="reminders_calendar_day_today_cd">Today</string>
+    <string name="reminders_calendar_day_none_cd">No reminders</string>
+    <plurals name="reminders_calendar_day_count_cd">
+        <item quantity="one">%1$d reminder</item>
+        <item quantity="other">%1$d reminders</item>
+    </plurals>
+    <string name="reminders_calendar_day_overdue_cd">%1$d overdue</string>
+    <string name="reminders_calendar_day_selected_cd">Selected</string>
+    <string name="reminders_calendar_selected_day_header">%1$s (%2$d)</string>
+    <string name="reminders_calendar_month_agenda_header">%1$s reminders (%2$d)</string>
+    <string name="reminders_calendar_clear_day_action">Show month</string>
+    <string name="reminders_calendar_empty_day_title">No reminders on %1$s</string>
+    <string name="reminders_calendar_empty_day_body">Tap another highlighted date or show the full month.</string>
+    <string name="reminders_calendar_empty_month_title">No reminders in %1$s</string>
+    <string name="reminders_calendar_empty_month_body">Use the month arrows to check other months or tap New Reminder to add one.</string>
 </resources>

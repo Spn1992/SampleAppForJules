@@ -141,6 +141,9 @@ import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -555,6 +558,8 @@ fun RemindersRoute(
         onFocusedReminderConsumed = onFocusedReminderConsumed,
         snackbarHostState = snackbarHostState,
         showImmediateActionSnackbars = false,
+        currentTimeMillisProvider = viewModel.currentTimeMillisProvider,
+        zoneIdProvider = viewModel.zoneIdProvider,
         modifier = modifier,
     )
 }
@@ -708,6 +713,8 @@ fun RemindersScreen(
     onFocusedReminderConsumed: () -> Unit = {},
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     showImmediateActionSnackbars: Boolean = true,
+    currentTimeMillisProvider: () -> Long = System::currentTimeMillis,
+    zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
     val notificationPermissionGuard =
         rememberNotificationPermissionGuard(
@@ -720,6 +727,9 @@ fun RemindersScreen(
     var paymentLedgerReminderId by rememberSaveable { mutableStateOf<String?>(null) }
     var showClearCompletedDialog by rememberSaveable { mutableStateOf(false) }
     var selectedFilterName by rememberSaveable { mutableStateOf(ReminderFilterCategory.ALL.name) }
+    var selectedViewModeName by rememberSaveable { mutableStateOf(RemindersViewMode.LIST.name) }
+    var displayedYearMonthIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedCalendarDateIso by rememberSaveable { mutableStateOf<String?>(null) }
     var showAutoPayRecoveryGuidance by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -728,6 +738,17 @@ fun RemindersScreen(
     val selectedFilter =
         runCatching { ReminderFilterCategory.valueOf(selectedFilterName) }
             .getOrDefault(ReminderFilterCategory.ALL)
+    val selectedViewMode =
+        runCatching { RemindersViewMode.valueOf(selectedViewModeName) }
+            .getOrDefault(RemindersViewMode.LIST)
+    val displayedYearMonth =
+        remember(displayedYearMonthIso) {
+            displayedYearMonthIso?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+        }
+    val selectedCalendarDate =
+        remember(selectedCalendarDateIso) {
+            selectedCalendarDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        }
     val editingReminder =
         remember(editingReminderId, state.activeReminders) {
             editingReminderId?.let { id -> state.activeReminders.firstOrNull { it.reminderId == id } }
@@ -768,6 +789,37 @@ fun RemindersScreen(
     val filteredActive =
         remember(state.activeReminders, selectedFilter) {
             state.activeReminders.filter { selectedFilter.matches(it) }
+        }
+    val calendarZoneId = zoneIdProvider()
+    val calendarReferenceTimeMillis = currentTimeMillisProvider()
+    val calendarReminders =
+        remember(filteredActive, filteredSuggested, state.completedReminders, isCompletedFilter) {
+            RemindersCalendarCalculator.collectCalendarReminders(
+                activeReminders = filteredActive,
+                suggestedReminders = filteredSuggested,
+                completedReminders = state.completedReminders,
+                isCompletedFilter = isCompletedFilter,
+            )
+        }
+    val calendarMonth =
+        remember(
+            calendarReminders,
+            displayedYearMonth,
+            selectedCalendarDate,
+            calendarReferenceTimeMillis,
+            calendarZoneId,
+        ) {
+            RemindersCalendarCalculator.buildCalendarMonth(
+                reminders = calendarReminders,
+                displayedYearMonth = displayedYearMonth,
+                selectedDate = selectedCalendarDate,
+                referenceTimeMillis = calendarReferenceTimeMillis,
+                zoneId = calendarZoneId,
+            )
+        }
+    val suggestedIds =
+        remember(filteredSuggested) {
+            filteredSuggested.mapTo(HashSet(filteredSuggested.size)) { it.reminderId }
         }
     val isBillsFilter = selectedFilter == ReminderFilterCategory.BILLS
     val overdueActiveBills =
@@ -865,10 +917,15 @@ fun RemindersScreen(
         state.isLoading,
         state.searchQuery,
         selectedFilter,
+        selectedViewMode,
         focusListLayout,
     ) {
         val targetId = focusedReminderId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (state.isLoading) return@LaunchedEffect
+        if (selectedViewMode != RemindersViewMode.LIST) {
+            selectedViewModeName = RemindersViewMode.LIST.name
+            return@LaunchedEffect
+        }
         if (state.searchQuery.isNotBlank()) {
             onSearchQueryChange("")
             return@LaunchedEffect
@@ -1066,306 +1123,360 @@ fun RemindersScreen(
                     )
                 }
 
-                remindersFeedItems(
-                    config =
-                        RemindersFeedConfig(
-                            showInlineErrorBanner = hasErrorMessage && !showFullErrorState,
-                            canScheduleExactAlarms = state.canScheduleExactAlarms,
-                            isDirectBootReady = state.isDirectBootReady,
-                            canPostNotifications = notificationPermissionGuard.canPostNotifications,
-                            needsAttentionItems = visibleNeedsAttention,
-                            needsAttentionHeader = needsAttentionHeader,
-                            suggestedItems = filteredSuggested,
-                            showLockedAutoPayNotice = showLockedAutoPayNotice,
-                            visibleAutoPay = visibleAutoPay,
-                            autoPayHeader = autoPayHeader,
-                            showUnpaidBillsSummary = showUnpaidBillsSummary,
-                            overdueActiveBills = overdueActiveBills,
-                            upcomingFilteredActive = upcomingFilteredActive,
-                            upcomingHeader = upcomingHeader,
-                            completedReminders = if (isCompletedFilter) state.completedReminders else emptyList(),
-                            isLoading = state.isLoading,
-                            showFullErrorState = showFullErrorState,
-                            showSearchEmptyState = showSearchEmptyState,
-                            showCompletedEmptyState = showCompletedEmptyState,
-                            showFilteredEmptyState = showFilteredEmptyState,
-                            showUpcomingEmptyState = showUpcomingEmptyState,
-                            emptyCompletedTitle = emptyCompletedTitle,
-                            emptyCompletedBody = emptyCompletedBody,
-                            emptyUpcomingTitle = emptyUpcomingTitle,
-                            emptyUpcomingBody = emptyUpcomingBody,
-                        ),
-                    slots =
-                        RemindersFeedSlots(
-                            searchAndFilters = {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    RemindersSearchBar(
-                                        query = state.searchQuery,
-                                        onQueryChange = onSearchQueryChange,
-                                    )
-                                    ReminderCategoryFilterRow(
-                                        selectedFilter = selectedFilter,
-                                        onSelectFilter = { selectedFilterName = it.name },
-                                    )
-                                }
-                            },
-                            errorBanner = {
-                                RetryDismissErrorBanner(
-                                    message = resolvedErrorMessage,
-                                    canRetry = state.canRetryError,
-                                    onRetry = onRetryErrorClick,
-                                    onDismiss = onDismissErrorClick,
-                                    retryLabel = stringResource(R.string.reminders_error_retry_action),
-                                    dismissLabel = stringResource(R.string.reminders_error_dismiss_action),
-                                    bannerTestTag = RemindersTestTags.ERROR_BANNER,
-                                    retryButtonTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
-                                    dismissButtonTestTag = RemindersTestTags.ERROR_DISMISS_BUTTON,
+                val feedConfig =
+                    RemindersFeedConfig(
+                        showInlineErrorBanner = hasErrorMessage && !showFullErrorState,
+                        canScheduleExactAlarms = state.canScheduleExactAlarms,
+                        isDirectBootReady = state.isDirectBootReady,
+                        canPostNotifications = notificationPermissionGuard.canPostNotifications,
+                        needsAttentionItems = visibleNeedsAttention,
+                        needsAttentionHeader = needsAttentionHeader,
+                        suggestedItems = filteredSuggested,
+                        showLockedAutoPayNotice = showLockedAutoPayNotice,
+                        visibleAutoPay = visibleAutoPay,
+                        autoPayHeader = autoPayHeader,
+                        showUnpaidBillsSummary = showUnpaidBillsSummary,
+                        overdueActiveBills = overdueActiveBills,
+                        upcomingFilteredActive = upcomingFilteredActive,
+                        upcomingHeader = upcomingHeader,
+                        completedReminders = if (isCompletedFilter) state.completedReminders else emptyList(),
+                        isLoading = state.isLoading,
+                        showFullErrorState = showFullErrorState,
+                        showSearchEmptyState = showSearchEmptyState,
+                        showCompletedEmptyState = showCompletedEmptyState,
+                        showFilteredEmptyState = showFilteredEmptyState,
+                        showUpcomingEmptyState = showUpcomingEmptyState,
+                        emptyCompletedTitle = emptyCompletedTitle,
+                        emptyCompletedBody = emptyCompletedBody,
+                        emptyUpcomingTitle = emptyUpcomingTitle,
+                        emptyUpcomingBody = emptyUpcomingBody,
+                    )
+                val feedSlots =
+                    RemindersFeedSlots(
+                        searchAndFilters = {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                RemindersSearchAndViewModeRow(
+                                    selectedMode = selectedViewMode,
+                                    onSelectMode = { mode -> selectedViewModeName = mode.name },
+                                    searchBar = { barModifier ->
+                                        RemindersSearchBar(
+                                            query = state.searchQuery,
+                                            onQueryChange = onSearchQueryChange,
+                                            modifier = barModifier,
+                                        )
+                                    },
                                 )
-                            },
-                            onAllowExactTimingClick = onAllowExactTimingClick,
-                            notificationPermissionBanner = {
-                                NotificationPermissionBlockedBanner(
-                                    message = stringResource(R.string.reminders_notification_permission_blocked),
-                                    onOpenSettings = notificationPermissionGuard::openSettings,
-                                    bannerTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_BANNER,
-                                    settingsButtonTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON,
+                                ReminderCategoryFilterRow(
+                                    selectedFilter = selectedFilter,
+                                    onSelectFilter = { selectedFilterName = it.name },
                                 )
-                            },
-                            onRetryFailedSmsPartsClick = onRetryFailedSmsPartsClick,
-                            onEditOrCancelSmsClick = onEditOrCancelSmsClick,
-                            suggestedHeader = {
-                                Text(
-                                    text = suggestedHeader,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier =
-                                        Modifier
-                                            .semantics { heading() }
-                                            .testTag(RemindersTestTags.SUGGESTED_SECTION_HEADER),
-                                )
-                            },
-                            suggestedReminderCard = { suggestion ->
-                                val cardFocusRequester = remember(suggestion.reminderId) { FocusRequester() }
-                                val shouldRequestFocus = pendingDeepLinkFocusId == suggestion.reminderId
-                                LaunchedEffect(shouldRequestFocus) {
-                                    if (shouldRequestFocus) {
-                                        runCatching { cardFocusRequester.requestFocus() }
-                                        if (pendingDeepLinkFocusId == suggestion.reminderId) {
-                                            pendingDeepLinkFocusId = null
-                                        }
+                            }
+                        },
+                        errorBanner = {
+                            RetryDismissErrorBanner(
+                                message = resolvedErrorMessage,
+                                canRetry = state.canRetryError,
+                                onRetry = onRetryErrorClick,
+                                onDismiss = onDismissErrorClick,
+                                retryLabel = stringResource(R.string.reminders_error_retry_action),
+                                dismissLabel = stringResource(R.string.reminders_error_dismiss_action),
+                                bannerTestTag = RemindersTestTags.ERROR_BANNER,
+                                retryButtonTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
+                                dismissButtonTestTag = RemindersTestTags.ERROR_DISMISS_BUTTON,
+                            )
+                        },
+                        onAllowExactTimingClick = onAllowExactTimingClick,
+                        notificationPermissionBanner = {
+                            NotificationPermissionBlockedBanner(
+                                message = stringResource(R.string.reminders_notification_permission_blocked),
+                                onOpenSettings = notificationPermissionGuard::openSettings,
+                                bannerTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_BANNER,
+                                settingsButtonTestTag = RemindersTestTags.NOTIFICATION_PERMISSION_OPEN_SETTINGS_BUTTON,
+                            )
+                        },
+                        onRetryFailedSmsPartsClick = onRetryFailedSmsPartsClick,
+                        onEditOrCancelSmsClick = onEditOrCancelSmsClick,
+                        suggestedHeader = {
+                            Text(
+                                text = suggestedHeader,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .semantics { heading() }
+                                        .testTag(RemindersTestTags.SUGGESTED_SECTION_HEADER),
+                            )
+                        },
+                        suggestedReminderCard = { suggestion ->
+                            val cardFocusRequester = remember(suggestion.reminderId) { FocusRequester() }
+                            val shouldRequestFocus = pendingDeepLinkFocusId == suggestion.reminderId
+                            LaunchedEffect(shouldRequestFocus) {
+                                if (shouldRequestFocus) {
+                                    runCatching { cardFocusRequester.requestFocus() }
+                                    if (pendingDeepLinkFocusId == suggestion.reminderId) {
+                                        pendingDeepLinkFocusId = null
                                     }
                                 }
-                                SuggestedReminderCard(
-                                    item = suggestion,
-                                    onConfirmClick = {
-                                        notificationPermissionGuard.requestPermission { _ ->
-                                            onConfirmSuggestedReminderClick(suggestion.reminderId)
-                                        }
-                                    },
-                                    onDismissClick = {
-                                        onDismissSuggestedReminderClick(suggestion.reminderId)
-                                        if (showImmediateActionSnackbars) {
-                                            coroutineScope.launch {
-                                                snackbarHostState.currentSnackbarData?.dismiss()
-                                                val result =
-                                                    showAccessibleActionSnackbar(
-                                                        snackbarHostState = snackbarHostState,
-                                                        accessibilityManager = accessibilityManager,
-                                                        message =
-                                                            resources.getString(
-                                                                R.string.reminders_dismissed_snackbar,
-                                                                suggestion.title,
-                                                            ),
-                                                        actionLabel = undoActionLabel,
-                                                    )
-                                                if (result == SnackbarResult.ActionPerformed) {
-                                                    onRestoreSuggestedReminderClick(suggestion.reminderId)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onViewSmsClick =
-                                        suggestion.sourceMessageId?.let { id ->
-                                            { onOpenSourceSms("sms:$id") }
-                                        },
-                                    modifier =
-                                        Modifier
-                                            .focusRequester(cardFocusRequester)
-                                            .focusable(),
-                                )
-                            },
-                            onOpenSourceSms = onOpenSourceSms,
-                            autoPayLockedConfig =
-                                AutoPayLockedConfig(
-                                    headerTitle = autoPayHeader,
-                                    onUnlockFinanceClick = {
-                                        if (onUnlockFinanceClick != null) {
-                                            onUnlockFinanceClick()
-                                        } else {
-                                            showAutoPayRecoveryGuidance = true
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(
-                                                    message = autoPayUnlockSnackbarMessage,
-                                                    duration = SnackbarDuration.Short,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    recoveryGuidance = recoveryGuidanceText,
-                                ),
-                            autoPayNoticeCard = { notice, onOpen ->
-                                AutoPayNoticeCard(
-                                    item = notice,
-                                    onOpenSourceSms = onOpen,
-                                )
-                            },
-                            unpaidBillsSummaryCard = {
-                                UnpaidBillsSummaryCard(
-                                    unpaidBillsTotalPaise = state.unpaidBillsTotalPaise,
-                                    unpaidBillsCount = state.unpaidBillsCount,
-                                    overdueBillsCount = state.overdueBillsCount,
-                                )
-                            },
-                            overdueBillsHeader = {
-                                Text(
-                                    text = overdueBillsHeader,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier =
-                                        Modifier
-                                            .semantics { heading() }
-                                            .testTag(RemindersTestTags.OVERDUE_SECTION_HEADER),
-                                )
-                            },
-                            activeReminderCard = { reminder -> renderActiveReminderCard(reminder) },
-                            completedHeader = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = completedHeader,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .semantics { heading() }
-                                                .testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
-                                    )
-                                    TextButton(
-                                        onClick = { showClearCompletedDialog = true },
-                                        enabled = !state.isClearingCompleted,
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON),
-                                    ) {
-                                        Text(text = stringResource(R.string.reminders_clear_completed_action))
+                            }
+                            SuggestedReminderCard(
+                                item = suggestion,
+                                onConfirmClick = {
+                                    notificationPermissionGuard.requestPermission { _ ->
+                                        onConfirmSuggestedReminderClick(suggestion.reminderId)
                                     }
-                                }
-                            },
-                            completedReminderCard = { completed ->
-                                CompletedReminderCard(
-                                    item = completed,
-                                    onReopenClick = {
-                                        onReopenReminderClick(completed.reminderId)
-                                        if (showImmediateActionSnackbars) {
-                                            coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(
+                                },
+                                onDismissClick = {
+                                    onDismissSuggestedReminderClick(suggestion.reminderId)
+                                    if (showImmediateActionSnackbars) {
+                                        coroutineScope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            val result =
+                                                showAccessibleActionSnackbar(
+                                                    snackbarHostState = snackbarHostState,
+                                                    accessibilityManager = accessibilityManager,
                                                     message =
                                                         resources.getString(
-                                                            R.string.reminders_reopened_snackbar,
-                                                            completed.title,
+                                                            R.string.reminders_dismissed_snackbar,
+                                                            suggestion.title,
                                                         ),
-                                                    duration = SnackbarDuration.Short,
+                                                    actionLabel = undoActionLabel,
                                                 )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                onRestoreSuggestedReminderClick(suggestion.reminderId)
                                             }
                                         }
+                                    }
+                                },
+                                onViewSmsClick =
+                                    suggestion.sourceMessageId?.let { id ->
+                                        { onOpenSourceSms("sms:$id") }
                                     },
-                                    onDeleteClick = { deletingReminderId = completed.reminderId },
-                                    onViewSmsClick =
-                                        completed.sourceMessageId?.let { id ->
-                                            { onOpenSourceSms("sms:$id") }
+                                modifier =
+                                    Modifier
+                                        .focusRequester(cardFocusRequester)
+                                        .focusable(),
+                            )
+                        },
+                        onOpenSourceSms = onOpenSourceSms,
+                        autoPayLockedConfig =
+                            AutoPayLockedConfig(
+                                headerTitle = autoPayHeader,
+                                onUnlockFinanceClick = {
+                                    if (onUnlockFinanceClick != null) {
+                                        onUnlockFinanceClick()
+                                    } else {
+                                        showAutoPayRecoveryGuidance = true
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                message = autoPayUnlockSnackbarMessage,
+                                                duration = SnackbarDuration.Short,
+                                            )
+                                        }
+                                    }
+                                },
+                                recoveryGuidance = recoveryGuidanceText,
+                            ),
+                        autoPayNoticeCard = { notice, onOpen ->
+                            AutoPayNoticeCard(
+                                item = notice,
+                                onOpenSourceSms = onOpen,
+                            )
+                        },
+                        unpaidBillsSummaryCard = {
+                            UnpaidBillsSummaryCard(
+                                unpaidBillsTotalPaise = state.unpaidBillsTotalPaise,
+                                unpaidBillsCount = state.unpaidBillsCount,
+                                overdueBillsCount = state.overdueBillsCount,
+                            )
+                        },
+                        overdueBillsHeader = {
+                            Text(
+                                text = overdueBillsHeader,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .semantics { heading() }
+                                        .testTag(RemindersTestTags.OVERDUE_SECTION_HEADER),
+                            )
+                        },
+                        activeReminderCard = { reminder -> renderActiveReminderCard(reminder) },
+                        completedHeader = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = completedHeader,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .semantics { heading() }
+                                            .testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
+                                )
+                                TextButton(
+                                    onClick = { showClearCompletedDialog = true },
+                                    enabled = !state.isClearingCompleted,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON),
+                                ) {
+                                    Text(text = stringResource(R.string.reminders_clear_completed_action))
+                                }
+                            }
+                        },
+                        completedReminderCard = { completed ->
+                            CompletedReminderCard(
+                                item = completed,
+                                onReopenClick = {
+                                    onReopenReminderClick(completed.reminderId)
+                                    if (showImmediateActionSnackbars) {
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                message =
+                                                    resources.getString(
+                                                        R.string.reminders_reopened_snackbar,
+                                                        completed.title,
+                                                    ),
+                                                duration = SnackbarDuration.Short,
+                                            )
+                                        }
+                                    }
+                                },
+                                onDeleteClick = { deletingReminderId = completed.reminderId },
+                                onViewSmsClick =
+                                    completed.sourceMessageId?.let { id ->
+                                        { onOpenSourceSms("sms:$id") }
+                                    },
+                                onManagePaymentsClick =
+                                    if (completed.reminderType == ReminderType.BILL &&
+                                        completed.payments.isNotEmpty()
+                                    ) {
+                                        { paymentLedgerReminderId = completed.reminderId }
+                                    } else {
+                                        null
+                                    },
+                            )
+                        },
+                        loadingState = {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Loading,
+                                message = loadingLabel,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp)
+                                        .testTag(RemindersTestTags.LOADING_STATE),
+                            )
+                        },
+                        fullErrorState = {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Error,
+                                title = errorStateTitle,
+                                message = resolvedErrorMessage,
+                                icon = Icons.Outlined.ErrorOutline,
+                                titleIsHeading = true,
+                                actionLabel = if (state.canRetryError) errorRetryLabel else null,
+                                onActionClick = if (state.canRetryError) onRetryErrorClick else null,
+                                actionTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                        .testTag(RemindersTestTags.ERROR_STATE),
+                            )
+                        },
+                        searchEmptyState = {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Empty,
+                                title = searchEmptyTitle,
+                                message = searchEmptyBody,
+                                icon = Icons.Outlined.SearchOff,
+                                titleIsHeading = true,
+                                actionLabel = searchClearActionLabel,
+                                onActionClick = { onSearchQueryChange("") },
+                                actionTestTag = RemindersTestTags.SEARCH_EMPTY_CLEAR_BUTTON,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                        .testTag(RemindersTestTags.SEARCH_EMPTY_STATE),
+                            )
+                        },
+                        filteredEmptyState = {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Empty,
+                                title = filteredEmptyTitle,
+                                message = filteredEmptyBody,
+                                icon = Icons.Outlined.FilterListOff,
+                                titleIsHeading = true,
+                                actionLabel = filteredEmptyResetActionLabel,
+                                onActionClick = { selectedFilterName = ReminderFilterCategory.ALL.name },
+                                actionTestTag = RemindersTestTags.FILTER_EMPTY_RESET_BUTTON,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                        .testTag(RemindersTestTags.FILTER_EMPTY_STATE),
+                            )
+                        },
+                    )
+                if (selectedViewMode == RemindersViewMode.CALENDAR) {
+                    remindersCalendarFeedItems(
+                        config =
+                            RemindersCalendarFeedConfig(
+                                feedConfig = feedConfig,
+                                calendarMonth = calendarMonth,
+                                suggestedIds = suggestedIds,
+                            ),
+                        slots =
+                            RemindersCalendarFeedSlots(
+                                feedSlots = feedSlots,
+                                calendarCard = {
+                                    RemindersCalendarCard(
+                                        calendarMonth = calendarMonth,
+                                        onSelectDate = { date ->
+                                            selectedCalendarDateIso =
+                                                if (selectedCalendarDate == date) null else date.toString()
                                         },
-                                    onManagePaymentsClick =
-                                        if (completed.reminderType == ReminderType.BILL &&
-                                            completed.payments.isNotEmpty()
-                                        ) {
-                                            { paymentLedgerReminderId = completed.reminderId }
-                                        } else {
-                                            null
+                                        onNavigateMonth = { monthDelta ->
+                                            val nextMonth =
+                                                calendarMonth.displayedYearMonth.plusMonths(monthDelta.toLong())
+                                            displayedYearMonthIso = nextMonth.toString()
+                                            selectedCalendarDateIso = null
                                         },
-                                )
-                            },
-                            loadingState = {
-                                AccessibleStatePlaceholder(
-                                    kind = AccessibleStatePlaceholderKind.Loading,
-                                    message = loadingLabel,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp)
-                                            .testTag(RemindersTestTags.LOADING_STATE),
-                                )
-                            },
-                            fullErrorState = {
-                                AccessibleStatePlaceholder(
-                                    kind = AccessibleStatePlaceholderKind.Error,
-                                    title = errorStateTitle,
-                                    message = resolvedErrorMessage,
-                                    icon = Icons.Outlined.ErrorOutline,
-                                    titleIsHeading = true,
-                                    actionLabel = if (state.canRetryError) errorRetryLabel else null,
-                                    onActionClick = if (state.canRetryError) onRetryErrorClick else null,
-                                    actionTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 16.dp)
-                                            .testTag(RemindersTestTags.ERROR_STATE),
-                                )
-                            },
-                            searchEmptyState = {
-                                AccessibleStatePlaceholder(
-                                    kind = AccessibleStatePlaceholderKind.Empty,
-                                    title = searchEmptyTitle,
-                                    message = searchEmptyBody,
-                                    icon = Icons.Outlined.SearchOff,
-                                    titleIsHeading = true,
-                                    actionLabel = searchClearActionLabel,
-                                    onActionClick = { onSearchQueryChange("") },
-                                    actionTestTag = RemindersTestTags.SEARCH_EMPTY_CLEAR_BUTTON,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 16.dp)
-                                            .testTag(RemindersTestTags.SEARCH_EMPTY_STATE),
-                                )
-                            },
-                            filteredEmptyState = {
-                                AccessibleStatePlaceholder(
-                                    kind = AccessibleStatePlaceholderKind.Empty,
-                                    title = filteredEmptyTitle,
-                                    message = filteredEmptyBody,
-                                    icon = Icons.Outlined.FilterListOff,
-                                    titleIsHeading = true,
-                                    actionLabel = filteredEmptyResetActionLabel,
-                                    onActionClick = { selectedFilterName = ReminderFilterCategory.ALL.name },
-                                    actionTestTag = RemindersTestTags.FILTER_EMPTY_RESET_BUTTON,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 16.dp)
-                                            .testTag(RemindersTestTags.FILTER_EMPTY_STATE),
-                                )
-                            },
-                        ),
-                )
+                                        onJumpToToday = {
+                                            displayedYearMonthIso = YearMonth.from(calendarMonth.today).toString()
+                                            selectedCalendarDateIso = null
+                                        },
+                                    )
+                                },
+                                agendaHeader = {
+                                    RemindersCalendarAgendaHeader(
+                                        calendarMonth = calendarMonth,
+                                        onClearSelectedDate = { selectedCalendarDateIso = null },
+                                    )
+                                },
+                                emptyAgendaCard = {
+                                    RemindersCalendarEmptyAgendaCard(
+                                        calendarMonth = calendarMonth,
+                                    )
+                                },
+                            ),
+                    )
+                } else {
+                    remindersFeedItems(
+                        config = feedConfig,
+                        slots = feedSlots,
+                    )
+                }
             }
         }
 
@@ -1580,6 +1691,7 @@ private fun RemindersSearchBar(
         clearButtonTestTag = RemindersTestTags.SEARCH_CLEAR_BUTTON,
         onClear = { onQueryChange("") },
         shape = CircleShape,
+        singleLineLabelAndPlaceholder = true,
         colors =
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
