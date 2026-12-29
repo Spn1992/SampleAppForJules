@@ -206,6 +206,58 @@ class WaveN97ConversationBatchDbQueriesTest {
             assertTrue(vm.uiState.value.isMarkedNotSpam)
         }
 
+    @Test
+    fun `opening conversation survives failing promo opt-out DAO reads and writes without crashing`() =
+        runBlocking {
+            val threadId = 44L
+            val sender = "+919820144121"
+            val failingMetadataDao =
+                object : AppMetadataDao {
+                    val getByKeyCalls = AtomicInteger(0)
+
+                    override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                        if (key.startsWith("promo_opt_out:")) {
+                            kotlinx.coroutines.flow.flow {
+                                error("disk full")
+                            }
+                        } else {
+                            flowOf(null)
+                        }
+
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        getByKeyCalls.incrementAndGet()
+                        return null
+                    }
+
+                    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> = emptyList()
+
+                    override suspend fun getByKeyPrefixRange(
+                        prefixStart: String,
+                        prefixEnd: String,
+                    ): List<AppMetadataEntity> = error("disk full")
+
+                    override suspend fun upsert(entity: AppMetadataEntity) = error("disk full")
+
+                    override suspend fun deleteByKey(key: String) = error("disk full")
+                }
+
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined),
+                    telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(sampleMoveRuleThreadRecords(threadId), threadId),
+                    outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                    appMetadataDao = failingMetadataDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+
+            vm.bindConversation(senderAddress = sender, threadId = threadId)
+            waitUntil { vm.uiState.value.threadId == threadId }
+
+            assertEquals(0, failingMetadataDao.getByKeyCalls.get())
+            assertEquals(null, vm.uiState.value.promoOptOutRecord)
+        }
+
     private suspend fun waitUntil(
         timeoutMs: Long = 5_000L,
         predicate: () -> Boolean,
