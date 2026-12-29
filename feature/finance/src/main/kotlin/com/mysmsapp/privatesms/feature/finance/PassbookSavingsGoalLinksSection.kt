@@ -66,9 +66,7 @@ internal data class PassbookSavingsGoalLinkDraft(
     val hasEditedCap: Boolean = false,
 )
 
-internal fun PassbookSavingsGoalLink.toDraft(
-    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
-): PassbookSavingsGoalLinkDraft {
+internal fun PassbookSavingsGoalLink.toDraft(currencyCode: String): PassbookSavingsGoalLinkDraft {
     val positiveCapPaise = allocationCapPaise?.takeIf { it > 0L }
     val capText =
         positiveCapPaise
@@ -104,7 +102,7 @@ internal data class PassbookSavingsGoalLinkValidationResult(
 
 internal fun validateSavingsGoalLinkDrafts(
     drafts: List<PassbookSavingsGoalLinkDraft>,
-    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    currencyCode: String,
 ): PassbookSavingsGoalLinkValidationResult {
     val inputs = ArrayList<PassbookSavingsGoalLinkInput>(drafts.size)
     for (draft in drafts) {
