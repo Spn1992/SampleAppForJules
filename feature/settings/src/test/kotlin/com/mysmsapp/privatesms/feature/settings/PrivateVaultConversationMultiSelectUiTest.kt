@@ -19,9 +19,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -189,18 +191,16 @@ class PrivateVaultConversationMultiSelectUiTest {
         composeRule.onNodeWithTag("private_vault_multiselect_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
         composeRule.onNodeWithTag("vault_msg_selection_icon_101", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("vault_thread_msg_bubble_101").assert(
-            SemanticsMatcher("selected semantics with TalkBack state") { node ->
-                node.config.getOrNull(SemanticsProperties.Selected) == true &&
-                    node.config.getOrNull(SemanticsProperties.StateDescription) == "Selected"
-            },
-        )
-        composeRule.onNodeWithTag("vault_thread_msg_bubble_102").assert(
-            SemanticsMatcher("not selected semantics in multi-select mode") { node ->
-                node.config.getOrNull(SemanticsProperties.Selected) == false &&
-                    node.config.getOrNull(SemanticsProperties.StateDescription) == "Not selected"
-            },
-        )
+        val checkboxMatcher = { state: ToggleableState, label: String ->
+            SemanticsMatcher("checkbox $label") { node ->
+                node.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox &&
+                    node.config.getOrNull(SemanticsProperties.ToggleableState) == state &&
+                    node.config.getOrNull(SemanticsProperties.Selected) == null &&
+                    node.config.getOrNull(SemanticsProperties.StateDescription) == label
+            }
+        }
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_101").assert(checkboxMatcher(ToggleableState.On, "Selected"))
+        composeRule.onNodeWithTag("vault_thread_msg_bubble_102").assert(checkboxMatcher(ToggleableState.Off, "Not selected"))
 
         // Tap second bubble to add it to selection.
         composeRule.onNodeWithTag("vault_thread_msg_bubble_102").performClick()
@@ -719,12 +719,12 @@ class PrivateVaultConversationMultiSelectUiTest {
             .assertDoesNotExist()
 
         // Tapping fallback attachment row during multi-select adds message 802 to selection.
-        composeRule.onNodeWithTag("vault_thread_attachment_802_0").performClick()
+        composeRule.onNodeWithTag("vault_thread_attachment_802_0", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("2 selected")
 
         // Tapping photo thumbnail during multi-select toggles selection off without opening lightbox.
-        composeRule.onNodeWithTag("vault_thread_attachment_801_0").performClick()
+        composeRule.onNodeWithTag("vault_thread_attachment_801_0", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_multiselect_count_label").assertTextContains("1 selected")
         assertEquals("Photo lightbox must not open during multi-select", 1, lightboxOpens)

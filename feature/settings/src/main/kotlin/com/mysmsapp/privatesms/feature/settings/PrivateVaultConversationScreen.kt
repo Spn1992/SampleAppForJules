@@ -77,9 +77,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -1056,7 +1057,7 @@ private fun PrivateVaultConversationBubble(
                         .heightIn(min = 48.dp)
                         .semantics {
                             if (isMultiSelectMode) {
-                                selected = isSelected
+                                toggleableState = ToggleableState(isSelected)
                                 if (selectionStateLabel != null) {
                                     stateDescription = selectionStateLabel
                                 }
@@ -1088,15 +1089,20 @@ private fun PrivateVaultConversationBubble(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Column(
-                        modifier =
+                    val textColumnModifier =
+                        if (isMultiSelectMode) {
+                            Modifier.weight(1f)
+                        } else {
                             Modifier
                                 .weight(1f)
                                 .semantics(mergeDescendants = true) {
                                     if (activeMatchStateLabel != null) {
                                         stateDescription = activeMatchStateLabel
                                     }
-                                },
+                                }
+                        }
+                    Column(
+                        modifier = textColumnModifier,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (!item.subject.isNullOrBlank()) {
@@ -1191,7 +1197,6 @@ private fun PrivateVaultConversationBubble(
                                 onOpenPhotoPreview = onOpenPhotoPreview,
                                 onLoadVaultThumbnail = onLoadVaultThumbnail,
                                 isMultiSelectMode = isMultiSelectMode,
-                                onToggleSelect = onToggleSelect,
                                 onEnterMultiSelect = onEnterMultiSelect,
                             )
                         }
@@ -1221,16 +1226,21 @@ private fun PrivateVaultConversationBubble(
                                 VaultMessageSendStatus.INBOUND -> ""
                             }
                         if (statusLabel.isNotEmpty()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier =
+                            val statusRowModifier =
+                                if (isMultiSelectMode) {
+                                    Modifier.testTag("vault_msg_status_${item.meta.messageMetaId}")
+                                } else {
                                     Modifier
                                         .semantics(mergeDescendants = true) {
                                             if (isFailed) {
                                                 liveRegion = LiveRegionMode.Polite
                                             }
-                                        }.testTag("vault_msg_status_${item.meta.messageMetaId}"),
+                                        }.testTag("vault_msg_status_${item.meta.messageMetaId}")
+                                }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = statusRowModifier,
                             ) {
                                 if (isFailed) {
                                     Icon(
@@ -1270,14 +1280,19 @@ private fun PrivateVaultConversationBubble(
                                 }
                         }
                     if (!failureReasonText.isNullOrBlank()) {
+                        val failureReasonModifier =
+                            if (isMultiSelectMode) {
+                                Modifier.testTag("vault_msg_failure_reason_${item.meta.messageMetaId}")
+                            } else {
+                                Modifier
+                                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}")
+                            }
                         Text(
                             text = failureReasonText,
                             style = MaterialTheme.typography.bodySmall,
                             color = bubbleContentColor,
-                            modifier =
-                                Modifier
-                                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                                    .testTag("vault_msg_failure_reason_${item.meta.messageMetaId}"),
+                            modifier = failureReasonModifier,
                         )
                     }
                     val canRetry = item.mmsFailureState?.canRetry ?: true
