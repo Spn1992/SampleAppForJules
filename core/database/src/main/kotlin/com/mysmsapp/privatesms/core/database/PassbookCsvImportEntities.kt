@@ -242,6 +242,8 @@ interface PassbookCsvImportDao {
         return getAllTransactionsSnapshot().filter { it.id in targets }
     }
 
+    suspend fun getExistingTransactionIds(transactionIds: List<String>): List<String> = getTransactionsByIds(transactionIds).map { it.id }
+
     @Query("SELECT * FROM imported_financial_transactions WHERE batch_id = :batchId ORDER BY row_number ASC")
     suspend fun getTransactionsByBatchId(batchId: String): List<ImportedFinancialTransactionEntity>
 
@@ -330,6 +332,20 @@ internal interface RoomPassbookCsvImportDao : PassbookCsvImportDao {
         }
         return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
             getTransactionsByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT id FROM imported_financial_transactions WHERE id IN (:transactionIds)")
+    suspend fun getExistingTransactionIdsChunk(transactionIds: List<String>): List<String>
+
+    override suspend fun getExistingTransactionIds(transactionIds: List<String>): List<String> {
+        val distinctIds = transactionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= CSV_IMPORT_LOOKUP_CHUNK_SIZE) {
+            return getExistingTransactionIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingTransactionIdsChunk(chunk)
         }
     }
 }

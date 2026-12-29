@@ -858,6 +858,12 @@ interface PassbookDao {
     @Query("SELECT id FROM financial_transactions")
     suspend fun getTransactionIdsSnapshot(): List<String>
 
+    suspend fun getExistingTransactionIds(transactionIds: List<String>): List<String> {
+        if (transactionIds.isEmpty()) return emptyList()
+        val targets = transactionIds.toSet()
+        return getTransactionIdsSnapshot().filter { it in targets }
+    }
+
     @Query("SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC")
     suspend fun getAccountsSnapshot(): List<FinancialAccountEntity>
 
@@ -1852,6 +1858,20 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
 @Dao
 @Suppress("TooManyFunctions")
 internal interface RoomPassbookDao : PassbookDao {
+    @Query("SELECT id FROM financial_transactions WHERE id IN (:transactionIds)")
+    suspend fun getExistingTransactionIdsChunk(transactionIds: List<String>): List<String>
+
+    override suspend fun getExistingTransactionIds(transactionIds: List<String>): List<String> {
+        val distinctIds = transactionIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE) {
+            return getExistingTransactionIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(ExtractedOfferDao.RESTORE_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getExistingTransactionIdsChunk(chunk)
+        }
+    }
+
     @Query("SELECT * FROM user_transaction_overrides WHERE transactionId IN (:transactionIds)")
     suspend fun getOverridesByTransactionIdsChunk(transactionIds: List<String>): List<UserTransactionOverrideEntity>
 
