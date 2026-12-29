@@ -1692,10 +1692,15 @@ fun PassbookScreen(
                     )
                 }
                 val compiledMerchantRuleIndex =
-                    remember(effectiveState.merchantCategoryRules, effectiveState.merchantPatternRules) {
+                    remember(
+                        effectiveState.merchantCategoryRules,
+                        effectiveState.merchantPatternRules,
+                        effectiveState.exactMerchantRuleActions,
+                    ) {
                         CompiledMerchantRuleIndex.compile(
                             exactRules = effectiveState.merchantCategoryRules,
                             patternRules = effectiveState.merchantPatternRules,
+                            exactRuleActions = effectiveState.exactMerchantRuleActions,
                         )
                     }
                 LazyColumn(

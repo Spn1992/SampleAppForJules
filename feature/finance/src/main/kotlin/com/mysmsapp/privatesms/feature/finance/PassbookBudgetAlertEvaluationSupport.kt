@@ -176,6 +176,7 @@ object PassbookBudgetAlertEvaluationSupport {
                             categoryKeyOverrides = categoryKeyOverrides,
                             merchantCategoryRules = customMeta.merchantRules,
                             merchantPatternRules = customMeta.merchantPatternRules,
+                            exactMerchantRuleActions = customMeta.exactMerchantRuleActions,
                             customCategories = customMeta.customCategories,
                             transactionAnnotations = localMeta.annotations,
                             refundLinks = localMeta.refundLinks,
@@ -303,12 +304,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 .toMap()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks)
         val customCategoriesById = customMeta.customCategories.associateBy { it.id }
-        val compiledRuleIndex =
-            CompiledMerchantRuleIndex.compile(
-                exactRules = customMeta.merchantRules,
-                patternRules = customMeta.merchantPatternRules,
-            )
-
+        val compiledRuleIndex = compileAlertRuleIndex(customMeta)
         var netSpendPaise = 0L
         val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
         val merchantTotalsByKeyPaise = LinkedHashMap<String, Long>()
@@ -316,21 +312,16 @@ object PassbookBudgetAlertEvaluationSupport {
         for (txn in eligibleTransactions) {
             val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
             val resolvedKey =
-                PassbookExpenseCategorizer.categorizeKey(
-                    txn = txn,
-                    categoryOverrideKey = overrideKey,
-                    compiledRuleIndex = compiledRuleIndex,
-                    validCustomCategoryIds = validCustomIds,
-                )
-            val fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById)
+                PassbookExpenseCategorizer.categorizeKey(txn, overrideKey, compiledRuleIndex, validCustomIds)
             val allocations =
                 resolveCategoryAllocationsInrPaise(
                     transaction = txn,
                     annotation = localMeta.annotations[txn.id],
-                    fallbackCategory = fallbackCategory,
+                    fallbackCategory = resolvePassbookCategory(resolvedKey, customCategoriesById),
                     customCategoriesById = customCategoriesById,
                     linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
                     offlineFxRates = localMeta.offlineFxRates,
+                    ruleExcludedFromSpend = compiledRuleIndex.resolveActions(txn)?.excludeFromSpend == true,
                 )
             var txnEffectiveSpend = 0L
             for (allocation in allocations) {
@@ -340,12 +331,7 @@ object PassbookBudgetAlertEvaluationSupport {
                     (categoryTotalsByKeyPaise[allocation.categoryKey] ?: 0L) + allocation.amountPaise
             }
             if (txnEffectiveSpend > 0L) {
-                recordMerchantSpend(
-                    txn = txn,
-                    effectiveSpendPaise = txnEffectiveSpend,
-                    merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
-                    merchantDisplayNamesByKey = merchantDisplayNamesByKey,
-                )
+                recordMerchantSpend(txn, txnEffectiveSpend, merchantTotalsByKeyPaise, merchantDisplayNamesByKey)
             }
         }
         return AggregatedMonthlySpend(
@@ -355,6 +341,13 @@ object PassbookBudgetAlertEvaluationSupport {
             merchantDisplayNamesByKey = merchantDisplayNamesByKey,
         )
     }
+
+    private fun compileAlertRuleIndex(customMeta: PersistedPassbookCustomCategoryMetadata): CompiledMerchantRuleIndex =
+        CompiledMerchantRuleIndex.compile(
+            exactRules = customMeta.merchantRules,
+            patternRules = customMeta.merchantPatternRules,
+            exactRuleActions = customMeta.exactMerchantRuleActions,
+        )
 
     private fun recordMerchantSpend(
         txn: FinancialTransaction,

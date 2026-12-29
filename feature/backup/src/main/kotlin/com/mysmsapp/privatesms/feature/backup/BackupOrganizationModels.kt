@@ -738,6 +738,7 @@ data class PassbookTransactionAnnotationBackupRecord(
     val personalSharePaise: Long? = null,
     val categorySplits: List<PassbookCategorySplitBackupRecord> = emptyList(),
     val billedInrOverridePaise: Long? = null,
+    val excludeFromSpendOverride: Boolean? = null,
 )
 
 @Serializable
