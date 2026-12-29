@@ -65,6 +65,12 @@ interface ThreadTriageStateDao {
     @Query("SELECT * FROM thread_triage_state WHERE is_muted = 1")
     suspend fun getMutedStates(): List<ThreadTriageStateEntity>
 
+    @Query("SELECT thread_key FROM thread_triage_state WHERE is_archived = 1")
+    suspend fun getArchivedThreadKeys(): List<String>
+
+    @Query("SELECT thread_key FROM thread_triage_state WHERE is_archived = 1")
+    fun observeArchivedThreadKeys(): Flow<List<String>>
+
     @Query("SELECT * FROM thread_triage_state WHERE thread_key = :threadKey LIMIT 1")
     suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity?
 
