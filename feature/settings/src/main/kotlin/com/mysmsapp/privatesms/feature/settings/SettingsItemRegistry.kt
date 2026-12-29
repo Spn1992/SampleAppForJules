@@ -86,6 +86,7 @@ internal enum class SettingsSectionGroup(
     SIM_MMS("header_sim_mms", R.string.settings_group_sim_mms),
     COMPOSE_REPLIES("header_compose_replies", R.string.settings_group_compose_replies),
     ALERTS_CHANNELS("header_alerts_channels", R.string.settings_group_alerts_channels),
+    PROMOTIONAL_CONTROLS("header_promotional_controls", R.string.settings_group_promotional_controls),
     DELIVERY_RELIABILITY("header_delivery_reliability", R.string.settings_group_delivery_reliability),
     VAULT_SPAM_ACCESS("header_vault_spam_access", R.string.settings_group_vault_spam_access),
     DEVICE_HARDENING("header_device_hardening", R.string.settings_group_device_hardening),
@@ -525,7 +526,7 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             searchKey = "promo_opt_outs",
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             searchTargetSubScreen = SettingsSubScreen.PROMO_OPT_OUTS,
-            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            sectionGroup = SettingsSectionGroup.PROMOTIONAL_CONTROLS,
             titleRes = R.string.settings_promo_opt_outs_title,
             keywords =
                 "promotional promo opt out opted out unsubscribe stop mute muted senders " +
