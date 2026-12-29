@@ -4607,12 +4607,6 @@ class LiveConversationViewModel(
         restartThreadSearch(query = query, filter = _uiState.value.threadSearchFilter)
     }
 
-    fun clearThreadSearchFilters() {
-        val current = _uiState.value
-        if (!current.threadSearchFilter.hasActiveFilters) return
-        restartThreadSearch(query = current.threadSearchQuery, filter = ThreadSearchFilterState())
-    }
-
     internal fun setVaultOwnedThreadForTest(isVaultOwned: Boolean) {
         _uiState.update { it.copy(isVaultOwnedThread = isVaultOwned) }
     }

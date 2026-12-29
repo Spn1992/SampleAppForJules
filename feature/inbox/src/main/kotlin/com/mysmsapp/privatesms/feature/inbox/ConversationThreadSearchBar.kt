@@ -86,17 +86,6 @@ internal fun computeThreadSearchMatchIds(
         filterBounds = filterBounds,
     ).map { it.messageId }
 
-internal fun formatThreadSearchCounter(
-    query: String,
-    matchCount: Int,
-    activeMatchIndex: Int,
-    hasActiveFilters: Boolean = false,
-): String {
-    if (query.isBlank() && !hasActiveFilters) return ""
-    if (matchCount <= 0 || activeMatchIndex !in 0 until matchCount) return "0 / 0"
-    return "${activeMatchIndex + 1} / $matchCount"
-}
-
 @Composable
 internal fun ConversationThreadSearchTopBar(
     query: String,

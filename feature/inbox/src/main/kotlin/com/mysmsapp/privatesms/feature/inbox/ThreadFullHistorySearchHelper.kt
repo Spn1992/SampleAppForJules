@@ -407,39 +407,6 @@ private fun mergeTwoHits(
     )
 }
 
-internal fun mergeLoadedThreadMatchIds(
-    existingMatchIds: List<String>,
-    evaluatedMessages: List<EvaluatedSmsMessage>,
-    query: String,
-    outboundMessageIds: Set<String> = emptySet(),
-    filterBounds: ThreadSearchFilterBounds = ThreadSearchFilterBounds(),
-): List<String> {
-    val trimmed = query.trim()
-    if (trimmed.isEmpty() && !filterBounds.hasActiveFilters) return emptyList()
-    val inMemoryMatches =
-        computeThreadSearchMatchIds(
-            messages = evaluatedMessages,
-            query = trimmed,
-            outboundMessageIds = outboundMessageIds,
-            filterBounds = filterBounds,
-        )
-    if (existingMatchIds.isEmpty()) return inMemoryMatches
-    val timestampById = evaluatedMessages.associate { it.sms.messageId to it.sms.timestampEpochMs }
-    val seen = LinkedHashSet<String>()
-    val result = ArrayList<String>(existingMatchIds.size + inMemoryMatches.size)
-    for (id in existingMatchIds) {
-        if (seen.add(id)) result += id
-    }
-    for (id in inMemoryMatches) {
-        if (seen.add(id)) result += id
-    }
-    return if (result.all { it in timestampById }) {
-        result.sortedWith(compareBy<String> { timestampById[it] ?: 0L }.thenBy { it })
-    } else {
-        result
-    }
-}
-
 internal fun hasLoadedRecordWithId(
     records: List<ThreadSmsRecord>,
     messageId: String,

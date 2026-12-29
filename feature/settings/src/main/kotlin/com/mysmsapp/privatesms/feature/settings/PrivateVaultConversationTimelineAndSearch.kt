@@ -142,17 +142,6 @@ internal fun buildPrivateVaultReversedTimeline(
 }
 
 /**
- * Returns the index of [messageMetaId] in [reversedTimeline], or `-1` if absent.
- */
-internal fun findVaultTimelineIndexForMessage(
-    reversedTimeline: List<PrivateVaultTimelineItem>,
-    messageMetaId: Long,
-): Int =
-    reversedTimeline.indexOfFirst { entry ->
-        entry is PrivateVaultTimelineItem.Message && entry.item.meta.messageMetaId == messageMetaId
-    }
-
-/**
  * Builds an index map from [PrivateVaultTimelineItem.Message] `messageMetaId` to its index in
  * [reversedTimeline] so search jump targets resolve in O(1) time.
  */
@@ -185,20 +174,6 @@ internal fun computePrivateVaultSearchMatchIds(
                 item.subject?.contains(trimmed, ignoreCase = true) == true
         }.map { it.meta.messageMetaId }
         .toList()
-}
-
-/**
- * Formats the live match counter as `current / total` (or `0 / 0` when no match exists for a
- * non-blank query, or empty when [query] is blank).
- */
-internal fun formatPrivateVaultSearchCounter(
-    query: String,
-    matchCount: Int,
-    activeMatchIndex: Int,
-): String {
-    if (query.isBlank()) return ""
-    if (matchCount <= 0 || activeMatchIndex !in 0 until matchCount) return "0 / 0"
-    return "${activeMatchIndex + 1} / $matchCount"
 }
 
 /**
