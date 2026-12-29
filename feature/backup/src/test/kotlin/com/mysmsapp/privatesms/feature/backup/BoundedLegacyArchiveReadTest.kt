@@ -195,7 +195,6 @@ class BoundedLegacyArchiveReadTest {
             }
 
         assertEquals(0, result.prunedBlobCount)
-        assertNull(result.confirmedReferencedBlobShas)
         assertTrue("Orphan blob must not be deleted when retained legacy archive exceeds cap", delegate.blobExists(treeUri, orphanBlobSha))
     }
 

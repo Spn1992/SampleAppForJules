@@ -512,6 +512,86 @@ class WaveN830JsonBackupImportTest {
             assertEquals(3, store.currentMessages().size)
         }
 
+    @Test
+    fun malformedPlaintextEnvelopes_throwExactIoExceptionMessagesInPreviewAndImport() =
+        runBlocking {
+            val importer = JsonMessageBackupImporter()
+            val cases =
+                listOf(
+                    """{"format":"legacy_v0","messages":[]}""" to "Unsupported JSON backup format: legacy_v0",
+                    """{"format":"mysmsapp_plaintext_v1","messages":{"bad":true}}""" to
+                        "JSON backup 'messages' field must be an array.",
+                    """{"format":"mysmsapp_plaintext_v1","version":1}""" to
+                        "JSON backup is missing 'messages' array.",
+                )
+
+            for ((json, expectedMessage) in cases) {
+                val previewError =
+                    try {
+                        importer.scanPreview(ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)))
+                        null
+                    } catch (e: IOException) {
+                        e
+                    }
+                assertNotNull("Expected IOException for preview of $json", previewError)
+                assertEquals(expectedMessage, previewError?.message)
+
+                val importError =
+                    try {
+                        importer.importStream(
+                            inputStream = ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)),
+                            restoreStore = InMemorySmsRestoreStore(),
+                        )
+                        null
+                    } catch (e: IOException) {
+                        e
+                    }
+                assertNotNull("Expected IOException for import of $json", importError)
+                assertEquals(expectedMessage, importError?.message)
+            }
+        }
+
+    @Test
+    fun previewScanner_filtersFossifyAddressesAndSkipsNonObjectEntries() =
+        runBlocking {
+            val json =
+                """
+                [
+                  {
+                    "backup_type": "MMS",
+                    "date": 1765000400,
+                    "msg_box": 1,
+                    "addresses": [
+                      "not-an-object",
+                      { "address": "   ", "type": 137 },
+                      { "address": "INSERT-ADDRESS-TOKEN", "type": 151 },
+                      { "address": "+15559990000" }
+                    ],
+                    "parts": [
+                      42,
+                      { "ct": "text/plain", "text": "Filtered preview snippet" },
+                      { "ct": "image/png", "data": "aGVsbG8=" }
+                    ]
+                  },
+                  {
+                    "backup_type": "MMS",
+                    "date": 1765000500,
+                    "msg_box": 1,
+                    "addresses": "not-an-array",
+                    "parts": "not-an-array"
+                  }
+                ]
+                """.trimIndent()
+
+            val preview = JsonMessageBackupImporter().scanPreview(ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)))
+            assertEquals(0, preview.smsCount)
+            assertEquals(1, preview.mmsCount)
+            assertEquals(1, preview.attachmentCount)
+            assertEquals(1, preview.conversations.size)
+            assertEquals("+15559990000", preview.conversations.single().displayLabel)
+            assertEquals("Filtered preview snippet", preview.conversations.single().latestSnippet)
+        }
+
     private fun buildFossifySampleJson(imageBytes: ByteArray): String =
         """
         [

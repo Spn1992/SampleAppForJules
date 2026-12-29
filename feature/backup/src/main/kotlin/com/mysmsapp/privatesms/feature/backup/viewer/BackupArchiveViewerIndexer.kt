@@ -27,7 +27,6 @@ import com.mysmsapp.privatesms.feature.backup.RestoreDatasetBucket
 import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.export.JsonBackupFieldReader
-import com.mysmsapp.privatesms.feature.backup.export.PLAINTEXT_JSON_FORMAT_V1
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextBackupStreamFormat
 import com.mysmsapp.privatesms.feature.backup.export.detectPlaintextBackupStreamFormat
 import com.mysmsapp.privatesms.feature.backup.export.isFossifyMmsRecord
@@ -987,7 +986,10 @@ private object JsonArchiveViewerIndexer {
         val state = JsonIndexingState()
         when (reader.peek()) {
             JsonToken.BEGIN_ARRAY -> indexFossifyArray(reader, state, store)
-            JsonToken.BEGIN_OBJECT -> indexPlaintextObject(reader, state, store)
+            JsonToken.BEGIN_OBJECT ->
+                JsonBackupFieldReader.readPlaintextMessagesEnvelope(reader) {
+                    indexPlaintextMessagesArray(reader, state, store)
+                }
             else -> throw IOException("Unsupported JSON backup root element. Expected array or object.")
         }
         if (state.batch.isNotEmpty()) {
@@ -1082,7 +1084,9 @@ private object JsonArchiveViewerIndexer {
             }
             "parts" -> {
                 record.hasMmsFields = true
-                readFossifyParts(reader, record)
+                JsonBackupFieldReader.forEachJsonObjectInArray(reader) {
+                    readSingleFossifyPart(reader, record)
+                }
             }
             else -> reader.skipValue()
         }
@@ -1099,25 +1103,6 @@ private object JsonArchiveViewerIndexer {
         } else {
             record.explicitKind = raw
         }
-    }
-
-    private fun readFossifyParts(
-        reader: JsonReader,
-        record: FossifyRecordState,
-    ) {
-        if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-            reader.skipValue()
-            return
-        }
-        reader.beginArray()
-        while (reader.hasNext()) {
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-                reader.skipValue()
-                continue
-            }
-            readSingleFossifyPart(reader, record)
-        }
-        reader.endArray()
     }
 
     private fun readSingleFossifyPart(
@@ -1279,37 +1264,6 @@ private object JsonArchiveViewerIndexer {
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.equals("insert-address-token", ignoreCase = true) }
             .map { defaultType to it }
-    }
-
-    private suspend fun indexPlaintextObject(
-        reader: JsonReader,
-        state: JsonIndexingState,
-        store: EphemeralArchiveViewerStore,
-    ) {
-        var sawMessages = false
-        reader.beginObject()
-        while (reader.hasNext()) {
-            when (reader.nextName()) {
-                "format" -> {
-                    val format = JsonBackupFieldReader.readNullableString(reader)
-                    if (format != null && format != PLAINTEXT_JSON_FORMAT_V1) {
-                        throw IOException("Unsupported JSON backup format: $format")
-                    }
-                }
-                "messages" -> {
-                    if (reader.peek() != JsonToken.BEGIN_ARRAY) {
-                        throw IOException("JSON backup 'messages' field must be an array.")
-                    }
-                    sawMessages = true
-                    indexPlaintextMessagesArray(reader, state, store)
-                }
-                else -> reader.skipValue()
-            }
-        }
-        reader.endObject()
-        if (!sawMessages) {
-            throw IOException("JSON backup is missing 'messages' array.")
-        }
     }
 
     private suspend fun indexPlaintextMessagesArray(
