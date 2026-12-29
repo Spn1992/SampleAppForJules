@@ -1210,6 +1210,7 @@ private fun VaultDestinationContent(
                 attachmentPreparer = attachmentPreparer,
                 onBeginExternalPickerHandoff = onBeginExternalPickerHandoff,
                 onEndExternalPickerHandoff = onEndExternalPickerHandoff,
+                isVaultUnlockedNow = { authSessionManager.isUnlocked.value },
                 onLoadSendFailureDetails =
                     outboundSmsCustodyHandler?.let { handler ->
                         { messageMetaId ->
