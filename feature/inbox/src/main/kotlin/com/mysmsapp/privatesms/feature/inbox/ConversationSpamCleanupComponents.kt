@@ -1,13 +1,19 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Unsubscribe
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,10 +30,13 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeConfirmationDialog
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
 import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
@@ -268,6 +277,95 @@ internal fun PromotionalOptOutBanner(
     }
 }
 
+internal class PromoOptOutUndoAction(
+    val senderAddress: String,
+    val mode: PromoOptOutMode?,
+    private val action: () -> Unit,
+) : () -> Unit {
+    override fun invoke() = action()
+}
+
+internal object PromoReenableDialogTestTags {
+    const val DIALOG = "promo_reenable_confirm_dialog"
+    const val BODY = "promo_reenable_confirm_body"
+    const val CONFIRM_BUTTON = "promo_reenable_confirm_btn"
+    const val CANCEL_BUTTON = "promo_reenable_cancel_btn"
+}
+
+@Composable
+internal fun PromoReenableConfirmationDialog(
+    senderAddress: String?,
+    mode: PromoOptOutMode?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val displaySender = senderAddress?.trim()?.takeIf { it.isNotEmpty() }
+    val bodyText =
+        when {
+            displaySender != null && mode == PromoOptOutMode.STOP_SMS_SENT ->
+                stringResource(R.string.inbox_promo_reenable_dialog_body_stop_sent, displaySender)
+            displaySender != null && mode == PromoOptOutMode.LOCAL_PROMO_MUTE ->
+                stringResource(R.string.inbox_promo_reenable_dialog_body_local_mute, displaySender)
+            mode == PromoOptOutMode.STOP_SMS_SENT ->
+                stringResource(R.string.inbox_promo_reenable_dialog_body_stop_sent_generic)
+            else ->
+                stringResource(R.string.inbox_promo_reenable_dialog_body_generic)
+        }
+
+    MySmsModalDialog(
+        onDismissRequest = onDismiss,
+        testTag = PromoReenableDialogTestTags.DIALOG,
+        securePolicy = securePolicy,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SectionHeader(
+                title = stringResource(R.string.inbox_promo_reenable_dialog_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = bodyText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.testTag(PromoReenableDialogTestTags.BODY),
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PromoReenableDialogTestTags.CANCEL_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
+                }
+                Button(
+                    onClick = onConfirm,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PromoReenableDialogTestTags.CONFIRM_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.inbox_promo_reenable_dialog_confirm_cta))
+                }
+            }
+        }
+    }
+}
+
 internal data class ConversationPromoOptOutController(
     val showControls: Boolean,
     val effectiveOptOutRecord: PromoOptOutRecord?,
@@ -384,6 +482,11 @@ internal fun rememberConversationPromoOptOutController(
         showControls = showPromoOptOutControls,
         effectiveOptOutRecord = effectivePromoOptOutRecord,
         requestUnsubscribe = { showPromoUnsubscribeDialog = true },
-        undoOptOut = handleUndoPromoOptOut,
+        undoOptOut =
+            PromoOptOutUndoAction(
+                senderAddress = state.threadHeader.rawSender,
+                mode = effectivePromoOptOutRecord?.mode,
+                action = handleUndoPromoOptOut,
+            ),
     )
 }

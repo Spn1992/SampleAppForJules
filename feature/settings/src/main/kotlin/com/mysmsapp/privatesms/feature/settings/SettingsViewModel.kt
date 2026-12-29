@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
 import com.mysmsapp.privatesms.core.database.KeywordRematerializationSpec
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
@@ -44,6 +45,8 @@ import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
+import com.mysmsapp.privatesms.core.model.PromoOptOutRecord
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -236,6 +239,8 @@ data class SettingsUiState(
     val awayModePickedExclusionEvent: AwayModePickedExclusionEvent? = null,
     val isFinanceLockedForParserTester: Boolean = false,
     val recentLocalSmsForParserTester: List<PassbookSmsRecord> = emptyList(),
+    val promoOptOutRecords: List<PromoOptOutRecord> = emptyList(),
+    val promoOptOutErrorMessage: String? = null,
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -334,6 +339,7 @@ class SettingsViewModel private constructor(
     private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
     private val passbookRepository: OfflinePassbookRepository? = null,
     private val passbookLedgerEngine: PassbookLedgerEngine? = null,
+    private val promoOptOutStore: PromoOptOutStore? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -378,6 +384,7 @@ class SettingsViewModel private constructor(
         customSmsParserRuleRepository: CustomSmsParserRuleRepository,
         passbookRepository: OfflinePassbookRepository,
         passbookLedgerEngine: PassbookLedgerEngine,
+        promoOptOutStore: PromoOptOutStore,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -421,6 +428,7 @@ class SettingsViewModel private constructor(
         customSmsParserRuleRepository = customSmsParserRuleRepository,
         passbookRepository = passbookRepository,
         passbookLedgerEngine = passbookLedgerEngine,
+        promoOptOutStore = promoOptOutStore,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -536,6 +544,7 @@ class SettingsViewModel private constructor(
         customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
         passbookRepository: OfflinePassbookRepository? = null,
         passbookLedgerEngine: PassbookLedgerEngine? = null,
+        promoOptOutStore: PromoOptOutStore? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -586,6 +595,7 @@ class SettingsViewModel private constructor(
         customSmsParserRuleRepository = customSmsParserRuleRepository,
         passbookRepository = passbookRepository,
         passbookLedgerEngine = passbookLedgerEngine,
+        promoOptOutStore = promoOptOutStore,
         ioDispatcher = ioDispatcher,
     )
 
@@ -739,6 +749,18 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 quietHoursPreferencesStore.observeConfig().collect { quietHours ->
                     _uiState.update { it.copy(quietHoursConfig = quietHours) }
+                }
+            }
+        }
+        if (promoOptOutStore != null) {
+            viewModelScope.launch {
+                promoOptOutStore.observeAllOptOuts().collect { recordsBySender ->
+                    val sorted =
+                        recordsBySender.values.sortedWith(
+                            compareByDescending<PromoOptOutRecord> { it.optedOutAtEpochMillis }
+                                .thenBy { it.rawSender.lowercase(Locale.ROOT) },
+                        )
+                    _uiState.update { it.copy(promoOptOutRecords = sorted) }
                 }
             }
         }
@@ -4320,6 +4342,117 @@ class SettingsViewModel private constructor(
             val result = ruleRepo.saveRule(rule)
             withContext(Dispatchers.Main.immediate) {
                 onResult(result)
+            }
+        }
+    }
+
+    fun clearPromoOptOut(senderAddress: String) {
+        val store = promoOptOutStore ?: return
+        val normalizedKey = PromoOptOutClassifier.normalizeSenderKey(senderAddress)
+        if (normalizedKey.isEmpty()) return
+        val previousRecord =
+            _uiState.value.promoOptOutRecords.firstOrNull { it.normalizedSenderKey == normalizedKey }
+        val displaySender =
+            previousRecord?.rawSender?.takeIf { it.isNotBlank() }
+                ?: senderAddress.trim().ifBlank { normalizedKey }
+        viewModelScope.launch {
+            try {
+                withContext(ioDispatcher) {
+                    store.clearOptOut(senderAddress)
+                }
+                _uiState.update { current ->
+                    current.copy(
+                        promoOptOutErrorMessage = null,
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                message =
+                                    context.getString(
+                                        R.string.settings_promo_opt_outs_reenabled_snackbar,
+                                        displaySender,
+                                    ),
+                                actionLabel =
+                                    previousRecord?.let {
+                                        context.getString(R.string.settings_promo_opt_outs_undo_cta)
+                                    },
+                                onAction =
+                                    previousRecord?.let { record ->
+                                        { restorePromoOptOut(record) }
+                                    },
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                _: Exception,
+            ) {
+                _uiState.update { current ->
+                    current.copy(
+                        promoOptOutErrorMessage =
+                            context.getString(
+                                R.string.settings_promo_opt_outs_clear_failed_error,
+                                displaySender,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun restorePromoOptOut(record: PromoOptOutRecord) {
+        val store = promoOptOutStore ?: return
+        val displaySender = record.rawSender.ifBlank { record.normalizedSenderKey }
+        viewModelScope.launch {
+            try {
+                val restored =
+                    withContext(ioDispatcher) {
+                        store.recordOptOut(
+                            senderAddress = displaySender,
+                            mode = record.mode,
+                            nowMillis = record.optedOutAtEpochMillis,
+                        )
+                    }
+                if (restored == null) {
+                    _uiState.update { current ->
+                        current.copy(
+                            promoOptOutErrorMessage =
+                                context.getString(
+                                    R.string.settings_promo_opt_outs_restore_failed_error,
+                                    displaySender,
+                                ),
+                        )
+                    }
+                    return@launch
+                }
+                _uiState.update { current ->
+                    current.copy(
+                        promoOptOutErrorMessage = null,
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                message =
+                                    context.getString(
+                                        R.string.settings_promo_opt_outs_restored_snackbar,
+                                        displaySender,
+                                    ),
+                            ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                _: Exception,
+            ) {
+                _uiState.update { current ->
+                    current.copy(
+                        promoOptOutErrorMessage =
+                            context.getString(
+                                R.string.settings_promo_opt_outs_restore_failed_error,
+                                displaySender,
+                            ),
+                    )
+                }
             }
         }
     }

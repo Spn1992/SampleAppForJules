@@ -31,6 +31,7 @@ internal object SettingsItemKeys {
     const val NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS = "np_drilldown_notification_action_buttons"
     const val NP_DRILLDOWN_QUIET_HOURS = "np_drilldown_quiet_hours"
     const val NP_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS = "np_drilldown_per_sim_notification_channels"
+    const val NP_DRILLDOWN_PROMO_OPT_OUTS = "np_drilldown_promo_opt_outs"
     const val NP_BATTERY_EXEMPTION = "np_battery_exemption"
     const val NP_CONTACTS = "np_contacts"
     const val NP_ROOT_WARNING = "np_root_warning"
@@ -517,6 +518,22 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
                 listOf(
                     R.string.settings_notifications_per_sim_title,
                     R.string.settings_notifications_per_sim_subtitle,
+                ),
+        ),
+        SettingsRegistryEntry(
+            itemKey = SettingsItemKeys.NP_DRILLDOWN_PROMO_OPT_OUTS,
+            searchKey = "promo_opt_outs",
+            hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
+            searchTargetSubScreen = SettingsSubScreen.PROMO_OPT_OUTS,
+            sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
+            titleRes = R.string.settings_promo_opt_outs_title,
+            keywords =
+                "promotional promo opt out opted out unsubscribe stop mute muted senders " +
+                    "re-enable marketing alerts offers",
+            localizedSearchResIds =
+                listOf(
+                    R.string.settings_promo_opt_outs_title,
+                    R.string.settings_promo_opt_outs_subtitle,
                 ),
         ),
         SettingsRegistryEntry(

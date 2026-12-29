@@ -150,4 +150,13 @@
     <string name="offers_unsubscribe_local_mute_snackbar">Future promotions muted locally.</string>
     <string name="offers_unsubscribe_undo_snackbar">Promotional opt-out removed.</string>
     <string name="offers_unsubscribe_send_failed_error">Could not send STOP SMS. You can retry or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_default_sms_required">Set this app as your default SMS app to send a STOP SMS, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_permission_denied">SMS permission is required to send a STOP SMS. Grant permission and retry, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_inactive_sim">The selected SIM is unavailable or inactive. Retry once a SIM is active, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_no_service">No cellular service to send STOP SMS. Retry when signal returns, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_radio_off">Cellular radio is turned off (such as Airplane Mode). Turn it back on to retry, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_rate_limit">Carrier SMS rate limit reached. Wait a moment and retry, or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_short_code_restricted">Your carrier blocked STOP SMS to this short code. You can mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_error_carrier">Carrier rejected the STOP SMS. You can retry or mute promotions locally instead.</string>
+    <string name="offers_unsubscribe_mute_locally_instead">Mute locally instead</string>
 </resources>

@@ -102,6 +102,8 @@ internal fun OfferDetailSheet(
     isUnsubscribing: Boolean = false,
     onRequestUnsubscribe: () -> Unit = {},
     onUndoUnsubscribe: () -> Unit = {},
+    onRetryUnsubscribe: () -> Unit = {},
+    onMuteLocallyInstead: () -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -375,6 +377,39 @@ internal fun OfferDetailSheet(
                 AccessibleStatusBanner(
                     message = unsubscribeErrorMessage,
                     severity = AccessibleStatusBannerSeverity.Error,
+                    actionsContent = {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(
+                                onClick = onRetryUnsubscribe,
+                                enabled = !isUnsubscribing,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(OffersTestTags.SHEET_UNSUBSCRIBE_RETRY_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.offers_error_retry),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            TextButton(
+                                onClick = onMuteLocallyInstead,
+                                enabled = !isUnsubscribing,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(OffersTestTags.SHEET_UNSUBSCRIBE_MUTE_LOCALLY_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.offers_unsubscribe_mute_locally_instead),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    },
                     modifier =
                         Modifier
                             .fillMaxWidth()
