@@ -858,6 +858,9 @@ fun SettingsRoute(
             onSelectAwayModeMultiNumberContact = viewModel::onSelectAwayModeMultiNumberContact,
             onDismissAwayModeMultiNumberContactDialog = viewModel::onDismissAwayModeMultiNumberContactDialog,
             onAwayModePickedExclusionEventConsumed = viewModel::onAwayModePickedExclusionEventConsumed,
+            onLoadSmsParserTesterData = viewModel::onLoadSmsParserTesterData,
+            onDiagnoseSmsOffline = viewModel::diagnoseSmsOffline,
+            onSaveCustomSmsRuleFromTester = viewModel::onSaveCustomSmsRuleFromTester,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
@@ -1047,9 +1050,18 @@ fun SettingsScreen(
     onSelectAwayModeMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissAwayModeMultiNumberContactDialog: () -> Unit = {},
     onAwayModePickedExclusionEventConsumed: (Long) -> Unit = {},
+    onLoadSmsParserTesterData: (() -> Unit)? = null,
+    onDiagnoseSmsOffline: ((String, String) -> com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic)? = null,
+    onSaveCustomSmsRuleFromTester: (
+        (
+            com.mysmsapp.privatesms.core.model.CustomSmsParserRule,
+            (com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult) -> Unit,
+        ) -> Unit
+    )? = null,
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showSmsParserTesterSheet by remember { mutableStateOf(false) }
     val accessibilityManager = LocalAccessibilityManager.current
     val latestOnSnackbarEventConsumed by rememberUpdatedState(onSnackbarEventConsumed)
     LaunchedEffect(uiState.snackbarEvent?.id) {
@@ -1664,6 +1676,12 @@ fun SettingsScreen(
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                         onOpenBackupClick = onOpenBackupClick,
+                        onOpenSmsParserTesterClick =
+                            if (onDiagnoseSmsOffline != null && onSaveCustomSmsRuleFromTester != null) {
+                                { showSmsParserTesterSheet = true }
+                            } else {
+                                null
+                            },
                     )
                 }
 
@@ -1905,6 +1923,17 @@ fun SettingsScreen(
             optionTestTagPrefix = AwayModeTestTags.MULTI_NUMBER_PICKER_OPTION_PREFIX,
         )
     }
+
+    if (showSmsParserTesterSheet && onDiagnoseSmsOffline != null && onSaveCustomSmsRuleFromTester != null) {
+        SettingsSmsParserTesterSheet(
+            isFinanceLocked = uiState.isFinanceLockedForParserTester,
+            recentLocalSms = uiState.recentLocalSmsForParserTester,
+            onLoadRecentLocalSms = onLoadSmsParserTesterData ?: {},
+            onDiagnoseSms = onDiagnoseSmsOffline,
+            onSaveCustomRule = onSaveCustomSmsRuleFromTester,
+            onDismiss = { showSmsParserTesterSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -1989,6 +2018,7 @@ internal fun SettingsUnifiedDiagnosticsCard(
     onRequestContactsPermissionClick: () -> Unit = {},
     onOpenContactsAppInfoClick: () -> Unit = {},
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenSmsParserTesterClick: (() -> Unit)? = null,
 ) {
     SettingsCardSurface(
         modifier = Modifier.fillMaxWidth(),
@@ -2010,6 +2040,7 @@ internal fun SettingsUnifiedDiagnosticsCard(
                 onRequestContactsPermissionClick = onRequestContactsPermissionClick,
                 onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
                 onOpenBackupClick = onOpenBackupClick,
+                onOpenSmsParserTesterClick = onOpenSmsParserTesterClick,
             )
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 6.dp),

@@ -413,6 +413,7 @@ internal fun SettingsSystemHealthChecklistSection(
     onOpenBackupClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
+    onOpenSmsParserTesterClick: (() -> Unit)? = null,
 ) {
     Column(
         modifier =
@@ -452,6 +453,34 @@ internal fun SettingsSystemHealthChecklistSection(
                         onOpenBackupClick = onOpenBackupClick,
                     ),
             )
+        }
+
+        if (onOpenSmsParserTesterClick != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedButton(
+                onClick = onOpenSmsParserTesterClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsSmsParserTesterTestTags.OPEN_BUTTON),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_health_sms_parser_tester_action),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_health_sms_parser_tester_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

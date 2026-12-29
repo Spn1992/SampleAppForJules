@@ -760,6 +760,7 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
     onRequestContactsPermissionClick: () -> Unit = {},
     onOpenContactsAppInfoClick: () -> Unit = {},
     onOpenBackupClick: (() -> Unit)? = null,
+    onOpenSmsParserTesterClick: (() -> Unit)? = null,
 ) {
     item(
         key = SettingsItemKeys.ABOUT_LEGAL,
@@ -785,6 +786,7 @@ internal fun LazyListScope.aboutSupportSubScreenItems(
             onRequestContactsPermissionClick = onRequestContactsPermissionClick,
             onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
             onOpenBackupClick = onOpenBackupClick,
+            onOpenSmsParserTesterClick = onOpenSmsParserTesterClick,
         )
     }
     item(
