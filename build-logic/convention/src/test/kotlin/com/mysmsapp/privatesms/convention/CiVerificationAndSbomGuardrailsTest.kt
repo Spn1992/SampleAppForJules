@@ -129,8 +129,12 @@ class CiVerificationAndSbomGuardrailsTest {
             "kspVerificationAudit",
         ).forEach { configName ->
             assertTrue(
+                rootGradle.contains("configurations.resolvable(\"$configName\")"),
+                "build.gradle.kts must declare role-locked resolvable audit configuration '$configName'",
+            )
+            assertFalse(
                 rootGradle.contains("configurations.create(\"$configName\")"),
-                "build.gradle.kts must declare resolvable audit configuration '$configName'",
+                "build.gradle.kts must not declare legacy mutable audit configuration '$configName'",
             )
         }
 
