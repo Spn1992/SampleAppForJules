@@ -1,0 +1,632 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+object PassbookDebtPayoffPlannerTestTags {
+    const val SHEET = "passbook_debt_payoff_planner_sheet"
+    const val STRATEGY_SNOWBALL = "passbook_debt_planner_strategy_snowball"
+    const val STRATEGY_AVALANCHE = "passbook_debt_planner_strategy_avalanche"
+    const val EXTRA_PAYMENT_INPUT = "passbook_debt_planner_extra_payment_input"
+    const val EXTRA_PAYMENT_REVEAL = "passbook_debt_planner_extra_payment_reveal"
+    const val INCLUDE_CARDS_SWITCH = "passbook_debt_planner_include_cards_switch"
+    const val CARD_APR_INPUT = "passbook_debt_planner_card_apr_input"
+    const val SUMMARY_CARD = "passbook_debt_planner_summary_card"
+    const val DEBT_FREE_VALUE = "passbook_debt_planner_debt_free_value"
+    const val TOTAL_INTEREST_VALUE = "passbook_debt_planner_total_interest_value"
+    const val INTEREST_SAVED_VALUE = "passbook_debt_planner_interest_saved_value"
+    const val COMPARISON_NOTE = "passbook_debt_planner_comparison_note"
+    const val NEGATIVE_AMORTIZATION_WARNING = "passbook_debt_planner_neg_amort_warning"
+    const val EMPTY_STATE = "passbook_debt_planner_empty_state"
+    const val ADD_LIABILITY_BUTTON = "passbook_debt_planner_add_liability_button"
+    const val CLOSE_BUTTON = "passbook_debt_planner_close_button"
+
+    fun payoffRow(debtId: String): String = "passbook_debt_planner_row_$debtId"
+
+    fun incompleteEditButton(accountId: String): String = "passbook_debt_planner_incomplete_edit_$accountId"
+}
+
+private val MONTH_YEAR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList", "LongMethod")
+@Composable
+internal fun PassbookDebtPayoffPlannerSheet(
+    manualAccounts: List<PassbookManualAccount>,
+    cardBillDues: Map<String, CardBillDueSummary>,
+    hideBalances: Boolean,
+    referenceTimeMillis: Long,
+    onDismiss: () -> Unit,
+    onAddLiabilityClick: () -> Unit,
+    onEditLiabilityClick: (PassbookManualAccount) -> Unit,
+) {
+    var selectedStrategy by remember { mutableStateOf(DebtPayoffStrategy.AVALANCHE) }
+    var includeCardDues by remember { mutableStateOf(false) }
+    var cardAprInput by remember { mutableStateOf("36") }
+    val extraPaymentState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = null,
+            hideBalances = hideBalances,
+            allowZero = true,
+        )
+
+    val extraPaymentPaise =
+        (extraPaymentState.resolveOptionalPaise() as? PassbookOptionalAmountResolution.Valid)
+            ?.paise
+            ?.coerceAtLeast(0L)
+            ?: 0L
+    val cardAprBps =
+        (parseOptionalAprPercentToBps(cardAprInput) as? OptionalAprParseResult.Valid)
+            ?.aprBps
+            ?: PassbookDebtPayoffEngine.DEFAULT_CARD_BILL_APR_BPS
+    val startMonth =
+        remember(referenceTimeMillis) {
+            YearMonth.from(Instant.ofEpochMilli(referenceTimeMillis).atZone(ZoneId.systemDefault()))
+        }
+    val activeCardDuesCount =
+        remember(cardBillDues) {
+            cardBillDues.values.count { ((it.remainingDuePaise ?: it.totalDuePaise) ?: 0L) > 0L }
+        }
+
+    val comparison =
+        remember(manualAccounts, extraPaymentPaise, referenceTimeMillis, includeCardDues, cardBillDues, cardAprBps) {
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = manualAccounts,
+                extraMonthlyPaymentPaise = extraPaymentPaise,
+                referenceTimeMillis = referenceTimeMillis,
+                includeCardBills = includeCardDues,
+                cardBillDues = cardBillDues,
+                cardBillSimulationAprBps = cardAprBps,
+            )
+        }
+    val activeSchedule =
+        when (selectedStrategy) {
+            DebtPayoffStrategy.SNOWBALL -> comparison.snowball
+            DebtPayoffStrategy.AVALANCHE -> comparison.avalanche
+        }
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        testTag = PassbookDebtPayoffPlannerTestTags.SHEET,
+        containerColor = MaterialTheme.colorScheme.surface,
+        scrollable = false,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_debt_planner_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = stringResource(R.string.passbook_debt_planner_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            DebtPlannerControlsSection(
+                selectedStrategy = selectedStrategy,
+                onSelectStrategy = { selectedStrategy = it },
+                extraPaymentState = extraPaymentState,
+                activeCardDuesCount = activeCardDuesCount,
+                includeCardDues = includeCardDues,
+                onIncludeCardDuesChange = { includeCardDues = it },
+                cardAprInput = cardAprInput,
+                onCardAprInputChange = { cardAprInput = it },
+            )
+
+            if (comparison.simulatedAccounts.isEmpty()) {
+                AccessibleInlineEmptyState(
+                    title = stringResource(R.string.passbook_debt_planner_empty_title),
+                    message = stringResource(R.string.passbook_debt_planner_empty_body),
+                    modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE),
+                    actionContent = {
+                        PrivateSmsOutlinedButton(
+                            onClick = onAddLiabilityClick,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookDebtPayoffPlannerTestTags.ADD_LIABILITY_BUTTON),
+                        ) {
+                            Text(text = stringResource(R.string.passbook_debt_planner_add_liability_cta))
+                        }
+                    },
+                )
+            } else {
+                DebtPlannerProjectionSummaryCard(
+                    schedule = activeSchedule,
+                    comparison = comparison,
+                    hideBalances = hideBalances,
+                )
+
+                DebtPlannerPayoffOrderSection(
+                    schedule = activeSchedule,
+                    startMonth = startMonth,
+                    hideBalances = hideBalances,
+                )
+            }
+
+            if (comparison.incompleteLiabilities.isNotEmpty()) {
+                HorizontalDivider()
+                DebtPlannerIncompleteLiabilitiesSection(
+                    incompleteLiabilities = comparison.incompleteLiabilities,
+                    hideBalances = hideBalances,
+                    onEditLiabilityClick = onEditLiabilityClick,
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookDebtPayoffPlannerTestTags.CLOSE_BUTTON),
+            ) {
+                Text(text = stringResource(R.string.passbook_debt_planner_close_cta))
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun DebtPlannerControlsSection(
+    selectedStrategy: DebtPayoffStrategy,
+    onSelectStrategy: (DebtPayoffStrategy) -> Unit,
+    extraPaymentState: PassbookPrivacyAmountState,
+    activeCardDuesCount: Int,
+    includeCardDues: Boolean,
+    onIncludeCardDuesChange: (Boolean) -> Unit,
+    cardAprInput: String,
+    onCardAprInputChange: (String) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.passbook_debt_planner_strategy_label),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 4.dp,
+    ) {
+        RadioChip(
+            selected = selectedStrategy == DebtPayoffStrategy.AVALANCHE,
+            onClick = { onSelectStrategy(DebtPayoffStrategy.AVALANCHE) },
+            label = { Text(stringResource(R.string.passbook_debt_planner_strategy_avalanche)) },
+            modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_AVALANCHE),
+        )
+        RadioChip(
+            selected = selectedStrategy == DebtPayoffStrategy.SNOWBALL,
+            onClick = { onSelectStrategy(DebtPayoffStrategy.SNOWBALL) },
+            label = { Text(stringResource(R.string.passbook_debt_planner_strategy_snowball)) },
+            modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_SNOWBALL),
+        )
+    }
+
+    PassbookPrivacyAmountField(
+        state = extraPaymentState,
+        label = stringResource(R.string.passbook_debt_planner_extra_payment_label),
+        placeholder = stringResource(R.string.passbook_debt_planner_extra_payment_placeholder),
+        privacyHint = stringResource(R.string.passbook_debt_planner_extra_payment_privacy_hint),
+        revealContentDescription = stringResource(R.string.passbook_debt_planner_extra_payment_reveal_cd),
+        hideContentDescription = stringResource(R.string.passbook_debt_planner_extra_payment_hide_cd),
+        inputTestTag = PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT,
+        revealButtonTestTag = PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_REVEAL,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    if (activeCardDuesCount > 0) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_debt_planner_include_cards_label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = stringResource(R.string.passbook_debt_planner_include_cards_subtitle, activeCardDuesCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = includeCardDues,
+                onCheckedChange = onIncludeCardDuesChange,
+                modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH),
+            )
+        }
+        if (includeCardDues) {
+            PrivateSmsLabeledTextField(
+                value = cardAprInput,
+                onValueChange = onCardAprInputChange,
+                label = stringResource(R.string.passbook_debt_planner_card_apr_label),
+                placeholder = stringResource(R.string.passbook_debt_planner_card_apr_placeholder),
+                singleLine = true,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookDebtPayoffPlannerTestTags.CARD_APR_INPUT),
+            )
+        }
+    }
+}
+
+@Suppress("LongMethod")
+@Composable
+private fun DebtPlannerProjectionSummaryCard(
+    schedule: DebtPayoffPlanResult,
+    comparison: DebtPayoffComparison,
+    hideBalances: Boolean,
+) {
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_debt_planner_summary_heading),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+
+            if (schedule.hasNegativeAmortization) {
+                val affectedNames =
+                    schedule.accountSchedules
+                        .filter { it.accountId in schedule.negativeAmortizationAccountIds }
+                        .joinToString(", ") { it.name }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(PassbookDebtPayoffPlannerTestTags.NEGATIVE_AMORTIZATION_WARNING),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_debt_planner_negative_amortization_warning, affectedNames),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.mergedSemanticGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_debt_planner_debt_free_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val formattedMonth =
+                        schedule.debtFreeMonthKey?.let { key ->
+                            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
+                        }
+                    val debtFreeText =
+                        if (schedule.hitMaxMonthsCap || schedule.monthsToDebtFree == null || formattedMonth == null) {
+                            stringResource(R.string.passbook_debt_planner_debt_free_capped)
+                        } else {
+                            stringResource(
+                                R.string.passbook_debt_planner_debt_free_months,
+                                schedule.monthsToDebtFree,
+                                formattedMonth,
+                            )
+                        }
+                    Text(
+                        text = debtFreeText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.mergedSemanticGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_debt_planner_total_interest_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PassbookMaskedAmountText(
+                        paise = schedule.totalInterestPaidPaise,
+                        hideBalances = hideBalances,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color =
+                            if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.mergedSemanticGroup(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_debt_planner_interest_saved_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PassbookMaskedAmountText(
+                        paise = schedule.interestSavedVsMinimumPaise,
+                        hideBalances = hideBalances,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color =
+                            if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.INTEREST_SAVED_VALUE),
+                    )
+                }
+            }
+
+            DebtPlannerStrategyComparisonNote(
+                comparison = comparison,
+                hideBalances = hideBalances,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DebtPlannerStrategyComparisonNote(
+    comparison: DebtPayoffComparison,
+    hideBalances: Boolean,
+) {
+    val diff = comparison.avalancheInterestSavingsOverSnowballPaise
+    val comparisonDisplay =
+        passbookMaskedAmountDisplay(
+            paise = kotlin.math.abs(diff),
+            hideBalances = hideBalances,
+        )
+    val comparisonVisual =
+        when {
+            diff > 0L ->
+                stringResource(
+                    R.string.passbook_debt_planner_avalanche_vs_snowball_note,
+                    comparisonDisplay.visualText,
+                )
+            diff < 0L ->
+                stringResource(
+                    R.string.passbook_debt_planner_snowball_vs_avalanche_note,
+                    comparisonDisplay.visualText,
+                )
+            else -> stringResource(R.string.passbook_debt_planner_equal_interest_note)
+        }
+    val comparisonSpoken =
+        when {
+            diff > 0L ->
+                stringResource(
+                    R.string.passbook_debt_planner_avalanche_vs_snowball_note,
+                    comparisonDisplay.spokenText,
+                )
+            diff < 0L ->
+                stringResource(
+                    R.string.passbook_debt_planner_snowball_vs_avalanche_note,
+                    comparisonDisplay.spokenText,
+                )
+            else -> stringResource(R.string.passbook_debt_planner_equal_interest_note)
+        }
+    PassbookMaskedText(
+        visualText = comparisonVisual,
+        spokenText = comparisonSpoken,
+        isMasked = hideBalances,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.COMPARISON_NOTE),
+    )
+}
+
+@Composable
+private fun DebtPlannerPayoffOrderSection(
+    schedule: DebtPayoffPlanResult,
+    startMonth: YearMonth,
+    hideBalances: Boolean,
+) {
+    val orderedSchedules =
+        remember(schedule.accountSchedules) {
+            schedule.accountSchedules.sortedWith(
+                compareBy<DebtPayoffAccountSchedule> { it.payoffOrder ?: Int.MAX_VALUE }
+                    .thenBy { it.name.lowercase(Locale.ROOT) },
+            )
+        }
+    Text(
+        text = stringResource(R.string.passbook_debt_planner_payoff_order_heading, orderedSchedules.size),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { heading() },
+    )
+    orderedSchedules.forEachIndexed { index, item ->
+        if (index > 0) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        val aprText = formatAprPercentFromBps(item.aprBps)
+        val metaText =
+            if (item.payoffMonthIndex != null) {
+                val payoffMonthLabel = startMonth.plusMonths(item.payoffMonthIndex.toLong()).format(MONTH_YEAR_FORMATTER)
+                stringResource(
+                    R.string.passbook_debt_planner_debt_row_meta,
+                    item.payoffMonthIndex,
+                    payoffMonthLabel,
+                    aprText,
+                )
+            } else {
+                stringResource(R.string.passbook_debt_planner_debt_row_capped, aprText)
+            }
+        val interestDisplay = passbookMaskedAmountDisplay(item.totalInterestPaidPaise, hideBalances)
+
+        AdaptiveKeyValueRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag(PassbookDebtPayoffPlannerTestTags.payoffRow(item.accountId)),
+            labelContent = { labelModifier ->
+                Column(modifier = labelModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${index + 1}. ${item.name}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    PassbookMaskedText(
+                        visualText =
+                            stringResource(
+                                R.string.passbook_debt_planner_debt_row_interest,
+                                interestDisplay.visualText,
+                            ),
+                        spokenText =
+                            stringResource(
+                                R.string.passbook_debt_planner_debt_row_interest,
+                                interestDisplay.spokenText,
+                            ),
+                        isMasked = hideBalances,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            valueContent = {
+                PassbookMaskedAmountText(
+                    paise = item.startingBalancePaise,
+                    hideBalances = hideBalances,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun DebtPlannerIncompleteLiabilitiesSection(
+    incompleteLiabilities: List<PassbookManualAccount>,
+    hideBalances: Boolean,
+    onEditLiabilityClick: (PassbookManualAccount) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.passbook_debt_planner_incomplete_heading, incompleteLiabilities.size),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.semantics { heading() },
+    )
+    Text(
+        text = stringResource(R.string.passbook_debt_planner_incomplete_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    incompleteLiabilities.forEach { account ->
+        AdaptiveKeyValueRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            labelContent = { labelModifier ->
+                Column(modifier = labelModifier) {
+                    Text(
+                        text = account.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    PassbookMaskedAmountText(
+                        paise = account.currentBalancePaise,
+                        hideBalances = hideBalances,
+                        currencyCode = account.currencyCode,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            valueContent = {
+                TextButton(
+                    onClick = { onEditLiabilityClick(account) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookDebtPayoffPlannerTestTags.incompleteEditButton(account.accountId)),
+                ) {
+                    Text(text = stringResource(R.string.passbook_debt_planner_incomplete_edit_cta))
+                }
+            },
+        )
+    }
+}

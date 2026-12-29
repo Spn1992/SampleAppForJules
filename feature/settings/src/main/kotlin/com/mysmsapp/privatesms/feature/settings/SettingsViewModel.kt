@@ -90,6 +90,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -596,6 +597,7 @@ class SettingsViewModel private constructor(
     private var keywordRematerializationGeneration = 0L
     private var keywordRematerializationJob: Job? = null
     private var preferenceSimChannelHydrationJob: Job? = null
+    private var parserTesterLoadJob: Job? = null
 
     private val _uiState =
         MutableStateFlow(
@@ -618,6 +620,7 @@ class SettingsViewModel private constructor(
                         financeAuthSessionManager?.isPinConfigured?.value == true,
                 eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
                 batteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
+                isFinanceLockedForParserTester = isFinanceLockedForParserTester(),
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -802,6 +805,32 @@ class SettingsViewModel private constructor(
                         it.copy(
                             eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
                         )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                combine(
+                    financeAuthSessionManager.isAuthStateHydrated,
+                    financeAuthSessionManager.isFinanceLockEnabled,
+                    financeAuthSessionManager.isFinanceUnlocked,
+                    financeAuthSessionManager.hasPinStorageReadError,
+                ) { hydrated, lockEnabled, unlocked, hasReadError ->
+                    val effectiveLockEnabled = lockEnabled || hasReadError
+                    !hydrated || (effectiveLockEnabled && !unlocked)
+                }.distinctUntilChanged().collect { locked ->
+                    if (locked) {
+                        parserTesterLoadJob?.cancel()
+                        parserTesterLoadJob = null
+                        _uiState.update {
+                            it.copy(
+                                isFinanceLockedForParserTester = true,
+                                recentLocalSmsForParserTester = emptyList(),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(isFinanceLockedForParserTester = false)
+                        }
                     }
                 }
             }
@@ -4212,6 +4241,8 @@ class SettingsViewModel private constructor(
     }
 
     fun onLoadSmsParserTesterData() {
+        parserTesterLoadJob?.cancel()
+        parserTesterLoadJob = null
         val locked = isFinanceLockedForParserTester()
         if (locked) {
             _uiState.update {
@@ -4222,19 +4253,27 @@ class SettingsViewModel private constructor(
             }
             return
         }
-        viewModelScope.launch(ioDispatcher) {
-            customSmsParserRuleRepository?.syncRulesIntoEngine()
-            val recentSms =
-                passbookRepository
-                    ?.getRecentMessagesSnapshot(MAX_PARSER_TESTER_RECENT_SMS)
-                    .orEmpty()
-            _uiState.update {
-                it.copy(
-                    isFinanceLockedForParserTester = false,
-                    recentLocalSmsForParserTester = recentSms,
-                )
+        parserTesterLoadJob =
+            viewModelScope.launch(ioDispatcher) {
+                customSmsParserRuleRepository?.syncRulesIntoEngine()
+                val recentSms =
+                    passbookRepository
+                        ?.getRecentMessagesSnapshot(MAX_PARSER_TESTER_RECENT_SMS)
+                        .orEmpty()
+                _uiState.update { current ->
+                    if (isFinanceLockedForParserTester()) {
+                        current.copy(
+                            isFinanceLockedForParserTester = true,
+                            recentLocalSmsForParserTester = emptyList(),
+                        )
+                    } else {
+                        current.copy(
+                            isFinanceLockedForParserTester = false,
+                            recentLocalSmsForParserTester = recentSms,
+                        )
+                    }
+                }
             }
-        }
     }
 
     fun diagnoseSmsOffline(

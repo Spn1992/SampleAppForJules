@@ -71,6 +71,22 @@ class ContactDisplayNameCache(
         }
     }
 
+    /**
+     * Stores all [values] in a single critical section only if the tracked generation still equals
+     * [expectedGeneration].
+     */
+    fun putAllIfGenerationUnchanged(
+        values: Map<String, String?>,
+        expectedGeneration: Long,
+    ) {
+        if (values.isEmpty()) return
+        synchronized(lock) {
+            if (trackedGeneration.get() == expectedGeneration) {
+                entries.putAll(values)
+            }
+        }
+    }
+
     fun clear() {
         synchronized(lock) {
             entries.clear()
@@ -150,6 +166,88 @@ fun ContactsResolver.resolveDisplayNameCached(
     )
     emissionCache?.put(cacheKey, resolved)
     return resolved
+}
+
+/**
+ * Batch-resolves recipient display names with at most two `READ_CONTACTS` permission checks per
+ * call, generation-aware LRU caching via [displayNameCache], and chunked batch contact queries for
+ * uncached keys.
+ *
+ * Clears [displayNameCache] and returns an empty map if `READ_CONTACTS` permission is denied or
+ * revoked mid-lookup. Returned map is keyed by trimmed non-blank address for O(1) caller lookup.
+ */
+fun ContactsResolver.resolveDisplayNamesBatchCached(
+    addresses: Collection<String>,
+    displayNameCache: ContactDisplayNameCache,
+): Map<String, String?> {
+    val hasPermission = runCatching { hasReadContactsPermission() }.getOrDefault(false)
+    if (!hasPermission) {
+        displayNameCache.clear()
+        return emptyMap()
+    }
+    if (addresses.isEmpty()) return emptyMap()
+
+    val generation = (this as? AndroidContactsResolver)?.cacheGeneration ?: 0L
+    displayNameCache.syncGeneration(generation)
+
+    val trimmedToKey = LinkedHashMap<String, String>(addresses.size)
+    val resolvedByKey = HashMap<String, String?>()
+    val missedByKey = LinkedHashMap<String, String>()
+    collectBatchLookupCandidates(
+        addresses = addresses,
+        displayNameCache = displayNameCache,
+        trimmedToKey = trimmedToKey,
+        resolvedByKey = resolvedByKey,
+        missedByKey = missedByKey,
+    )
+    if (trimmedToKey.isEmpty()) return emptyMap()
+
+    if (missedByKey.isNotEmpty()) {
+        val batchResolved = runCatching { lookupBatchByPhoneNumbers(missedByKey.values) }.getOrNull()
+        val stillHasPermission = runCatching { hasReadContactsPermission() }.getOrDefault(false)
+        if (!stillHasPermission) {
+            displayNameCache.clear()
+            return emptyMap()
+        }
+        val newlyResolved = LinkedHashMap<String, String?>(missedByKey.size)
+        for ((cacheKey, trimmed) in missedByKey) {
+            val displayName =
+                batchResolved
+                    ?.get(trimmed)
+                    ?.displayName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            newlyResolved[cacheKey] = displayName
+            resolvedByKey[cacheKey] = displayName
+        }
+        displayNameCache.putAllIfGenerationUnchanged(newlyResolved, generation)
+    }
+
+    return LinkedHashMap<String, String?>(trimmedToKey.size).apply {
+        for ((trimmed, cacheKey) in trimmedToKey) {
+            put(trimmed, resolvedByKey[cacheKey])
+        }
+    }
+}
+
+private fun collectBatchLookupCandidates(
+    addresses: Collection<String>,
+    displayNameCache: ContactDisplayNameCache,
+    trimmedToKey: MutableMap<String, String>,
+    resolvedByKey: MutableMap<String, String?>,
+    missedByKey: MutableMap<String, String>,
+) {
+    for (rawAddress in addresses) {
+        val trimmed = rawAddress.trim()
+        if (trimmed.isEmpty() || trimmedToKey.containsKey(trimmed)) continue
+        val cacheKey = AndroidContactsResolver.normalizeLookupKey(trimmed)
+        trimmedToKey[trimmed] = cacheKey
+        if (resolvedByKey.containsKey(cacheKey) || missedByKey.containsKey(cacheKey)) continue
+        when (val cached = displayNameCache.getIfPresent(cacheKey)) {
+            is CachedDisplayNameResult.Hit -> resolvedByKey[cacheKey] = cached.displayName
+            CachedDisplayNameResult.Miss -> missedByKey[cacheKey] = trimmed
+        }
+    }
 }
 
 /**

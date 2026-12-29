@@ -35,6 +35,7 @@ internal object PassbookNetWorthTestTags {
     const val TOTAL_LIABILITIES_VALUE = "passbook_net_worth_total_liabilities_value"
     const val NET_LIQUID_POSITION_VALUE = "passbook_net_worth_liquid_position_value"
     const val ADD_ACCOUNT_CTA = "passbook_net_worth_add_account_cta"
+    const val DEBT_PAYOFF_PLANNER_CTA = "passbook_net_worth_debt_planner_cta"
     const val TREND_CARD = "passbook_net_worth_trend_card"
     const val TREND_EMPTY = "passbook_net_worth_trend_empty"
 
@@ -47,6 +48,7 @@ internal fun PassbookNetWorthSummaryCard(
     hideBalances: Boolean,
     onAddManualAccountClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenDebtPayoffPlannerClick: (() -> Unit)? = null,
 ) {
     val netWorthColor =
         when {
@@ -134,6 +136,19 @@ internal fun PassbookNetWorthSummaryCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            if (onOpenDebtPayoffPlannerClick != null) {
+                OutlinedButton(
+                    onClick = onOpenDebtPayoffPlannerClick,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookNetWorthTestTags.DEBT_PAYOFF_PLANNER_CTA),
+                ) {
+                    Text(text = stringResource(R.string.passbook_net_worth_debt_planner_cta))
+                }
+            }
         }
     }
 }

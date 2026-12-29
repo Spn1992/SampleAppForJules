@@ -7,6 +7,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -84,6 +85,49 @@ data class PassbookSavingsGoalContributionEntity(
     val updatedAtEpochMillis: Long,
 )
 
+/**
+ * Encrypted Room entity persisting normalized links between a [PassbookSavingsGoalEntity] and
+ * SMS-derived accounts (`SMS_ACCOUNT`), manual asset accounts (`MANUAL_ACCOUNT`), or transaction
+ * tags (`TAG_RULE`) inside SQLCipher (`passbook_savings_goal_links`).
+ *
+ * Cascades automatically when the parent goal is deleted (`ON DELETE CASCADE`).
+ */
+@Entity(
+    tableName = "passbook_savings_goal_links",
+    foreignKeys = [
+        ForeignKey(
+            entity = PassbookSavingsGoalEntity::class,
+            parentColumns = ["goal_id"],
+            childColumns = ["goal_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["goal_id", "link_type", "target_id"], unique = true),
+        Index(value = ["link_type", "target_id"]),
+        Index(value = ["updated_at_epoch_millis"]),
+    ],
+)
+data class PassbookSavingsGoalLinkEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "link_id")
+    val linkId: String,
+    @ColumnInfo(name = "goal_id")
+    val goalId: String,
+    @ColumnInfo(name = "link_type")
+    val linkType: String,
+    @ColumnInfo(name = "target_id")
+    val targetId: String,
+    @ColumnInfo(name = "allocation_cap_paise")
+    val allocationCapPaise: Long? = null,
+    @ColumnInfo(name = "allocation_percent_bps")
+    val allocationPercentBps: Int? = null,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+    @ColumnInfo(name = "updated_at_epoch_millis")
+    val updatedAtEpochMillis: Long,
+)
+
 @Dao
 @Suppress("TooManyFunctions")
 interface PassbookSavingsGoalDao {
@@ -136,6 +180,53 @@ interface PassbookSavingsGoalDao {
         val targets = contributionIds.toSet()
         return getAllContributionsSnapshot().filter { it.contributionId in targets }
     }
+
+    @Query(
+        "SELECT * FROM passbook_savings_goal_links " +
+            "ORDER BY goal_id ASC, link_type ASC, target_id ASC, link_id ASC",
+    )
+    fun observeAllLinks(): Flow<List<PassbookSavingsGoalLinkEntity>>
+
+    @Query(
+        "SELECT * FROM passbook_savings_goal_links " +
+            "ORDER BY goal_id ASC, link_type ASC, target_id ASC, link_id ASC",
+    )
+    suspend fun getAllLinksSnapshot(): List<PassbookSavingsGoalLinkEntity>
+
+    suspend fun getLinksByGoalIds(goalIds: List<String>): List<PassbookSavingsGoalLinkEntity> {
+        if (goalIds.isEmpty()) return emptyList()
+        val targets = goalIds.toSet()
+        return getAllLinksSnapshot().filter { it.goalId in targets }
+    }
+
+    @Upsert
+    suspend fun upsertLinks(entities: List<PassbookSavingsGoalLinkEntity>)
+
+    @Query("DELETE FROM passbook_savings_goal_links WHERE goal_id = :goalId")
+    suspend fun deleteLinksByGoalId(goalId: String)
+
+    @Transaction
+    suspend fun replaceLinksForGoal(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkEntity>,
+    ) {
+        deleteLinksByGoalId(goalId)
+        if (links.isNotEmpty()) {
+            upsertLinks(links)
+        }
+    }
+
+    @Transaction
+    suspend fun upsertGoalWithLinks(
+        goal: PassbookSavingsGoalEntity,
+        links: List<PassbookSavingsGoalLinkEntity>,
+    ) {
+        upsertGoal(goal)
+        deleteLinksByGoalId(goal.goalId)
+        if (links.isNotEmpty()) {
+            upsertLinks(links)
+        }
+    }
 }
 
 @Dao
@@ -180,6 +271,20 @@ internal interface RoomPassbookSavingsGoalDao : PassbookSavingsGoalDao {
         }
         return distinctIds.chunked(SAVINGS_GOAL_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
             getContributionsByIdsChunk(chunk)
+        }
+    }
+
+    @Query("SELECT * FROM passbook_savings_goal_links WHERE goal_id IN (:goalIds)")
+    suspend fun getLinksByGoalIdsChunk(goalIds: List<String>): List<PassbookSavingsGoalLinkEntity>
+
+    override suspend fun getLinksByGoalIds(goalIds: List<String>): List<PassbookSavingsGoalLinkEntity> {
+        val distinctIds = goalIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= SAVINGS_GOAL_LOOKUP_CHUNK_SIZE) {
+            return getLinksByGoalIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SAVINGS_GOAL_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getLinksByGoalIdsChunk(chunk)
         }
     }
 }

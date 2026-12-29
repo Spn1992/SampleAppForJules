@@ -29,7 +29,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyTimeFormatters
-import com.mysmsapp.privatesms.core.telephony.resolveDisplayNameCached
+import com.mysmsapp.privatesms.core.telephony.resolveDisplayNamesBatchCached
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
@@ -700,33 +700,43 @@ private fun buildSchedulerResolvedSnapshot(
     val scheduled = mutableListOf<ResolvedQueueEntry>()
     val sent = mutableListOf<ResolvedQueueEntry>()
     val editableDetails = LinkedHashMap<String, ScheduledMessageActionSheetTarget>()
-    val emissionContactCache = HashMap<String, String?>()
+    val recipientsByMessage = allMessages.map { it.message.resolvedRecipients() }
+    val allRecipientAddresses =
+        buildList(allMessages.size) {
+            for (index in allMessages.indices) {
+                val resolvedRecipients = recipientsByMessage[index]
+                if (resolvedRecipients.size > 1) {
+                    addAll(resolvedRecipients)
+                } else {
+                    add(allMessages[index].message.recipientAddress)
+                }
+            }
+        }
+    val resolvedDisplayNames =
+        contactsResolver.resolveDisplayNamesBatchCached(
+            addresses = allRecipientAddresses,
+            displayNameCache = contactDisplayNameCache,
+        )
 
-    for (bundle in allMessages) {
+    for (index in allMessages.indices) {
+        val bundle = allMessages[index]
         val state =
             runCatching { ScheduledMessageState.valueOf(bundle.message.state) }
                 .getOrDefault(ScheduledMessageState.SCHEDULED)
         val orderedParts = bundle.orderedParts
         val totalParts = orderedParts.size.coerceAtLeast(1)
-        val resolvedRecipients = bundle.message.resolvedRecipients()
+        val resolvedRecipients = recipientsByMessage[index]
         val groupRecipientCount = resolvedRecipients.size.coerceAtLeast(1)
         val attachmentCount = bundle.orderedAttachments.size.coerceAtLeast(bundle.message.attachmentCount)
         val recipientTitle =
             if (resolvedRecipients.size > 1) {
                 resolvedRecipients
                     .joinToString(", ") { address ->
-                        contactsResolver.resolveDisplayNameCached(
-                            address = address,
-                            displayNameCache = contactDisplayNameCache,
-                            emissionCache = emissionContactCache,
-                        ) ?: address
+                        resolvedDisplayNames[address.trim()] ?: address
                     }.ifBlank { bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress } }
             } else {
-                contactsResolver.resolveDisplayNameCached(
-                    address = bundle.message.recipientAddress,
-                    displayNameCache = contactDisplayNameCache,
-                    emissionCache = emissionContactCache,
-                ) ?: bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress }
+                resolvedDisplayNames[bundle.message.recipientAddress.trim()]
+                    ?: bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress }
             }
         val sentPartCount =
             orderedParts.count {

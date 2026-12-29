@@ -594,13 +594,35 @@ class PassbookDerivedCache {
         val effectiveOverrides: Map<String, PassbookCategoryKey>,
     )
 
+    @Suppress("LongParameterList")
     private class SavingsGoalProgressesEntry(
         val savingsGoals: List<PassbookSavingsGoal>,
         val savingsGoalContributions: List<PassbookSavingsGoalContribution>,
+        val savingsGoalLinks: List<PassbookSavingsGoalLink>,
+        val smsAccounts: List<FinancialAccountRef>,
+        val manualAccounts: List<PassbookManualAccount>,
+        val transactions: List<FinancialTransaction>,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val accountNicknames: Map<String, String>,
         val referenceTimeMillis: Long,
         val zoneId: ZoneId,
         val progresses: List<PassbookSavingsGoalProgress>,
-    )
+    ) {
+        fun matches(
+            state: PassbookUiState,
+            zoneId: ZoneId,
+        ): Boolean =
+            savingsGoals === state.savingsGoals &&
+                savingsGoalContributions === state.savingsGoalContributions &&
+                savingsGoalLinks === state.savingsGoalLinks &&
+                smsAccounts === state.summary.accounts &&
+                manualAccounts === state.manualAccounts &&
+                transactions === state.summary.allTransactions &&
+                transactionAnnotations === state.transactionAnnotations &&
+                accountNicknames === state.accountNicknames &&
+                referenceTimeMillis == state.referenceTimeMillis &&
+                this.zoneId == zoneId
+    }
 
     private class IouLedgerSummaryEntry(
         val iouEntries: List<PassbookIouEntry>,
@@ -972,12 +994,8 @@ class PassbookDerivedCache {
         if (state.isFinanceLocked || state.savingsGoals.isEmpty()) return emptyList()
         val zoneId = ZoneId.systemDefault()
         cachedSavingsGoalProgresses
-            ?.takeIf {
-                it.savingsGoals === state.savingsGoals &&
-                    it.savingsGoalContributions === state.savingsGoalContributions &&
-                    it.referenceTimeMillis == state.referenceTimeMillis &&
-                    it.zoneId == zoneId
-            }?.let { return it.progresses }
+            ?.takeIf { it.matches(state = state, zoneId = zoneId) }
+            ?.let { return it.progresses }
         savingsGoalProgressesComputeCount.incrementAndGet()
         val computed =
             PassbookSavingsGoalCalculator.evaluateAll(
@@ -985,11 +1003,23 @@ class PassbookDerivedCache {
                 contributions = state.savingsGoalContributions,
                 referenceTimeMillis = state.referenceTimeMillis,
                 zoneId = zoneId,
+                links = state.savingsGoalLinks,
+                smsAccounts = state.summary.accounts,
+                manualAccounts = state.manualAccounts,
+                transactions = state.summary.allTransactions,
+                transactionAnnotations = state.transactionAnnotations,
+                accountNicknames = state.accountNicknames,
             )
         cachedSavingsGoalProgresses =
             SavingsGoalProgressesEntry(
                 savingsGoals = state.savingsGoals,
                 savingsGoalContributions = state.savingsGoalContributions,
+                savingsGoalLinks = state.savingsGoalLinks,
+                smsAccounts = state.summary.accounts,
+                manualAccounts = state.manualAccounts,
+                transactions = state.summary.allTransactions,
+                transactionAnnotations = state.transactionAnnotations,
+                accountNicknames = state.accountNicknames,
                 referenceTimeMillis = state.referenceTimeMillis,
                 zoneId = zoneId,
                 progresses = computed,
@@ -3149,6 +3179,7 @@ data class PassbookUiState(
     internal val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     val savingsGoals: List<PassbookSavingsGoal> = emptyList(),
     val savingsGoalContributions: List<PassbookSavingsGoalContribution> = emptyList(),
+    val savingsGoalLinks: List<PassbookSavingsGoalLink> = emptyList(),
     val iouEntries: List<PassbookIouEntry> = emptyList(),
     val iouSettlementLinks: List<PassbookIouSettlementLink> = emptyList(),
     val manualAccounts: List<PassbookManualAccount> = emptyList(),
@@ -3776,6 +3807,7 @@ class PassbookViewModel(
                     manualRecurringOccurrences = manualRecurringStore.occurrences.value,
                     savingsGoals = savingsGoalStore.goals.value,
                     savingsGoalContributions = savingsGoalStore.contributions.value,
+                    savingsGoalLinks = savingsGoalStore.links.value,
                     iouEntries = iouStore.entries.value,
                     iouSettlementLinks = iouStore.settlementLinks.value,
                     manualAccounts = netWorthStore.manualAccounts.value,
@@ -4255,6 +4287,17 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(savingsGoalContributions = contributions)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            savingsGoalStore.links.collect { links ->
+                _uiState.update { current ->
+                    if (current.savingsGoalLinks == links) {
+                        current
+                    } else {
+                        current.copy(savingsGoalLinks = links)
                     }
                 }
             }
@@ -6091,12 +6134,14 @@ class PassbookViewModel(
         manualRecurringStore.recordOccurrencesProcessedBatch(records)
     }
 
+    @Suppress("LongParameterList")
     fun createSavingsGoal(
         name: String,
         targetAmountPaise: Long,
         targetDateEpochMillis: Long? = null,
         note: String? = null,
         currencyCode: String = "INR",
+        links: List<PassbookSavingsGoalLinkInput> = emptyList(),
     ): PassbookSavingsGoal? {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
         val created =
@@ -6106,11 +6151,13 @@ class PassbookViewModel(
                 currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = note,
+                links = links,
             )
         syncSavingsGoalsState()
         return created
     }
 
+    @Suppress("LongParameterList")
     fun updateSavingsGoal(
         goalId: String,
         name: String,
@@ -6118,6 +6165,7 @@ class PassbookViewModel(
         targetDateEpochMillis: Long? = null,
         note: String? = null,
         currencyCode: String? = null,
+        links: List<PassbookSavingsGoalLinkInput>? = null,
     ): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
         val updated =
@@ -6128,7 +6176,18 @@ class PassbookViewModel(
                 currencyCode = currencyCode,
                 targetDateEpochMillis = targetDateEpochMillis,
                 note = note,
+                links = links,
             )
+        syncSavingsGoalsState()
+        return updated
+    }
+
+    fun setSavingsGoalLinks(
+        goalId: String,
+        links: List<PassbookSavingsGoalLinkInput>,
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val updated = savingsGoalStore.setGoalLinks(goalId = goalId, links = links)
         syncSavingsGoalsState()
         return updated
     }
@@ -6178,13 +6237,19 @@ class PassbookViewModel(
     private fun syncSavingsGoalsState() {
         val latestGoals = savingsGoalStore.goals.value
         val latestContributions = savingsGoalStore.contributions.value
+        val latestLinks = savingsGoalStore.links.value
         _uiState.update { current ->
-            if (current.savingsGoals == latestGoals && current.savingsGoalContributions == latestContributions) {
+            if (
+                current.savingsGoals == latestGoals &&
+                current.savingsGoalContributions == latestContributions &&
+                current.savingsGoalLinks == latestLinks
+            ) {
                 current
             } else {
                 current.copy(
                     savingsGoals = latestGoals,
                     savingsGoalContributions = latestContributions,
+                    savingsGoalLinks = latestLinks,
                 )
             }
         }
@@ -6755,6 +6820,8 @@ class PassbookViewModel(
                     currentBalancePaise = adjusted.currentBalancePaise,
                     currencyCode = adjusted.currencyCode,
                     note = adjusted.note,
+                    aprBps = adjusted.aprBps,
+                    minimumMonthlyPaymentPaise = adjusted.minimumMonthlyPaymentPaise,
                 )
             if (updated) {
                 anyUpdated = true
@@ -6985,6 +7052,8 @@ class PassbookViewModel(
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): PassbookManualAccount? {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
         val created =
@@ -6995,6 +7064,8 @@ class PassbookViewModel(
                 currentBalancePaise = currentBalancePaise,
                 currencyCode = currencyCode,
                 note = note,
+                aprBps = aprBps,
+                minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
             )
         syncNetWorthStateAndRecordSnapshot()
         return created
@@ -7009,6 +7080,8 @@ class PassbookViewModel(
         currentBalancePaise: Long,
         currencyCode: String = "INR",
         note: String? = null,
+        aprBps: Int? = null,
+        minimumMonthlyPaymentPaise: Long? = null,
     ): Boolean {
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
         val updated =
@@ -7020,6 +7093,8 @@ class PassbookViewModel(
                 currentBalancePaise = currentBalancePaise,
                 currencyCode = currencyCode,
                 note = note,
+                aprBps = aprBps,
+                minimumMonthlyPaymentPaise = minimumMonthlyPaymentPaise,
             )
         syncNetWorthStateAndRecordSnapshot()
         return updated

@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -67,9 +68,16 @@ class WaveN1057ForwardRecentChatsSheetTest {
         runTest {
             seedRecentChatFixtures()
             val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
-            coEvery { threadRepo.loadThreadParticipants(2L) } returns listOf("+15559999999", "+15550000002", "+15550000003")
-            coEvery { threadRepo.loadThreadParticipants(1L) } returns listOf("+15550000001")
-            coEvery { threadRepo.loadThreadParticipants(4L) } returns listOf("+15550000004")
+            val participantsByThread =
+                mapOf(
+                    2L to listOf("+15559999999", "+15550000002", "+15550000003"),
+                    1L to listOf("+15550000001"),
+                    4L to listOf("+15550000004"),
+                )
+            coEvery { threadRepo.loadThreadParticipantsBatch(any()) } answers {
+                val ids = firstArg<Collection<Long>>()
+                ids.associateWith { participantsByThread[it].orEmpty() }
+            }
 
             val simProvider = mockk<ActiveSimProvider>()
             every { simProvider.getActiveSims() } returns
@@ -92,6 +100,86 @@ class WaveN1057ForwardRecentChatsSheetTest {
                 )
 
             val lockedChats =
+                loadChats(
+                    isPrivateVaultLocked = true,
+                    threadRepo = threadRepo,
+                    simProvider = simProvider,
+                    contacts = contacts,
+                )
+            assertEquals(listOf(2L, 1L), lockedChats.map { it.threadId })
+            val groupChat = lockedChats.first()
+            assertTrue(groupChat.isGroup)
+            assertEquals(listOf("+15550000002", "+15550000003"), groupChat.recipientAddresses)
+            assertEquals("Bob, Carol", groupChat.displayLabel)
+
+            val unlockedChats =
+                loadChats(
+                    isPrivateVaultLocked = false,
+                    threadRepo = threadRepo,
+                    simProvider = simProvider,
+                    contacts = contacts,
+                )
+            assertEquals(listOf(2L, 4L, 1L), unlockedChats.map { it.threadId })
+            coVerify(exactly = 2) { threadRepo.loadThreadParticipantsBatch(any()) }
+            coVerify(exactly = 0) { threadRepo.loadThreadParticipants(any()) }
+        }
+
+    private suspend fun loadChats(
+        isPrivateVaultLocked: Boolean,
+        threadRepo: TelephonyThreadRepository,
+        simProvider: ActiveSimProvider,
+        contacts: ContactsResolver,
+    ) = RecentForwardChatsResolver.loadRecentChats(
+        boundedMessageQueryDao = db.boundedMessageQueryDao(),
+        inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+        vaultedThreadLookupDao = db.vaultTrashDao(),
+        isPrivateVaultLocked = isPrivateVaultLocked,
+        telephonyThreadRepository = threadRepo,
+        activeSimProvider = simProvider,
+        contactsResolver = contacts,
+        ioDispatcher = Dispatchers.Unconfined,
+    )
+
+    @Test
+    fun resolver_batchesFortyMmsAndAlphanumericThreadsInSingleCallWithoutSerialLookups() =
+        runTest {
+            val baseTs = 1_760_000_000_000L
+            val summaries =
+                (1..40).map { index ->
+                    val isMms = index % 2 == 0
+                    val sender = if (isMms) "Group MMS" else "VM-BIZ$index"
+                    summaryEntity(
+                        threadId = index.toLong(),
+                        sender = sender,
+                        ts = baseTs + index * 100L,
+                        isMms = isMms,
+                        isOtp = index == 40,
+                    )
+                }
+            db.inboxThreadSummaryDao().upsertAll(summaries)
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 39L,
+                    normalizedAddressKey = "VM-BIZ39",
+                    lockedAtMillis = baseTs,
+                ),
+            )
+
+            val capturedBatchIds = mutableListOf<List<Long>>()
+            val threadRepo = mockk<TelephonyThreadRepository>(relaxed = true)
+            coEvery { threadRepo.loadThreadParticipantsBatch(any()) } answers {
+                val ids = firstArg<Collection<Long>>().toList()
+                capturedBatchIds += ids
+                ids.associateWith { tid ->
+                    listOf("+1555000${tid.toString().padStart(4, '0')}", "+15559990000")
+                }
+            }
+            val simProvider = mockk<ActiveSimProvider>()
+            every { simProvider.getActiveSims() } returns emptyList()
+            val contacts = mockk<ContactsResolver>()
+            every { contacts.lookupBatchByPhoneNumbers(any()) } returns emptyMap()
+
+            val chats =
                 RecentForwardChatsResolver.loadRecentChats(
                     boundedMessageQueryDao = db.boundedMessageQueryDao(),
                     inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
@@ -102,24 +190,14 @@ class WaveN1057ForwardRecentChatsSheetTest {
                     contactsResolver = contacts,
                     ioDispatcher = Dispatchers.Unconfined,
                 )
-            assertEquals(listOf(2L, 1L), lockedChats.map { it.threadId })
-            val groupChat = lockedChats.first()
-            assertTrue(groupChat.isGroup)
-            assertEquals(listOf("+15550000002", "+15550000003"), groupChat.recipientAddresses)
-            assertEquals("Bob, Carol", groupChat.displayLabel)
 
-            val unlockedChats =
-                RecentForwardChatsResolver.loadRecentChats(
-                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
-                    vaultedThreadLookupDao = db.vaultTrashDao(),
-                    isPrivateVaultLocked = false,
-                    telephonyThreadRepository = threadRepo,
-                    activeSimProvider = simProvider,
-                    contactsResolver = contacts,
-                    ioDispatcher = Dispatchers.Unconfined,
-                )
-            assertEquals(listOf(2L, 4L, 1L), unlockedChats.map { it.threadId })
+            assertEquals(RecentForwardChatsResolver.MAX_RECENT_CHATS_TO_DISPLAY, chats.size)
+            assertEquals(1, capturedBatchIds.size)
+            assertEquals(38, capturedBatchIds.single().size)
+            assertTrue(40L !in capturedBatchIds.single())
+            assertTrue(39L !in capturedBatchIds.single())
+            coVerify(exactly = 1) { threadRepo.loadThreadParticipantsBatch(any()) }
+            coVerify(exactly = 0) { threadRepo.loadThreadParticipants(any()) }
         }
 
     private suspend fun seedRecentChatFixtures() {

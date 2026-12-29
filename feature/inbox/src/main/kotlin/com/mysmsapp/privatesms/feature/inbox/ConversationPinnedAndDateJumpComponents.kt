@@ -28,10 +28,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,8 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -52,13 +59,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.LocalDate
@@ -362,6 +372,29 @@ internal fun ConversationPinnedMessagesSheet(
         remember(locale) {
             DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
         }
+    var showUnpinAllConfirmDialog by remember { mutableStateOf(false) }
+
+    if (showUnpinAllConfirmDialog && pinnedMessages.isNotEmpty()) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.inbox_pinned_unpin_all_confirm_title),
+            impactSummary =
+                pluralStringResource(
+                    R.plurals.inbox_pinned_unpin_all_confirm_body,
+                    pinnedMessages.size,
+                    pinnedMessages.size,
+                ),
+            confirmLabel = stringResource(R.string.inbox_pinned_sheet_unpin_all),
+            onConfirm = {
+                showUnpinAllConfirmDialog = false
+                onUnpinAll()
+            },
+            onDismiss = { showUnpinAllConfirmDialog = false },
+            dialogTestTag = "conversation_pinned_unpin_all_confirm_dialog",
+            confirmTestTag = "conversation_pinned_unpin_all_confirm_button",
+            dismissTestTag = "conversation_pinned_unpin_all_cancel_button",
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        )
+    }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -395,7 +428,7 @@ internal fun ConversationPinnedMessagesSheet(
                 trailingContent = {
                     if (pinnedMessages.isNotEmpty()) {
                         TextButton(
-                            onClick = onUnpinAll,
+                            onClick = { showUnpinAllConfirmDialog = true },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
@@ -631,6 +664,13 @@ internal fun ConversationDateJumpStatusBanner(
     }
 }
 
+@Immutable
+data class BulkUnpinUndoEvent(
+    val id: Long,
+    val removedPins: List<PinnedConversationMessageUiModel>,
+    val previousActiveIndex: Int,
+)
+
 internal data class ConversationPinnedMessagesStrings(
     val attachmentFallback: String,
     val pinnedFeedback: String,
@@ -638,6 +678,7 @@ internal data class ConversationPinnedMessagesStrings(
     val unpinnedAllFeedback: String,
 )
 
+@Suppress("TooManyFunctions")
 internal class ConversationPinnedMessagesController(
     private val strings: ConversationPinnedMessagesStrings,
     private val onDismissSheet: () -> Unit,
@@ -645,7 +686,13 @@ internal class ConversationPinnedMessagesController(
     private val onLocalJumpToMessage: (String) -> Unit,
 ) {
     private var localPinnedMessages by mutableStateOf<List<PinnedConversationMessageUiModel>>(emptyList())
+    private var hasLocalPinOverride by mutableStateOf(false)
     private var localActivePinnedIndex by mutableIntStateOf(0)
+    private var localHasJumpedToActivePin: Boolean = false
+    private var localLastJumpedPinnedMessageId: String? = null
+    private var lastSyncedPinIds: List<String> = emptyList()
+    private var localUndoEventCounter: Long = 0L
+    private var localBulkUnpinUndoEvent by mutableStateOf<BulkUnpinUndoEvent?>(null)
     var showSheet by mutableStateOf(false)
         private set
 
@@ -656,16 +703,31 @@ internal class ConversationPinnedMessagesController(
         private set
     val effectivePinnedMessage: PinnedConversationMessageUiModel?
         get() = effectivePinnedMessages.getOrNull(effectiveActivePinnedIndex)
+    val effectiveBulkUnpinUndoEvent: BulkUnpinUndoEvent?
+        get() = currentState?.bulkUnpinUndoEvent ?: localBulkUnpinUndoEvent
 
     fun sync(state: ConversationMoveUiState) {
         currentState = state
         val hasExternalBridge = state.actionBridge?.onTogglePinMessage != null
-        val rawPins = if (hasExternalBridge) state.pinnedMessages else state.pinnedMessages.ifEmpty { localPinnedMessages }
+        val rawPins =
+            if (hasExternalBridge) {
+                state.pinnedMessages
+            } else if (hasLocalPinOverride) {
+                localPinnedMessages
+            } else {
+                state.pinnedMessages.ifEmpty { localPinnedMessages }
+            }
         effectivePinnedMessages =
             rawPins.filter { pin ->
                 state.messages.any { it.sms.messageId == pin.messageId } ||
                     (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
             }
+        val nextPinIds = effectivePinnedMessages.map { it.messageId }
+        if (nextPinIds != lastSyncedPinIds) {
+            lastSyncedPinIds = nextPinIds
+            localHasJumpedToActivePin = false
+            localLastJumpedPinnedMessageId = null
+        }
         effectiveActivePinnedIndex =
             if (effectivePinnedMessages.isEmpty()) {
                 0
@@ -689,14 +751,16 @@ internal class ConversationPinnedMessagesController(
             bridgeToggle(item)
             return
         }
-        if (localPinnedMessages.any { it.messageId == item.sms.messageId }) {
+        val currentPins = if (hasLocalPinOverride) localPinnedMessages else effectivePinnedMessages
+        if (currentPins.any { it.messageId == item.sms.messageId }) {
             removeLocalPin(item.sms.messageId)
         } else {
             val nextPinnedAt =
                 maxOf(
                     System.currentTimeMillis(),
-                    (localPinnedMessages.maxOfOrNull { it.pinnedAtEpochMillis } ?: 0L) + 1L,
+                    (currentPins.maxOfOrNull { it.pinnedAtEpochMillis } ?: 0L) + 1L,
                 )
+            hasLocalPinOverride = true
             localPinnedMessages =
                 listOf(
                     PinnedConversationMessageUiModel(
@@ -705,8 +769,11 @@ internal class ConversationPinnedMessagesController(
                         messageTimestampEpochMillis = item.sms.timestampEpochMs,
                         pinnedAtEpochMillis = nextPinnedAt,
                     ),
-                ) + localPinnedMessages
+                ) + currentPins
             localActivePinnedIndex = 0
+            localHasJumpedToActivePin = false
+            localLastJumpedPinnedMessageId = null
+            localBulkUnpinUndoEvent = null
             reportActionFeedback(strings.pinnedFeedback)
         }
         onDismissSheet()
@@ -738,11 +805,52 @@ internal class ConversationPinnedMessagesController(
         if (bridgeUnpinAll != null) {
             bridgeUnpinAll()
         } else {
+            val previousPins = effectivePinnedMessages
+            if (previousPins.isNotEmpty()) {
+                localUndoEventCounter += 1L
+                localBulkUnpinUndoEvent =
+                    BulkUnpinUndoEvent(
+                        id = localUndoEventCounter,
+                        removedPins = previousPins,
+                        previousActiveIndex = effectiveActivePinnedIndex.coerceIn(0, previousPins.lastIndex),
+                    )
+            }
+            hasLocalPinOverride = true
             localPinnedMessages = emptyList()
             localActivePinnedIndex = 0
-            reportActionFeedback(strings.unpinnedAllFeedback)
+            localHasJumpedToActivePin = false
+            localLastJumpedPinnedMessageId = null
         }
         showSheet = false
+    }
+
+    fun undoUnpinAllMessages(event: BulkUnpinUndoEvent) {
+        val bridgeUndo = currentState?.actionBridge?.onUndoUnpinAllPinnedMessages
+        if (bridgeUndo != null) {
+            bridgeUndo(event)
+            return
+        }
+        if (event.removedPins.isEmpty()) {
+            localBulkUnpinUndoEvent = null
+            return
+        }
+        hasLocalPinOverride = true
+        localPinnedMessages = event.removedPins
+        localActivePinnedIndex = event.previousActiveIndex.coerceIn(0, event.removedPins.lastIndex)
+        localHasJumpedToActivePin = false
+        localLastJumpedPinnedMessageId = null
+        localBulkUnpinUndoEvent = null
+    }
+
+    fun consumeBulkUnpinUndoEvent(eventId: Long) {
+        val bridgeConsume = currentState?.actionBridge?.onConsumeBulkUnpinUndoEvent
+        if (bridgeConsume != null) {
+            bridgeConsume(eventId)
+            return
+        }
+        if (localBulkUnpinUndoEvent?.id == eventId) {
+            localBulkUnpinUndoEvent = null
+        }
     }
 
     fun jumpToActivePinnedMessage() {
@@ -751,12 +859,20 @@ internal class ConversationPinnedMessagesController(
             bridgeJump()
             return
         }
-        effectivePinnedMessage?.let { pinned ->
-            onLocalJumpToMessage(pinned.messageId)
-            if (effectivePinnedMessages.size > 1) {
-                localActivePinnedIndex = (effectiveActivePinnedIndex + 1) % effectivePinnedMessages.size
-            }
-        }
+        val pins = effectivePinnedMessages
+        if (pins.isEmpty()) return
+        val currentIndex = effectiveActivePinnedIndex.coerceIn(0, pins.lastIndex)
+        val currentPin = pins[currentIndex]
+        val shouldAdvanceFirst =
+            localHasJumpedToActivePin &&
+                localLastJumpedPinnedMessageId == currentPin.messageId &&
+                pins.size > 1
+        val targetIndex = if (shouldAdvanceFirst) (currentIndex + 1) % pins.size else currentIndex
+        val targetPin = pins[targetIndex]
+        localActivePinnedIndex = targetIndex
+        localHasJumpedToActivePin = true
+        localLastJumpedPinnedMessageId = targetPin.messageId
+        onLocalJumpToMessage(targetPin.messageId)
     }
 
     fun jumpToPinnedMessageById(targetId: String) {
@@ -769,14 +885,20 @@ internal class ConversationPinnedMessagesController(
         val targetIdx = effectivePinnedMessages.indexOfFirst { it.messageId == targetId }
         if (targetIdx >= 0) {
             localActivePinnedIndex = targetIdx
+            localHasJumpedToActivePin = true
+            localLastJumpedPinnedMessageId = targetId
         }
         onLocalJumpToMessage(targetId)
     }
 
     private fun removeLocalPin(targetId: String) {
-        localPinnedMessages = localPinnedMessages.filterNot { it.messageId == targetId }
+        val currentPins = if (hasLocalPinOverride) localPinnedMessages else effectivePinnedMessages
+        hasLocalPinOverride = true
+        localPinnedMessages = currentPins.filterNot { it.messageId == targetId }
         localActivePinnedIndex =
             if (localPinnedMessages.isEmpty()) 0 else localActivePinnedIndex.coerceIn(0, localPinnedMessages.lastIndex)
+        localHasJumpedToActivePin = false
+        localLastJumpedPinnedMessageId = null
         reportActionFeedback(strings.unpinnedFeedback)
     }
 }
@@ -787,6 +909,7 @@ internal fun rememberConversationPinnedMessagesController(
     onDismissSheet: () -> Unit,
     reportActionFeedback: (String) -> Unit,
     onLocalJumpToMessage: (String) -> Unit,
+    snackbarHostState: SnackbarHostState? = null,
 ): ConversationPinnedMessagesController {
     val strings =
         ConversationPinnedMessagesStrings(
@@ -805,6 +928,31 @@ internal fun rememberConversationPinnedMessagesController(
             )
         }
     controller.sync(state)
+    if (snackbarHostState != null) {
+        val resources = LocalResources.current
+        val accessibilityManager = LocalAccessibilityManager.current
+        LaunchedEffect(controller.effectiveBulkUnpinUndoEvent?.id) {
+            val undoEvent = controller.effectiveBulkUnpinUndoEvent ?: return@LaunchedEffect
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                showAccessibleActionSnackbar(
+                    snackbarHostState = snackbarHostState,
+                    accessibilityManager = accessibilityManager,
+                    message =
+                        resources.getQuantityString(
+                            R.plurals.inbox_pinned_all_unpinned_snackbar,
+                            undoEvent.removedPins.size,
+                            undoEvent.removedPins.size,
+                        ),
+                    actionLabel = resources.getString(R.string.inbox_action_undo),
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                controller.undoUnpinAllMessages(undoEvent)
+            } else {
+                controller.consumeBulkUnpinUndoEvent(undoEvent.id)
+            }
+        }
+    }
     return controller
 }
 

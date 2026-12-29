@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import android.content.res.Resources
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
@@ -18,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.work.NetworkType
 import com.mysmsapp.privatesms.core.common.AppLaunchIntentContract
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.BackupRetentionMode
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
@@ -31,6 +33,7 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupScheduleDialog
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.ui.BackupWaveU2TestTags
+import com.mysmsapp.privatesms.feature.backup.ui.formatBackupRetentionSummary
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleSummary
 import com.mysmsapp.privatesms.feature.backup.ui.formatBackupScheduleTime
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
@@ -508,6 +511,83 @@ class BackupScheduleTimeAndDelayTest {
                 resources = resources,
             ),
         )
+    }
+
+    @Test
+    fun formatBackupRetentionSummary_formatsCountAndDayModesWithAndWithoutResources() {
+        val resources = ApplicationProvider.getApplicationContext<Application>().resources
+
+        listOf(5, 10, 20).forEach { count ->
+            val countConfig =
+                BackupScheduleConfig(
+                    retentionMode = BackupRetentionMode.COUNT,
+                    keepLastN = count,
+                    maxAgeDays = 30,
+                )
+            assertEquals("Keep last $count encrypted backups", formatBackupRetentionSummary(countConfig))
+            assertEquals("Keep last $count encrypted backups", formatBackupRetentionSummary(countConfig, resources))
+        }
+
+        listOf(7, 30, 90).forEach { days ->
+            val daysConfig =
+                BackupScheduleConfig(
+                    retentionMode = BackupRetentionMode.DAYS,
+                    keepLastN = 10,
+                    maxAgeDays = days,
+                )
+            assertEquals("Keep backups for $days days", formatBackupRetentionSummary(daysConfig))
+            assertEquals("Keep backups for $days days", formatBackupRetentionSummary(daysConfig, resources))
+        }
+    }
+
+    @Test
+    fun formatBackupScheduleSummary_resolvesLocalizedSkipUnchangedConstraintAndFallback() {
+        val baseResources = ApplicationProvider.getApplicationContext<Application>().resources
+        val scheduledSkipConfig =
+            BackupScheduleConfig(
+                frequency = ScheduleFrequency.DAILY,
+                hourOfDay = 21,
+                minute = 15,
+                wifiOnlyForDriveMirror = false,
+                skipScheduledIfUnchanged = true,
+            )
+        val manualSkipConfig = scheduledSkipConfig.copy(frequency = ScheduleFrequency.MANUAL)
+
+        fun summarize(
+            config: BackupScheduleConfig,
+            resources: Resources?,
+        ): String =
+            formatBackupScheduleSummary(
+                config = config,
+                isDriveSupportedInFlavor = false,
+                isDriveSyncEnabled = false,
+                is24Hour = true,
+                locale = Locale.US,
+                resources = resources,
+            )
+
+        assertEquals("Daily at 21:15 · Skip if unchanged", summarize(scheduledSkipConfig, null))
+        assertEquals("Manual backups only", summarize(manualSkipConfig, null))
+        assertEquals("Daily at 21:15 · Skip if unchanged", summarize(scheduledSkipConfig, baseResources))
+        assertEquals("Manual backups only", summarize(manualSkipConfig, baseResources))
+
+        // Localized Resources override proves skip-unchanged is resolved via Resources, not hardcoded English
+        @Suppress("DEPRECATION")
+        val localizedResources =
+            object : Resources(baseResources.assets, baseResources.displayMetrics, baseResources.configuration) {
+                override fun getString(id: Int): String =
+                    if (id == R.string.backup_schedule_summary_skip_unchanged) {
+                        "Ignorer si inchangé"
+                    } else {
+                        baseResources.getString(id)
+                    }
+
+                override fun getString(
+                    id: Int,
+                    vararg formatArgs: Any?,
+                ): String = baseResources.getString(id, *formatArgs)
+            }
+        assertEquals("Daily at 21:15 · Ignorer si inchangé", summarize(scheduledSkipConfig, localizedResources))
     }
 
     @Test

@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -279,12 +280,31 @@ object RecentForwardChatsResolver {
         selfNumbers: List<String>,
         telephonyThreadRepository: TelephonyThreadRepository,
     ): List<ResolvedCandidateThread> {
-        val resolved = ArrayList<ResolvedCandidateThread>(minOf(summaries.size, MAX_RECENT_CHATS_TO_DISPLAY))
+        val eligibleSummaries =
+            summaries.filter { summary -> !summary.isOtp && !vaultedFilter.matches(summary) }
+        if (eligibleSummaries.isEmpty()) return emptyList()
+
+        val threadIdsNeedingLookup =
+            eligibleSummaries
+                .asSequence()
+                .filter(::needsParticipantLookup)
+                .map { it.threadId }
+                .distinct()
+                .toList()
+        val participantsByThreadId =
+            if (threadIdsNeedingLookup.isNotEmpty()) {
+                runCatching { telephonyThreadRepository.loadThreadParticipantsBatch(threadIdsNeedingLookup) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+
+        val resolved = ArrayList<ResolvedCandidateThread>(minOf(eligibleSummaries.size, MAX_RECENT_CHATS_TO_DISPLAY))
         val seenKeys = HashSet<String>()
-        for (summary in summaries) {
+        for (summary in eligibleSummaries) {
             if (resolved.size >= MAX_RECENT_CHATS_TO_DISPLAY) break
-            if (summary.isOtp || vaultedFilter.matches(summary)) continue
-            val recipients = resolveThreadRecipients(summary, selfNumbers, telephonyThreadRepository)
+            val recipients = resolveThreadRecipients(summary, selfNumbers, participantsByThreadId)
             if (recipients.isEmpty()) continue
             val dedupKey = recipients.map(::normalizeRecipientKey).sorted().joinToString("|")
             if (dedupKey.isNotEmpty() && !seenKeys.add(dedupKey)) continue
@@ -293,19 +313,20 @@ object RecentForwardChatsResolver {
         return resolved
     }
 
-    private suspend fun resolveThreadRecipients(
+    private fun needsParticipantLookup(summary: InboxThreadSummaryEntity): Boolean {
+        val trimmedSender = summary.senderAddress.trim()
+        return summary.threadId > 0L &&
+            (summary.latestMessageIsMms || !AndroidContactsResolver.isPhoneLookupCandidate(trimmedSender))
+    }
+
+    private fun resolveThreadRecipients(
         summary: InboxThreadSummaryEntity,
         selfNumbers: List<String>,
-        telephonyThreadRepository: TelephonyThreadRepository,
+        participantsByThreadId: Map<Long, List<String>>,
     ): List<String> {
         val trimmedSender = summary.senderAddress.trim()
-        val needsParticipantLookup =
-            summary.threadId > 0L &&
-                (summary.latestMessageIsMms || !AndroidContactsResolver.isPhoneLookupCandidate(trimmedSender))
-        if (needsParticipantLookup) {
-            val rawParticipants =
-                runCatching { telephonyThreadRepository.loadThreadParticipants(summary.threadId) }
-                    .getOrDefault(emptyList())
+        if (needsParticipantLookup(summary)) {
+            val rawParticipants = participantsByThreadId[summary.threadId].orEmpty()
             val nonSelf = ActiveSimProvider.filterOutSelfNumbers(rawParticipants, selfNumbers)
             if (nonSelf.isNotEmpty()) {
                 return nonSelf

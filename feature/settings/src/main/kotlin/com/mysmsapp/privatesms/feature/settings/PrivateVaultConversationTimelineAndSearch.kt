@@ -12,10 +12,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsThreadSearchTopBar
@@ -177,6 +181,85 @@ internal fun computePrivateVaultSearchMatchIds(
 }
 
 /**
+ * Contrast-safe color pair used for inline Private Vault search match highlights.
+ */
+@Immutable
+internal data class VaultSearchHighlightColors(
+    val background: Color,
+    val content: Color,
+)
+
+/**
+ * Applies case-insensitive ([Locale.ROOT]) inline highlight [SpanStyle] spans to every
+ * non-overlapping occurrence of the trimmed [searchQuery] inside [text].
+ */
+internal fun buildPrivateVaultSearchHighlightedText(
+    text: String,
+    searchQuery: String,
+    highlightColors: VaultSearchHighlightColors,
+): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        val trimmedQuery = searchQuery.trim()
+        if (trimmedQuery.isEmpty() || text.isEmpty()) return@buildAnnotatedString
+        val lowerText = text.lowercase(Locale.ROOT)
+        val lowerQuery = trimmedQuery.lowercase(Locale.ROOT)
+        var searchIndex = lowerText.indexOf(lowerQuery, startIndex = 0)
+        while (searchIndex >= 0) {
+            val endIndex = (searchIndex + lowerQuery.length).coerceAtMost(text.length)
+            if (endIndex <= searchIndex) break
+            addStyle(
+                style =
+                    SpanStyle(
+                        background = highlightColors.background,
+                        color = highlightColors.content,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                start = searchIndex,
+                end = endIndex,
+            )
+            searchIndex = lowerText.indexOf(lowerQuery, startIndex = endIndex)
+        }
+    }
+
+/**
+ * Applies inline search highlights only to the [rawSubject] portion of [formattedSubject] so
+ * localized prefixes such as `"Subject: "` are never highlighted when searching for `"subject"`.
+ */
+internal fun buildPrivateVaultHighlightedSubject(
+    formattedSubject: String,
+    rawSubject: String,
+    searchQuery: String,
+    highlightColors: VaultSearchHighlightColors,
+): AnnotatedString =
+    buildAnnotatedString {
+        append(formattedSubject)
+        val trimmedQuery = searchQuery.trim()
+        if (trimmedQuery.isEmpty() || rawSubject.isEmpty()) return@buildAnnotatedString
+        val subjectOffset = formattedSubject.lastIndexOf(rawSubject)
+        if (subjectOffset < 0) return@buildAnnotatedString
+        val lowerSubject = rawSubject.lowercase(Locale.ROOT)
+        val lowerQuery = trimmedQuery.lowercase(Locale.ROOT)
+        var searchIndex = lowerSubject.indexOf(lowerQuery, startIndex = 0)
+        while (searchIndex >= 0) {
+            val startIndex = subjectOffset + searchIndex
+            val endIndex = (startIndex + lowerQuery.length).coerceAtMost(formattedSubject.length)
+            if (endIndex <= startIndex) break
+            addStyle(
+                style =
+                    SpanStyle(
+                        background = highlightColors.background,
+                        color = highlightColors.content,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                start = startIndex,
+                end = endIndex,
+            )
+            searchIndex = lowerSubject.indexOf(lowerQuery, startIndex = searchIndex + lowerQuery.length)
+        }
+    }
+
+/**
  * Advances or rewinds the active search match index with wrap-around.
  */
 internal fun stepPrivateVaultSearchMatchIndex(
@@ -256,7 +339,8 @@ internal fun PrivateVaultConversationSearchTopBar(
         counterTestTag = "vault_thread_search_counter",
         previousTestTag = "vault_thread_search_prev",
         nextTestTag = "vault_thread_search_next",
-        showCounter = query.isNotBlank() && !(isSearchPending && matchCount == 0),
+        showCounter = query.isNotBlank() && !isSearchPending,
+        isSearching = isSearchPending,
         modifier = modifier,
     )
 }
