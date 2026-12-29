@@ -38,6 +38,7 @@
     <string name="offline_search_filters_section_category">Category</string>
     <string name="offline_search_filters_section_destination">Category &amp; folder</string>
     <string name="offline_search_filters_section_direction">Direction</string>
+    <string name="offline_search_filters_section_archive">Archive</string>
     <string name="offline_search_filters_section_media">Media</string>
     <string name="offline_search_filters_section_sender_type">Sender type</string>
     <string name="offline_search_filters_section_date">Date range</string>
@@ -47,6 +48,12 @@
     <string name="offline_search_filter_direction_any">Any</string>
     <string name="offline_search_filter_direction_sent">Sent</string>
     <string name="offline_search_filter_direction_received">Received</string>
+    <string name="offline_search_filter_archive_all">All</string>
+    <string name="offline_search_filter_archive_active">Active only</string>
+    <string name="offline_search_filter_archive_archived">Archived only</string>
+    <string name="offline_search_filter_archive_selected_state">Selected</string>
+    <string name="offline_search_filter_archive_unselected_state">Not selected</string>
+    <string name="offline_search_archived_badge">Archived</string>
     <string name="offline_search_filter_destination_any">Any</string>
     <string name="offline_search_filter_custom_folder_value">Folder: %1$s</string>
     <string name="offline_search_filter_media_any">Any media</string>

@@ -339,6 +339,14 @@ private fun buildActiveFilterSummaries(
                 )
         }
     }
+    if (filters.archiveFilter != SearchArchiveFilter.ALL) {
+        items +=
+            ActiveFilterSummaryItem(
+                testTag = "search_active_filter_archive",
+                label = stringResource(filters.archiveFilter.labelRes),
+                onRemove = { callbacks.onSetArchiveFilter?.invoke(SearchArchiveFilter.ALL) },
+            )
+    }
     if (filters.directionFilter != SearchDirectionFilter.ANY) {
         items +=
             ActiveFilterSummaryItem(
@@ -665,6 +673,15 @@ internal fun OfflineSearchConversationGroupCard(
                             testTag = "offline_search_group_category_${group.threadId}",
                         )
                     }
+                    if (group.isArchived) {
+                        SearchMetadataBadge(
+                            label = stringResource(R.string.offline_search_archived_badge),
+                            containerColor = colors.tertiaryContainer,
+                            contentColor = colors.onTertiaryContainer,
+                            borderColor = null,
+                            testTag = "offline_search_group_archived_${group.threadId}",
+                        )
+                    }
                     TextButton(
                         onClick = onOpenThread,
                         modifier =
@@ -698,6 +715,7 @@ internal fun OfflineSearchConversationGroupCard(
             OfflineSearchExpandedGroupMatches(
                 threadId = group.threadId,
                 query = query,
+                groupIsArchived = group.isArchived,
                 expansionState = expansionState,
                 onResultClick = onResultClick,
                 onLoadMoreMatches = onLoadMoreMatches,
@@ -712,6 +730,7 @@ internal fun OfflineSearchConversationGroupCard(
 private fun OfflineSearchExpandedGroupMatches(
     threadId: Long,
     query: String,
+    groupIsArchived: Boolean,
     expansionState: ConversationGroupExpansionState?,
     onResultClick: (MessageMetaRecord) -> Unit,
     onLoadMoreMatches: (() -> Unit)?,
@@ -743,6 +762,7 @@ private fun OfflineSearchExpandedGroupMatches(
                 item = matchedMessage,
                 query = query,
                 category = expansionState.categoriesByMetaId[matchedMessage.messageMetaId],
+                isArchived = groupIsArchived || matchedMessage.messageMetaId in expansionState.archivedMetaIds,
                 onClick = { onResultClick(matchedMessage) },
             )
         }
@@ -816,9 +836,10 @@ internal fun OfflineSearchResultCard(
     query: String,
     category: SmsCategory?,
     onClick: () -> Unit,
+    isArchived: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    val hasBadges = item.simSlot != null || category != null
+    val hasBadges = item.simSlot != null || category != null || isArchived
     OfflineSearchCardShell(
         item = item,
         query = query,
@@ -849,6 +870,15 @@ internal fun OfflineSearchResultCard(
                                 contentColor = colors.onSecondaryContainer,
                                 borderColor = null,
                                 testTag = "offline_search_result_category_${item.messageMetaId}",
+                            )
+                        }
+                        if (isArchived) {
+                            SearchMetadataBadge(
+                                label = stringResource(R.string.offline_search_archived_badge),
+                                containerColor = colors.tertiaryContainer,
+                                contentColor = colors.onTertiaryContainer,
+                                borderColor = null,
+                                testTag = "offline_search_result_archived_${item.messageMetaId}",
                             )
                         }
                     }
@@ -1097,6 +1127,14 @@ internal val SmsCategory.badgeLabelRes: Int
             SmsCategory.SPAM -> R.string.offline_search_category_spam
             SmsCategory.GENERAL -> R.string.offline_search_category_general
             SmsCategory.CUSTOM_FOLDER -> R.string.offline_search_category_custom
+        }
+
+internal val SearchArchiveFilter.labelRes: Int
+    get() =
+        when (this) {
+            SearchArchiveFilter.ALL -> R.string.offline_search_filter_archive_all
+            SearchArchiveFilter.ACTIVE_ONLY -> R.string.offline_search_filter_archive_active
+            SearchArchiveFilter.ARCHIVED_ONLY -> R.string.offline_search_filter_archive_archived
         }
 
 internal val SearchDirectionFilter.labelRes: Int

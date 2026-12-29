@@ -231,6 +231,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 put("starredOnly", filters.starredOnly)
                 put("senderTypeFilter", filters.senderTypeFilter.name)
                 put("directionFilter", filters.directionFilter.name)
+                put("archiveFilter", filters.archiveFilter.name)
                 filters.customFolderName
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
@@ -290,6 +291,7 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 starredOnly = obj.optBoolean("starredOnly", false),
                 senderTypeFilter = obj.optEnumOrDefault("senderTypeFilter", SearchSenderTypeFilter.ANY),
                 directionFilter = obj.optEnumOrDefault("directionFilter", SearchDirectionFilter.ANY),
+                archiveFilter = obj.optEnumOrDefault("archiveFilter", SearchArchiveFilter.ALL),
                 customFolderName = customFolderName,
                 customStartMillis = if (obj.has("customStartMillis")) obj.optLong("customStartMillis") else null,
                 customEndMillis = if (obj.has("customEndMillis")) obj.optLong("customEndMillis") else null,
@@ -364,6 +366,11 @@ private fun collectSavedSearchFilterTokens(
         SearchDirectionFilter.SENT -> tokens += resources.getString(R.string.offline_search_filter_direction_sent)
         SearchDirectionFilter.RECEIVED -> tokens += resources.getString(R.string.offline_search_filter_direction_received)
         SearchDirectionFilter.ANY -> Unit
+    }
+    when (filters.archiveFilter) {
+        SearchArchiveFilter.ACTIVE_ONLY -> tokens += resources.getString(R.string.offline_search_filter_archive_active)
+        SearchArchiveFilter.ARCHIVED_ONLY -> tokens += resources.getString(R.string.offline_search_filter_archive_archived)
+        SearchArchiveFilter.ALL -> Unit
     }
     val normalized = filters.normalizedDestination()
     val customFolder = normalized.normalizedCustomFolderName

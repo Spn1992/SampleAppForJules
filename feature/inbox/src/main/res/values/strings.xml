@@ -510,6 +510,10 @@
     <string name="inbox_feedback_mark_unread_no_inbound">No received messages to mark unread.</string>
     <string name="inbox_feedback_mark_unread_role_required">Set this app as your default SMS app to mark conversations unread.</string>
     <string name="inbox_feedback_mark_unread_failed">Couldn\'t mark conversation unread. Try again.</string>
+    <string name="inbox_menu_archive">Archive</string>
+    <string name="inbox_menu_unarchive">Unarchive</string>
+    <string name="inbox_feedback_conversation_unarchived">Conversation unarchived.</string>
+    <string name="inbox_feedback_archive_failed">Couldn\'t update archive state. Try again.</string>
     <string name="inbox_thread_search_jump_to_date_cd">Jump to date</string>
     <string name="inbox_date_jump_confirm_cta">Jump</string>
     <string name="inbox_date_jump_no_messages">No messages found on or after the selected date.</string>

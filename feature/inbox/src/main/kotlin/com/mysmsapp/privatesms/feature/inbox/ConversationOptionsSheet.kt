@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -289,6 +291,23 @@ private fun ConversationOptionsThreadActionsSection(
             onClick = {
                 onDismiss()
                 onMarkAsUnread()
+            },
+        )
+    }
+    triageActions.onToggleArchive?.let { onToggleArchive ->
+        val (archiveLabelRes, archiveIcon) =
+            if (triageActions.isArchived) {
+                R.string.inbox_menu_unarchive to Icons.Outlined.Unarchive
+            } else {
+                R.string.inbox_menu_archive to Icons.Outlined.Archive
+            }
+        ConversationOptionsActionRow(
+            label = stringResource(archiveLabelRes),
+            icon = archiveIcon,
+            testTag = "conversation_menu_archive",
+            onClick = {
+                onDismiss()
+                onToggleArchive()
             },
         )
     }
