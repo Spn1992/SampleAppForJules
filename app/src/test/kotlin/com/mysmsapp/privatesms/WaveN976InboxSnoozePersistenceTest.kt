@@ -15,7 +15,10 @@ import androidx.compose.ui.test.swipeRight
 import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -463,6 +466,219 @@ class WaveN976InboxSnoozePersistenceTest {
             assertNull(dao.getByThreadKey("thread:505"))
             assertEquals("thread:keep", dao.getByThreadKey("thread:keep")?.threadKey)
         }
+
+    @Test
+    fun `bulk snooze and unmute use constant batched DAO calls instead of per-thread N+1 queries`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val threads = (1..50).map { idx -> sampleThread(threadId = 1000L + idx, sender = "+9198201${idx.toString().padStart(5, '0')}") }
+            val countingMetadataDao = CountingAppMetadataDao(db.appMetadataDao())
+            val countingPrefDao = CountingConversationNotificationPreferenceDao(db.conversationNotificationPreferenceDao())
+
+            snoozeThreadsInDaos(
+                appMetadataDao = countingMetadataDao,
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = countingPrefDao,
+                threads = threads,
+                preset = ChatSnoozePreset.ONE_HOUR,
+                nowMillis = nowMillis,
+            )
+
+            assertEquals(0, countingMetadataDao.upsertValueCalls)
+            assertEquals(0, countingMetadataDao.deleteByKeyCalls)
+            assertEquals(1, countingMetadataDao.getByKeysCalls)
+            assertEquals(1, countingMetadataDao.upsertAllCalls)
+            assertEquals(0, countingPrefDao.singleUpsertCalls)
+            assertEquals(1, countingPrefDao.getByThreadKeysCalls)
+            assertEquals(1, countingPrefDao.upsertAllCalls)
+
+            countingMetadataDao.reset()
+            countingPrefDao.reset()
+
+            clearStaleSnoozeOnUnmuteInDaos(
+                appMetadataDao = countingMetadataDao,
+                conversationNotificationPreferenceDao = countingPrefDao,
+                threads = threads,
+                nowMillis = nowMillis + 5_000L,
+            )
+
+            assertEquals(0, countingMetadataDao.upsertValueCalls)
+            assertEquals(0, countingMetadataDao.deleteByKeyCalls)
+            assertEquals(1, countingMetadataDao.getByKeysCalls)
+            assertEquals(1, countingMetadataDao.deleteByKeysCalls)
+            assertEquals(0, countingPrefDao.singleUpsertCalls)
+            assertEquals(1, countingPrefDao.getByThreadKeysCalls)
+            assertEquals(1, countingPrefDao.upsertAllCalls)
+        }
+
+    @Test
+    fun `bulk snooze preserves createdAtEpochMillis, deduplicates aliased keys, and unmute skips non-muted threads`() =
+        withInMemoryDb { db ->
+            val createdAt = 1_765_400_000_000L
+            val resnoozeAt = 1_765_500_000_000L
+            val unmuteAt = 1_765_505_000_000L
+            val thread1 = sampleThread(threadId = 2001L, sender = "+919820142001")
+            val aliasA = sampleThread(threadId = -1L, sender = "+91 98201-42002").copy(threadKey = "addr:alias_a")
+            val aliasB = sampleThread(threadId = -1L, sender = "+919820142002").copy(threadKey = "addr:alias_b")
+            val unmutedThread = sampleThread(threadId = 2003L, sender = "+919820142003")
+
+            val unmutedPref =
+                ConversationNotificationPreferenceEntity(
+                    threadKey = "thread:2003",
+                    alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                    isMuted = false,
+                    mutedUntilEpochMillis = null,
+                    updatedAtEpochMillis = createdAt,
+                )
+            db.conversationNotificationPreferenceDao().upsert(unmutedPref)
+
+            snoozeThreadsInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = listOf(thread1),
+                preset = ChatSnoozePreset.ONE_HOUR,
+                nowMillis = createdAt,
+            )
+            snoozeThreadsInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = listOf(thread1, aliasA, aliasB),
+                preset = ChatSnoozePreset.THREE_HOURS,
+                nowMillis = resnoozeAt,
+            )
+
+            val resnoozedMeta = db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread1))
+            assertEquals(createdAt, resnoozedMeta?.createdAtEpochMillis)
+            assertEquals(resnoozeAt, resnoozedMeta?.updatedAtEpochMillis)
+
+            clearStaleSnoozeOnUnmuteInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = listOf(thread1, aliasA, aliasB, unmutedThread),
+                nowMillis = unmuteAt,
+            )
+
+            assertEquals(unmutedPref, db.conversationNotificationPreferenceDao().getByThreadKey("thread:2003"))
+            assertEquals(false, db.conversationNotificationPreferenceDao().getByThreadKey("thread:2001")?.isMuted)
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(thread1)))
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(aliasA)))
+        }
+
+    @Test
+    fun `bulk snooze and unmute chunk cleanly over 500 threads`() =
+        withInMemoryDb { db ->
+            val nowMillis = 1_765_500_000_000L
+            val threads =
+                (1..505).map { idx ->
+                    sampleThread(
+                        threadId = 3000L + idx,
+                        sender = "+9198202${idx.toString().padStart(5, '0')}",
+                    )
+                }
+
+            snoozeThreadsInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                threadTriageStateDao = db.threadTriageStateDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+                preset = ChatSnoozePreset.ONE_HOUR,
+                nowMillis = nowMillis,
+            )
+
+            assertTrue(db.threadTriageStateDao().getByThreadKey("thread:3001")?.isMuted == true)
+            assertTrue(db.threadTriageStateDao().getByThreadKey("thread:3505")?.isMuted == true)
+            assertEquals(true, db.conversationNotificationPreferenceDao().getByThreadKey("thread:3505")?.isMuted)
+
+            clearStaleSnoozeOnUnmuteInDaos(
+                appMetadataDao = db.appMetadataDao(),
+                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                threads = threads,
+                nowMillis = nowMillis + 5_000L,
+            )
+
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(threads.first())))
+            assertNull(db.appMetadataDao().getByKey(resolveInboxSnoozeMetadataKey(threads.last())))
+            assertEquals(false, db.conversationNotificationPreferenceDao().getByThreadKey("thread:3001")?.isMuted)
+            assertEquals(false, db.conversationNotificationPreferenceDao().getByThreadKey("thread:3505")?.isMuted)
+        }
+
+    private class CountingAppMetadataDao(
+        private val delegate: AppMetadataDao,
+    ) : AppMetadataDao by delegate {
+        var getByKeysCalls: Int = 0
+        var upsertValueCalls: Int = 0
+        var upsertAllCalls: Int = 0
+        var deleteByKeyCalls: Int = 0
+        var deleteByKeysCalls: Int = 0
+
+        override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+            getByKeysCalls += 1
+            return delegate.getByKeys(keys)
+        }
+
+        override suspend fun upsertValue(
+            key: String,
+            value: String,
+            nowMillis: Long,
+        ) {
+            upsertValueCalls += 1
+            delegate.upsertValue(key, value, nowMillis)
+        }
+
+        override suspend fun upsertAll(entities: List<AppMetadataEntity>) {
+            upsertAllCalls += 1
+            delegate.upsertAll(entities)
+        }
+
+        override suspend fun deleteByKey(key: String) {
+            deleteByKeyCalls += 1
+            delegate.deleteByKey(key)
+        }
+
+        override suspend fun deleteByKeys(keys: List<String>) {
+            deleteByKeysCalls += 1
+            delegate.deleteByKeys(keys)
+        }
+
+        fun reset() {
+            getByKeysCalls = 0
+            upsertValueCalls = 0
+            upsertAllCalls = 0
+            deleteByKeyCalls = 0
+            deleteByKeysCalls = 0
+        }
+    }
+
+    private class CountingConversationNotificationPreferenceDao(
+        private val delegate: ConversationNotificationPreferenceDao,
+    ) : ConversationNotificationPreferenceDao by delegate {
+        var getByThreadKeysCalls: Int = 0
+        var singleUpsertCalls: Int = 0
+        var upsertAllCalls: Int = 0
+
+        override suspend fun getByThreadKeys(threadKeys: List<String>): List<ConversationNotificationPreferenceEntity> {
+            getByThreadKeysCalls += 1
+            return delegate.getByThreadKeys(threadKeys)
+        }
+
+        override suspend fun upsert(entity: ConversationNotificationPreferenceEntity) {
+            singleUpsertCalls += 1
+            delegate.upsert(entity)
+        }
+
+        override suspend fun upsertAll(entities: List<ConversationNotificationPreferenceEntity>) {
+            upsertAllCalls += 1
+            delegate.upsertAll(entities)
+        }
+
+        fun reset() {
+            getByThreadKeysCalls = 0
+            singleUpsertCalls = 0
+            upsertAllCalls = 0
+        }
+    }
 
     private suspend fun snoozeInTx(
         db: PrivateSmsDatabase,

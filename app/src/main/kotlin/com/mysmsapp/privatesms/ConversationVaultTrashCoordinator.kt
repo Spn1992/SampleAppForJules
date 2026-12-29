@@ -305,7 +305,7 @@ private val REPLY_DRAFT_METADATA_PREFIXES =
         "reply_draft_attachments:",
     )
 
-private fun buildReplyDraftMetadataKeys(conversations: Collection<Pair<Long?, String?>>): List<String> {
+internal fun buildReplyDraftMetadataKeys(conversations: Collection<Pair<Long?, String?>>): List<String> {
     val keys = LinkedHashSet<String>()
     for ((threadId, senderAddress) in conversations) {
         val validThreadId = threadId?.takeIf { it > 0L }

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.NotificationsActive
@@ -969,6 +970,7 @@ internal data class InboxThreadMenuActions(
     val onToggleMute: () -> Unit = {},
     val onSnooze: () -> Unit = {},
     val onMoveTo: () -> Unit = {},
+    val onDiscardDraft: () -> Unit = {},
     val onLockToVault: () -> Unit = {},
     val onMoveToTrash: () -> Unit = {},
 )
@@ -1163,6 +1165,23 @@ internal fun InboxThreadOverflowMenu(
                 },
                 modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "move_to")),
             )
+            if (thread.hasDraft) {
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(R.string.inbox_action_discard_draft)) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteSweep,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        actions.onDiscardDraft()
+                    },
+                    modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "discard_draft")),
+                )
+            }
             DropdownMenuItem(
                 text = { Text(text = stringResource(R.string.inbox_action_lock_to_vault)) },
                 leadingIcon = {
