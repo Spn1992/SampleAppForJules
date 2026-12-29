@@ -3121,6 +3121,10 @@ sealed interface PassbookCsvExportFeedback {
     data object PdfOpenFileError : PassbookCsvExportFeedback
 
     data object PdfFailed : PassbookCsvExportFeedback
+
+    data object EmptySelection : PassbookCsvExportFeedback
+
+    data object PickerUnavailable : PassbookCsvExportFeedback
 }
 
 data class PassbookUiState(
@@ -7963,6 +7967,18 @@ class PassbookViewModel(
         _uiState.update { it.copy(csvExportFeedbackMessage = null, csvExportFeedback = null) }
     }
 
+    fun reportCsvExportPickerUnavailable() {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        _uiState.update {
+            it.copy(
+                isExportingCsv = false,
+                activeExportFormat = null,
+                csvExportFeedbackMessage = "No file picker app is available on this device.",
+                csvExportFeedback = PassbookCsvExportFeedback.PickerUnavailable,
+            )
+        }
+    }
+
     private fun currentFullSettledExportCacheKey(): FullSettledExportCacheKey =
         FullSettledExportCacheKey(
             ledgerRevision = exportLedgerRevision.get(),
@@ -8705,6 +8721,9 @@ class PassbookViewModel(
                         if (isFinanceCurrentlyLocked()) {
                             return@withContext EXPORT_ABORTED_LOCKED
                         }
+                        if (transactions.isEmpty()) {
+                            return@withContext EXPORT_EMPTY_SELECTION
+                        }
                         val output = openOutputStream() ?: return@withContext null
                         output.use { stream ->
                             writeExportStream(
@@ -8790,6 +8809,16 @@ class PassbookViewModel(
         when (exportedCount) {
             EXPORT_ABORTED_LOCKED -> {
                 _uiState.update { it.copy(isExportingCsv = false, activeExportFormat = null) }
+            }
+            EXPORT_EMPTY_SELECTION -> {
+                _uiState.update {
+                    it.copy(
+                        isExportingCsv = false,
+                        activeExportFormat = null,
+                        csvExportFeedbackMessage = "No settled transactions match the selected export scope.",
+                        csvExportFeedback = PassbookCsvExportFeedback.EmptySelection,
+                    )
+                }
             }
             null -> {
                 _uiState.update {
@@ -9133,6 +9162,7 @@ class PassbookViewModel(
         internal const val RECURRING_CADENCE_LOOKBACK_MONTHS: Long = 25L
         internal const val CREDIT_CARD_CYCLE_LOOKBACK_MONTHS: Long = 2L
         private const val EXPORT_ABORTED_LOCKED: Int = -1
+        private const val EXPORT_EMPTY_SELECTION: Int = -2
         internal const val FULL_SETTLED_EXPORT_CACHE_TTL_NANOS: Long = 120_000_000_000L
     }
 }

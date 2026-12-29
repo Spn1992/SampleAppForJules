@@ -210,6 +210,7 @@ fun PassbookScreen(
     onConfirmExportToStream: ((PassbookCsvExportScope, PassbookExportFormat, () -> OutputStream?) -> Unit)? = null,
     onRetryLoad: () -> Unit = {},
     onDismissCsvExportFeedback: (() -> Unit)? = null,
+    onReportCsvExportPickerUnavailable: (() -> Unit)? = null,
     onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)? = null,
     onSaveBudget: ((PassbookExpenseCategory?, Long, Boolean) -> Unit)? = null,
     onClearBudget: ((PassbookExpenseCategory?, Boolean) -> Unit)? = null,
@@ -850,8 +851,17 @@ fun PassbookScreen(
         }
     }
     var showLocalExportDialog by remember { mutableStateOf(false) }
-    var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
-    var pendingExportFormat by remember { mutableStateOf<PassbookExportFormat?>(null) }
+    var pendingCsvScopeName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExportFormatName by rememberSaveable { mutableStateOf<String?>(null) }
+    var localCsvExportFeedbackKey by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.isFinanceLocked) {
+        if (state.isFinanceLocked) {
+            showLocalExportDialog = false
+            pendingCsvScopeName = null
+            pendingExportFormatName = null
+            localCsvExportFeedbackKey = null
+        }
+    }
     var showCustomRangeDialog by remember { mutableStateOf(false) }
     var showAmountFilterDialog by remember { mutableStateOf(false) }
     var localFinancialMonthStartDay by remember(state.financialMonthStartDay) { mutableStateOf<Int?>(null) }
@@ -1379,21 +1389,47 @@ fun PassbookScreen(
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
+    val reportPickerUnavailable: () -> Unit = {
+        pendingCsvScopeName = null
+        pendingExportFormatName = null
+        if (!state.isFinanceLocked) {
+            if (onReportCsvExportPickerUnavailable != null) {
+                onReportCsvExportPickerUnavailable()
+            } else {
+                localCsvExportFeedbackKey = LOCAL_CSV_EXPORT_FEEDBACK_PICKER_UNAVAILABLE
+            }
+        }
+    }
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = CreatePassbookExportDocumentContract(),
         ) { targetUri: Uri? ->
-            val scope = pendingCsvScope
-            val format = pendingExportFormat ?: PassbookExportFormat.CSV
-            pendingCsvScope = null
-            pendingExportFormat = null
-            if (targetUri != null && scope != null) {
-                val opener: () -> OutputStream? = {
-                    runSuspendCatching {
-                        context.contentResolver.openOutputStream(targetUri)
-                    }.getOrNull()
+            val scope =
+                pendingCsvScopeName?.let { savedName ->
+                    runCatching { PassbookCsvExportScope.valueOf(savedName) }.getOrNull()
                 }
-                onConfirmExportToStream?.invoke(scope, format, opener)
+            val format =
+                pendingExportFormatName?.let { savedName ->
+                    runCatching { PassbookExportFormat.valueOf(savedName) }.getOrNull()
+                } ?: PassbookExportFormat.CSV
+            pendingCsvScopeName = null
+            pendingExportFormatName = null
+            if (targetUri != null && !state.isFinanceLocked) {
+                if (scope != null) {
+                    val opener: () -> OutputStream? = {
+                        runSuspendCatching {
+                            context.contentResolver.openOutputStream(targetUri)
+                        }.getOrNull()
+                    }
+                    onConfirmExportToStream?.invoke(scope, format, opener)
+                } else {
+                    localCsvExportFeedbackKey =
+                        if (format == PassbookExportFormat.PDF) {
+                            LOCAL_CSV_EXPORT_FEEDBACK_PDF_FAILED
+                        } else {
+                            LOCAL_CSV_EXPORT_FEEDBACK_FAILED
+                        }
+                }
             }
         }
     val openCsvImportDocumentLauncher =
@@ -1449,8 +1485,10 @@ fun PassbookScreen(
         }
     val resolvedLoadErrorMessage =
         state.loadErrorMessageRes?.let { stringResource(it) } ?: state.loadErrorMessage
+    val effectiveCsvExportFeedback =
+        state.csvExportFeedback ?: resolveLocalCsvExportFeedback(localCsvExportFeedbackKey)
     val resolvedCsvFeedback =
-        when (val feedback = state.csvExportFeedback) {
+        when (val feedback = effectiveCsvExportFeedback) {
             is PassbookCsvExportFeedback.Success ->
                 pluralStringResource(
                     if (feedback.format == PassbookExportFormat.PDF) {
@@ -1470,6 +1508,10 @@ fun PassbookScreen(
                 stringResource(R.string.passbook_pdf_export_open_error)
             PassbookCsvExportFeedback.PdfFailed ->
                 stringResource(R.string.passbook_pdf_export_failed)
+            PassbookCsvExportFeedback.EmptySelection ->
+                stringResource(R.string.passbook_export_empty_selection_error)
+            PassbookCsvExportFeedback.PickerUnavailable ->
+                stringResource(R.string.passbook_picker_unavailable_error)
             null -> state.csvExportFeedbackMessage
         }
     val effectiveCsvFeedback = resolvedCsvFeedback
@@ -1836,50 +1878,26 @@ fun PassbookScreen(
                                     )
                                 },
                                 csvExportFeedbackBanner = {
-                                    Surface(
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                                .testTag("passbook_csv_export_feedback"),
-                                    ) {
-                                        Row(
-                                            modifier =
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = checkNotNull(effectiveCsvFeedback),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier =
-                                                    Modifier
-                                                        .weight(1f)
-                                                        .semantics { liveRegion = LiveRegionMode.Polite },
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    onDismissCsvExportFeedback?.invoke()
-                                                },
-                                                modifier =
-                                                    Modifier
-                                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                                        .testTag("passbook_csv_export_feedback_dismiss"),
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = stringResource(R.string.passbook_dismiss),
-                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
+                                    PassbookCsvExportFeedbackBanner(
+                                        feedback = effectiveCsvExportFeedback,
+                                        message = checkNotNull(effectiveCsvFeedback),
+                                        isFinanceLocked = state.isFinanceLocked,
+                                        onDismiss = {
+                                            localCsvExportFeedbackKey = null
+                                            onDismissCsvExportFeedback?.invoke()
+                                        },
+                                        onRetry = {
+                                            if (!state.isFinanceLocked) {
+                                                localCsvExportFeedbackKey = null
+                                                onDismissCsvExportFeedback?.invoke()
+                                                if (onRequestExportCsv != null) {
+                                                    onRequestExportCsv()
+                                                } else {
+                                                    showLocalExportDialog = true
+                                                }
                                             }
-                                        }
-                                    }
+                                        },
+                                    )
                                 },
                                 tabBar = {
                                     PassbookTabBar(
@@ -2209,10 +2227,12 @@ fun PassbookScreen(
                                         }
                                     },
                                 onExportCsvClick = {
-                                    if (onRequestExportCsv != null) {
-                                        onRequestExportCsv()
-                                    } else {
-                                        showLocalExportDialog = true
+                                    if (!state.isFinanceLocked) {
+                                        if (onRequestExportCsv != null) {
+                                            onRequestExportCsv()
+                                        } else {
+                                            showLocalExportDialog = true
+                                        }
                                     }
                                 },
                                 isSelectionMode = effectiveIsSelectionMode,
@@ -2727,80 +2747,74 @@ fun PassbookScreen(
             )
         }
 
-        if (state.csvImportState.isSheetVisible && !state.isFinanceLocked) {
-            PassbookCsvImportSheet(
-                uiState = state.csvImportState,
-                hideBalances = hideBalances,
-                onDismiss = { onDismissCsvImportSheet?.invoke() },
-                onPickCsvFile = {
-                    if (!state.isFinanceLocked) {
-                        openCsvImportDocumentLauncher.launch(
-                            arrayOf(
-                                "text/csv",
-                                "text/comma-separated-values",
-                                "text/plain",
-                                "application/x-ofx",
-                                "application/vnd.intu.qfx",
-                                "application/qif",
-                                "application/x-qif",
-                                "application/xml",
-                                "text/xml",
-                                "application/octet-stream",
-                                "*/*",
-                            ),
-                        )
-                    }
-                },
-                onDownloadTemplate = {
-                    if (!state.isFinanceLocked) {
-                        createCsvTemplateLauncher.launch("privatesms-passbook-template.csv")
-                    }
-                },
-                onUpdateMapping = { mapping -> onUpdateCsvColumnMapping?.invoke(mapping) },
-                onProceedToPreview = { onProceedToCsvImportPreview?.invoke() },
-                onReturnToMapping = { onReturnToCsvColumnMapping?.invoke() },
-                onToggleDuplicateInclusion = { lineNumber, include ->
-                    onToggleCsvDuplicateInclusion?.invoke(lineNumber, include)
-                },
-                onConfirmCommit = { onConfirmCsvImportCommit?.invoke() },
-                onUndoBatch = { batchId -> onUndoCsvImportBatch?.invoke(batchId) },
-                onExportErrorReport = {
-                    if (!state.isFinanceLocked) {
-                        createCsvErrorReportLauncher.launch("privatesms-passbook-import-errors.csv")
-                    }
-                },
-                onDismissFeedback = { onDismissCsvImportFeedback?.invoke() },
-            )
-        }
-
-        if (showExportCsvDialog && !state.isFinanceLocked) {
-            PassbookCsvExportDialog(
-                filteredCount = state.filteredSettledActivityCount,
-                fullSettledCount = state.fullSettledExportCount ?: summary.settledActivity.size,
-                onDismiss = {
-                    showLocalExportDialog = false
-                    onDismissExportCsvDialog?.invoke()
-                },
-                onConfirm = { scope, format ->
-                    showLocalExportDialog = false
-                    onDismissExportCsvDialog?.invoke()
-                    pendingCsvScope = scope
-                    pendingExportFormat = format
+        PassbookExportAndImportModals(
+            state = state,
+            hideBalances = hideBalances,
+            showExportCsvDialog = showExportCsvDialog,
+            fullSettledCount = state.fullSettledExportCount ?: summary.settledActivity.size,
+            onDismissCsvImportSheet = onDismissCsvImportSheet,
+            onPickCsvFile = {
+                launchSafPickerWithGuard(
+                    isFinanceLocked = state.isFinanceLocked,
+                    onFailure = reportPickerUnavailable,
+                ) {
+                    openCsvImportDocumentLauncher.launch(PASSBOOK_IMPORT_MIME_TYPES)
+                }
+            },
+            onDownloadTemplate = {
+                launchSafPickerWithGuard(
+                    isFinanceLocked = state.isFinanceLocked,
+                    onFailure = reportPickerUnavailable,
+                ) {
+                    createCsvTemplateLauncher.launch("privatesms-passbook-template.csv")
+                }
+            },
+            onUpdateCsvColumnMapping = onUpdateCsvColumnMapping,
+            onProceedToCsvImportPreview = onProceedToCsvImportPreview,
+            onReturnToCsvColumnMapping = onReturnToCsvColumnMapping,
+            onToggleCsvDuplicateInclusion = onToggleCsvDuplicateInclusion,
+            onConfirmCsvImportCommit = onConfirmCsvImportCommit,
+            onUndoCsvImportBatch = onUndoCsvImportBatch,
+            onExportErrorReport = {
+                launchSafPickerWithGuard(
+                    isFinanceLocked = state.isFinanceLocked,
+                    onFailure = reportPickerUnavailable,
+                ) {
+                    createCsvErrorReportLauncher.launch("privatesms-passbook-import-errors.csv")
+                }
+            },
+            onDismissCsvImportFeedback = onDismissCsvImportFeedback,
+            onDismissExportDialog = {
+                showLocalExportDialog = false
+                onDismissExportCsvDialog?.invoke()
+            },
+            onConfirmExport = { scope, format ->
+                showLocalExportDialog = false
+                onDismissExportCsvDialog?.invoke()
+                if (!state.isFinanceLocked) {
+                    localCsvExportFeedbackKey = null
+                    pendingCsvScopeName = scope.name
+                    pendingExportFormatName = format.name
                     val fileName =
                         buildPassbookExportFileName(
                             format = format,
                             scope = scope,
                             periodLabel = resolveExportPeriodLabel(state),
                         )
-                    createCsvDocumentLauncher.launch(
-                        CreatePassbookExportDocumentRequest(
-                            format = format,
-                            fileName = fileName,
-                        ),
-                    )
-                },
-            )
-        }
+                    launchSafPickerWithGuard(
+                        isFinanceLocked = state.isFinanceLocked,
+                        onFailure = reportPickerUnavailable,
+                    ) {
+                        createCsvDocumentLauncher.launch(
+                            CreatePassbookExportDocumentRequest(
+                                format = format,
+                                fileName = fileName,
+                            ),
+                        )
+                    }
+                }
+            },
+        )
 
         if (showManualCashEditor && !state.isFinanceLocked) {
             val editingInitialCategoryKey =
@@ -7326,15 +7340,201 @@ private fun SingleSelectChipGroupScope.CategoryOptionChip(
     )
 }
 
+private const val LOCAL_CSV_EXPORT_FEEDBACK_PICKER_UNAVAILABLE = "picker_unavailable"
+private const val LOCAL_CSV_EXPORT_FEEDBACK_FAILED = "failed"
+private const val LOCAL_CSV_EXPORT_FEEDBACK_PDF_FAILED = "pdf_failed"
+
+private val PASSBOOK_IMPORT_MIME_TYPES =
+    arrayOf(
+        "text/csv",
+        "text/comma-separated-values",
+        "text/plain",
+        "application/x-ofx",
+        "application/vnd.intu.qfx",
+        "application/qif",
+        "application/x-qif",
+        "application/xml",
+        "text/xml",
+        "application/octet-stream",
+        "*/*",
+    )
+
+private inline fun launchSafPickerWithGuard(
+    isFinanceLocked: Boolean,
+    onFailure: () -> Unit,
+    launchBlock: () -> Unit,
+) {
+    if (!isFinanceLocked) {
+        runCatching(launchBlock).onFailure { onFailure() }
+    }
+}
+
+private fun resolveLocalCsvExportFeedback(key: String?): PassbookCsvExportFeedback? =
+    when (key) {
+        LOCAL_CSV_EXPORT_FEEDBACK_PICKER_UNAVAILABLE -> PassbookCsvExportFeedback.PickerUnavailable
+        LOCAL_CSV_EXPORT_FEEDBACK_FAILED -> PassbookCsvExportFeedback.Failed
+        LOCAL_CSV_EXPORT_FEEDBACK_PDF_FAILED -> PassbookCsvExportFeedback.PdfFailed
+        else -> null
+    }
+
 @Composable
-private fun PassbookCsvExportDialog(
+private fun PassbookCsvExportFeedbackBanner(
+    feedback: PassbookCsvExportFeedback?,
+    message: String,
+    isFinanceLocked: Boolean,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val isErrorFeedback =
+        when (feedback) {
+            PassbookCsvExportFeedback.OpenFileError,
+            PassbookCsvExportFeedback.Failed,
+            PassbookCsvExportFeedback.PdfOpenFileError,
+            PassbookCsvExportFeedback.PdfFailed,
+            PassbookCsvExportFeedback.PickerUnavailable,
+            PassbookCsvExportFeedback.EmptySelection,
+            -> true
+            is PassbookCsvExportFeedback.Success,
+            null,
+            -> false
+        }
+    val feedbackSeverity =
+        if (isErrorFeedback) {
+            AccessibleStatusBannerSeverity.Error
+        } else {
+            AccessibleStatusBannerSeverity.Info
+        }
+    val dismissTint =
+        if (isErrorFeedback) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    AccessibleStatusBanner(
+        message = message,
+        severity = feedbackSeverity,
+        leadingIcon = if (isErrorFeedback) Icons.Outlined.ErrorOutline else null,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .testTag("passbook_csv_export_feedback"),
+        trailingContent = {
+            IconButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("passbook_csv_export_feedback_dismiss"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = stringResource(R.string.passbook_dismiss),
+                    tint = dismissTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+        actionsContent =
+            if (isErrorFeedback && !isFinanceLocked) {
+                {
+                    TextButton(
+                        onClick = onRetry,
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("passbook_csv_export_feedback_retry"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.passbook_retry),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookExportAndImportModals(
+    state: PassbookUiState,
+    hideBalances: Boolean,
+    showExportCsvDialog: Boolean,
+    fullSettledCount: Int,
+    onDismissCsvImportSheet: (() -> Unit)?,
+    onPickCsvFile: () -> Unit,
+    onDownloadTemplate: () -> Unit,
+    onUpdateCsvColumnMapping: ((CsvColumnMapping) -> Unit)?,
+    onProceedToCsvImportPreview: (() -> Unit)?,
+    onReturnToCsvColumnMapping: (() -> Unit)?,
+    onToggleCsvDuplicateInclusion: ((Int, Boolean) -> Unit)?,
+    onConfirmCsvImportCommit: (() -> Unit)?,
+    onUndoCsvImportBatch: ((String) -> Unit)?,
+    onExportErrorReport: () -> Unit,
+    onDismissCsvImportFeedback: (() -> Unit)?,
+    onDismissExportDialog: () -> Unit,
+    onConfirmExport: (PassbookCsvExportScope, PassbookExportFormat) -> Unit,
+) {
+    if (state.csvImportState.isSheetVisible && !state.isFinanceLocked) {
+        PassbookCsvImportSheet(
+            uiState = state.csvImportState,
+            hideBalances = hideBalances,
+            onDismiss = { onDismissCsvImportSheet?.invoke() },
+            onPickCsvFile = onPickCsvFile,
+            onDownloadTemplate = onDownloadTemplate,
+            onUpdateMapping = { mapping -> onUpdateCsvColumnMapping?.invoke(mapping) },
+            onProceedToPreview = { onProceedToCsvImportPreview?.invoke() },
+            onReturnToMapping = { onReturnToCsvColumnMapping?.invoke() },
+            onToggleDuplicateInclusion = { lineNumber, include ->
+                onToggleCsvDuplicateInclusion?.invoke(lineNumber, include)
+            },
+            onConfirmCommit = { onConfirmCsvImportCommit?.invoke() },
+            onUndoBatch = { batchId -> onUndoCsvImportBatch?.invoke(batchId) },
+            onExportErrorReport = onExportErrorReport,
+            onDismissFeedback = { onDismissCsvImportFeedback?.invoke() },
+        )
+    }
+
+    if (showExportCsvDialog && !state.isFinanceLocked) {
+        PassbookCsvExportDialog(
+            filteredCount = state.filteredSettledActivityCount,
+            fullSettledCount = fullSettledCount,
+            onDismiss = onDismissExportDialog,
+            onConfirm = onConfirmExport,
+        )
+    }
+}
+
+@Composable
+internal fun PassbookCsvExportDialog(
     filteredCount: Int,
     fullSettledCount: Int,
     onDismiss: () -> Unit,
     onConfirm: (PassbookCsvExportScope, PassbookExportFormat) -> Unit,
 ) {
-    var selectedScope by remember { mutableStateOf(PassbookCsvExportScope.ACTIVE_FILTERED) }
+    val shouldDefaultToFullSettled = filteredCount == 0 && fullSettledCount > 0
+    var selectedScope by remember(shouldDefaultToFullSettled) {
+        mutableStateOf(
+            if (shouldDefaultToFullSettled) {
+                PassbookCsvExportScope.FULL_SETTLED
+            } else {
+                PassbookCsvExportScope.ACTIVE_FILTERED
+            },
+        )
+    }
     var selectedFormat by remember { mutableStateOf(PassbookExportFormat.CSV) }
+    val selectedCount =
+        when (selectedScope) {
+            PassbookCsvExportScope.ACTIVE_FILTERED -> filteredCount
+            PassbookCsvExportScope.FULL_SETTLED -> fullSettledCount
+        }
     val isPdf = selectedFormat == PassbookExportFormat.PDF
     DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_export_dialog_title),
@@ -7346,6 +7546,7 @@ private fun PassbookCsvExportDialog(
         cancelLabel = stringResource(R.string.passbook_cancel),
         onConfirm = { onConfirm(selectedScope, selectedFormat) },
         onDismiss = onDismiss,
+        confirmEnabled = selectedCount > 0,
         dialogTestTag = "passbook_export_csv_dialog",
         confirmTestTag = "passbook_export_csv_confirm_btn",
         extraContent = {
@@ -7415,6 +7616,14 @@ private fun PassbookCsvExportDialog(
                             onClick = { selectedScope = scope },
                         )
                     }
+                }
+                if (selectedCount == 0) {
+                    Text(
+                        text = stringResource(R.string.passbook_export_empty_scope_helper),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("passbook_export_empty_scope_helper"),
+                    )
                 }
             }
         },

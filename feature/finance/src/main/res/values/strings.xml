@@ -116,6 +116,7 @@
     <string name="passbook_export_scope_filtered_cd">Active filtered view, %1$d transactions</string>
     <string name="passbook_export_scope_full_cd">All settled transactions, %1$d transactions</string>
     <string name="passbook_export_pdf_confirm">Export unencrypted PDF</string>
+    <string name="passbook_export_empty_scope_helper">No settled transactions are available for this selection. Choose another scope or clear filters.</string>
     <string name="passbook_cancel">Cancel</string>
     <string name="passbook_spend_breakdown_prefix">Spend breakdown: </string>
     <string name="passbook_budget_set_cta">Set budget</string>
@@ -252,6 +253,8 @@
         <item quantity="other">Exported %1$d settled transactions to unencrypted PDF statement (%2$s).</item>
     </plurals>
     <string name="passbook_pdf_export_failed">PDF statement export failed</string>
+    <string name="passbook_export_empty_selection_error">No settled transactions match the selected export scope.</string>
+    <string name="passbook_picker_unavailable_error">No file picker app is available on this device. Install or enable a file manager and try again.</string>
     <string name="passbook_error_load">Could not load passbook transactions. Tap Retry to try again.</string>
     <string name="passbook_subtitle_transfer_to">%1$s ··%2$s to ··%3$s</string>
     <string name="passbook_subtitle_excluded_from_spend">%1$s ··%2$s · Excluded from spend</string>
