@@ -302,14 +302,19 @@ class ConversationReplySemanticsTest {
         composeRule.onAllNodesWithText("AK").assertCountEquals(0)
         composeRule.onAllNodesWithText("PN").assertCountEquals(0)
 
-        val rowChildren = composeRule.onNodeWithTag("group_participant_row_0").fetchSemanticsNode().children
+        val unmergedRowChildren =
+            composeRule
+                .onNodeWithTag("group_participant_row_0", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .children
         val hiddenAvatar =
-            rowChildren.firstOrNull { child ->
+            unmergedRowChildren.firstOrNull { child ->
                 SemanticsProperties.HideFromAccessibility in child.config
             }
         assertTrue("Expected hidden decorative initials node in group_participant_row_0", hiddenAvatar != null)
         assertNull(hiddenAvatar?.config?.getOrNull(SemanticsProperties.Text))
 
+        val rowChildren = composeRule.onNodeWithTag("group_participant_row_0").fetchSemanticsNode().children
         val mergedLabelsNode =
             rowChildren.firstOrNull { child ->
                 child.config.getOrNull(SemanticsProperties.Text)?.map { it.text } ==
