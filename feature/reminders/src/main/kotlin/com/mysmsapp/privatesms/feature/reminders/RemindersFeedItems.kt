@@ -64,6 +64,19 @@ internal class RemindersFeedSlots(
     val filteredEmptyState: @Composable LazyItemScope.() -> Unit,
 )
 
+internal data class RemindersCalendarFeedConfig(
+    val feedConfig: RemindersFeedConfig,
+    val calendarMonth: RemindersCalendarMonth,
+    val suggestedIds: Set<String>,
+)
+
+internal class RemindersCalendarFeedSlots(
+    val feedSlots: RemindersFeedSlots,
+    val calendarCard: @Composable LazyItemScope.() -> Unit,
+    val agendaHeader: @Composable LazyItemScope.() -> Unit,
+    val emptyAgendaCard: @Composable LazyItemScope.() -> Unit,
+)
+
 internal fun LazyListScope.remindersFeedItems(
     config: RemindersFeedConfig,
     slots: RemindersFeedSlots,
@@ -71,6 +84,88 @@ internal fun LazyListScope.remindersFeedItems(
     remindersBannerAndAttentionItems(config = config, slots = slots)
     remindersActiveAndCompletedItems(config = config, slots = slots)
     remindersStatePlaceholderItems(config = config, slots = slots)
+}
+
+internal fun LazyListScope.remindersCalendarFeedItems(
+    config: RemindersCalendarFeedConfig,
+    slots: RemindersCalendarFeedSlots,
+) {
+    val feedConfig = config.feedConfig
+    val feedSlots = slots.feedSlots
+    remindersBannerAndAttentionItems(config = feedConfig, slots = feedSlots)
+    remindersAutoPaySection(
+        showLockedNotice = feedConfig.showLockedAutoPayNotice,
+        visibleAutoPay = feedConfig.visibleAutoPay,
+        onOpenSourceSms = feedSlots.onOpenSourceSms,
+        lockedConfig = feedSlots.autoPayLockedConfig,
+        noticeCardContent = feedSlots.autoPayNoticeCard,
+    )
+    if (feedConfig.isLoading) {
+        item(
+            key = "reminders_loading_state",
+            contentType = RemindersListContentType.LOADING_STATE,
+            content = feedSlots.loadingState,
+        )
+        return
+    }
+    if (feedConfig.showFullErrorState) {
+        item(
+            key = "reminders_error_state",
+            contentType = RemindersListContentType.ERROR_STATE,
+            content = feedSlots.fullErrorState,
+        )
+        return
+    }
+    item(
+        key = "reminders_calendar_card",
+        contentType = RemindersCalendarListContentType.CALENDAR_CARD,
+        content = slots.calendarCard,
+    )
+    item(
+        key = "reminders_calendar_agenda_header",
+        contentType = RemindersCalendarListContentType.CALENDAR_AGENDA_HEADER,
+        content = slots.agendaHeader,
+    )
+    remindersCalendarAgendaItems(config = config, slots = slots)
+}
+
+private fun LazyListScope.remindersCalendarAgendaItems(
+    config: RemindersCalendarFeedConfig,
+    slots: RemindersCalendarFeedSlots,
+) {
+    val feedSlots = slots.feedSlots
+    val agendaReminders = config.calendarMonth.agendaReminders
+    if (agendaReminders.isEmpty()) {
+        item(
+            key = "reminders_calendar_empty_agenda",
+            contentType = RemindersCalendarListContentType.CALENDAR_AGENDA_EMPTY,
+            content = slots.emptyAgendaCard,
+        )
+        return
+    }
+    items(
+        items = agendaReminders,
+        key = { reminder ->
+            when {
+                reminder.reminderId in config.suggestedIds -> "calendar_suggested_${reminder.reminderId}"
+                reminder.isCompleted -> "calendar_completed_${reminder.reminderId}"
+                else -> "calendar_reminder_${reminder.reminderId}"
+            }
+        },
+        contentType = { reminder ->
+            when {
+                reminder.reminderId in config.suggestedIds -> RemindersListContentType.SUGGESTED_REMINDER_CARD
+                reminder.isCompleted -> RemindersListContentType.COMPLETED_REMINDER_CARD
+                else -> RemindersListContentType.ACTIVE_REMINDER_CARD
+            }
+        },
+    ) { reminder ->
+        when {
+            reminder.reminderId in config.suggestedIds -> feedSlots.suggestedReminderCard(this, reminder)
+            reminder.isCompleted -> feedSlots.completedReminderCard(this, reminder)
+            else -> feedSlots.activeReminderCard(this, reminder)
+        }
+    }
 }
 
 private fun LazyListScope.remindersBannerAndAttentionItems(
