@@ -111,6 +111,8 @@ private data class AllocatedAccountLink(
     val isOverAllocated: Boolean,
 )
 
+private typealias SavingsGoalTagIndex = Map<String, Map<String, List<FinancialTransaction>>>
+
 /**
  * Pure-Kotlin savings goal progress, linked-source allocation, and monthly pace calculator.
  */
@@ -175,6 +177,12 @@ object PassbookSavingsGoalCalculator {
                 manualAccounts = manualAccounts,
                 smsAccountCurrencies = smsAccountCurrencies,
             )
+        val tagIndex =
+            buildSavingsGoalTagIndex(
+                links = goalLinks,
+                transactions = transactions,
+                transactionAnnotations = transactionAnnotations,
+            )
         return evaluateGoalInternal(
             goal = goal,
             contributions = contributions,
@@ -182,8 +190,7 @@ object PassbookSavingsGoalCalculator {
             allocationsByLinkId = allocationsByLinkId,
             smsAccountsById = smsAccounts.associateBy { it.accountId },
             manualAccountsById = manualAccounts.associateBy { it.accountId },
-            transactions = transactions,
-            transactionAnnotations = transactionAnnotations,
+            tagIndex = tagIndex,
             accountNicknames = accountNicknames,
             referenceTimeMillis = referenceTimeMillis,
             zoneId = zoneId,
@@ -217,6 +224,12 @@ object PassbookSavingsGoalCalculator {
                 manualAccounts = manualAccounts,
                 smsAccountCurrencies = smsAccountCurrencies,
             )
+        val tagIndex =
+            buildSavingsGoalTagIndex(
+                links = links,
+                transactions = transactions,
+                transactionAnnotations = transactionAnnotations,
+            )
         return goals
             .sortedWith(
                 compareBy<PassbookSavingsGoal> { it.isArchived }
@@ -230,8 +243,7 @@ object PassbookSavingsGoalCalculator {
                     allocationsByLinkId = allocationsByLinkId,
                     smsAccountsById = smsAccountsById,
                     manualAccountsById = manualAccountsById,
-                    transactions = transactions,
-                    transactionAnnotations = transactionAnnotations,
+                    tagIndex = tagIndex,
                     accountNicknames = accountNicknames,
                     referenceTimeMillis = referenceTimeMillis,
                     zoneId = zoneId,
@@ -247,8 +259,7 @@ object PassbookSavingsGoalCalculator {
         allocationsByLinkId: Map<String, AllocatedAccountLink>,
         smsAccountsById: Map<String, FinancialAccountRef>,
         manualAccountsById: Map<String, PassbookManualAccount>,
-        transactions: List<FinancialTransaction>,
-        transactionAnnotations: Map<String, TransactionAnnotation>,
+        tagIndex: SavingsGoalTagIndex,
         accountNicknames: Map<String, String>,
         referenceTimeMillis: Long,
         zoneId: ZoneId,
@@ -316,8 +327,7 @@ object PassbookSavingsGoalCalculator {
             evaluateTagLinks(
                 goalCurrency = goalCurrency,
                 tagLinks = tagLinks,
-                transactions = transactions,
-                transactionAnnotations = transactionAnnotations,
+                tagIndex = tagIndex,
             )
         breakdowns += tagBreakdowns
 
@@ -552,32 +562,60 @@ object PassbookSavingsGoalCalculator {
         }
     }
 
+    private fun buildSavingsGoalTagIndex(
+        links: List<PassbookSavingsGoalLink>,
+        transactions: List<FinancialTransaction>,
+        transactionAnnotations: Map<String, TransactionAnnotation>,
+    ): SavingsGoalTagIndex {
+        if (transactions.isEmpty() || transactionAnnotations.isEmpty()) return emptyMap()
+        if (links.none { it.linkType == PassbookSavingsGoalLinkType.TAG_RULE }) return emptyMap()
+
+        val index = HashMap<String, HashMap<String, ArrayList<FinancialTransaction>>>()
+        for (txn in transactions) {
+            if (txn.amountPaise <= 0L || !isSettledForSavingsGoalTag(txn)) continue
+            val rawTags = transactionAnnotations[txn.id]?.tags
+            if (rawTags.isNullOrEmpty()) continue
+            indexTransactionTags(txn = txn, rawTags = rawTags, index = index)
+        }
+        return index
+    }
+
+    private fun indexTransactionTags(
+        txn: FinancialTransaction,
+        rawTags: List<String>,
+        index: HashMap<String, HashMap<String, ArrayList<FinancialTransaction>>>,
+    ) {
+        val currencyKey = normalizeCurrencyCode(txn.currencyCode)
+        val seenTags = HashSet<String>(rawTags.size)
+        var currencyBucket: HashMap<String, ArrayList<FinancialTransaction>>? = null
+        for (rawTag in rawTags) {
+            val normalizedTag = rawTag.trim().lowercase(Locale.ROOT)
+            if (normalizedTag.isNotEmpty() && seenTags.add(normalizedTag)) {
+                val bucket =
+                    currencyBucket ?: index.getOrPut(currencyKey) { HashMap() }.also { currencyBucket = it }
+                bucket.getOrPut(normalizedTag) { ArrayList() }.add(txn)
+            }
+        }
+    }
+
     private fun evaluateTagLinks(
         goalCurrency: String,
         tagLinks: List<PassbookSavingsGoalLink>,
-        transactions: List<FinancialTransaction>,
-        transactionAnnotations: Map<String, TransactionAnnotation>,
+        tagIndex: SavingsGoalTagIndex,
     ): Pair<Long, List<PassbookSavingsGoalSourceBreakdown>> {
         if (tagLinks.isEmpty()) return 0L to emptyList()
-        val settledInCurrency =
-            transactions.filter { txn ->
-                isSettledForSavingsGoalTag(txn) &&
-                    normalizeCurrencyCode(txn.currencyCode) == goalCurrency &&
-                    txn.amountPaise > 0L
-            }
+        val currencyTagIndex = tagIndex[goalCurrency]
         val countedTxnIdsForGoal = HashSet<String>()
         var totalTaggedPaise = 0L
         val breakdowns = ArrayList<PassbookSavingsGoalSourceBreakdown>(tagLinks.size)
 
         for (link in tagLinks) {
             val targetTagKey = link.targetId.trim().lowercase(Locale.ROOT)
+            val matchedTransactions = currencyTagIndex?.get(targetTagKey).orEmpty()
             var linkRawSum = 0L
             var linkCountedSum = 0L
             var matchedCount = 0
-            for (txn in settledInCurrency) {
-                val tags = transactionAnnotations[txn.id]?.tags.orEmpty()
-                val matches = tags.any { it.trim().lowercase(Locale.ROOT) == targetTagKey }
-                if (!matches) continue
+            for (txn in matchedTransactions) {
                 matchedCount++
                 linkRawSum += txn.amountPaise
                 if (countedTxnIdsForGoal.add(txn.id)) {
