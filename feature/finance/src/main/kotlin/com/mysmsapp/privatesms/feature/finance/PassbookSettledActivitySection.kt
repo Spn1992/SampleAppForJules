@@ -146,6 +146,7 @@ internal fun LazyListScope.settledActivityItems(
     topPadding: Dp,
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedCurrencyCode: String? = null,
@@ -181,6 +182,7 @@ internal fun LazyListScope.settledActivityItems(
     hasNonCalendarFilters: Boolean = hasActiveFilters,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit = {},
     onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit = {},
     onToggleCurrencyFilter: (String) -> Unit = {},
     onClearCurrencyFilter: () -> Unit = {},
@@ -215,6 +217,7 @@ internal fun LazyListScope.settledActivityItems(
     duplicateCandidateCount: Int = 0,
     onReviewDuplicatesClick: (() -> Unit)? = null,
     onDismissDuplicateBannerClick: (() -> Unit)? = null,
+    onToggleTransactionCleared: ((String) -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -272,6 +275,7 @@ internal fun LazyListScope.settledActivityItems(
                 selectedRecurringMerchantLabel = selectedRecurringMerchantLabel,
                 searchQuery = searchQuery,
                 directionFilter = directionFilter,
+                reconciliationFilter = reconciliationFilter,
                 selectedCurrencyCode = selectedCurrencyCode,
                 availableCurrencyCodes = availableCurrencyCodes,
                 selectedTag = selectedTag,
@@ -287,6 +291,7 @@ internal fun LazyListScope.settledActivityItems(
                 onClearRecurringBillFilter = onClearRecurringBillFilter,
                 onClearSearchQuery = { onSearchQueryChange("") },
                 onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
+                onClearReconciliationFilter = { onSelectReconciliationFilter(PassbookReconciliationFilter.ALL) },
                 onClearCurrencyFilter = onClearCurrencyFilter,
                 onClearTagFilter = onClearTagFilter,
                 onClearAmountFilter = onClearAmountFilter,
@@ -304,6 +309,7 @@ internal fun LazyListScope.settledActivityItems(
         PassbookActivityFiltersBar(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
+            reconciliationFilter = reconciliationFilter,
             activitySortOrder = activitySortOrder,
             showMultiCurrencySortNote = showMultiCurrencySortNote,
             availableCurrencyCodes = availableCurrencyCodes,
@@ -317,6 +323,7 @@ internal fun LazyListScope.settledActivityItems(
             hideBalances = hideBalances,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
+            onSelectReconciliationFilter = onSelectReconciliationFilter,
             onSelectActivitySortOrder = onSelectActivitySortOrder,
             onToggleCurrencyFilter = onToggleCurrencyFilter,
             onToggleTagFilter = onToggleTagFilter,
@@ -408,6 +415,7 @@ internal fun LazyListScope.settledActivityItems(
                 isSelectionMode = isSelectionMode,
                 selectedTransactionIdsState = selectedTransactionIdsState,
                 onToggleTransactionSelection = onToggleTransactionSelection,
+                onToggleTransactionCleared = onToggleTransactionCleared,
                 onRowClick = onRowClick,
             )
         }
@@ -432,6 +440,7 @@ private fun SettledActivityRowSelectionSlot(
     isSelectionMode: Boolean,
     selectedTransactionIdsState: State<Set<String>>,
     onToggleTransactionSelection: ((String) -> Unit)?,
+    onToggleTransactionCleared: ((String) -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val isSelected by remember(txn.id, selectedTransactionIdsState) {
@@ -546,6 +555,7 @@ private fun SettledActivityRowSelectionSlot(
         selectedCategoryKey = selectedCategoryKey,
         isSelectionMode = isSelectionMode,
         isSelected = isSelected,
+        onToggleCleared = onToggleTransactionCleared?.let { toggle -> { toggle(txn.id) } },
         onClick = onClick,
         onLongClick = onLongClick,
     )
@@ -556,6 +566,7 @@ private fun SettledActivityRowSelectionSlot(
 internal fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
+    reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     activitySortOrder: PassbookActivitySortOrder,
     availableCurrencyCodes: List<String>,
     selectedCurrencyCode: String?,
@@ -570,6 +581,7 @@ internal fun PassbookActivityFiltersBar(
     hideBalances: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit = {},
     onSelectActivitySortOrder: (PassbookActivitySortOrder) -> Unit,
     onToggleCurrencyFilter: (String) -> Unit,
     onToggleTagFilter: (String) -> Unit,
@@ -758,17 +770,22 @@ internal fun PassbookActivityFiltersBar(
                 }
             }
         }
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             PassbookActivitySortChip(
                 activitySortOrder = activitySortOrder,
                 onSelectActivitySortOrder = onSelectActivitySortOrder,
+            )
+            PassbookReconciliationFilterChip(
+                reconciliationFilter = reconciliationFilter,
+                onSelectReconciliationFilter = onSelectReconciliationFilter,
             )
         }
         if (showMultiCurrencySortNote) {
@@ -846,6 +863,74 @@ private fun PassbookActivitySortChip(
                                 role = Role.RadioButton
                                 selected = isSelected
                             }.testTag("passbook_sort_option_${option.name}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassbookReconciliationFilterChip(
+    reconciliationFilter: PassbookReconciliationFilter,
+    onSelectReconciliationFilter: (PassbookReconciliationFilter) -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val currentLabel = stringResource(reconciliationFilter.labelResId)
+    val chipLabel = stringResource(R.string.passbook_reconciliation_filter_chip_label, currentLabel)
+    val chipContext = stringResource(R.string.passbook_reconciliation_filter_chip_cd)
+    Box {
+        PrivateSmsFilterChip(
+            selected = reconciliationFilter != PassbookReconciliationFilter.ALL,
+            onClick = { menuExpanded = true },
+            label = { Text(chipLabel) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                )
+            },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .accessibleLabelWithContext(
+                        visibleLabel = chipLabel,
+                        supplementalContext = chipContext,
+                    ).disclosureState(menuExpanded)
+                    .testTag(PassbookReconciliationTestTags.FILTER_CHIP),
+        )
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+            modifier = Modifier.testTag(PassbookReconciliationTestTags.FILTER_MENU),
+        ) {
+            PassbookReconciliationFilter.entries.forEach { option ->
+                val isSelected = option == reconciliationFilter
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.labelResId)) },
+                    leadingIcon =
+                        if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(FilterChipDefaults.IconSize),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectReconciliationFilter(option)
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                role = Role.RadioButton
+                                selected = isSelected
+                            }.testTag(PassbookReconciliationTestTags.filterOptionTag(option)),
                 )
             }
         }
@@ -1423,6 +1508,7 @@ private fun SettledActivityRowSurface(
     selectedCategoryKey: PassbookCategoryKey? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    onToggleCleared: (() -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -1485,6 +1571,7 @@ private fun SettledActivityRowSurface(
                 selectedCategoryKey = selectedCategoryKey,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
+                onToggleCleared = onToggleCleared,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )

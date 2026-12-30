@@ -12,6 +12,8 @@ object PassbookBulkSelectionTestTags {
     const val RECATEGORIZE_BUTTON = "passbook_activity_bulk_recategorize_btn"
     const val ADD_TAG_BUTTON = "passbook_activity_bulk_add_tag_btn"
     const val TOGGLE_EXCLUDE_BUTTON = "passbook_activity_bulk_toggle_exclude_btn"
+    const val MARK_CLEARED_BUTTON = "passbook_activity_bulk_mark_cleared_btn"
+    const val MARK_UNCLEARED_BUTTON = "passbook_activity_bulk_mark_uncleared_btn"
     const val MERGE_BUTTON = "passbook_activity_bulk_merge_btn"
     const val DUPLICATE_BANNER = "passbook_duplicate_review_banner"
     const val DUPLICATE_BANNER_REVIEW_BUTTON = "passbook_duplicate_banner_review_btn"
@@ -67,6 +69,16 @@ sealed interface PassbookBulkActionKind {
     data class Merged(
         override val affectedCount: Int = 2,
     ) : PassbookBulkActionKind
+
+    data class MarkedCleared(
+        override val affectedCount: Int,
+        val skippedReconciledCount: Int = 0,
+    ) : PassbookBulkActionKind
+
+    data class MarkedUncleared(
+        override val affectedCount: Int,
+        val skippedReconciledCount: Int = 0,
+    ) : PassbookBulkActionKind
 }
 
 /**
@@ -91,6 +103,10 @@ sealed interface PassbookBulkUndoAction {
         val priorDroppedAnnotation: TransactionAnnotation?,
         val priorKeptCategoryKeyOverride: PassbookCategoryKey?,
         val priorDroppedCategoryKeyOverride: PassbookCategoryKey?,
+    ) : PassbookBulkUndoAction
+
+    data class ReconciliationStatus(
+        val priorAnnotations: Map<String, TransactionAnnotation?>,
     ) : PassbookBulkUndoAction
 }
 

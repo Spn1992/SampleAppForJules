@@ -54,6 +54,15 @@ data class PassbookTransactionAnnotationWireRecord(
     val categorySplits: List<PassbookCategorySplitWireRecord> = emptyList(),
     val billedInrOverridePaise: Long? = null,
     val excludeFromSpendOverride: Boolean? = null,
+    val reconciliationStatus: String = TransactionReconciliationStatus.UNCLEARED.name,
+    val reconciledAtEpochMillis: Long? = null,
+)
+
+@Serializable
+data class PassbookAccountReconciliationCheckpointWireRecord(
+    val accountId: String,
+    val lastReconciledAtEpochMillis: Long,
+    val lastReconciledBalancePaise: Long,
 )
 
 @Serializable
@@ -82,7 +91,7 @@ data class PassbookCashWalletOpeningBalanceWireRecord(
  * Canonical pure-JVM JSON codec for Passbook local metadata stored in `app_metadata`.
  * Shared by `:feature:finance` and `:feature:backup` without cross-feature dependencies.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
     const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
@@ -95,6 +104,7 @@ object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
     const val METADATA_KEY_OFFLINE_FX_RATES: String = "passbook_local_offline_fx_rates_json"
+    const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String = "passbook_local_reconciliation_checkpoints_json"
     const val DEFAULT_MANUAL_CASH_ACCOUNT_ID: String = "manual_cash_wallet"
     const val DEFAULT_MANUAL_CASH_INSTITUTION: String = "Cash"
     const val DEFAULT_MANUAL_CASH_LAST4: String = "0000"
@@ -215,12 +225,14 @@ object PassbookLocalMetadataJsonCodec {
         val normalizedSplits =
             if (item.excludedFromSpend) emptyList() else normalizeCategorySplits(item.categorySplits)
         val normalizedBilledInrOverride = item.billedInrOverridePaise?.takeIf { it > 0L }
+        val normalizedReconciliationStatus = normalizeReconciliationStatus(item.reconciliationStatus)
         if (
             !hasAnnotationContent(
                 item = item,
                 normalizedPersonalShare = normalizedPersonalShare,
                 normalizedSplits = normalizedSplits,
                 normalizedBilledInrOverride = normalizedBilledInrOverride,
+                normalizedReconciliationStatus = normalizedReconciliationStatus,
             )
         ) {
             return null
@@ -239,6 +251,9 @@ object PassbookLocalMetadataJsonCodec {
                 put("billedInrOverridePaise", normalizedBilledInrOverride)
             }
             item.excludeFromSpendOverride?.let { put("excludeFromSpendOverride", it) }
+            with(PassbookReconciliationJsonCodecSupport) {
+                putReconciliationFields(normalizedReconciliationStatus, item.reconciledAtEpochMillis)
+            }
         }
     }
 
@@ -247,6 +262,7 @@ object PassbookLocalMetadataJsonCodec {
         normalizedPersonalShare: Long?,
         normalizedSplits: List<PassbookCategorySplitWireRecord>,
         normalizedBilledInrOverride: Long?,
+        normalizedReconciliationStatus: TransactionReconciliationStatus,
     ): Boolean =
         item.note.isNotBlank() ||
             item.tags.isNotEmpty() ||
@@ -254,7 +270,8 @@ object PassbookLocalMetadataJsonCodec {
             normalizedPersonalShare != null ||
             normalizedSplits.isNotEmpty() ||
             normalizedBilledInrOverride != null ||
-            item.excludeFromSpendOverride != null
+            item.excludeFromSpendOverride != null ||
+            normalizedReconciliationStatus != TransactionReconciliationStatus.UNCLEARED
 
     private fun encodeCategorySplitsArray(splits: List<PassbookCategorySplitWireRecord>): JsonArray =
         buildJsonArray {
@@ -652,6 +669,12 @@ object PassbookLocalMetadataJsonCodec {
         val categorySplits = if (excludedFromSpend) emptyList() else decodeCategorySplitsArray(obj["categorySplits"])
         val billedInrOverridePaise = obj.optPositiveLongOrNull("billedInrOverridePaise")
         val excludeFromSpendOverride = obj.optBooleanOrNull("excludeFromSpendOverride")
+        val reconciliationStatus = normalizeReconciliationStatus(obj.optTrimmedString("reconciliationStatus"))
+        val reconciledAtEpochMillis =
+            PassbookReconciliationJsonCodecSupport.normalizeReconciledAt(
+                reconciliationStatus,
+                obj.optPositiveLongOrNull("reconciledAtEpochMillis"),
+            )
         val hasContent =
             note.isNotEmpty() ||
                 tags.isNotEmpty() ||
@@ -659,7 +682,8 @@ object PassbookLocalMetadataJsonCodec {
                 personalSharePaise != null ||
                 categorySplits.isNotEmpty() ||
                 billedInrOverridePaise != null ||
-                excludeFromSpendOverride != null
+                excludeFromSpendOverride != null ||
+                reconciliationStatus != TransactionReconciliationStatus.UNCLEARED
         if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txnId,
@@ -671,6 +695,8 @@ object PassbookLocalMetadataJsonCodec {
             categorySplits = categorySplits,
             billedInrOverridePaise = billedInrOverridePaise,
             excludeFromSpendOverride = excludeFromSpendOverride,
+            reconciliationStatus = reconciliationStatus.name,
+            reconciledAtEpochMillis = reconciledAtEpochMillis,
         )
     }
 

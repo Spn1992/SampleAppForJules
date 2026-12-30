@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -165,6 +166,7 @@ internal data class PassbookCalendarAnalyticsInputKey(
     val cardBillDueByAccountId: Map<String, CardBillDueSummary>,
     val searchQuery: String,
     val directionFilter: PassbookDirectionFilter,
+    val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     val selectedCurrencyCode: String?,
     val selectedTag: String?,
     val selectedCategoryKey: PassbookCategoryKey?,
@@ -300,6 +302,7 @@ class PassbookDerivedCache {
         val selectedAccountId: String?,
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
+        val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
         val selectedCurrencyCode: String?,
         val selectedTag: String?,
         val selectedCategoryKey: PassbookCategoryKey?,
@@ -1387,6 +1390,7 @@ class PassbookDerivedCache {
             selectedAccountId = state.selectedAccountId,
             searchQuery = state.searchQuery,
             directionFilter = state.directionFilter,
+            reconciliationFilter = state.reconciliationFilter,
             selectedCurrencyCode = state.selectedCurrencyCode,
             selectedTag = state.selectedTag,
             selectedCategoryKey = state.effectiveSelectedCategoryKey,
@@ -1449,6 +1453,7 @@ class PassbookDerivedCache {
                 periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
+                reconciliationFilter = state.reconciliationFilter,
                 selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedTag = state.selectedTag,
                 selectedCategoryKey = key.selectedCategoryKey,
@@ -2799,6 +2804,7 @@ class PassbookDerivedCache {
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
+        reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
         selectedCurrencyCode: String?,
         selectedTag: String?,
         selectedCategoryKey: PassbookCategoryKey?,
@@ -2847,6 +2853,7 @@ class PassbookDerivedCache {
                     periodBounds = periodBounds,
                     selectedAccountId = selectedAccountId,
                     directionFilter = directionFilter,
+                    reconciliationFilter = reconciliationFilter,
                     selectedCurrencyCode = selectedCurrencyCode,
                     selectedMerchantKey = selectedMerchantKey,
                     selectedRecurringMerchantKey = selectedRecurringMerchantKey,
@@ -3061,6 +3068,7 @@ private fun matchesCheapTransactionFilters(
     periodBounds: Pair<Long, Long>?,
     selectedAccountId: String?,
     directionFilter: PassbookDirectionFilter,
+    reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     selectedCurrencyCode: String?,
     selectedMerchantKey: String?,
     selectedRecurringMerchantKey: String?,
@@ -3105,6 +3113,11 @@ private fun matchesCheapTransactionFilters(
         if (maxAmountPaise != null && comparableAmountPaise > maxAmountPaise) {
             return false
         }
+    }
+    val reconciliationStatus =
+        annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
+    if (!PassbookReconciliationCalculator.matchesFilter(reconciliationStatus, reconciliationFilter)) {
+        return false
     }
     return when (directionFilter) {
         PassbookDirectionFilter.ALL -> true
@@ -3198,6 +3211,8 @@ data class PassbookUiState(
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
+    val reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
     val activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
@@ -3407,6 +3422,7 @@ data class PassbookUiState(
             (if (selectedAccountId != null) 1 else 0) +
                 (if (searchQuery.isNotBlank()) 1 else 0) +
                 (if (directionFilter != PassbookDirectionFilter.ALL) 1 else 0) +
+                (if (reconciliationFilter != PassbookReconciliationFilter.ALL) 1 else 0) +
                 (if (selectedCurrencyCode != null) 1 else 0) +
                 (if (selectedTag != null) 1 else 0) +
                 (if (effectiveSelectedCategoryKey != null) 1 else 0) +
@@ -3553,6 +3569,7 @@ data class PassbookUiState(
             cardBillDueByAccountId = cardBillDueByAccountId,
             searchQuery = searchQuery,
             directionFilter = directionFilter,
+            reconciliationFilter = reconciliationFilter,
             selectedCurrencyCode = selectedCurrencyCode,
             selectedTag = selectedTag,
             selectedCategoryKey = effectiveSelectedCategoryKey,
@@ -3914,6 +3931,7 @@ class PassbookViewModel(
                     netWorthSnapshots = netWorthStore.snapshots.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
+                    reconciliationCheckpoints = localMetadataStore.reconciliationCheckpoints.value,
                     offlineFxRates = localMetadataStore.offlineFxRates.value,
                     refundLinks = localMetadataStore.refundLinks.value,
                     mergedDuplicateLinks = initialMergedDuplicateLinks,
@@ -4456,6 +4474,7 @@ class PassbookViewModel(
                 }
             }
         }
+        observeReconciliationCheckpoints()
         observeOfflineFxRates()
         viewModelScope.launch {
             localMetadataStore.accountNicknames.collect { nicknames ->
@@ -4479,6 +4498,20 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(financialMonthStartDay = normalized)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeReconciliationCheckpoints() {
+        viewModelScope.launch {
+            localMetadataStore.reconciliationCheckpoints.collect { checkpoints ->
+                _uiState.update { current ->
+                    if (current.reconciliationCheckpoints == checkpoints) {
+                        current
+                    } else {
+                        current.copy(reconciliationCheckpoints = checkpoints)
                     }
                 }
             }
@@ -5824,6 +5857,13 @@ class PassbookViewModel(
                 }
             }
             is PassbookBulkUndoAction.Merged -> undoMergedDuplicateAction(undoAction)
+            is PassbookBulkUndoAction.ReconciliationStatus -> {
+                localMetadataStore.restoreAnnotations(undoAction.priorAnnotations)
+                val latestAnnotations = localMetadataStore.annotations.value
+                _uiState.update { current ->
+                    current.copy(transactionAnnotations = latestAnnotations)
+                }
+            }
         }
     }
 
@@ -5907,6 +5947,176 @@ class PassbookViewModel(
 
     fun setDirectionFilter(filter: PassbookDirectionFilter) {
         _uiState.update { it.copy(directionFilter = filter) }
+    }
+
+    fun setReconciliationFilter(filter: PassbookReconciliationFilter) {
+        _uiState.update { it.copy(reconciliationFilter = filter) }
+    }
+
+    fun toggleTransactionClearedStatus(transactionId: String): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val trimmedId = transactionId.trim()
+        if (trimmedId.isEmpty()) return false
+        val currentStatus =
+            localMetadataStore.annotations.value[trimmedId]?.reconciliationStatus
+                ?: TransactionReconciliationStatus.UNCLEARED
+        if (currentStatus == TransactionReconciliationStatus.RECONCILED) return false
+        val nextStatus =
+            if (currentStatus == TransactionReconciliationStatus.CLEARED) {
+                TransactionReconciliationStatus.UNCLEARED
+            } else {
+                TransactionReconciliationStatus.CLEARED
+            }
+        localMetadataStore.batchSetReconciliationStatus(
+            transactionIds = setOf(trimmedId),
+            status = nextStatus,
+        )
+        val latestAnnotations = localMetadataStore.annotations.value
+        _uiState.update { current ->
+            current.copy(transactionAnnotations = latestAnnotations)
+        }
+        return true
+    }
+
+    fun bulkSetReconciliationStatus(
+        transactionIds: Set<String>,
+        targetStatus: TransactionReconciliationStatus,
+    ) {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return
+        if (targetStatus == TransactionReconciliationStatus.RECONCILED) return
+        val existingAnnotations = localMetadataStore.annotations.value
+        var skippedReconciledCount = 0
+        val unlockedIds = LinkedHashSet<String>()
+        for (rawId in transactionIds) {
+            val txnId = rawId.trim()
+            if (txnId.isEmpty()) continue
+            val currentStatus =
+                existingAnnotations[txnId]?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
+            if (currentStatus == TransactionReconciliationStatus.RECONCILED) {
+                skippedReconciledCount++
+            } else {
+                unlockedIds.add(txnId)
+            }
+        }
+        if (unlockedIds.isEmpty()) return
+        val priorAnnotations = unlockedIds.associateWith { existingAnnotations[it] }
+        localMetadataStore.batchSetReconciliationStatus(
+            transactionIds = unlockedIds,
+            status = targetStatus,
+        )
+        val feedback =
+            PassbookBulkActionFeedback(
+                id = bulkFeedbackSequence.incrementAndGet(),
+                kind =
+                    if (targetStatus == TransactionReconciliationStatus.CLEARED) {
+                        PassbookBulkActionKind.MarkedCleared(
+                            affectedCount = unlockedIds.size,
+                            skippedReconciledCount = skippedReconciledCount,
+                        )
+                    } else {
+                        PassbookBulkActionKind.MarkedUncleared(
+                            affectedCount = unlockedIds.size,
+                            skippedReconciledCount = skippedReconciledCount,
+                        )
+                    },
+                undoAction = PassbookBulkUndoAction.ReconciliationStatus(priorAnnotations = priorAnnotations),
+            )
+        val latestAnnotations = localMetadataStore.annotations.value
+        _uiState.update { current ->
+            current.copy(
+                transactionAnnotations = latestAnnotations,
+                selectedTransactionIds = emptySet(),
+                isActivitySelectionModeActive = false,
+                pendingBulkActionFeedback = feedback,
+            )
+        }
+    }
+
+    fun completeAccountReconciliation(
+        accountId: String,
+        statementBalancePaise: Long,
+        reconciledAtEpochMillis: Long = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
+    ): Boolean {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return false
+        val trimmedAccountId = accountId.trim()
+        if (trimmedAccountId.isEmpty()) return false
+        val state = _uiState.value
+        val account =
+            state.summary.accounts.firstOrNull { it.accountId == trimmedAccountId }
+                ?: state.hiddenAccounts.firstOrNull { it.accountId == trimmedAccountId }
+                ?: return false
+        val summary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = account,
+                allTransactions = state.summary.allTransactions,
+                annotations = localMetadataStore.annotations.value,
+                checkpoint = localMetadataStore.reconciliationCheckpoints.value[trimmedAccountId],
+                cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+            )
+        val clearedIds = summary.clearedUnlockedTransactionIds
+        if (clearedIds.isNotEmpty()) {
+            localMetadataStore.batchSetReconciliationStatus(
+                transactionIds = clearedIds.toSet(),
+                status = TransactionReconciliationStatus.RECONCILED,
+                reconciledAtEpochMillis = reconciledAtEpochMillis,
+            )
+        }
+        localMetadataStore.setAccountReconciliationCheckpoint(
+            accountId = trimmedAccountId,
+            reconciledBalancePaise = statementBalancePaise,
+            reconciledAtEpochMillis = reconciledAtEpochMillis,
+        )
+        val latestAnnotations = localMetadataStore.annotations.value
+        val latestCheckpoints = localMetadataStore.reconciliationCheckpoints.value
+        _uiState.update { current ->
+            current.copy(
+                transactionAnnotations = latestAnnotations,
+                reconciliationCheckpoints = latestCheckpoints,
+            )
+        }
+        return true
+    }
+
+    fun createReconciliationAdjustment(
+        accountId: String,
+        differencePaise: Long,
+        merchantName: String = "Reconciliation adjustment",
+        note: String = "Created during offline account reconciliation",
+        occurredAtEpochMillis: Long = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
+    ): ManualCashExpense? {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return null
+        val direction = PassbookReconciliationCalculator.adjustmentDirectionForDifference(differencePaise) ?: return null
+        val state = _uiState.value
+        val account =
+            state.summary.accounts.firstOrNull { it.accountId == accountId }
+                ?: state.hiddenAccounts.firstOrNull { it.accountId == accountId }
+                ?: return null
+        val entry =
+            ManualCashExpense(
+                merchantName = merchantName.trim().ifEmpty { "Reconciliation adjustment" },
+                amountPaise = kotlin.math.abs(differencePaise),
+                category = PassbookExpenseCategory.OTHER,
+                occurredAtEpochMillis = occurredAtEpochMillis,
+                note = note.trim(),
+                tags = emptyList(),
+                updatedAtEpochMillis = occurredAtEpochMillis,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                direction = direction,
+                accountId = account.accountId,
+                institution = account.institution,
+                accountKind = account.accountKind,
+                last4 = account.last4,
+            )
+        localMetadataStore.upsertManualCashExpense(entry)
+        localMetadataStore.batchSetReconciliationStatus(
+            transactionIds = setOf(entry.id),
+            status = TransactionReconciliationStatus.CLEARED,
+        )
+        val latestAnnotations = localMetadataStore.annotations.value
+        _uiState.update { current ->
+            current.copy(transactionAnnotations = latestAnnotations)
+        }
+        return entry
     }
 
     fun setActivitySortOrder(sortOrder: PassbookActivitySortOrder) {
@@ -7725,6 +7935,7 @@ class PassbookViewModel(
                 selectedAccountId = null,
                 searchQuery = "",
                 directionFilter = PassbookDirectionFilter.ALL,
+                reconciliationFilter = PassbookReconciliationFilter.ALL,
                 selectedCurrencyCode = null,
                 selectedTag = null,
                 selectedCategory = null,

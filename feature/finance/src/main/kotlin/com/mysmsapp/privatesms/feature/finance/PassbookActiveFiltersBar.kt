@@ -40,6 +40,7 @@ object PassbookActiveFiltersTestTags {
     const val RECURRING_BILL_CHIP = "active_filter_chip_recurring_bill"
     const val SEARCH_CHIP = "active_filter_chip_search"
     const val DIRECTION_CHIP = "active_filter_chip_direction"
+    const val RECONCILIATION_CHIP = "active_filter_chip_reconciliation"
     const val CURRENCY_CHIP = "active_filter_chip_currency"
     const val TAG_CHIP = "active_filter_chip_tag"
     const val AMOUNT_CHIP = "active_filter_chip_amount"
@@ -61,6 +62,7 @@ internal fun ActiveFiltersSummaryRow(
     selectedRecurringMerchantLabel: String?,
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
+    reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     selectedCurrencyCode: String? = null,
     availableCurrencyCodes: List<String> = emptyList(),
     selectedTag: String? = null,
@@ -76,6 +78,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearRecurringBillFilter: () -> Unit,
     onClearSearchQuery: () -> Unit,
     onClearDirectionFilter: () -> Unit,
+    onClearReconciliationFilter: () -> Unit = {},
     onClearCurrencyFilter: () -> Unit = {},
     onClearTagFilter: () -> Unit = {},
     onClearAmountFilter: () -> Unit,
@@ -162,6 +165,15 @@ internal fun ActiveFiltersSummaryRow(
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, dirLabel),
                 testTag = PassbookActiveFiltersTestTags.DIRECTION_CHIP,
                 onClick = onClearDirectionFilter,
+            )
+        }
+        if (reconciliationFilter != PassbookReconciliationFilter.ALL) {
+            val reconLabel = stringResource(reconciliationFilter.labelResId)
+            ActiveFilterDismissChip(
+                label = reconLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, reconLabel),
+                testTag = PassbookActiveFiltersTestTags.RECONCILIATION_CHIP,
+                onClick = onClearReconciliationFilter,
             )
         }
         if (selectedCurrencyCode != null) {

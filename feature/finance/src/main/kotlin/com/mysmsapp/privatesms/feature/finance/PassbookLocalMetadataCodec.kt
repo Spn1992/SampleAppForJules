@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.model.PassbookAccountReconciliationCheckpointWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
@@ -10,6 +11,9 @@ import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
+import com.mysmsapp.privatesms.core.model.decodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.encodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.normalizeReconciliationStatus
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -25,6 +29,7 @@ internal enum class PassbookMetadataDomain {
     OFFLINE_FX_RATES,
     MERGED_DUPLICATE_LINKS,
     DISMISSED_DUPLICATE_PAIRS,
+    RECONCILIATION_CHECKPOINTS,
 }
 
 internal data class PersistedPassbookLocalMetadata(
@@ -38,6 +43,7 @@ internal data class PersistedPassbookLocalMetadata(
     val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     val mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
     val dismissedDuplicatePairKeys: Set<String> = emptySet(),
+    val reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
 ) {
     companion object {
         val EMPTY: PersistedPassbookLocalMetadata =
@@ -52,6 +58,7 @@ internal data class PersistedPassbookLocalMetadata(
                 offlineFxRates = emptyMap(),
                 mergedDuplicateLinks = emptyList(),
                 dismissedDuplicatePairKeys = emptySet(),
+                reconciliationCheckpoints = emptyMap(),
             )
     }
 }
@@ -103,6 +110,7 @@ internal object PassbookLocalMetadataCodec {
                 offlineFxRates = existing.offlineFxRates,
                 mergedDuplicateLinks = existing.mergedDuplicateLinks,
                 dismissedDuplicatePairKeys = existing.dismissedDuplicatePairKeys,
+                reconciliationCheckpoints = existing.reconciliationCheckpoints,
                 nowMillis = nowMillis,
             )
         }
@@ -224,6 +232,10 @@ internal object PassbookLocalMetadataCodec {
                 decodeDismissedDuplicatePairKeys(
                     valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS],
                 ),
+            reconciliationCheckpoints =
+                decodeReconciliationCheckpoints(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS],
+                ),
         )
     }
 
@@ -240,6 +252,7 @@ internal object PassbookLocalMetadataCodec {
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
         mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
         dismissedDuplicatePairKeys: Set<String> = emptySet(),
+        reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
         nowMillis: Long,
     ) {
         writeDomains(
@@ -256,6 +269,7 @@ internal object PassbookLocalMetadataCodec {
                     offlineFxRates = offlineFxRates,
                     mergedDuplicateLinks = mergedDuplicateLinks,
                     dismissedDuplicatePairKeys = dismissedDuplicatePairKeys,
+                    reconciliationCheckpoints = reconciliationCheckpoints,
                 ),
             domains = PassbookMetadataDomain.entries.toSet(),
             nowMillis = nowMillis,
@@ -308,6 +322,7 @@ internal object PassbookLocalMetadataCodec {
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS)
     }
 
     private fun encodeDomain(
@@ -342,6 +357,9 @@ internal object PassbookLocalMetadataCodec {
             PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS ->
                 RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS to
                     encodeDismissedDuplicatePairKeys(snapshot.dismissedDuplicatePairKeys)
+            PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS to
+                    encodeReconciliationCheckpoints(snapshot.reconciliationCheckpoints)
         }
 
     fun encodeOfflineFxRates(rates: Map<String, OfflineFxRate>): String =
@@ -474,6 +492,8 @@ internal object PassbookLocalMetadataCodec {
                         },
                     billedInrOverridePaise = item.billedInrOverridePaise,
                     excludeFromSpendOverride = item.excludeFromSpendOverride,
+                    reconciliationStatus = item.reconciliationStatus.name,
+                    reconciledAtEpochMillis = item.reconciledAtEpochMillis,
                 )
             },
         )
@@ -502,6 +522,32 @@ internal object PassbookLocalMetadataCodec {
                             },
                         billedInrOverridePaise = wire.billedInrOverridePaise,
                         excludeFromSpendOverride = wire.excludeFromSpendOverride,
+                        reconciliationStatus =
+                            PassbookLocalMetadataJsonCodec.normalizeReconciliationStatus(wire.reconciliationStatus),
+                        reconciledAtEpochMillis = wire.reconciledAtEpochMillis,
+                    )
+            }
+
+    fun encodeReconciliationCheckpoints(checkpoints: Map<String, AccountReconciliationCheckpoint>): String =
+        PassbookLocalMetadataJsonCodec.encodeAccountReconciliationCheckpoints(
+            checkpoints.values.map { checkpoint ->
+                PassbookAccountReconciliationCheckpointWireRecord(
+                    accountId = checkpoint.accountId,
+                    lastReconciledAtEpochMillis = checkpoint.lastReconciledAtEpochMillis,
+                    lastReconciledBalancePaise = checkpoint.lastReconciledBalancePaise,
+                )
+            },
+        )
+
+    fun decodeReconciliationCheckpoints(rawJson: String?): Map<String, AccountReconciliationCheckpoint> =
+        PassbookLocalMetadataJsonCodec
+            .decodeAccountReconciliationCheckpoints(rawJson)
+            .associateTo(LinkedHashMap()) { wire ->
+                wire.accountId to
+                    AccountReconciliationCheckpoint(
+                        accountId = wire.accountId,
+                        lastReconciledAtEpochMillis = wire.lastReconciledAtEpochMillis,
+                        lastReconciledBalancePaise = wire.lastReconciledBalancePaise,
                     )
             }
 

@@ -1647,4 +1647,66 @@
     <string name="passbook_account_history_empty_window_title">No balance alerts in this period</string>
     <string name="passbook_account_history_empty_window_body">No bank SMS balance alerts were recorded in the selected window. Switch to All time to inspect earlier checkpoints.</string>
     <string name="passbook_account_history_show_all_time">Show all time</string>
+
+    <!-- Cleared Status Flags & Account Reconciliation -->
+    <string name="passbook_bulk_action_mark_cleared">Mark cleared</string>
+    <string name="passbook_bulk_action_mark_uncleared">Mark uncleared</string>
+    <plurals name="passbook_bulk_snackbar_marked_cleared">
+        <item quantity="one">Marked %1$d transaction cleared</item>
+        <item quantity="other">Marked %1$d transactions cleared</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_marked_cleared_with_skipped">
+        <item quantity="one">Marked %1$d transaction cleared (%2$d reconciled skipped)</item>
+        <item quantity="other">Marked %1$d transactions cleared (%2$d reconciled skipped)</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_marked_uncleared">
+        <item quantity="one">Marked %1$d transaction uncleared</item>
+        <item quantity="other">Marked %1$d transactions uncleared</item>
+    </plurals>
+    <plurals name="passbook_bulk_snackbar_marked_uncleared_with_skipped">
+        <item quantity="one">Marked %1$d transaction uncleared (%2$d reconciled skipped)</item>
+        <item quantity="other">Marked %1$d transactions uncleared (%2$d reconciled skipped)</item>
+    </plurals>
+    <string name="passbook_reconciliation_filter_all">All statuses</string>
+    <string name="passbook_reconciliation_filter_uncleared">Uncleared</string>
+    <string name="passbook_reconciliation_filter_cleared">Cleared</string>
+    <string name="passbook_reconciliation_filter_reconciled">Reconciled</string>
+    <string name="passbook_reconciliation_filter_chip_label">Status: %1$s</string>
+    <string name="passbook_reconciliation_filter_chip_cd">Reconciliation status filter</string>
+    <string name="passbook_reconciliation_status_uncleared">Uncleared</string>
+    <string name="passbook_reconciliation_status_cleared">Cleared</string>
+    <string name="passbook_reconciliation_status_reconciled">Reconciled</string>
+    <string name="passbook_reconciliation_toggle_to_cleared_cd">Uncleared. Tap to mark cleared</string>
+    <string name="passbook_reconciliation_toggle_to_uncleared_cd">Cleared. Tap to mark uncleared</string>
+    <string name="passbook_reconciliation_locked_cd">Reconciled and locked</string>
+    <string name="passbook_reconciliation_detail_status_label">Reconciliation status</string>
+    <string name="passbook_reconciliation_detail_reconciled_on">Reconciled on %1$s</string>
+    <string name="passbook_reconciled_edit_guard_title">Edit reconciled transaction?</string>
+    <string name="passbook_reconciled_edit_guard_body">This transaction was locked during account reconciliation. Changing it may cause your reconciled balance to drift from your bank statement.</string>
+    <string name="passbook_reconciled_edit_guard_confirm">Edit anyway</string>
+    <string name="passbook_account_reconcile_action">Reconcile</string>
+    <string name="passbook_account_reconcile_action_cd">Reconcile %1$s</string>
+    <string name="passbook_account_reconciled_last_caption">Reconciled %1$s</string>
+    <string name="passbook_reconcile_sheet_title">Reconcile account</string>
+    <string name="passbook_reconcile_sheet_subtitle">Match cleared activity against your statement balance without modifying bank SMS.</string>
+    <string name="passbook_reconcile_last_checkpoint">Last reconciled %1$s · %2$s</string>
+    <string name="passbook_reconcile_last_checkpoint_masked">Last reconciled %1$s · Hidden</string>
+    <string name="passbook_reconcile_cleared_balance_label">Cleared balance</string>
+    <string name="passbook_reconcile_statement_input_label">Statement balance</string>
+    <string name="passbook_reconcile_statement_input_placeholder">Enter statement balance</string>
+    <string name="passbook_reconcile_statement_input_invalid">Enter a valid amount.</string>
+    <string name="passbook_reconcile_difference_label">Difference</string>
+    <string name="passbook_reconcile_difference_matched">Balanced (₹0.00)</string>
+    <string name="passbook_reconcile_difference_matched_masked">Balanced</string>
+    <string name="passbook_reconcile_difference_pending">Enter statement balance</string>
+    <string name="passbook_reconcile_unlocked_heading">Unlocked transactions (%1$d cleared, %2$d uncleared)</string>
+    <string name="passbook_reconcile_unlocked_empty">All transactions in this account are already reconciled.</string>
+    <string name="passbook_reconcile_lock_cta">Lock Reconciled</string>
+    <string name="passbook_reconcile_adjustment_cta">Create Adjustment</string>
+    <string name="passbook_reconcile_adjustment_helper">Creates a local manual cash adjustment entry without modifying or deleting SMS records.</string>
+    <string name="passbook_reconcile_adjustment_merchant">Reconciliation adjustment</string>
+    <string name="passbook_reconcile_adjustment_note">Created during offline account reconciliation</string>
+    <string name="passbook_reconcile_snackbar_locked">Account reconciled and cleared transactions locked</string>
+    <string name="passbook_reconcile_snackbar_adjustment_created">Local reconciliation adjustment entry created</string>
+    <string name="passbook_reconcile_row_toggle_cd">%1$s, %2$s. Tap to toggle cleared status.</string>
 </resources>

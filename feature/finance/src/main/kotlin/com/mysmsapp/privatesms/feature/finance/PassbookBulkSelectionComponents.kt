@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.BottomSheetDefaults
@@ -60,6 +62,9 @@ internal fun PassbookActivityBulkSelectionBar(
     onToggleExcludeSpendClick: () -> Unit,
     modifier: Modifier = Modifier,
     excludeSpendEnabled: Boolean = selectedCount > 0,
+    reconciliationActionsEnabled: Boolean = selectedCount > 0,
+    onMarkClearedClick: (() -> Unit)? = null,
+    onMarkUnclearedClick: (() -> Unit)? = null,
     mergeEnabled: Boolean = false,
     onMergeClick: (() -> Unit)? = null,
 ) {
@@ -147,6 +152,48 @@ internal fun PassbookActivityBulkSelectionBar(
                     },
                 modifier = Modifier.padding(start = 6.dp),
             )
+        }
+        if (onMarkClearedClick != null) {
+            OutlinedButton(
+                onClick = onMarkClearedClick,
+                enabled = actionsEnabled && reconciliationActionsEnabled,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookBulkSelectionTestTags.MARK_CLEARED_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_bulk_action_mark_cleared),
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
+        }
+        if (onMarkUnclearedClick != null) {
+            OutlinedButton(
+                onClick = onMarkUnclearedClick,
+                enabled = actionsEnabled && reconciliationActionsEnabled,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookBulkSelectionTestTags.MARK_UNCLEARED_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_bulk_action_mark_uncleared),
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
         }
         if (onMergeClick != null) {
             OutlinedButton(
@@ -426,4 +473,42 @@ internal fun formatBulkActionSnackbarMessage(
             )
         is PassbookBulkActionKind.Merged ->
             resources.getString(R.string.passbook_bulk_snackbar_merged)
+        is PassbookBulkActionKind.MarkedCleared ->
+            formatBulkReconciliationSnackbarMessage(
+                resources = resources,
+                affectedCount = kind.affectedCount,
+                skippedCount = kind.skippedReconciledCount,
+                isCleared = true,
+            )
+        is PassbookBulkActionKind.MarkedUncleared ->
+            formatBulkReconciliationSnackbarMessage(
+                resources = resources,
+                affectedCount = kind.affectedCount,
+                skippedCount = kind.skippedReconciledCount,
+                isCleared = false,
+            )
+    }
+
+private fun formatBulkReconciliationSnackbarMessage(
+    resources: Resources,
+    affectedCount: Int,
+    skippedCount: Int,
+    isCleared: Boolean,
+): String =
+    if (skippedCount > 0) {
+        val pluralRes =
+            if (isCleared) {
+                R.plurals.passbook_bulk_snackbar_marked_cleared_with_skipped
+            } else {
+                R.plurals.passbook_bulk_snackbar_marked_uncleared_with_skipped
+            }
+        resources.getQuantityString(pluralRes, affectedCount, affectedCount, skippedCount)
+    } else {
+        val pluralRes =
+            if (isCleared) {
+                R.plurals.passbook_bulk_snackbar_marked_cleared
+            } else {
+                R.plurals.passbook_bulk_snackbar_marked_uncleared
+            }
+        resources.getQuantityString(pluralRes, affectedCount, affectedCount)
     }
