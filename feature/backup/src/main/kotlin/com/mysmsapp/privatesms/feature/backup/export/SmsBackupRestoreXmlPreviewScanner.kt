@@ -5,7 +5,6 @@ import android.util.Xml
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
-import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
@@ -24,82 +23,58 @@ internal object SmsBackupRestoreXmlPreviewScanner {
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(inputStream, Charsets.UTF_8.name())
 
-        val accumulator = RestoreConversationSummaryAccumulator()
-        val counters = ScanCounters()
+        val previewBuilder = BackupPreviewScanBuilder()
 
         var eventType = parser.eventType
         while (eventType != XmlPullParser.END_DOCUMENT) {
             currentCoroutineContext().ensureActive()
             if (eventType == XmlPullParser.START_TAG) {
-                handleStartTag(parser, accumulator, counters)
+                handleStartTag(parser, previewBuilder)
             }
             eventType = parser.next()
         }
 
-        return RestoreArchivePreview(
-            smsCount = counters.smsCount,
-            mmsCount = counters.mmsCount,
-            attachmentCount = counters.attachmentCount,
-            conversations = accumulator.buildSummaries(),
-            earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
-            latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
-        )
-    }
-
-    private class ScanCounters {
-        var smsCount: Int = 0
-        var mmsCount: Int = 0
-        var attachmentCount: Int = 0
+        return previewBuilder.build()
     }
 
     private fun handleStartTag(
         parser: XmlPullParser,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
+        previewBuilder: BackupPreviewScanBuilder,
     ) {
         when (parser.name.lowercase()) {
-            "sms" -> if (scanSmsElement(parser, accumulator)) counters.smsCount++
-            "mms" -> {
-                val mmsAttachments = scanMmsElement(parser, accumulator)
-                if (mmsAttachments >= 0) {
-                    counters.mmsCount++
-                    counters.attachmentCount += mmsAttachments
-                }
-            }
+            "sms" -> scanSmsElement(parser, previewBuilder)
+            "mms" -> scanMmsElement(parser, previewBuilder)
         }
     }
 
     private fun scanSmsElement(
         parser: XmlPullParser,
-        accumulator: RestoreConversationSummaryAccumulator,
-    ): Boolean {
+        previewBuilder: BackupPreviewScanBuilder,
+    ) {
         val address = parser.getAttributeValue(null, "address")?.trim().orEmpty()
-        val timestampMs = parser.getAttributeValue(null, "date")?.trim()?.toLongOrNull() ?: return false
-        if (address.isEmpty() || timestampMs <= 0L) return false
+        val timestampMs = parser.getAttributeValue(null, "date")?.trim()?.toLongOrNull() ?: return
+        if (address.isEmpty() || timestampMs <= 0L) return
         val contactName = parser.getAttributeValue(null, "contact_name")
         val body = parser.getAttributeValue(null, "body")
-        accumulator.recordMessage(
+        previewBuilder.recordSms(
             conversationKey = RestoreConversationKeyNormalizer.smsKey(address),
             displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(address, contactName),
             timestampEpochMs = timestampMs,
             rawSnippet = body,
         )
-        return true
     }
 
     private class MmsPreviewState {
         val addresses = mutableListOf<Pair<Int, String>>()
-        var textSnippet: String? = null
-        var hasAnyPart: Boolean = false
-        var binaryPartCount: Int = 0
+        val parts = BackupPreviewMmsPartAccumulator()
     }
 
     private fun scanMmsElement(
         parser: XmlPullParser,
-        accumulator: RestoreConversationSummaryAccumulator,
-    ): Int {
+        previewBuilder: BackupPreviewScanBuilder,
+    ) {
         val rawDate = parser.getAttributeValue(null, "date")?.trim()?.toLongOrNull()
-        val timestampMs = rawDate?.let { normalizeMmsTimestamp(it) } ?: -1L
+        val timestampMs = rawDate?.let(::normalizeBackupMmsTimestamp) ?: -1L
         val messageBox =
             parser
                 .getAttributeValue(null, "msg_box")
@@ -123,14 +98,14 @@ internal object SmsBackupRestoreXmlPreviewScanner {
             }
         }
 
-        if (timestampMs <= 0L || (state.addresses.isEmpty() && !state.hasAnyPart)) return -1
-        accumulator.recordMessage(
+        if (timestampMs <= 0L || (state.addresses.isEmpty() && !state.parts.hasAnyPart)) return
+        previewBuilder.recordMms(
             conversationKey = RestoreConversationKeyNormalizer.mmsKey(messageBox, state.addresses),
             displayLabel = RestoreConversationKeyNormalizer.mmsDisplayLabel(messageBox, state.addresses, contactName),
             timestampEpochMs = timestampMs,
-            rawSnippet = state.textSnippet ?: subject,
+            rawSnippet = state.parts.textSnippet ?: subject,
+            binaryPartCount = state.parts.binaryPartCount,
         )
-        return state.binaryPartCount
     }
 
     private fun handleMmsChildTag(
@@ -155,18 +130,8 @@ internal object SmsBackupRestoreXmlPreviewScanner {
         state: MmsPreviewState,
     ) {
         val ct = parser.getAttributeValue(null, "ct")?.trim().orEmpty()
-        if (ct.isEmpty() || ct.equals("application/smil", ignoreCase = true)) return
-        state.hasAnyPart = true
         val hasData = parser.getAttributeValue(null, "data")?.let { it.isNotBlank() && it != "null" } == true
-        if (hasData) {
-            state.binaryPartCount++
-        } else if (state.textSnippet == null && ct.startsWith("text/plain", ignoreCase = true)) {
-            val partText = parser.getAttributeValue(null, "text")?.takeIf { it != "null" }
-            if (!partText.isNullOrBlank()) {
-                state.textSnippet = RestoreConversationKeyNormalizer.truncateSnippet(partText)
-            }
-        }
+        val partText = parser.getAttributeValue(null, "text")?.takeIf { it != "null" }
+        state.parts.recordPart(contentType = ct, text = partText, hasBinaryData = hasData)
     }
-
-    private fun normalizeMmsTimestamp(rawDate: Long): Long = if (rawDate in 1L..99_999_999_999L) rawDate * 1_000L else rawDate
 }

@@ -5,7 +5,6 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
-import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummaryAccumulator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.IOException
@@ -22,32 +21,18 @@ import java.io.InputStream
 internal object JsonMessageBackupPreviewScanner {
     suspend fun scanPreview(inputStream: InputStream): RestoreArchivePreview {
         val reader = JsonReader(inputStream.reader(Charsets.UTF_8))
-        val accumulator = RestoreConversationSummaryAccumulator()
-        val counters = ScanCounters()
+        val previewBuilder = BackupPreviewScanBuilder()
 
         when (reader.peek()) {
-            JsonToken.BEGIN_ARRAY -> scanFossifyArray(reader, accumulator, counters)
+            JsonToken.BEGIN_ARRAY -> scanFossifyArray(reader, previewBuilder)
             JsonToken.BEGIN_OBJECT ->
                 JsonBackupFieldReader.readPlaintextMessagesEnvelope(reader) {
-                    scanPlaintextMessagesArray(reader, accumulator, counters)
+                    scanPlaintextMessagesArray(reader, previewBuilder)
                 }
             else -> throw IOException("Unsupported JSON backup root element. Expected array or object.")
         }
 
-        return RestoreArchivePreview(
-            smsCount = counters.smsCount,
-            mmsCount = counters.mmsCount,
-            attachmentCount = counters.attachmentCount,
-            conversations = accumulator.buildSummaries(),
-            earliestTimestampEpochMs = accumulator.earliestTimestampEpochMs,
-            latestTimestampEpochMs = accumulator.latestTimestampEpochMs,
-        )
-    }
-
-    private class ScanCounters {
-        var smsCount: Int = 0
-        var mmsCount: Int = 0
-        var attachmentCount: Int = 0
+        return previewBuilder.build()
     }
 
     private class FossifyRecordPreviewState {
@@ -59,30 +44,20 @@ internal object JsonMessageBackupPreviewScanner {
         var messageBox: Int? = null
         var subject: String? = null
         val addresses = mutableListOf<Pair<Int, String>>()
-        var textSnippet: String? = null
-        var hasAnyPart: Boolean = false
-        var binaryPartCount: Int = 0
+        val parts = BackupPreviewMmsPartAccumulator()
 
         fun recordPart(
             contentType: String,
             text: String?,
             hasBinaryData: Boolean,
         ) {
-            if (contentType.isEmpty() || contentType.equals("application/smil", ignoreCase = true)) return
-            hasAnyPart = true
-            val isPlainText = contentType.startsWith("text/plain", ignoreCase = true)
-            if (hasBinaryData && !(isPlainText && !text.isNullOrBlank())) {
-                binaryPartCount++
-            } else if (textSnippet == null && isPlainText && !text.isNullOrBlank()) {
-                textSnippet = RestoreConversationKeyNormalizer.truncateSnippet(text)
-            }
+            parts.recordPart(contentType = contentType, text = text, hasBinaryData = hasBinaryData)
         }
     }
 
     private suspend fun scanFossifyArray(
         reader: JsonReader,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
+        previewBuilder: BackupPreviewScanBuilder,
     ) {
         reader.beginArray()
         while (reader.hasNext()) {
@@ -93,9 +68,9 @@ internal object JsonMessageBackupPreviewScanner {
             }
             val state = readFossifyPreviewRecord(reader)
             if (isFossifyMmsRecord(state.explicitKind, state.hasMmsFields)) {
-                recordFossifyMmsPreview(state, accumulator, counters)
+                recordFossifyMmsPreview(state, previewBuilder)
             } else {
-                recordFossifySmsPreview(state, accumulator, counters)
+                recordFossifySmsPreview(state, previewBuilder)
             }
         }
         reader.endArray()
@@ -171,43 +146,38 @@ internal object JsonMessageBackupPreviewScanner {
 
     private fun recordFossifyMmsPreview(
         state: FossifyRecordPreviewState,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
+        previewBuilder: BackupPreviewScanBuilder,
     ) {
         val timestampMs = state.rawDate?.let(::normalizeBackupMmsTimestamp) ?: return
-        if (timestampMs <= 0L || (state.addresses.isEmpty() && !state.hasAnyPart)) return
+        if (timestampMs <= 0L || (state.addresses.isEmpty() && !state.parts.hasAnyPart)) return
         val msgBox = state.messageBox?.takeIf { it > 0 } ?: Telephony.Mms.MESSAGE_BOX_INBOX
-        accumulator.recordMessage(
+        previewBuilder.recordMms(
             conversationKey = RestoreConversationKeyNormalizer.mmsKey(msgBox, state.addresses),
             displayLabel = RestoreConversationKeyNormalizer.mmsDisplayLabel(msgBox, state.addresses),
             timestampEpochMs = timestampMs,
-            rawSnippet = state.textSnippet ?: state.subject,
+            rawSnippet = state.parts.textSnippet ?: state.subject,
+            binaryPartCount = state.parts.binaryPartCount,
         )
-        counters.mmsCount++
-        counters.attachmentCount += state.binaryPartCount
     }
 
     private fun recordFossifySmsPreview(
         state: FossifyRecordPreviewState,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
+        previewBuilder: BackupPreviewScanBuilder,
     ) {
         val address = state.address?.trim().orEmpty()
         val timestampMs = state.rawDate ?: return
         if (address.isEmpty() || timestampMs <= 0L) return
-        accumulator.recordMessage(
+        previewBuilder.recordSms(
             conversationKey = RestoreConversationKeyNormalizer.smsKey(address),
             displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(address),
             timestampEpochMs = timestampMs,
             rawSnippet = state.body,
         )
-        counters.smsCount++
     }
 
     private suspend fun scanPlaintextMessagesArray(
         reader: JsonReader,
-        accumulator: RestoreConversationSummaryAccumulator,
-        counters: ScanCounters,
+        previewBuilder: BackupPreviewScanBuilder,
     ) {
         reader.beginArray()
         while (reader.hasNext()) {
@@ -234,13 +204,12 @@ internal object JsonMessageBackupPreviewScanner {
             val resolvedTimestamp =
                 timestampEpochMs?.takeIf { it > 0L } ?: JsonBackupFieldReader.parseIsoTimestampEpochMs(timestampIso)
             if (sender.isNotEmpty() && resolvedTimestamp != null && resolvedTimestamp > 0L) {
-                accumulator.recordMessage(
+                previewBuilder.recordSms(
                     conversationKey = RestoreConversationKeyNormalizer.smsKey(sender),
                     displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(sender),
                     timestampEpochMs = resolvedTimestamp,
                     rawSnippet = body,
                 )
-                counters.smsCount++
             }
         }
         reader.endArray()
