@@ -790,33 +790,18 @@ fun RemindersScreen(
         remember(state.activeReminders, selectedFilter) {
             state.activeReminders.filter { selectedFilter.matches(it) }
         }
-    val calendarZoneId = zoneIdProvider()
-    val calendarReferenceTimeMillis = currentTimeMillisProvider()
-    val calendarReminders =
-        remember(filteredActive, filteredSuggested, state.completedReminders, isCompletedFilter) {
-            RemindersCalendarCalculator.collectCalendarReminders(
-                activeReminders = filteredActive,
-                suggestedReminders = filteredSuggested,
-                completedReminders = state.completedReminders,
-                isCompletedFilter = isCompletedFilter,
-            )
-        }
     val calendarMonth =
-        remember(
-            calendarReminders,
-            displayedYearMonth,
-            selectedCalendarDate,
-            calendarReferenceTimeMillis,
-            calendarZoneId,
-        ) {
-            RemindersCalendarCalculator.buildCalendarMonth(
-                reminders = calendarReminders,
-                displayedYearMonth = displayedYearMonth,
-                selectedDate = selectedCalendarDate,
-                referenceTimeMillis = calendarReferenceTimeMillis,
-                zoneId = calendarZoneId,
-            )
-        }
+        rememberRemindersCalendarMonth(
+            selectedViewMode = selectedViewMode,
+            filteredActive = filteredActive,
+            filteredSuggested = filteredSuggested,
+            completedReminders = state.completedReminders,
+            isCompletedFilter = isCompletedFilter,
+            displayedYearMonth = displayedYearMonth,
+            selectedCalendarDate = selectedCalendarDate,
+            currentTimeMillisProvider = currentTimeMillisProvider,
+            zoneIdProvider = zoneIdProvider,
+        )
     val suggestedIds =
         remember(filteredSuggested) {
             filteredSuggested.mapTo(HashSet(filteredSuggested.size)) { it.reminderId }
@@ -1428,7 +1413,7 @@ fun RemindersScreen(
                             )
                         },
                     )
-                if (selectedViewMode == RemindersViewMode.CALENDAR) {
+                if (selectedViewMode == RemindersViewMode.CALENDAR && calendarMonth != null) {
                     remindersCalendarFeedItems(
                         config =
                             RemindersCalendarFeedConfig(
@@ -1672,6 +1657,61 @@ fun RemindersScreen(
                 },
             )
         }
+    }
+}
+
+@Composable
+internal fun rememberRemindersCalendarMonth(
+    selectedViewMode: RemindersViewMode,
+    filteredActive: List<ReminderCardUiModel>,
+    filteredSuggested: List<ReminderCardUiModel>,
+    completedReminders: List<ReminderCardUiModel>,
+    isCompletedFilter: Boolean,
+    displayedYearMonth: YearMonth?,
+    selectedCalendarDate: LocalDate?,
+    currentTimeMillisProvider: () -> Long,
+    zoneIdProvider: () -> ZoneId,
+    buildCalendarMonth: (
+        reminders: List<ReminderCardUiModel>,
+        displayedYearMonth: YearMonth?,
+        selectedDate: LocalDate?,
+        referenceTimeMillis: Long,
+        zoneId: ZoneId,
+    ) -> RemindersCalendarMonth = RemindersCalendarCalculator::buildCalendarMonth,
+): RemindersCalendarMonth? {
+    if (selectedViewMode != RemindersViewMode.CALENDAR) {
+        return null
+    }
+    val calendarZoneId = zoneIdProvider()
+    val calendarReferenceTimeMillis = currentTimeMillisProvider()
+    val calendarToday =
+        RemindersCalendarCalculator.localDateOf(
+            epochMillis = calendarReferenceTimeMillis,
+            zoneId = calendarZoneId,
+        )
+    val calendarReminders =
+        remember(filteredActive, filteredSuggested, completedReminders, isCompletedFilter) {
+            RemindersCalendarCalculator.collectCalendarReminders(
+                activeReminders = filteredActive,
+                suggestedReminders = filteredSuggested,
+                completedReminders = completedReminders,
+                isCompletedFilter = isCompletedFilter,
+            )
+        }
+    return remember(
+        calendarReminders,
+        displayedYearMonth,
+        selectedCalendarDate,
+        calendarToday,
+        calendarZoneId,
+    ) {
+        buildCalendarMonth(
+            calendarReminders,
+            displayedYearMonth,
+            selectedCalendarDate,
+            calendarReferenceTimeMillis,
+            calendarZoneId,
+        )
     }
 }
 
