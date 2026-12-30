@@ -25,6 +25,7 @@ object NotificationActionContract {
     const val ACTION_COPY_AND_DELETE_OTP = "com.mysmsapp.privatesms.action.NOTIFICATION_COPY_AND_DELETE_OTP"
     const val ACTION_BLOCK_SENDER = "com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER"
     const val ACTION_MUTE_CONVERSATION = "com.mysmsapp.privatesms.action.NOTIFICATION_MUTE_CONVERSATION"
+    const val ACTION_SNOOZE_CONVERSATION = "com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_CONVERSATION"
     const val ACTION_ARCHIVE_CONVERSATION = "com.mysmsapp.privatesms.action.NOTIFICATION_ARCHIVE_CONVERSATION"
     const val ACTION_SNOOZE_REMINDER = "com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_REMINDER"
     const val ACTION_MARK_REMINDER_DONE = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_REMINDER_DONE"

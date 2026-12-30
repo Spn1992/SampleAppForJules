@@ -107,6 +107,7 @@ class NotificationDeepLinkNavigationTest {
                 NotificationActionContract.ACTION_COPY_OTP,
                 NotificationActionContract.ACTION_COPY_AND_DELETE_OTP,
                 NotificationActionContract.ACTION_BLOCK_SENDER,
+                NotificationActionContract.ACTION_SNOOZE_CONVERSATION,
                 NotificationActionContract.ACTION_SNOOZE_REMINDER,
                 NotificationActionContract.ACTION_MARK_REMINDER_DONE,
                 NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,

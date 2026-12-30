@@ -11,16 +11,28 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.AndroidSmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationRoutingStores
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
+import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -35,6 +47,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.ZoneId
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -285,6 +301,171 @@ class NotificationMuteAndArchiveReceiverTest {
             assertNull(db.threadTriageStateDao().getByThreadKey("thread:$threadId"))
             assertNull(db.conversationNotificationPreferenceDao().getByThreadKey("thread:$threadId"))
         }
+
+    @Test
+    fun `ACTION_SNOOZE_CONVERSATION schedules 1h CUSTOM reminder, clamps invalid duration, and cancels notification`() =
+        runTest {
+            val nowMillis = 1_700_001_000_000L
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createScheduleCoordinator(testDispatcher)
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            dispatchPersonalPing(dispatcher, messageId = 710, threadId = 710L, sender = "+15550000710", body = "Call me")
+            val notificationId = activeChildNotificationId()
+
+            val receiver =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = dispatcher,
+                    vaultAuthSessionManagerOverride = unlockedAuthManager(),
+                    asyncDispatcher = testDispatcher,
+                    directBootScheduleCoordinatorOverride = coordinator,
+                    clockMillisOverride = { nowMillis },
+                )
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 710L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+15550000710")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, 500L)
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            assertNull(shadowOf(notificationManager).getNotification(notificationId))
+            val expectedTrigger = nowMillis + NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS
+            val reminders = db.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+            assertEquals(1, reminders.size)
+            val saved = reminders.first()
+            assertEquals(ReminderType.CUSTOM.name, saved.reminder.reminderType)
+            assertEquals("+15550000710", saved.reminder.providerName)
+            assertEquals(expectedTrigger, saved.reminder.eventEpochMillis)
+            assertEquals(1, saved.schedules.size)
+            assertEquals(expectedTrigger, saved.schedules.first().triggerEpochMillis)
+        }
+
+    @Test
+    fun `ACTION_SNOOZE_CONVERSATION skips scheduling when target missing or coordinator unavailable but cancels notification`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createScheduleCoordinator(testDispatcher)
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            dispatchPersonalPing(dispatcher, messageId = 711, threadId = 711L, sender = "+15550000711", body = "Ping")
+            val missingTargetNotifId = activeChildNotificationId()
+
+            val receiverWithCoordinator =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = dispatcher,
+                    vaultAuthSessionManagerOverride = unlockedAuthManager(),
+                    asyncDispatcher = testDispatcher,
+                    directBootScheduleCoordinatorOverride = coordinator,
+                )
+            receiverWithCoordinator.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "   ")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, missingTargetNotifId)
+                },
+            )
+            receiverWithCoordinator.lastAsyncJob?.join()
+            assertNull(shadowOf(notificationManager).getNotification(missingTargetNotifId))
+            assertEquals(0, db.reminderScheduleDao().countAll())
+
+            dispatchPersonalPing(dispatcher, messageId = 712, threadId = 712L, sender = "+15550000712", body = "Ping 2")
+            val noCoordinatorNotifId = activeChildNotificationId()
+            val receiverWithoutCoordinator =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = dispatcher,
+                    vaultAuthSessionManagerOverride = unlockedAuthManager(),
+                    asyncDispatcher = testDispatcher,
+                )
+            receiverWithoutCoordinator.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 712L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+15550000712")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, noCoordinatorNotifId)
+                },
+            )
+            receiverWithoutCoordinator.lastAsyncJob?.join()
+            assertNull(shadowOf(notificationManager).getNotification(noCoordinatorNotifId))
+            assertEquals(0, db.reminderScheduleDao().countAll())
+        }
+
+    @Test
+    fun `whole-app lock blocks ACTION_SNOOZE_CONVERSATION`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val coordinator = createScheduleCoordinator(testDispatcher)
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            dispatchPersonalPing(dispatcher, messageId = 713, threadId = 713L, sender = "+15550000713", body = "Locked")
+            val notificationId = activeChildNotificationId()
+
+            val receiver =
+                NotificationActionReceiver(
+                    notificationDispatcherOverride = dispatcher,
+                    vaultAuthSessionManagerOverride = lockedAuthManager(),
+                    asyncDispatcher = testDispatcher,
+                    directBootScheduleCoordinatorOverride = coordinator,
+                )
+            receiver.onReceive(
+                context,
+                Intent(NotificationActionContract.ACTION_SNOOZE_CONVERSATION).apply {
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 713L)
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+15550000713")
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+                    putExtra(
+                        NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS,
+                        NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS,
+                    )
+                },
+            )
+            receiver.lastAsyncJob?.join()
+
+            assertNotNull(shadowOf(notificationManager).getNotification(notificationId))
+            assertEquals(0, db.reminderScheduleDao().countAll())
+        }
+
+    private fun createScheduleCoordinator(ioDispatcher: CoroutineDispatcher): DirectBootScheduleCoordinator {
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val indexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        return DirectBootScheduleCoordinator(
+            context = context,
+            directBootIndexStore = indexStore,
+            notificationHelper = ScheduleNotificationHelper(context),
+            exactAlarmCapability =
+                object : ExactAlarmCapability {
+                    override fun canScheduleExactAlarms(): Boolean = true
+
+                    override fun createRequestExactAlarmIntent(): Intent = Intent()
+                },
+            userUnlockedChecker =
+                object : UserUnlockedChecker {
+                    override fun isUserUnlocked(): Boolean = true
+                },
+            fallbackWorkScheduler =
+                object : FallbackWorkScheduler {
+                    override fun scheduleInexactFallbackWork(
+                        uniqueKey: String,
+                        delayMillis: Long,
+                    ) = Unit
+
+                    override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                },
+            reminderDaoProvider = Provider<ReminderScheduleDao> { db.reminderScheduleDao() },
+            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { db.scheduledMessageLedgerDao() },
+            radioDispatcherProvider = Provider { error("radioDispatcher unused in snooze tests") },
+            ioDispatcher = ioDispatcher,
+            zoneIdProvider = { ZoneId.of("UTC") },
+        )
+    }
 
     private fun activeChildNotificationId(): Int =
         notificationManager.activeNotifications
