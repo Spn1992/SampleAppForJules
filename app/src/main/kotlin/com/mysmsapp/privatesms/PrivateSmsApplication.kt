@@ -154,12 +154,7 @@ class PrivateSmsApplication :
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
-                    val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
-                    if (dirsToSweep.isNotEmpty()) {
-                        startupCleanupExecutor.execute {
-                            sweepLegacyBackupTempFiles(dirsToSweep)
-                        }
-                    }
+                    scheduleLegacyBackupTempSweep()
                 }
             }
         }
@@ -179,12 +174,7 @@ class PrivateSmsApplication :
                 getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
             }.getOrDefault(true)
         if (userUnlocked) {
-            val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
-            if (dirsToSweep.isNotEmpty()) {
-                startupCleanupExecutor.execute {
-                    sweepLegacyBackupTempFiles(dirsToSweep)
-                }
-            }
+            scheduleLegacyBackupTempSweep()
             applicationScope.launch(Dispatchers.IO) {
                 if (::onboardingStateStoreProvider.isInitialized) {
                     runCatching { onboardingStateStoreProvider.get() }
@@ -216,6 +206,15 @@ class PrivateSmsApplication :
                 runCatching {
                     scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
                 }.onFailure { if (it is CancellationException) throw it }
+            }
+        }
+    }
+
+    private fun scheduleLegacyBackupTempSweep() {
+        startupCleanupExecutor.execute {
+            val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
+            if (dirsToSweep.isNotEmpty()) {
+                sweepLegacyBackupTempFiles(dirsToSweep)
             }
         }
     }
@@ -341,26 +340,58 @@ class PrivateSmsApplication :
         private const val CIPHERTEXT_CACHE_PREFIX = "ciphertext-cache-"
         private const val ARCHIVE_VIEWER_CACHE_DIR = "archive_viewer"
         private const val ARCHIVE_VIEWER_DB_PREFIX = "backup-viewer-"
+        private const val RESTORE_STAGING_DIR = "restore_staging"
+        private const val BACKUP_STAGING_DIR = "backup_staging"
+        private const val VIEWER_STAGING_DIR_PREFIX = "viewer_staging_"
         private const val TMP_SUFFIX = ".tmp"
 
         /**
-         * Recursively deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp`
-         * staging artifacts and any stale ephemeral backup archive viewer SQLCipher databases
-         * (`archive_viewer/` and `backup-viewer-*` files) under the given app-private directories.
+         * Deletes legacy `verified-restore-*.tmp` and `ciphertext-cache-*.tmp` staging artifacts
+         * and stale ephemeral backup archive viewer SQLCipher databases (`archive_viewer/` and
+         * `backup-viewer-*` files) within bounded top-level and backup/viewer staging directories
+         * (`restore_staging`, `backup_staging`, and `viewer_staging_*`) without walking unrelated
+         * user media trees.
          */
         fun sweepLegacyBackupTempFiles(directories: List<File>): Int {
             var deletedCount = 0
             for (root in directories) {
                 if (!root.exists() || !root.isDirectory) continue
                 deletedCount += sweepArchiveViewerDirectory(File(root, ARCHIVE_VIEWER_CACHE_DIR))
-                root
-                    .walkTopDown()
-                    .filter { it.isFile && (isLegacyBackupTempFile(it.name) || isStaleArchiveViewerFile(it.name)) }
-                    .forEach { file ->
-                        if (file.delete()) {
-                            deletedCount++
-                        }
-                    }
+                deletedCount += sweepBoundedRootEntries(root)
+            }
+            return deletedCount
+        }
+
+        private fun sweepBoundedRootEntries(root: File): Int {
+            val entries = root.listFiles() ?: return 0
+            var deletedCount = 0
+            for (entry in entries) {
+                if (entry.isFile && isSweepableTempFile(entry.name) && entry.delete()) {
+                    deletedCount++
+                } else if (entry.isDirectory && isBoundedStagingDirectory(entry.name)) {
+                    deletedCount +=
+                        sweepStagingDirectory(
+                            stagingDir = entry,
+                            removeIfEmpty = entry.name.startsWith(VIEWER_STAGING_DIR_PREFIX),
+                        )
+                }
+            }
+            return deletedCount
+        }
+
+        private fun sweepStagingDirectory(
+            stagingDir: File,
+            removeIfEmpty: Boolean,
+        ): Int {
+            val children = stagingDir.listFiles() ?: return 0
+            var deletedCount = 0
+            for (child in children) {
+                if (child.isFile && isSweepableTempFile(child.name) && child.delete()) {
+                    deletedCount++
+                }
+            }
+            if (removeIfEmpty && stagingDir.listFiles()?.isEmpty() == true) {
+                stagingDir.delete()
             }
             return deletedCount
         }
@@ -377,6 +408,13 @@ class PrivateSmsApplication :
                 }
             return deletedCount
         }
+
+        private fun isBoundedStagingDirectory(dirName: String): Boolean =
+            dirName == RESTORE_STAGING_DIR ||
+                dirName == BACKUP_STAGING_DIR ||
+                dirName.startsWith(VIEWER_STAGING_DIR_PREFIX)
+
+        private fun isSweepableTempFile(fileName: String): Boolean = isLegacyBackupTempFile(fileName) || isStaleArchiveViewerFile(fileName)
 
         internal fun isLegacyBackupTempFile(fileName: String): Boolean =
             fileName.endsWith(TMP_SUFFIX) &&
