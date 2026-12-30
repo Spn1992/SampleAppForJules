@@ -504,7 +504,10 @@ class WaveN1017MultiActionRulePersistenceTest {
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON).performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            viewModel.uiState.value.transactionAnnotations[txnId]
+                ?.excludeFromSpendOverride == null
+        }
 
         assertNull(
             viewModel.uiState.value.transactionAnnotations[txnId]

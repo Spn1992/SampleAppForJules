@@ -301,6 +301,15 @@ interface PassbookLocalMetadataStore {
         excludeFromSpendOverride: Boolean?,
     ) {}
 
+    fun setExcludeFromSpendOverrides(
+        transactionIds: Collection<String>,
+        excludeFromSpendOverride: Boolean?,
+    ) {
+        transactionIds.forEach { transactionId ->
+            setExcludeFromSpendOverride(transactionId, excludeFromSpendOverride)
+        }
+    }
+
     fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
         annotations.forEach { (transactionId, annotation) ->
             setAnnotation(
@@ -559,6 +568,23 @@ class InMemoryPassbookLocalMetadataStore(
             } else {
                 current + (transactionId to candidate)
             }
+        }
+    }
+
+    override fun setExcludeFromSpendOverrides(
+        transactionIds: Collection<String>,
+        excludeFromSpendOverride: Boolean?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (sanitizedIds.isEmpty()) return
+        val now = clockMillis()
+        _annotations.update { current ->
+            computeSetExcludeFromSpendOverrides(
+                currentAnnotations = current,
+                transactionIds = sanitizedIds,
+                excludeFromSpendOverride = excludeFromSpendOverride,
+                updatedAtEpochMillis = now,
+            )
         }
     }
 
@@ -957,6 +983,21 @@ class RoomPassbookLocalMetadataStore(
         )
     }
 
+    override fun setExcludeFromSpendOverrides(
+        transactionIds: Collection<String>,
+        excludeFromSpendOverride: Boolean?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (sanitizedIds.isEmpty()) return
+        dispatchMutation(
+            MutationCommand.SetExcludeFromSpendOverrides(
+                transactionIds = sanitizedIds,
+                excludeFromSpendOverride = excludeFromSpendOverride,
+                updatedAtEpochMillis = clockMillis(),
+            ),
+        )
+    }
+
     override fun setAnnotations(annotations: Map<String, TransactionAnnotation>) {
         if (annotations.isEmpty()) return
         val now = clockMillis()
@@ -1331,6 +1372,12 @@ class RoomPassbookLocalMetadataStore(
             val updatedAtEpochMillis: Long,
         ) : MutationCommand
 
+        data class SetExcludeFromSpendOverrides(
+            val transactionIds: Set<String>,
+            val excludeFromSpendOverride: Boolean?,
+            val updatedAtEpochMillis: Long,
+        ) : MutationCommand
+
         data class ClearAnnotations(
             val transactionIds: Set<String>,
             val clearedAtEpochMillis: Long,
@@ -1415,6 +1462,7 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.DeleteManualCashExpense -> applyDeleteManualCashExpense(state, command.expenseId)
             is MutationCommand.SetAnnotation -> applySetAnnotation(state, command)
             is MutationCommand.SetAnnotations -> applySetAnnotations(state, command)
+            is MutationCommand.SetExcludeFromSpendOverrides -> applySetExcludeFromSpendOverrides(state, command)
             is MutationCommand.ClearAnnotations -> applyClearAnnotations(state, command)
             is MutationCommand.BatchUpdateAnnotations -> applyBatchUpdateAnnotations(state, command)
             is MutationCommand.RestoreAnnotations -> applyRestoreAnnotations(state, command)
@@ -1524,6 +1572,29 @@ class RoomPassbookLocalMetadataStore(
                 updatedAtEpochMillis = command.updatedAtEpochMillis,
             )
         return buildAnnotationMutationResult(state, nextAnnotations, nextExpenses)
+    }
+
+    private fun applySetExcludeFromSpendOverrides(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.SetExcludeFromSpendOverrides,
+    ): AppliedMutation {
+        val nextAnnotations =
+            computeSetExcludeFromSpendOverrides(
+                currentAnnotations = state.annotations,
+                transactionIds = command.transactionIds,
+                excludeFromSpendOverride = command.excludeFromSpendOverride,
+                updatedAtEpochMillis = command.updatedAtEpochMillis,
+            )
+        val dirty =
+            if (nextAnnotations != state.annotations) {
+                setOf(PassbookMetadataDomain.ANNOTATIONS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(
+            state = state.copy(annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
     }
 
     private fun applyClearAnnotations(
@@ -2008,6 +2079,40 @@ private fun computeSetAnnotations(
     }
     val nextExpenses = syncManualExpensesWithAnnotationMap(currentExpenses, normalizedUpdates, updatedAtEpochMillis)
     return nextAnnotations to nextExpenses
+}
+
+private fun computeSetExcludeFromSpendOverrides(
+    currentAnnotations: Map<String, TransactionAnnotation>,
+    transactionIds: Set<String>,
+    excludeFromSpendOverride: Boolean?,
+    updatedAtEpochMillis: Long,
+): Map<String, TransactionAnnotation> {
+    if (transactionIds.isEmpty()) return currentAnnotations
+    var nextAnnotations: LinkedHashMap<String, TransactionAnnotation>? = null
+    transactionIds.forEach { txnId ->
+        if (txnId.isBlank()) return@forEach
+        val existing = (nextAnnotations ?: currentAnnotations)[txnId]
+        if (existing?.excludeFromSpendOverride == excludeFromSpendOverride) return@forEach
+        val mutable = nextAnnotations ?: LinkedHashMap(currentAnnotations).also { nextAnnotations = it }
+        val candidate =
+            TransactionAnnotation(
+                transactionId = txnId,
+                note = existing?.note.orEmpty(),
+                tags = existing?.tags.orEmpty(),
+                updatedAtEpochMillis = updatedAtEpochMillis,
+                excludedFromSpend = existing?.excludedFromSpend == true,
+                personalSharePaise = existing?.personalSharePaise,
+                categorySplits = existing?.categorySplits.orEmpty(),
+                billedInrOverridePaise = existing?.billedInrOverridePaise,
+                excludeFromSpendOverride = excludeFromSpendOverride,
+            )
+        if (candidate.isEmpty) {
+            mutable.remove(txnId)
+        } else {
+            mutable[txnId] = candidate
+        }
+    }
+    return nextAnnotations ?: currentAnnotations
 }
 
 private fun computeClearedAnnotations(

@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -180,7 +181,7 @@ class PassbookMerchantRulesUiTest {
             .performScrollTo()
             .performClick()
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_DIALOG).assertIsDisplayed()
-        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON).performClick()
+        waitForApplyConfirmAndClick { harness.overrides.isEmpty() }
         assertTrue(harness.overrides.isEmpty())
         composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.FEEDBACK_BANNER).performScrollTo().assertIsDisplayed()
 
@@ -297,7 +298,7 @@ class PassbookMerchantRulesUiTest {
             .onNodeWithTag(PassbookMerchantRulesTestTags.EDITOR_APPLY_RETROACTIVE_BUTTON)
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON).performClick()
+        waitForApplyConfirmAndClick { harness.overrides.size == 1 }
 
         assertEquals(
             mapOf("t1" to PassbookCategoryKey.of(PassbookExpenseCategory.SHOPPING)),
@@ -455,6 +456,17 @@ class PassbookMerchantRulesUiTest {
             val parent = interaction.fetchSemanticsNode().parent
             assertNotNull("Expected SelectableGroup parent for $tag", parent?.config?.getOrNull(SemanticsProperties.SelectableGroup))
         }
+    }
+
+    private fun waitForApplyConfirmAndClick(until: () -> Boolean) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.APPLY_CONFIRM_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L, condition = until)
     }
 
     private fun setRulesSheetContent(harness: RulesSheetHarness) {
