@@ -13,6 +13,8 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -96,12 +98,16 @@ class DraftMmsAttachmentStore internal constructor(
         sourceUri: String,
         request: DraftMmsPhotoEditRequest,
         attachmentUriLoader: MmsAttachmentUriLoader? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ): DraftMmsAttachment? =
         DraftMmsPhotoEditor.transformAndRestagePhoto(
             sourceUri = sourceUri,
             request = request,
             draftMmsAttachmentStore = this,
             attachmentUriLoader = attachmentUriLoader,
+            ioDispatcher = ioDispatcher,
+            computeDispatcher = computeDispatcher,
         )
 
     fun stageAttachmentInput(input: MmsAttachmentInput): DraftMmsAttachment? {

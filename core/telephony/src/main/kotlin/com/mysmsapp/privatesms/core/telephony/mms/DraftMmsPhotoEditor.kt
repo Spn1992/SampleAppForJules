@@ -94,29 +94,36 @@ data class DraftMmsPhotoEditRequest(
  * - Never overwrites or mutates the user's original gallery file.
  */
 object DraftMmsPhotoEditor {
+    @Suppress("LongParameterList")
     suspend fun transformAndRestagePhoto(
         sourceUri: String,
         request: DraftMmsPhotoEditRequest,
         draftMmsAttachmentStore: DraftMmsAttachmentStore,
         attachmentUriLoader: MmsAttachmentUriLoader? = null,
-        dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    ): DraftMmsAttachment? =
-        withContext(dispatcher) {
-            val sourceInput =
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ): DraftMmsAttachment? {
+        val sourceInput =
+            withContext(ioDispatcher) {
                 readSourceInput(
                     sourceUri = sourceUri,
                     draftMmsAttachmentStore = draftMmsAttachmentStore,
                     attachmentUriLoader = attachmentUriLoader,
-                ) ?: return@withContext null
+                )
+            } ?: return null
 
-            val transformedInput =
+        val transformedInput =
+            withContext(computeDispatcher) {
                 transformImageInput(
                     source = sourceInput,
                     request = request,
-                ) ?: return@withContext null
+                )
+            } ?: return null
 
+        return withContext(ioDispatcher) {
             draftMmsAttachmentStore.stageAttachmentInput(transformedInput)
         }
+    }
 
     fun transformImageInput(
         source: MmsAttachmentInput,
@@ -256,9 +263,10 @@ object DraftMmsPhotoEditor {
         outHeight: Int,
         maxDimensionPx: Int,
     ): Int {
+        val safeMax = max(1, maxDimensionPx)
         var sampleSize = 1
-        while (outWidth / (sampleSize * 2) >= maxDimensionPx &&
-            outHeight / (sampleSize * 2) >= maxDimensionPx
+        while ((outWidth / sampleSize > safeMax || outHeight / sampleSize > safeMax) &&
+            sampleSize <= Int.MAX_VALUE / 2
         ) {
             sampleSize *= 2
         }

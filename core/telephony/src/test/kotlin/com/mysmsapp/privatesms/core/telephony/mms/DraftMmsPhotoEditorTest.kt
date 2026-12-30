@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.media.ExifInterface
 import android.net.Uri
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -25,6 +28,9 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.Executors
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -244,6 +250,77 @@ class DraftMmsPhotoEditorTest {
 
         val missing = replaceDraftAttachmentByUri(listOf(other), stagedOld.uri, replacement)
         assertFalse(missing.changed)
+    }
+
+    @Test
+    fun `transformAndRestagePhoto runs read and stage on ioDispatcher and transform on computeDispatcher`() =
+        runBlocking {
+            val rootDir = tempFolder.newFolder("dispatcher_split")
+            val store = DraftMmsAttachmentStore.createForTest(rootDir)
+            val originalBytes = createLabeledBitmapBytes(width = 160, height = 100, format = Bitmap.CompressFormat.PNG)
+            val events = Collections.synchronizedList(mutableListOf<String>())
+            val ioExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-io-thread") }
+            val computeExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-compute-thread") }
+            val ioDelegate = ioExecutor.asCoroutineDispatcher()
+            val computeDelegate = computeExecutor.asCoroutineDispatcher()
+            val recordingIo =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        events += "io"
+                        ioDelegate.dispatch(context, block)
+                    }
+                }
+            val recordingCompute =
+                object : CoroutineDispatcher() {
+                    override fun dispatch(
+                        context: CoroutineContext,
+                        block: Runnable,
+                    ) {
+                        events += "compute"
+                        computeDelegate.dispatch(context, block)
+                    }
+                }
+            var readThreadName: String? = null
+            val fakeLoader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                        DraftMmsAttachment(uri.toString(), "image/png", "sample.png", originalBytes.size.toLong())
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput {
+                        readThreadName = Thread.currentThread().name
+                        return MmsAttachmentInput("image/png", originalBytes, "sample.png")
+                    }
+                }
+            try {
+                val edited =
+                    store.transformAndRestagePhoto(
+                        sourceUri = "content://media/external/images/media/42",
+                        request = DraftMmsPhotoEditRequest(rotationDegrees = 90),
+                        attachmentUriLoader = fakeLoader,
+                        ioDispatcher = recordingIo,
+                        computeDispatcher = recordingCompute,
+                    )
+                assertNotNull(edited)
+                assertTrue(readThreadName.orEmpty().startsWith("test-io-thread"))
+                assertEquals(listOf("io", "compute", "io"), events)
+            } finally {
+                ioExecutor.shutdownNow()
+                computeExecutor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `computeSampleSize caps both axes for large photos panoramas tall screenshots and in-bounds inputs`() {
+        val maxDim = DraftMmsPhotoEditRequest.DEFAULT_MAX_EDIT_DIMENSION_PX
+        assertEquals(2, DraftMmsPhotoEditor.computeSampleSize(4032, 3024, maxDim))
+        assertEquals(4, DraftMmsPhotoEditor.computeSampleSize(8000, 1200, maxDim))
+        assertEquals(16, DraftMmsPhotoEditor.computeSampleSize(1080, 18000, maxDim))
+        assertEquals(1, DraftMmsPhotoEditor.computeSampleSize(2048, 1536, maxDim))
+        assertEquals(1, DraftMmsPhotoEditor.computeSampleSize(1280, 720, maxDim))
+        assertEquals(512, DraftMmsPhotoEditor.computeSampleSize(1000, 1000, 0))
     }
 
     private fun createLabeledBitmapBytes(

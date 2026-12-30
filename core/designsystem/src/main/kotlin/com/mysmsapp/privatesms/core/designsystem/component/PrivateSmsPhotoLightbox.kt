@@ -163,6 +163,24 @@ private sealed interface PhotoLightboxLoadState {
     }
 
     data object Failed : PhotoLightboxLoadState
+
+    companion object {
+        suspend fun <T> loadSafely(
+            item: T,
+            loader: suspend (item: T) -> PhotoLightboxLoadedImage?,
+        ): PhotoLightboxLoadedImage? =
+            try {
+                withContext(Dispatchers.IO) {
+                    loader(item)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+    }
 }
 
 /**
@@ -665,10 +683,7 @@ private fun <T> PhotoLightboxPage(
         photoState = PhotoLightboxLoadState.Loading
         previous.releaseIfLoaded()
 
-        val loaded =
-            withContext(Dispatchers.IO) {
-                latestLoader(item)
-            }
+        val loaded = PhotoLightboxLoadState.loadSafely(item, latestLoader)
         if (!isActive) {
             loaded?.release()
             return@LaunchedEffect

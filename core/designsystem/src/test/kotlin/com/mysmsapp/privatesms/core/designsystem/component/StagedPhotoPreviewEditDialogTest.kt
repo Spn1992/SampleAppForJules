@@ -28,8 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -45,6 +48,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -333,6 +337,128 @@ class StagedPhotoPreviewEditDialogTest {
         composeRule.waitForIdle()
         assertEquals(listOf("draft://img1", "draft://img2"), removed)
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun rotatingAndResettingLoadedPhotoPerformsZeroExtraOpenInputStreamCalls() {
+        val pngBytes = createSamplePhotoBytes(width = 320, height = 200)
+        val openCount = AtomicInteger(0)
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                StagedPhotoPreviewEditDialog(
+                    attachments =
+                        listOf(
+                            StagedAttachmentItem("draft://cached_1", "cached.png", StagedAttachmentKind.IMAGE),
+                        ),
+                    initialIndex = 0,
+                    onDismiss = {},
+                    onRemoveAttachment = {},
+                    openInputStream = {
+                        openCount.incrementAndGet()
+                        ByteArrayInputStream(pngBytes)
+                    },
+                    testTagPrefix = "cache_rot_editor",
+                )
+            }
+        }
+        waitForEditorImage("cache_rot_editor")
+        assertEquals(1, openCount.get())
+
+        repeat(4) {
+            composeRule.onNodeWithTag("cache_rot_editor_rotate").performClick()
+            waitForEditorImage("cache_rot_editor")
+        }
+        composeRule.onNodeWithTag("cache_rot_editor_rotate").performClick()
+        waitForEditorImage("cache_rot_editor")
+        composeRule.onNodeWithTag("cache_rot_editor_reset").performClick()
+        waitForEditorImage("cache_rot_editor")
+
+        assertEquals(1, openCount.get())
+    }
+
+    @Test
+    fun baseBitmapCacheSeparatesOwnershipEvictsAndRecyclesDeterministically() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val pngBytes = createSamplePhotoBytes(width = 160, height = 100)
+            val openCount = AtomicInteger(0)
+            val cache = StagedPhotoPreviewBaseBitmapCache(maxEntries = 2)
+            val opener: (String) -> ByteArrayInputStream = {
+                openCount.incrementAndGet()
+                ByteArrayInputStream(pngBytes)
+            }
+
+            val loaded0 = cache.loadPreviewImage(context, "draft://a", rotationDegrees = 0, openInputStream = opener)
+            assertNotNull(loaded0)
+            val baseA = cache.get("draft://a")!!
+            loaded0!!.release()
+            assertFalse("Page release at 0 deg must not recycle cached base", baseA.isRecycled)
+
+            val loaded90 = cache.loadPreviewImage(context, "draft://a", rotationDegrees = 90, openInputStream = opener)
+            assertNotNull(loaded90)
+            assertEquals(1, openCount.get())
+            assertEquals(100, loaded90!!.imageBitmap.width)
+            assertEquals(160, loaded90.imageBitmap.height)
+            loaded90.release()
+            assertFalse("Releasing rotated copy must not recycle cached base", baseA.isRecycled)
+
+            val oomRotated =
+                rotatePreviewBitmapWithoutRecyclingSource(
+                    baseBitmap = baseA,
+                    rotationDegrees = 90,
+                    createRotatedBitmap = { _, _ -> throw OutOfMemoryError("simulated rotate OOM") },
+                )
+            assertNull(oomRotated)
+            assertFalse("Rotation OOM must not recycle cached base", baseA.isRecycled)
+
+            cache.loadPreviewImage(context, "draft://b", rotationDegrees = 0, openInputStream = opener)
+            val baseB = cache.get("draft://b")!!
+            cache.loadPreviewImage(context, "draft://c", rotationDegrees = 0, openInputStream = opener)
+            val baseC = cache.get("draft://c")!!
+            assertTrue("LRU eviction must recycle eldest entry", baseA.isRecycled)
+            assertFalse(baseB.isRecycled)
+            assertFalse(baseC.isRecycled)
+
+            cache.retainAll(setOf("draft://c"))
+            assertTrue("retainAll must recycle removed URI", baseB.isRecycled)
+            assertFalse(baseC.isRecycled)
+
+            cache.clear()
+            assertTrue("clear must recycle all remaining entries", baseC.isRecycled)
+            assertEquals(0, cache.size())
+        }
+
+    @Test
+    fun computePreviewSampleSizeBoundsBothAxesAndGuardsOverflow() {
+        assertEquals(4, computePreviewSampleSize(4032, 3024, MAX_EDITOR_PREVIEW_DIMENSION_PX))
+        assertEquals(8, computePreviewSampleSize(8000, 1200, MAX_EDITOR_PREVIEW_DIMENSION_PX))
+        assertEquals(16, computePreviewSampleSize(1080, 18000, MAX_EDITOR_PREVIEW_DIMENSION_PX))
+        assertEquals(1, computePreviewSampleSize(1920, 1080, MAX_EDITOR_PREVIEW_DIMENSION_PX))
+        assertEquals(1, computePreviewSampleSize(1200, 900, MAX_EDITOR_PREVIEW_DIMENSION_PX))
+        assertEquals(512, computePreviewSampleSize(1000, 1000, 0))
+    }
+
+    @Test
+    fun photoLightboxRendersErrorPlaceholderOnOutOfMemoryErrorWithoutCrashing() {
+        val items = listOf(StagedAttachmentItem("draft://oom_page", "huge.jpg", StagedAttachmentKind.IMAGE))
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PrivateSmsPhotoLightbox(
+                    items = items,
+                    itemKey = { _, item -> item.uri },
+                    itemTitle = { item -> item.displayName },
+                    itemContentDescription = { item -> item.displayName },
+                    loadPageImage = { throw OutOfMemoryError("simulated lightbox OOM") },
+                    onDismiss = {},
+                    testTagPrefix = "oom_lightbox",
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("oom_lightbox_error").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("oom_lightbox_error").assertIsDisplayed()
     }
 
     private fun createSamplePhotoBytes(
