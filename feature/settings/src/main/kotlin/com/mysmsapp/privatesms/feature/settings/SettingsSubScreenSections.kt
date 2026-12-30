@@ -5,11 +5,8 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -842,17 +839,21 @@ private fun SettingsSwipeGesturesCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SwipeActionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_swipe_left_title),
+                options = SwipeActionUiOption.entries,
                 selectedOption = leftSwipeOption,
-                onSelectOption = onSelectLeftSwipeOption,
-                tagForOption = SettingsTestTags::leftSwipeUiOption,
+                labelFor = { it.localizedLabel() },
+                tagFor = SettingsTestTags::leftSwipeUiOption,
+                onSelect = onSelectLeftSwipeOption,
             )
-            SwipeActionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_swipe_right_title),
+                options = SwipeActionUiOption.entries,
                 selectedOption = rightSwipeOption,
-                onSelectOption = onSelectRightSwipeOption,
-                tagForOption = SettingsTestTags::rightSwipeUiOption,
+                labelFor = { it.localizedLabel() },
+                tagFor = SettingsTestTags::rightSwipeUiOption,
+                onSelect = onSelectRightSwipeOption,
             )
         }
     }
@@ -881,10 +882,13 @@ private fun SettingsConversationGesturesCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            DoubleTapActionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_double_tap_message_title),
-                selectedAction = doubleTapMessageAction,
-                onSelectAction = onSelectDoubleTapMessageAction,
+                options = ConversationDoubleTapAction.entries,
+                selectedOption = doubleTapMessageAction,
+                labelFor = { stringResource(it.labelRes()) },
+                tagFor = SettingsTestTags::doubleTapMessageActionOption,
+                onSelect = onSelectDoubleTapMessageAction,
             )
             Text(
                 text = stringResource(R.string.settings_double_tap_quick_react_sms_note),
@@ -892,39 +896,6 @@ private fun SettingsConversationGesturesCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag(SettingsTestTags.SETTINGS_DOUBLE_TAP_QUICK_REACT_NOTE),
             )
-        }
-    }
-}
-
-@Composable
-private fun DoubleTapActionSelectorRow(
-    title: String,
-    selectedAction: ConversationDoubleTapAction,
-    onSelectAction: (ConversationDoubleTapAction) -> Unit,
-) {
-    val selectedLabel = stringResource(selectedAction.labelRes())
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ConversationDoubleTapAction.entries.forEach { action ->
-                SettingsSelectablePill(
-                    label = stringResource(action.labelRes()),
-                    selected = action == selectedAction,
-                    onClick = { onSelectAction(action) },
-                    testTag = SettingsTestTags.doubleTapMessageActionOption(action),
-                )
-            }
         }
     }
 }
@@ -938,41 +909,3 @@ internal fun ConversationDoubleTapAction.labelRes(): Int =
         ConversationDoubleTapAction.QUICK_REACT -> R.string.settings_double_tap_action_quick_react
         ConversationDoubleTapAction.REPLY -> R.string.settings_double_tap_action_reply
     }
-
-@Composable
-private fun SwipeActionSelectorRow(
-    title: String,
-    selectedOption: SwipeActionUiOption,
-    onSelectOption: (SwipeActionUiOption) -> Unit,
-    tagForOption: (SwipeActionUiOption) -> String,
-) {
-    val selectedLabel = swipeActionUiLabel(selectedOption)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SwipeActionUiOption.entries.forEach { option ->
-                val isSelected = option == selectedOption
-                SettingsSelectablePill(
-                    label = swipeActionUiLabel(option),
-                    selected = isSelected,
-                    onClick = { onSelectOption(option) },
-                    testTag = tagForOption(option),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun swipeActionUiLabel(option: SwipeActionUiOption): String = option.localizedLabel()

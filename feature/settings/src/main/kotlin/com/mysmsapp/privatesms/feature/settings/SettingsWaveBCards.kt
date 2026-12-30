@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
@@ -569,9 +568,8 @@ internal fun SettingsAutoDeleteCard(
                 modifier = Modifier.testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_KEEP_UNREAD_SWITCH),
             )
 
-            RetentionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_auto_delete_otp_label),
-                selectedLabel = preferences.otp.localizedLabel(),
                 options = OtpRetentionWindow.entries,
                 selectedOption = preferences.otp,
                 labelFor = { it.localizedLabel() },
@@ -579,9 +577,8 @@ internal fun SettingsAutoDeleteCard(
                 onSelect = onSelectOtpRetention,
             )
 
-            RetentionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_auto_delete_promotions_label),
-                selectedLabel = preferences.promotions.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.promotions,
                 labelFor = { it.localizedLabel() },
@@ -589,9 +586,8 @@ internal fun SettingsAutoDeleteCard(
                 onSelect = onSelectPromotionsRetention,
             )
 
-            RetentionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_auto_delete_blocked_label),
-                selectedLabel = preferences.blocked.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.blocked,
                 labelFor = { it.localizedLabel() },
@@ -599,9 +595,8 @@ internal fun SettingsAutoDeleteCard(
                 onSelect = onSelectBlockedRetention,
             )
 
-            RetentionSelectorRow(
+            SettingsSelectablePillRow(
                 title = stringResource(R.string.settings_auto_delete_spam_label),
-                selectedLabel = preferences.spam.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.spam,
                 labelFor = { it.localizedLabel() },
@@ -1284,42 +1279,5 @@ private fun SmartSortingDeleteConfirmDialogs(
             onConfirm = { onConfirmDeleteFolder(pendingDeleteFolder) },
             onDismiss = onDismissFolder,
         )
-    }
-}
-
-@Composable
-private fun <T> RetentionSelectorRow(
-    title: String,
-    selectedLabel: String,
-    options: List<T>,
-    selectedOption: T,
-    labelFor: @Composable (T) -> String,
-    tagFor: (T) -> String,
-    onSelect: (T) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selectedOption
-                SettingsSelectablePill(
-                    label = labelFor(option),
-                    selected = isSelected,
-                    onClick = { onSelect(option) },
-                    testTag = tagFor(option),
-                )
-            }
-        }
     }
 }
