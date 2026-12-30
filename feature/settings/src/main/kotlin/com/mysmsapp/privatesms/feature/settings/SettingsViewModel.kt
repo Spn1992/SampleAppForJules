@@ -352,6 +352,7 @@ class SettingsViewModel private constructor(
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -445,6 +446,7 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
         ioDispatcher = Dispatchers.IO,
+        defaultDispatcher = Dispatchers.Default,
     )
 
     constructor(
@@ -563,6 +565,7 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver: VaultMembershipResolver? = null,
         vaultTrashDao: VaultTrashDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -616,6 +619,7 @@ class SettingsViewModel private constructor(
         vaultMembershipResolver = vaultMembershipResolver,
         vaultTrashDao = vaultTrashDao,
         ioDispatcher = ioDispatcher,
+        defaultDispatcher = defaultDispatcher,
     )
 
     private val initialSkin = installSourceDetector.detectOemSkin()
@@ -4433,27 +4437,37 @@ class SettingsViewModel private constructor(
             }
     }
 
-    fun diagnoseSmsOffline(
+    suspend fun diagnoseSmsOffline(
         sender: String,
         body: String,
     ): SmsExtractionDiagnostic {
         val engine = passbookLedgerEngine ?: PassbookLedgerEngine()
+        val isLocked = isFinanceLockedForParserTester()
         val now = System.currentTimeMillis()
-        if (isFinanceLockedForParserTester()) {
-            return engine.diagnoseSms(
-                sms = PassbookSmsRecord(smsId = "settings_tester_locked", senderAddress = "", body = "", timestampEpochMillis = now),
-                overrideCustomRules = emptyList(),
-            )
+        return withContext(defaultDispatcher) {
+            if (isLocked) {
+                engine.diagnoseSms(
+                    sms =
+                        PassbookSmsRecord(
+                            smsId = "settings_tester_locked",
+                            senderAddress = "",
+                            body = "",
+                            timestampEpochMillis = now,
+                        ),
+                    overrideCustomRules = emptyList(),
+                )
+            } else {
+                engine.diagnoseSms(
+                    sms =
+                        PassbookSmsRecord(
+                            smsId = "settings_tester",
+                            senderAddress = sender,
+                            body = body,
+                            timestampEpochMillis = now,
+                        ),
+                )
+            }
         }
-        return engine.diagnoseSms(
-            sms =
-                PassbookSmsRecord(
-                    smsId = "settings_tester",
-                    senderAddress = sender,
-                    body = body,
-                    timestampEpochMillis = now,
-                ),
-        )
     }
 
     fun onSaveCustomSmsRuleFromTester(

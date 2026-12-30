@@ -9325,28 +9325,32 @@ class PassbookViewModel(
             }
     }
 
-    fun diagnoseSms(
+    suspend fun diagnoseSms(
         sender: String,
         body: String,
         overrideRules: List<CustomSmsParserRule>? = null,
     ): SmsExtractionDiagnostic {
+        val isLocked = _uiState.value.isFinanceLocked
         val now = System.currentTimeMillis()
-        if (_uiState.value.isFinanceLocked) {
-            return engine.diagnoseSms(
-                sms = PassbookSmsRecord(smsId = "tester_locked", senderAddress = "", body = "", timestampEpochMillis = now),
-                overrideCustomRules = emptyList(),
-            )
+        return withContext(defaultDispatcher) {
+            if (isLocked) {
+                engine.diagnoseSms(
+                    sms = PassbookSmsRecord(smsId = "tester_locked", senderAddress = "", body = "", timestampEpochMillis = now),
+                    overrideCustomRules = emptyList(),
+                )
+            } else {
+                engine.diagnoseSms(
+                    sms =
+                        PassbookSmsRecord(
+                            smsId = "tester_preview",
+                            senderAddress = sender,
+                            body = body,
+                            timestampEpochMillis = now,
+                        ),
+                    overrideCustomRules = overrideRules,
+                )
+            }
         }
-        return engine.diagnoseSms(
-            sms =
-                PassbookSmsRecord(
-                    smsId = "tester_preview",
-                    senderAddress = sender,
-                    body = body,
-                    timestampEpochMillis = now,
-                ),
-            overrideCustomRules = overrideRules,
-        )
     }
 
     fun saveCustomSmsParserRule(

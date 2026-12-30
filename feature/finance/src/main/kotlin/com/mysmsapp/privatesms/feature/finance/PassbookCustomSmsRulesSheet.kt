@@ -32,6 +32,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -64,6 +66,9 @@ import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
@@ -73,7 +78,7 @@ import java.util.UUID
  */
 data class PassbookCustomSmsRulesCallbacks(
     val onRefreshDiagnostics: () -> Unit,
-    val onDiagnoseSms: (senderAddress: String, body: String, overrideRules: List<CustomSmsParserRule>?) -> SmsExtractionDiagnostic,
+    val onDiagnoseSms: suspend (senderAddress: String, body: String, overrideRules: List<CustomSmsParserRule>?) -> SmsExtractionDiagnostic,
     val onSaveRule: (CustomSmsParserRule, (CustomSmsParserRuleSaveResult) -> Unit) -> Unit,
     val onToggleRule: (String, Boolean) -> Unit,
     val onDeleteRule: (String) -> Unit,
@@ -162,6 +167,7 @@ internal enum class CustomSmsRulesSheetTab {
 
 internal const val DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS = "debited, paid, withdrawn, spent"
 internal const val DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS = "credited, received, deposited"
+private const val LIVE_DRAFT_PREVIEW_DEBOUNCE_MS = 150L
 
 internal data class CustomSmsRuleDraftState(
     val senderPattern: String = "",
@@ -232,7 +238,7 @@ internal fun PassbookCustomSmsRulesSheet(
     rules: List<CustomSmsParserRule>,
     uncapturedSenders: List<UncapturedSenderGroup>,
     recentLocalSms: List<PassbookSmsRecord>,
-    onDiagnoseSms: (sender: String, body: String, overrideRules: List<CustomSmsParserRule>?) -> SmsExtractionDiagnostic,
+    onDiagnoseSms: suspend (sender: String, body: String, overrideRules: List<CustomSmsParserRule>?) -> SmsExtractionDiagnostic,
     onSaveRule: (rule: CustomSmsParserRule, onResult: (CustomSmsParserRuleSaveResult) -> Unit) -> Unit,
     onToggleRule: (ruleId: String, enabled: Boolean) -> Unit,
     onDeleteRule: (ruleId: String) -> Unit,
@@ -265,6 +271,27 @@ internal fun PassbookCustomSmsRulesSheet(
     var testerSender by remember { mutableStateOf("") }
     var testerBody by remember { mutableStateOf("") }
     var testerDiagnostic by remember { mutableStateOf<SmsExtractionDiagnostic?>(null) }
+    var liveDraftPreview by remember { mutableStateOf<SmsExtractionDiagnostic?>(null) }
+    var testerDiagnosisJob by remember { mutableStateOf<Job?>(null) }
+    var testerDiagnosisRequestId by remember { mutableStateOf(0L) }
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnDiagnoseSms by rememberUpdatedState(onDiagnoseSms)
+
+    fun runTesterDiagnosis(
+        sender: String,
+        body: String,
+    ) {
+        testerDiagnosisJob?.cancel()
+        val requestId = testerDiagnosisRequestId + 1L
+        testerDiagnosisRequestId = requestId
+        testerDiagnosisJob =
+            coroutineScope.launch {
+                val result = currentOnDiagnoseSms(sender, body, null)
+                if (testerDiagnosisRequestId == requestId) {
+                    testerDiagnostic = result
+                }
+            }
+    }
 
     val existingEditingRule = editingRuleId?.let { id -> rules.firstOrNull { it.ruleId == id } }
     val hasUnsavedChanges =
@@ -388,27 +415,27 @@ internal fun PassbookCustomSmsRulesSheet(
         )
     }
 
-    val liveDraftPreview: SmsExtractionDiagnostic? =
-        remember(
-            isBuilderOpen,
-            draftSampleSender,
-            draftSampleBody,
-            draftSenderPattern,
-            draftMatchMode,
-            draftDebitKeywords,
-            draftCreditKeywords,
-            draftCurrencyTokens,
-            draftAmountTokenIndex,
-            draftAccountKind,
-        ) {
-            if (!isBuilderOpen || draftSampleBody.isBlank()) {
-                null
-            } else {
-                val effectiveSender = draftSampleSender.ifBlank { draftSenderPattern }
-                val draftRule = buildDraftRule()
-                onDiagnoseSms(effectiveSender, draftSampleBody, listOf(draftRule))
-            }
+    LaunchedEffect(
+        isBuilderOpen,
+        draftSampleSender,
+        draftSampleBody,
+        draftSenderPattern,
+        draftMatchMode,
+        draftDebitKeywords,
+        draftCreditKeywords,
+        draftCurrencyTokens,
+        draftAmountTokenIndex,
+        draftAccountKind,
+    ) {
+        if (!isBuilderOpen || draftSampleBody.isBlank()) {
+            liveDraftPreview = null
+            return@LaunchedEffect
         }
+        val effectiveSender = draftSampleSender.ifBlank { draftSenderPattern }
+        val draftRule = buildDraftRule()
+        delay(LIVE_DRAFT_PREVIEW_DEBOUNCE_MS)
+        liveDraftPreview = currentOnDiagnoseSms(effectiveSender, draftSampleBody, listOf(draftRule))
+    }
 
     MySmsModalBottomSheet(
         onDismissRequest = { requestGuardedAction(CustomSmsRulePendingDiscardAction.DismissSheet) },
@@ -671,10 +698,10 @@ internal fun PassbookCustomSmsRulesSheet(
                             onSelectRecentSms = { sms ->
                                 testerSender = sms.senderAddress
                                 testerBody = sms.body
-                                testerDiagnostic = onDiagnoseSms(sms.senderAddress, sms.body, null)
+                                runTesterDiagnosis(sms.senderAddress, sms.body)
                             },
                             onRunTest = {
-                                testerDiagnostic = onDiagnoseSms(testerSender, testerBody, null)
+                                runTesterDiagnosis(testerSender, testerBody)
                             },
                             onCreateRuleFromTestedSms = {
                                 openGuidedBuilderFromSample(
