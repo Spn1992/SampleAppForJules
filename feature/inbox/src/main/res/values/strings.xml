@@ -561,12 +561,6 @@
     <string name="inbox_menu_unsubscribe_promotions">Unsubscribe</string>
     <string name="inbox_menu_reenable_promotions">Re-enable promotional alerts</string>
     <string name="inbox_menu_reenable_promotions_opted_out_cd">Re-enable promotional alerts, Opted Out</string>
-    <string name="inbox_promo_reenable_dialog_title">Re-enable promotional alerts?</string>
-    <string name="inbox_promo_reenable_dialog_body_stop_sent">You previously sent a STOP SMS to %1$s and muted promotional alerts locally. Re-enabling alerts removes the local mute so future promotions can notify you again, though the sender may still honor your STOP request.</string>
-    <string name="inbox_promo_reenable_dialog_body_stop_sent_generic">You previously sent a STOP SMS and muted promotional alerts locally. Re-enabling alerts removes the local mute so future promotions can notify you again, though the sender may still honor your STOP request.</string>
-    <string name="inbox_promo_reenable_dialog_body_local_mute">Promotional alerts from %1$s are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
-    <string name="inbox_promo_reenable_dialog_body_generic">Promotional alerts from this sender are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
-    <string name="inbox_promo_reenable_dialog_confirm_cta">Re-enable alerts</string>
     <string name="inbox_feedback_promo_stop_sent">STOP sent and promotional alerts muted locally.</string>
     <string name="inbox_feedback_promo_muted_locally">Promotional alerts from this sender muted locally.</string>
     <string name="inbox_feedback_promo_opt_out_undone">Promotional opt-out removed.</string>
