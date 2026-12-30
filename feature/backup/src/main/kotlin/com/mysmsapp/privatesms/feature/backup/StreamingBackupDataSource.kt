@@ -28,8 +28,8 @@ import java.io.InputStream
  *
  * - For textual parts (`text/<subtype>`, `application/smil`), [inlineText] may be provided directly.
  * - For binary media attachments (`image/jpeg`, `video/mp4`, etc.), [openBinaryStream] returns a
- *   fresh [InputStream] on demand (called once for `PartPayloadHasher` SHA-256 digest computation,
- *   and a second time only if the content-addressed sidecar blob does not yet exist).
+ *   fresh [InputStream] on demand (opened once per part during backup export for single-pass
+ *   SHA-256 hashing and bounded-memory sidecar encryption).
  */
 data class MmsPartBackupSource(
     val seq: Int = 0,

@@ -22,7 +22,6 @@ import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ExtractedManifestBlobs
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
-import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
@@ -575,14 +574,8 @@ class BackupOrchestrator
                                         for (part in mmsSource.parts) {
                                             val streamOpener = part.openBinaryStream
                                             if (streamOpener != null && contentSelection.includeMmsAttachments) {
-                                                val digest =
-                                                    streamOpener().use { input ->
-                                                        PartPayloadHasher.hashStream(input)
-                                                    }
-                                                val sha256Hex = digest.sha256Hex
-                                                val blobDelta =
-                                                    ensureSidecarBlobEncrypted(
-                                                        sha256Hex = sha256Hex,
+                                                val resolvedBlob =
+                                                    hashAndEnsureSidecarBlobEncrypted(
                                                         contentType = part.contentType,
                                                         openPlaintextStream = streamOpener,
                                                         blobIndex = blobIndex,
@@ -590,16 +583,16 @@ class BackupOrchestrator
                                                         referencedBlobTable = referencedBlobTable,
                                                         backupId = backupId,
                                                     )
-                                                newBlobsEncrypted += blobDelta.newlyEncrypted
-                                                existingBlobsSkipped += blobDelta.existingSkipped
+                                                newBlobsEncrypted += resolvedBlob.delta.newlyEncrypted
+                                                existingBlobsSkipped += resolvedBlob.delta.existingSkipped
                                                 resolvedParts.add(
                                                     MmsPartRecord(
                                                         seq = part.seq,
                                                         contentType = part.contentType,
                                                         fileName = part.fileName,
                                                         inlineText = part.inlineText,
-                                                        blobSha256 = sha256Hex,
-                                                        byteSize = digest.byteSize,
+                                                        blobSha256 = resolvedBlob.sha256Hex,
+                                                        byteSize = resolvedBlob.plaintextByteSize,
                                                     ),
                                                 )
                                             } else if (streamOpener == null) {
@@ -1911,16 +1904,21 @@ private fun resolveScheduledMmsAttachmentForBackup(
         return att.copy(blobSha256 = knownSha) to SidecarBlobCountsDelta(existingSkipped = reused)
     }
     val knownSize = att.plaintextByteSize.takeIf { it >= 0L }
-    val (sha256Hex, byteSize) =
-        if (knownSha != null && knownSize != null) {
-            knownSha to knownSize
-        } else {
-            val digest = streamOpener().use { input -> PartPayloadHasher.hashStream(input) }
-            digest.sha256Hex to digest.byteSize
-        }
-    val delta =
-        ensureSidecarBlobEncrypted(
-            sha256Hex = sha256Hex,
+    if (knownSha != null && knownSize != null) {
+        val delta =
+            ensureSidecarBlobEncrypted(
+                sha256Hex = knownSha,
+                contentType = att.contentType,
+                openPlaintextStream = streamOpener,
+                blobIndex = blobIndex,
+                existingBlobRefs = existingBlobRefs,
+                referencedBlobTable = referencedBlobTable,
+                backupId = backupId,
+            )
+        return att.copy(blobSha256 = knownSha, plaintextByteSize = knownSize) to delta
+    }
+    val resolved =
+        hashAndEnsureSidecarBlobEncrypted(
             contentType = att.contentType,
             openPlaintextStream = streamOpener,
             blobIndex = blobIndex,
@@ -1928,7 +1926,7 @@ private fun resolveScheduledMmsAttachmentForBackup(
             referencedBlobTable = referencedBlobTable,
             backupId = backupId,
         )
-    return att.copy(blobSha256 = sha256Hex, plaintextByteSize = byteSize) to delta
+    return att.copy(blobSha256 = resolved.sha256Hex, plaintextByteSize = resolved.plaintextByteSize) to resolved.delta
 }
 
 private fun reuseExistingScheduledBlob(
