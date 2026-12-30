@@ -9,22 +9,29 @@ import android.graphics.Paint
 import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -459,6 +466,66 @@ class StagedPhotoPreviewEditDialogTest {
             composeRule.onAllNodesWithTag("oom_lightbox_error").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("oom_lightbox_error").assertIsDisplayed()
+    }
+
+    @Test
+    fun stagedPhotoEditorBottomBarRespectsLocalWindowInfoHeightAndMinimumFloor() {
+        var containerHeightPx by mutableStateOf(0)
+
+        composeRule.setContent {
+            val baseWindowInfo = LocalWindowInfo.current
+            val overriddenWindowInfo =
+                remember(baseWindowInfo, containerHeightPx) {
+                    object : WindowInfo by baseWindowInfo {
+                        override val containerSize: IntSize
+                            get() = IntSize(width = 320, height = containerHeightPx)
+                    }
+                }
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = 1f, fontScale = 2.0f),
+                LocalWindowInfo provides overriddenWindowInfo,
+            ) {
+                MySmsTheme(darkTheme = false) {
+                    StagedPhotoEditorBottomBar(
+                        isCropMode = true,
+                        isActiveImageLoaded = true,
+                        isSaving = false,
+                        hasPendingEdits = true,
+                        activePreset = PhotoCropAspectPreset.FREE,
+                        statusAnnouncement = "Crop adjusted to 80% by 80%",
+                        testTagPrefix = "window_info_bar",
+                        onRotate90 = {},
+                        onToggleCrop = {},
+                        onSelectPreset = {},
+                        onMoveCrop = { _, _ -> },
+                        onResizeCrop = {},
+                        onReset = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        fun bottomBarHeightDp() =
+            composeRule
+                .onNodeWithTag("window_info_bar_bottom_controls")
+                .assertIsDisplayed()
+                .getUnclippedBoundsInRoot()
+                .height
+
+        // Zero container height and compact 300.dp (42% = 126.dp) clamp to the 180.dp floor.
+        assertEquals(180f, bottomBarHeightDp().value, 1f)
+
+        containerHeightPx = 300
+        composeRule.waitForIdle()
+        assertEquals(180f, bottomBarHeightDp().value, 1f)
+
+        // Taller 700.dp container height (42% = 294.dp) expands beyond 180.dp up to 294.dp.
+        containerHeightPx = 700
+        composeRule.waitForIdle()
+        val tallerHeight = bottomBarHeightDp()
+        assertTrue("Expected height > 180.dp for 700.dp container, got $tallerHeight", tallerHeight > 180.dp)
+        assertTrue("Expected height <= 294.dp for 700.dp container, got $tallerHeight", tallerHeight <= 295.dp)
     }
 
     private fun createSamplePhotoBytes(

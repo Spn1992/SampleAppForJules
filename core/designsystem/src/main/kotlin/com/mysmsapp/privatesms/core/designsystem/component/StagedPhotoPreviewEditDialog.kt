@@ -62,9 +62,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -373,7 +373,7 @@ private fun StagedPhotoEditorTopBarActions(
 
 @Suppress("LongParameterList")
 @Composable
-private fun StagedPhotoEditorBottomBar(
+internal fun StagedPhotoEditorBottomBar(
     isCropMode: Boolean,
     isActiveImageLoaded: Boolean,
     isSaving: Boolean,
@@ -392,8 +392,13 @@ private fun StagedPhotoEditorBottomBar(
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val canEditImage = isActiveImageLoaded && !isSaving
     val disabledIconTint = Color.White.copy(alpha = 0.38f)
+    val containerHeight =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height
+                .toDp()
+        }
     val maxBottomBarHeight =
-        (LocalConfiguration.current.screenHeightDp.dp * BOTTOM_BAR_MAX_HEIGHT_FRACTION)
+        (containerHeight * BOTTOM_BAR_MAX_HEIGHT_FRACTION)
             .coerceAtLeast(MIN_BOTTOM_BAR_MAX_HEIGHT_DP.dp)
     Surface(
         color = mediaOverlay.container,
