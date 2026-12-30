@@ -99,6 +99,9 @@ data class VaultAttachmentMetadata(
     val isImageAttachment: Boolean
         get() = mimeType.trim().lowercase(Locale.ROOT).startsWith("image/")
 
+    val isVideoAttachment: Boolean
+        get() = mimeType.trim().lowercase(Locale.ROOT).startsWith("video/")
+
     val isPreviewableImage: Boolean
         get() = isImageAttachment && encryptedAttachment != null
 }

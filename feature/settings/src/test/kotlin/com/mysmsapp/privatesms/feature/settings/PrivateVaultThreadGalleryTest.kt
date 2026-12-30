@@ -12,10 +12,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -1023,23 +1025,373 @@ class PrivateVaultThreadGalleryTest {
             tile2Bounds.top >= tile0Bounds.bottom - 1f,
         )
 
-        // Failed-tile fallback text does not overlap the 48dp Show in chat badge
+        // Failed-tile fallback text stays below the compact 28dp TopEnd visible badge while hit target stays 48dp
         val fallbackBounds =
             composeRule
                 .onNodeWithTag("vault_gallery_media_fallback_0", useUnmergedTree = true)
                 .assertIsDisplayed()
                 .fetchSemanticsNode()
                 .boundsInRoot
-        val badgeBounds =
+        composeRule
+            .onNodeWithTag("vault_gallery_media_show_in_chat_0", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        val visibleBadgeBounds =
+            composeRule
+                .onNodeWithTag("vault_gallery_media_show_in_chat_badge_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(28.dp)
+                .assertHeightIsEqualTo(28.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val fallbackIconOrTextTop =
+            composeRule
+                .onNodeWithText("broken_photo_preview.png", useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .top
+        assertTrue(
+            "Fallback label (top=$fallbackIconOrTextTop) must stay below TopEnd visible badge (bottom=${visibleBadgeBounds.bottom})",
+            fallbackIconOrTextTop >= visibleBadgeBounds.bottom - 1f,
+        )
+        assertTrue("Fallback container must remain displayed", fallbackBounds.height > 0f)
+    }
+
+    @Test
+    fun galleryThumbnailCache_evictRemovesNegativeEntry_andAllowsSubsequentDecodeToSucceed() =
+        runBlocking {
+            val cache =
+                PrivateVaultGalleryThumbnailCache(
+                    maxSizeKiB = 64,
+                    maxConcurrentDecodes = 1,
+                    decodeDispatcher = Dispatchers.Unconfined,
+                )
+            val meta = sampleEncryptedMeta("vault/transient_fail.tink", "sha-transient")
+            val decodeCalls = AtomicInteger(0)
+
+            assertNull(
+                cache.getOrLoad(meta) { _, _ ->
+                    decodeCalls.incrementAndGet()
+                    null
+                },
+            )
+            // Cached negative result skips decoder
+            assertNull(
+                cache.getOrLoad(meta) { _, _ ->
+                    decodeCalls.incrementAndGet()
+                    null
+                },
+            )
+            assertEquals(1, decodeCalls.get())
+
+            // Evict removes negative entry so retry invokes decoder and succeeds
+            assertTrue("evict must return true when removing cached negative entry", cache.evict(meta))
+            assertFalse("second evict on absent key must return false", cache.evict(meta))
+
+            lateinit var recoveredBitmap: Bitmap
+            val recovered =
+                cache.getOrLoad(meta) { _, _ ->
+                    decodeCalls.incrementAndGet()
+                    recoveredBitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+                    DecodedVaultBitmap(recoveredBitmap)
+                }
+            assertNotNull("Subsequent getOrLoad after evict should succeed", recovered)
+            assertEquals(2, decodeCalls.get())
+            assertFalse(recoveredBitmap.isRecycled)
+
+            cache.clearAndRecycle()
+            assertTrue("Recovered bitmap must be recycled on clearAndRecycle", recoveredBitmap.isRecycled)
+            assertEquals(0, cache.trackedBitmapCount)
+        }
+
+    @Test
+    fun extractor_routesVideosIntoMedia_andFilterLinksMatchesMessageSnippet() {
+        val videoAttachment = sampleAttachment("clip.mp4", "video/mp4", 65_536L, "vault/v1.tink", "sha-v1")
+        val quicktimeAttachment = sampleAttachment("mov_clip.mov", " VIDEO/QUICKTIME ", 32_768L, "vault/v2.tink", "sha-v2")
+        val photoAttachment = sampleAttachment("pic.jpg", "image/jpeg", 4_096L, "vault/p1.tink", "sha-p1")
+        val pdfAttachment = sampleAttachment("manual.pdf", "application/pdf", 8_192L, "vault/f1.tink", "sha-f1")
+
+        assertTrue(videoAttachment.isVideoAttachment)
+        assertTrue(quicktimeAttachment.isVideoAttachment)
+        assertFalse(photoAttachment.isVideoAttachment)
+        assertFalse(pdfAttachment.isVideoAttachment)
+
+        val msg =
+            sampleConversationItem(
+                id = 77L,
+                timestampMillis = 1_700_000_077_000L,
+                body = "Quarterly tax summary portal https://docs.example.test/12345",
+                attachments = listOf(photoAttachment, videoAttachment, quicktimeAttachment, pdfAttachment),
+            )
+
+        val content = PrivateVaultThreadGalleryExtractor.extract(listOf(msg))
+        assertEquals(listOf("pic.jpg", "clip.mp4", "mov_clip.mov"), content.media.map { it.displayName })
+        assertEquals(listOf(false, true, true), content.media.map { it.isVideo })
+        assertEquals(listOf("manual.pdf"), content.files.map { it.displayName })
+
+        // filterLinks matches surrounding messageSnippet words not present in the URL itself
+        val snippetMatches = PrivateVaultThreadGalleryFilterHelpers.filterLinks(content.links, "quarterly tax")
+        assertEquals(listOf("https://docs.example.test/12345"), snippetMatches.map { it.displayUrl })
+        assertTrue(PrivateVaultThreadGalleryFilterHelpers.filterLinks(content.links, "unmatched-token").isEmpty())
+    }
+
+    @Test
+    fun failedMediaTile_tapToRetry_evictsNegativeCache_andRendersBitmapOnRecovery() {
+        val cache =
+            PrivateVaultGalleryThumbnailCache(
+                maxSizeKiB = 128,
+                maxConcurrentDecodes = 1,
+                decodeDispatcher = Dispatchers.Unconfined,
+            )
+        val decodeAttempts = AtomicInteger(0)
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 11L,
+                    timestampMillis = 1_700_000_011_000L,
+                    body = "Transiently broken photo",
+                    attachments =
+                        listOf(
+                            sampleAttachment("retry_me.png", "image/png", 2048L, "vault/retry.tink", "sha-retry"),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:retry",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    onDecodeVaultImage = { _, _ ->
+                        if (decodeAttempts.incrementAndGet() == 1) {
+                            null
+                        } else {
+                            DecodedVaultBitmap(Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888))
+                        }
+                    },
+                    thumbnailCache = cache,
+                    extractionDispatcher = Dispatchers.Unconfined,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_gallery_media_fallback_0", useUnmergedTree = true).assertIsDisplayed()
+                composeRule.onNodeWithTag("vault_gallery_media_retry_0", useUnmergedTree = true).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        assertEquals(1, decodeAttempts.get())
+
+        composeRule.onNodeWithTag("vault_gallery_media_fallback_0", useUnmergedTree = true).performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithTag("vault_gallery_media_image_0", useUnmergedTree = true).assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        assertEquals(2, decodeAttempts.get())
+    }
+
+    @Test
+    fun videoTile_rendersInMediaTabWithVideoIndicator_andJumpsToChatOnTap() {
+        var openedPhotoCount = 0
+        var jumpedMessageId: Long? = null
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 88L,
+                    timestampMillis = 1_700_000_088_000L,
+                    body = "Encrypted clip",
+                    attachments =
+                        listOf(
+                            sampleAttachment("vacation.mp4", "video/mp4", 40_960L, "vault/vid.tink", "sha-vid"),
+                        ),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:video",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = { jumpedMessageId = it },
+                    onUserInteraction = {},
+                    onOpenPhoto = { _, _ -> openedPhotoCount += 1 },
+                    extractionDispatcher = Dispatchers.Unconfined,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_tab_media").assertTextContains("Media (1)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_files").assertTextEquals("Files")
+        composeRule.onNodeWithTag("vault_gallery_media_video_badge_0", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vault_gallery_media_item_0").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Video tile must not open the photo lightbox", 0, openedPhotoCount)
+        assertEquals("Video tile tap should jump cleanly to chat", 88L, jumpedMessageId)
+    }
+
+    @Test
+    fun mediaTab_filteredSearch_scopesLightboxPhotosToFilteredSubset() {
+        var openedPhotos: List<VaultAttachmentMetadata> = emptyList()
+        var openedIndex = -1
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 1L,
+                    timestampMillis = 1_700_000_001_000L,
+                    body = "Alpha first",
+                    attachments = listOf(sampleAttachment("alpha_one.png", "image/png", 1024L, "vault/a1.tink", "sha-a1")),
+                ),
+                sampleConversationItem(
+                    id = 2L,
+                    timestampMillis = 1_700_000_002_000L,
+                    body = "Beta middle",
+                    attachments = listOf(sampleAttachment("beta.png", "image/png", 1024L, "vault/b1.tink", "sha-b1")),
+                ),
+                sampleConversationItem(
+                    id = 3L,
+                    timestampMillis = 1_700_000_003_000L,
+                    body = "Alpha latest",
+                    attachments = listOf(sampleAttachment("alpha_two.png", "image/png", 1024L, "vault/a2.tink", "sha-a2")),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:filtered-lightbox",
+                    threadTitle = "Alice",
+                    messages = messages,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    onOpenPhoto = { photos, index ->
+                        openedPhotos = photos
+                        openedIndex = index
+                    },
+                    onLoadVaultThumbnail = { _, _ ->
+                        DecodedVaultBitmap(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)).imageBitmap
+                    },
+                    extractionDispatcher = Dispatchers.Unconfined,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_search_toggle_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_gallery_search_field").performTextInput("alpha")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_filter_count").assertTextContains("2 of 3", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_media_item_1").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("alpha_two.png", "alpha_one.png"), openedPhotos.map { it.displayName })
+        assertEquals(1, openedIndex)
+    }
+
+    @Test
+    fun showInChatBadge_keeps48dpHitTargetWithCompact28dpVisualBadge_andPulsesTargetBubbleFor1500ms() {
+        val messages =
+            listOf(
+                sampleConversationItem(
+                    id = 501L,
+                    timestampMillis = 1_700_000_501_000L,
+                    body = "Target vaulted photo message",
+                    attachments = listOf(sampleAttachment("target.png", "image/png", 2048L, "vault/t.tink", "sha-t")),
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultConversationScreen(
+                    thread = sampleThreadSummary(),
+                    messages = messages,
+                    isLoading = false,
+                    onDraftChange = {},
+                    isDefaultSmsApp = true,
+                    activeSims = emptyList(),
+                    selectedSubId = -1,
+                    onSelectSim = {},
+                    isSending = false,
+                    retryingMessageIds = emptySet(),
+                    onSendReply = {},
+                    onRetryFailedMessage = {},
+                    onOpenMessageDetails = {},
+                    onNavigateBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_gallery_btn").performClick()
+        composeRule.waitForIdle()
+
+        val tileBounds = composeRule.onNodeWithTag("vault_gallery_media_item_0").fetchSemanticsNode().boundsInRoot
+        val hitTargetNode =
             composeRule
                 .onNodeWithTag("vault_gallery_media_show_in_chat_0", useUnmergedTree = true)
                 .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        val badgeBounds =
+            composeRule
+                .onNodeWithTag("vault_gallery_media_show_in_chat_badge_0", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .assertWidthIsEqualTo(28.dp)
+                .assertHeightIsEqualTo(28.dp)
                 .fetchSemanticsNode()
                 .boundsInRoot
         assertTrue(
-            "Fallback content (bottom=${fallbackBounds.bottom}) must stay above Show in chat badge (top=${badgeBounds.top})",
-            fallbackBounds.bottom <= badgeBounds.top + 1f,
+            "Compact badge must be aligned near TopEnd of tile",
+            badgeBounds.top <= tileBounds.top + (tileBounds.height / 2f) &&
+                badgeBounds.right >= tileBounds.left + (tileBounds.width / 2f),
         )
+
+        composeRule.mainClock.autoAdvance = false
+        hitTargetNode.performClick()
+        composeRule.mainClock.advanceTimeBy(100L)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_gallery_dialog").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag("vault_thread_msg_501")
+            .assertIsDisplayed()
+            .assert(
+                hasAnyDescendant(
+                    SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Highlighted message"),
+                ),
+            )
+
+        composeRule.mainClock.advanceTimeBy(1_600L)
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("vault_thread_msg_501")
+            .assert(
+                SemanticsMatcher("no descendant has jump highlight state description") { node ->
+                    !hasAnyDescendant(
+                        SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Highlighted message"),
+                    ).matches(node)
+                },
+            )
     }
 
     private fun encryptSamplePng(

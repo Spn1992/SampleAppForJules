@@ -1481,6 +1481,10 @@
     <string name="private_vault_gallery_filtered_empty_body">Try a different filename or link filter.</string>
     <string name="private_vault_gallery_loading_title">Loading media, files &amp; links</string>
     <string name="private_vault_gallery_loading_body">Scanning encrypted messages in memory on this device.</string>
+    <string name="private_vault_gallery_retry_thumbnail_cta">Tap to retry</string>
+    <string name="private_vault_gallery_retry_thumbnail_cd">Retry loading %1$s</string>
+    <string name="private_vault_gallery_video_badge_cd">Encrypted video</string>
+    <string name="private_vault_gallery_jumped_message_state">Highlighted message</string>
 
     <!-- Private Vault conversation multi-select & guarded SAF export -->
     <string name="private_vault_thread_select_open_cd">Select messages</string>
