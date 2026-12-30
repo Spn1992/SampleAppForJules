@@ -971,6 +971,42 @@ class ConversationOptionsMarkUnreadTest {
         composeRule.onNodeWithTag("conversation_menu_mark_unread").assertDoesNotExist()
     }
 
+    @Test
+    fun `rememberDetectedLinks resolves normal-length uncached messages synchronously on first frame and offloads long uncached bodies`() {
+        val shortBody = "Check EMI eligibility at https://hdfcbk.io/emi today"
+        assertTrue(shortBody.length <= SYNC_LINK_DETECTION_MAX_LENGTH)
+        val longBody =
+            buildString {
+                repeat(10) {
+                    append("Reminder: review your order summary and delivery window carefully before confirmation. ")
+                }
+                append("Track at https://example.com/orders/987654321")
+            }
+        assertTrue(longBody.length > SYNC_LINK_DETECTION_MAX_LENGTH)
+
+        ConversationLinkDetector.clearCacheForTesting()
+        var firstFrameShortLinks: List<DetectedLinkSpan>? = null
+        var latestLongLinks: List<DetectedLinkSpan> = emptyList()
+
+        composeRule.setContent {
+            val shortLinks = rememberDetectedLinks(body = shortBody)
+            if (firstFrameShortLinks == null) {
+                firstFrameShortLinks = shortLinks
+            }
+            latestLongLinks = rememberDetectedLinks(body = longBody)
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("https://hdfcbk.io/emi"), firstFrameShortLinks?.map { it.normalizedTarget })
+        assertNotNull(ConversationLinkDetector.lookupCachedLinks(shortBody))
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            latestLongLinks.isNotEmpty()
+        }
+        assertEquals(listOf("https://example.com/orders/987654321"), latestLongLinks.map { it.normalizedTarget })
+        assertNotNull(ConversationLinkDetector.lookupCachedLinks(longBody))
+    }
+
     private fun createMarkUnreadBridge(
         onMarkThreadAsUnread: suspend () -> MarkThreadUnreadResult = {
             MarkThreadUnreadResult.MarkedUnread(
