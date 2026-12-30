@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +29,9 @@ import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +78,116 @@ class ConversationLinksAndTopBarActionsTest {
         assertEquals("help@example.org", spans[2].normalizedTarget)
 
         assertTrue(ConversationLinkDetector.detectLinks("Dentist appointment 2026-01-14 15:30").isEmpty())
+    }
+
+    @Test
+    fun `ConversationLinkDetector caches detected links handles blank text and supports cache clearing`() {
+        ConversationLinkDetector.clearCacheForTesting()
+        assertEquals(emptyList<DetectedLinkSpan>(), ConversationLinkDetector.lookupCachedLinks("   "))
+
+        val text = "Visit https://example.com/deals or call +91 98201 44510 or email team@example.org"
+        assertNull("Expected cache miss before first detection", ConversationLinkDetector.lookupCachedLinks(text))
+
+        val detected = ConversationLinkDetector.detectLinks(text)
+        assertEquals(3, detected.size)
+
+        val cached = ConversationLinkDetector.lookupCachedLinks(text)
+        assertNotNull("Expected cache hit after detection", cached)
+        assertSame("Cached span list should be reused without reallocation", detected, cached)
+        assertSame("Repeated detectLinks should return cached span list", detected, ConversationLinkDetector.detectLinks(text))
+
+        ConversationLinkDetector.clearCacheForTesting()
+        assertNull("Expected cache miss after clearCacheForTesting", ConversationLinkDetector.lookupCachedLinks(text))
+    }
+
+    @Test
+    fun `buildMessageBodyAnnotatedString matches default and precomputed links with search highlights`() {
+        ConversationLinkDetector.clearCacheForTesting()
+        val body = "Order update at https://example.com/track?id=99 or call +91 98201 44510 or email care@example.org."
+        val colors =
+            MessageBodyHighlightColors(
+                linkColor = Color.Blue,
+                searchHighlightBackground = Color.Yellow,
+                searchHighlightContent = Color.Black,
+            )
+        val callbacks = MessageLinkCallbacks(onUrlClick = {}, onPhoneClick = {}, onEmailClick = {})
+
+        val defaultBuilt =
+            buildMessageBodyAnnotatedString(
+                body = body,
+                searchQuery = "example",
+                highlightColors = colors,
+                callbacks = callbacks,
+            )
+        val precomputedLinks = ConversationLinkDetector.detectLinks(body)
+        val precomputedBuilt =
+            buildMessageBodyAnnotatedString(
+                body = body,
+                searchQuery = "example",
+                highlightColors = colors,
+                callbacks = callbacks,
+                links = precomputedLinks,
+            )
+
+        assertEquals(defaultBuilt.text, precomputedBuilt.text)
+        assertEquals(defaultBuilt.spanStyles, precomputedBuilt.spanStyles)
+        assertEquals(2, precomputedBuilt.spanStyles.size)
+
+        val defaultLinks = defaultBuilt.getLinkAnnotations(0, body.length)
+        val precomputedLinkAnnotations = precomputedBuilt.getLinkAnnotations(0, body.length)
+        assertEquals(3, precomputedLinkAnnotations.size)
+        assertEquals(defaultLinks.map { Triple(it.start, it.end, it.item) }.size, precomputedLinkAnnotations.size)
+        defaultLinks.zip(precomputedLinkAnnotations).forEach { (expected, actual) ->
+            assertEquals(expected.start, actual.start)
+            assertEquals(expected.end, actual.end)
+        }
+    }
+
+    @Test
+    fun `cached links speed up repeated search keystroke builds on long messages`() {
+        val longBody =
+            buildString {
+                repeat(8) {
+                    append("Reminder: review your order summary and delivery window carefully before confirmation. ")
+                }
+                append("Track at https://example.com/orders/987654321 or call +91 98201 44510 or email help@example.org.")
+            }
+        val colors =
+            MessageBodyHighlightColors(
+                linkColor = Color.Blue,
+                searchHighlightBackground = Color.Yellow,
+                searchHighlightContent = Color.Black,
+            )
+        val callbacks = MessageLinkCallbacks(onUrlClick = {}, onPhoneClick = {}, onEmailClick = {})
+        val queries = listOf("o", "or", "ord", "orde", "order", "order ", "order s", "order su", "order sum", "order summary")
+
+        // Warm up JIT.
+        ConversationLinkDetector.clearCacheForTesting()
+        val precomputedLinks = ConversationLinkDetector.detectLinks(longBody)
+        buildMessageBodyAnnotatedString(longBody, "order", colors, callbacks, links = precomputedLinks)
+
+        val uncachedStartNs = System.nanoTime()
+        repeat(15) {
+            for (query in queries) {
+                ConversationLinkDetector.clearCacheForTesting()
+                buildMessageBodyAnnotatedString(longBody, query, colors, callbacks)
+            }
+        }
+        val uncachedElapsedNs = System.nanoTime() - uncachedStartNs
+
+        val cachedStartNs = System.nanoTime()
+        repeat(15) {
+            for (query in queries) {
+                buildMessageBodyAnnotatedString(longBody, query, colors, callbacks, links = precomputedLinks)
+            }
+        }
+        val cachedElapsedNs = System.nanoTime() - cachedStartNs
+
+        assertTrue(
+            "Expected precomputed links to be faster than uncached regex scans " +
+                "(cached=${cachedElapsedNs / 1_000_000}ms, uncached=${uncachedElapsedNs / 1_000_000}ms)",
+            cachedElapsedNs < uncachedElapsedNs,
+        )
     }
 
     @Test

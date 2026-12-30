@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import android.util.LruCache
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
@@ -85,6 +86,10 @@ internal data class UrlSafetyAssessment(
 )
 
 internal object ConversationLinkDetector {
+    private const val MAX_LINK_CACHE_ENTRIES = 256
+
+    private val linkCache = LruCache<String, List<DetectedLinkSpan>>(MAX_LINK_CACHE_ENTRIES)
+
     private val emailRegex =
         Regex(
             pattern = """(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b""",
@@ -97,14 +102,26 @@ internal object ConversationLinkDetector {
             pattern = """(?<![\w@/.+])(\+?\d[\d\s\-().]{6,19}\d)(?![\w@/])""",
         )
 
+    fun lookupCachedLinks(text: String): List<DetectedLinkSpan>? {
+        if (text.isBlank()) return emptyList()
+        return linkCache.get(text)
+    }
+
+    internal fun clearCacheForTesting() {
+        linkCache.evictAll()
+    }
+
     fun detectLinks(text: String): List<DetectedLinkSpan> {
         if (text.isBlank()) return emptyList()
+        linkCache.get(text)?.let { return it }
         val spans = ArrayList<DetectedLinkSpan>()
         collectUrlSpans(text, spans)
         collectEmailSpans(text, spans)
         collectPhoneSpans(text, spans)
         spans.sortBy { it.start }
-        return spans
+        val result = if (spans.isEmpty()) emptyList() else spans
+        linkCache.put(text, result)
+        return result
     }
 
     fun detectUrlLinks(text: String): List<DetectedLinkSpan> {
@@ -350,11 +367,11 @@ internal fun buildMessageBodyAnnotatedString(
     searchQuery: String,
     highlightColors: MessageBodyHighlightColors,
     callbacks: MessageLinkCallbacks,
+    links: List<DetectedLinkSpan> = ConversationLinkDetector.detectLinks(body),
 ): AnnotatedString =
     buildAnnotatedString {
         append(body)
 
-        val links = ConversationLinkDetector.detectLinks(body)
         val linkStyles =
             TextLinkStyles(
                 style =

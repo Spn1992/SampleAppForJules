@@ -121,6 +121,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -1518,31 +1519,13 @@ fun ConversationMoveRuleScreen(
     val currentLocale = LocalLocale.current.platformLocale
     val todayLabel = stringResource(R.string.inbox_date_today)
     val yesterdayLabel = stringResource(R.string.inbox_date_yesterday)
-    val isDualSimThread = state.availableSims.size > 1
     val messageListState =
-        remember(
-            state.messages,
-            state.outboundMetaByMessageId,
-            state.mmsMetaByMessageId,
-            state.messageSubIdByMessageId,
-            state.messageSimLabelByMessageId,
-            state.senderDisplayNamesByAddress,
-            state.showIphoneReactionsAsEmoji,
-            state.isGroupMmsThread,
-            isDualSimThread,
-            state.firstUnreadMessageId,
-            state.unreadMessageCount,
-            currentLocale,
-            todayLabel,
-            yesterdayLabel,
-        ) {
-            buildConversationMessageEntries(
-                state = state,
-                locale = currentLocale,
-                todayLabel = todayLabel,
-                yesterdayLabel = yesterdayLabel,
-            )
-        }
+        rememberConversationMessageListState(
+            state = state,
+            locale = currentLocale,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
+        )
     val chatExportHandle =
         rememberConversationChatExportHandle(
             state = state,
@@ -3701,7 +3684,8 @@ private fun ConversationMessageTimelineViewport(
     val coroutineScope = rememberCoroutineScope()
     val currentLocalChatFontScale by rememberUpdatedState(localChatFontScale)
     val currentOnCommitChatFontScale by rememberUpdatedState(onCommitChatFontScale)
-    val hasDatePill = state.messages.isNotEmpty() && !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
+    val hasDatePill =
+        messageListState.timelineItems.isNotEmpty() && !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
     val reversedTimelineItems =
         remember(messageListState.timelineItems) {
             messageListState.timelineItems.asReversed()
@@ -5432,36 +5416,244 @@ private fun shouldInsertUnreadDividerForMessage(
     messageId: String,
 ): Boolean = !alreadyInserted && !firstUnreadMessageId.isNullOrBlank() && messageId == firstUnreadMessageId
 
+internal const val SYNC_TIMELINE_BUILD_MESSAGE_THRESHOLD = 64
+
+private class FoldedTapbackCache {
+    private var messages: List<EvaluatedSmsMessage>? = null
+    private var outboundMetaByMessageId: Map<String, OutboundMessageMeta>? = null
+    private var mmsMetaByMessageId: Map<String, MmsMessageMeta>? = null
+    private var senderDisplayNamesByAddress: Map<String, String>? = null
+    private var showIphoneReactionsAsEmoji: Boolean = false
+    private var folded: FoldedTapbackTimeline? = null
+
+    fun getIfValid(
+        messages: List<EvaluatedSmsMessage>,
+        outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+        mmsMetaByMessageId: Map<String, MmsMessageMeta>,
+        senderDisplayNamesByAddress: Map<String, String>,
+        showIphoneReactionsAsEmoji: Boolean,
+    ): FoldedTapbackTimeline? {
+        val cached = folded ?: return null
+        val matches =
+            this.messages === messages &&
+                this.outboundMetaByMessageId === outboundMetaByMessageId &&
+                this.mmsMetaByMessageId === mmsMetaByMessageId &&
+                this.senderDisplayNamesByAddress === senderDisplayNamesByAddress &&
+                this.showIphoneReactionsAsEmoji == showIphoneReactionsAsEmoji
+        return if (matches) cached else null
+    }
+
+    @Suppress("LongParameterList")
+    fun update(
+        messages: List<EvaluatedSmsMessage>,
+        outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+        mmsMetaByMessageId: Map<String, MmsMessageMeta>,
+        senderDisplayNamesByAddress: Map<String, String>,
+        showIphoneReactionsAsEmoji: Boolean,
+        folded: FoldedTapbackTimeline,
+    ) {
+        this.messages = messages
+        this.outboundMetaByMessageId = outboundMetaByMessageId
+        this.mmsMetaByMessageId = mmsMetaByMessageId
+        this.senderDisplayNamesByAddress = senderDisplayNamesByAddress
+        this.showIphoneReactionsAsEmoji = showIphoneReactionsAsEmoji
+        this.folded = folded
+    }
+}
+
+@Composable
+private fun rememberConversationMessageListState(
+    state: ConversationMoveUiState,
+    locale: Locale,
+    todayLabel: String,
+    yesterdayLabel: String,
+): ConversationMessageListState =
+    key(state.threadHeader.rawSender) {
+        val isSmallThread = state.messages.size <= SYNC_TIMELINE_BUILD_MESSAGE_THRESHOLD
+        val tapbackCache = remember { FoldedTapbackCache() }
+        val syncFolded =
+            remember(
+                isSmallThread,
+                state.messages,
+                state.outboundMetaByMessageId,
+                state.mmsMetaByMessageId,
+                state.senderDisplayNamesByAddress,
+                state.showIphoneReactionsAsEmoji,
+            ) {
+                if (isSmallThread) {
+                    foldSmsTapbackReactions(
+                        messages = state.messages,
+                        outboundMetaByMessageId = state.outboundMetaByMessageId,
+                        mmsMetaByMessageId = state.mmsMetaByMessageId,
+                        senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                        enabled = state.showIphoneReactionsAsEmoji,
+                    ).also { computed ->
+                        tapbackCache.update(
+                            messages = state.messages,
+                            outboundMetaByMessageId = state.outboundMetaByMessageId,
+                            mmsMetaByMessageId = state.mmsMetaByMessageId,
+                            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                            showIphoneReactionsAsEmoji = state.showIphoneReactionsAsEmoji,
+                            folded = computed,
+                        )
+                    }
+                } else {
+                    null
+                }
+            }
+        val isDualSimThread = state.availableSims.size > 1
+        val syncListState =
+            remember(
+                isSmallThread,
+                syncFolded,
+                state.outboundMetaByMessageId,
+                state.mmsMetaByMessageId,
+                state.messageSubIdByMessageId,
+                state.messageSimLabelByMessageId,
+                state.senderDisplayNamesByAddress,
+                state.isGroupMmsThread,
+                isDualSimThread,
+                state.firstUnreadMessageId,
+                state.unreadMessageCount,
+                locale,
+                todayLabel,
+                yesterdayLabel,
+            ) {
+                if (isSmallThread && syncFolded != null) {
+                    buildConversationMessageEntries(
+                        state = state,
+                        locale = locale,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                        precomputedFolded = syncFolded,
+                    )
+                } else {
+                    null
+                }
+            }
+
+        val asyncListState by produceState(
+            initialValue =
+                syncListState
+                    ?: ConversationMessageListState(
+                        usePerDaySeparators = false,
+                        timelineItems = emptyList(),
+                    ),
+            keys =
+                arrayOf(
+                    isSmallThread,
+                    state.messages,
+                    state.outboundMetaByMessageId,
+                    state.mmsMetaByMessageId,
+                    state.messageSubIdByMessageId,
+                    state.messageSimLabelByMessageId,
+                    state.senderDisplayNamesByAddress,
+                    state.showIphoneReactionsAsEmoji,
+                    state.isGroupMmsThread,
+                    isDualSimThread,
+                    state.firstUnreadMessageId,
+                    state.unreadMessageCount,
+                    locale,
+                    todayLabel,
+                    yesterdayLabel,
+                ),
+        ) {
+            if (isSmallThread) {
+                if (syncListState != null) {
+                    value = syncListState
+                }
+                return@produceState
+            }
+            value =
+                withContext(Dispatchers.Default) {
+                    val resolvedFolded =
+                        tapbackCache.getIfValid(
+                            messages = state.messages,
+                            outboundMetaByMessageId = state.outboundMetaByMessageId,
+                            mmsMetaByMessageId = state.mmsMetaByMessageId,
+                            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                            showIphoneReactionsAsEmoji = state.showIphoneReactionsAsEmoji,
+                        )
+                            ?: foldSmsTapbackReactions(
+                                messages = state.messages,
+                                outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                mmsMetaByMessageId = state.mmsMetaByMessageId,
+                                senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                enabled = state.showIphoneReactionsAsEmoji,
+                            ).also { computed ->
+                                tapbackCache.update(
+                                    messages = state.messages,
+                                    outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                    mmsMetaByMessageId = state.mmsMetaByMessageId,
+                                    senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                    showIphoneReactionsAsEmoji = state.showIphoneReactionsAsEmoji,
+                                    folded = computed,
+                                )
+                            }
+                    buildConversationMessageEntries(
+                        state = state,
+                        locale = locale,
+                        todayLabel = todayLabel,
+                        yesterdayLabel = yesterdayLabel,
+                        precomputedFolded = resolvedFolded,
+                    )
+                }
+        }
+
+        if (isSmallThread && syncListState != null) syncListState else asyncListState
+    }
+
 internal fun buildConversationMessageEntries(
     state: ConversationMoveUiState,
     locale: Locale = Locale.getDefault(),
     todayLabel: String = "Today",
     yesterdayLabel: String = "Yesterday",
+    precomputedFolded: FoldedTapbackTimeline? = null,
 ): ConversationMessageListState {
     val folded =
-        foldSmsTapbackReactions(
-            messages = state.messages,
-            outboundMetaByMessageId = state.outboundMetaByMessageId,
-            mmsMetaByMessageId = state.mmsMetaByMessageId,
-            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
-            enabled = state.showIphoneReactionsAsEmoji,
-        )
+        precomputedFolded
+            ?: foldSmsTapbackReactions(
+                messages = state.messages,
+                outboundMetaByMessageId = state.outboundMetaByMessageId,
+                mmsMetaByMessageId = state.mmsMetaByMessageId,
+                senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                enabled = state.showIphoneReactionsAsEmoji,
+            )
     val displayMessages = folded.visibleMessages
-    val distinctDates =
-        displayMessages
-            .mapNotNull {
-                it.sms.timestampEpochMs
-                    .takeIf { ts -> ts > 0L }
-                    ?.toLocalDateOrNull()
-            }.distinct()
-    val usePerDaySeparators = distinctDates.size > 1
+    val zoneId = ZoneId.systemDefault()
+    val today = LocalDate.now(zoneId)
+    val messageDates = arrayOfNulls<LocalDate>(displayMessages.size)
+    var firstDate: LocalDate? = null
+    var hasMultipleDates = false
+    var previousDate: LocalDate? = null
+    var dayTransitionCount = 0
+    for (index in displayMessages.indices) {
+        val timestamp = displayMessages[index].sms.timestampEpochMs
+        val date = if (timestamp > 0L) timestamp.toLocalDateOrNull(zoneId) else null
+        messageDates[index] = date
+        if (date != null) {
+            if (firstDate == null) {
+                firstDate = date
+            } else if (!hasMultipleDates && date != firstDate) {
+                hasMultipleDates = true
+            }
+            if (date != previousDate) {
+                dayTransitionCount++
+                previousDate = date
+            }
+        }
+    }
+    val usePerDaySeparators = hasMultipleDates
+    val initialCapacity = displayMessages.size + (if (usePerDaySeparators) dayTransitionCount else 0) + 1
     val timelineItems =
         buildConversationTimelineItems(
             state = state,
             displayMessages = displayMessages,
+            messageDates = messageDates,
+            today = today,
             foldedReactions = folded.reactionsByMessageId,
             usePerDaySeparators = usePerDaySeparators,
-            initialCapacity = displayMessages.size + distinctDates.size + 1,
+            initialCapacity = initialCapacity,
             locale = locale,
             todayLabel = todayLabel,
             yesterdayLabel = yesterdayLabel,
@@ -5477,6 +5669,8 @@ internal fun buildConversationMessageEntries(
 private fun buildConversationTimelineItems(
     state: ConversationMoveUiState,
     displayMessages: List<EvaluatedSmsMessage>,
+    messageDates: Array<LocalDate?>,
+    today: LocalDate,
     foldedReactions: Map<String, List<MessageReactionGroup>>,
     usePerDaySeparators: Boolean,
     initialCapacity: Int,
@@ -5499,13 +5693,10 @@ private fun buildConversationTimelineItems(
             if (!isOutbound && state.isGroupMmsThread) ActiveSimProvider.normalizePhoneKey(rawSender) else null
         val incomingSenderChanged =
             isIncomingSenderChanged(state.isGroupMmsThread, isOutbound, previousWasOutbound, currentSenderKey, previousIncomingSenderKey)
-        val currentDate =
-            item.sms.timestampEpochMs
-                .takeIf { it > 0L }
-                ?.toLocalDateOrNull()
+        val currentDate = messageDates[index]
         val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
         val dateSeparatorLabel =
-            if (isNewDay) formatThreadDateSeparator(checkNotNull(currentDate), locale, todayLabel, yesterdayLabel) else null
+            if (isNewDay) formatThreadDateSeparator(checkNotNull(currentDate), today, locale, todayLabel, yesterdayLabel) else null
         if (dateSeparatorLabel != null && currentDate != null) {
             timelineItems += ConversationTimelineItem.DayHeader(currentDate.toString(), dateSeparatorLabel, isFirst = index == 0)
         }
@@ -6808,9 +6999,11 @@ private fun SmsBubbleContainer(
                         }
 
                         if (bodyTextToRender.isNotBlank()) {
+                            val detectedLinks = rememberDetectedLinks(body = bodyTextToRender)
                             val annotatedBody =
                                 remember(
                                     bodyTextToRender,
+                                    detectedLinks,
                                     searchQuery,
                                     style.linkColor,
                                     colors.tertiaryContainer,
@@ -6828,6 +7021,7 @@ private fun SmsBubbleContainer(
                                                 searchHighlightContent = colors.onTertiaryContainer,
                                             ),
                                         callbacks = MessageLinkCallbacks(onUrlClick, onPhoneClick, onEmailClick),
+                                        links = detectedLinks,
                                     )
                                 }
                             val baseBodyStyle = MaterialTheme.typography.bodyLarge
@@ -7047,6 +7241,30 @@ private fun OutboundSmsBubble(
             )
         },
     )
+}
+
+@Composable
+private fun rememberDetectedLinks(body: String): List<DetectedLinkSpan> {
+    val cached =
+        remember(body) {
+            ConversationLinkDetector.lookupCachedLinks(body)
+        }
+    val resolved by produceState(
+        initialValue = body to (cached ?: emptyList()),
+        key1 = body,
+    ) {
+        if (cached != null) {
+            value = body to cached
+            return@produceState
+        }
+        value = body to emptyList()
+        val detected =
+            withContext(Dispatchers.Default) {
+                ConversationLinkDetector.detectLinks(body)
+            }
+        value = body to detected
+    }
+    return cached ?: if (resolved.first == body) resolved.second else emptyList()
 }
 
 @Composable
@@ -10346,25 +10564,24 @@ internal fun copyTextToClipboard(
         autoClearDelaySeconds = autoClearDelaySeconds.coerceAtLeast(0),
     )
 
-private fun Long.toLocalDateOrNull(): LocalDate? =
+private fun Long.toLocalDateOrNull(zoneId: ZoneId = ZoneId.systemDefault()): LocalDate? =
     runCatching {
-        Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
+        Instant.ofEpochMilli(this).atZone(zoneId).toLocalDate()
     }.getOrNull()
 
 private fun formatThreadDateSeparator(
     date: LocalDate,
+    today: LocalDate = LocalDate.now(ZoneId.systemDefault()),
     locale: Locale = Locale.getDefault(),
     todayLabel: String = "Today",
     yesterdayLabel: String = "Yesterday",
-): String {
-    val today = LocalDate.now(ZoneId.systemDefault())
-    return when {
+): String =
+    when {
         date == today -> todayLabel
         date == today.minusDays(1) -> yesterdayLabel
         date.year == today.year -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM", locale))
         else -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM yyyy", locale))
     }
-}
 
 internal fun extractSenderInitials(
     rawSender: String,

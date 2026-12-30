@@ -353,6 +353,52 @@ class WaveG4aSmsTapbackReactionsTest {
         composeRule.onNodeWithTag("conversation_schedule_button").assertIsDisplayed()
     }
 
+    @Test
+    fun `parser first-character guard handles leading whitespace lowercase prefixes and non-tapback prose`() {
+        val whitespaceAdd = SmsTapbackParser.parse("   Liked \"See you at 7\"")
+        assertNotNull(whitespaceAdd)
+        assertEquals(TapbackAction.ADD, whitespaceAdd?.action)
+        assertEquals("👍", whitespaceAdd?.emoji)
+
+        val lowerAdd = SmsTapbackParser.parse("loved \"See you at 7\"")
+        assertNotNull(lowerAdd)
+        assertEquals(TapbackAction.ADD, lowerAdd?.action)
+        assertEquals("❤️", lowerAdd?.emoji)
+
+        val customAdd = SmsTapbackParser.parse("  reacted 🎉 to \"Congrats\"")
+        assertNotNull(customAdd)
+        assertEquals(TapbackAction.ADD, customAdd?.action)
+        assertEquals("🎉", customAdd?.emoji)
+
+        val customRemove = SmsTapbackParser.parse("  removed 🎉 from \"Congrats\"")
+        assertNotNull(customRemove)
+        assertEquals(TapbackAction.REMOVE, customRemove?.action)
+        assertEquals("🎉", customRemove?.emoji)
+
+        assertNull(SmsTapbackParser.parse(""))
+        assertNull(SmsTapbackParser.parse("     "))
+        assertNull(SmsTapbackParser.parse("Hello world"))
+        assertNull(SmsTapbackParser.parse("123456 is your code"))
+        assertNull(SmsTapbackParser.parse("Running late to dinner"))
+        assertNull(SmsTapbackParser.parse("Dinner at 8?"))
+    }
+
+    @Test
+    fun `folding normalizes curly quotes and mixed whitespace runs in single pass`() {
+        val m1 = evaluatedMsg("m1", "+919800000001", "  It\u2019s\t\ta\n\n\u201Cgreat\u201D   day  ", 1_000L)
+        val r1 = evaluatedMsg("r1", "+919800000002", "Liked \"It's a \"great\" day\"", 2_000L)
+
+        val folded =
+            foldSmsTapbackReactions(
+                messages = listOf(m1, r1),
+                outboundMetaByMessageId = emptyMap(),
+                enabled = true,
+            )
+
+        assertEquals(listOf("m1"), folded.visibleMessages.map { it.sms.messageId })
+        assertEquals("👍", folded.reactionsByMessageId["m1"]?.single()?.emoji)
+    }
+
     private fun evaluatedMsg(
         id: String,
         sender: String,

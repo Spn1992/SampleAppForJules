@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -377,7 +378,9 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 ConversationMoveRuleScreen(state = state)
             }
         }
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("conversation_jump_to_latest_button").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule
             .onNodeWithTag("conversation_jump_to_latest_button")
@@ -874,6 +877,93 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             )
         assertEquals(1_000, largeFolded.visibleMessages.size)
         assertEquals(100, largeFolded.reactionsByMessageId.size)
+    }
+
+    @Test
+    fun `TapbackTimelineFolder lazy prefix index matches truncated quotes and preserves short-prefix ambiguity`() {
+        val messages =
+            listOf(
+                sampleEvaluated("m-long-1", "Project launch checklist item one", 1_000L),
+                sampleEvaluated("m-long-2", "Project launch checklist item two", 2_000L),
+                sampleEvaluated("m-case", "project launch checklist lowercase", 3_000L),
+                sampleEvaluated("t-long", "Liked \"Project launch checklist...\"", 4_000L),
+                sampleEvaluated("m-short-a", "Ok sure", 5_000L),
+                sampleEvaluated("m-short-b", "Ok thanks", 6_000L),
+                sampleEvaluated("t-short-amb", "Loved \"Ok…\"", 7_000L),
+                sampleEvaluated("m-short-c1", "Yep!", 8_000L),
+                sampleEvaluated("m-short-c2", "Yep!", 9_000L),
+                sampleEvaluated("t-short-ok", "Emphasized \"Yep…\"", 10_000L),
+            )
+
+        val folded =
+            foldSmsTapbackReactions(
+                messages = messages,
+                outboundMetaByMessageId = emptyMap(),
+                enabled = true,
+            )
+
+        assertNull("Older matching long body must not receive reaction", folded.reactionsByMessageId["m-long-1"])
+        assertEquals("👍", folded.reactionsByMessageId["m-long-2"]?.single()?.emoji)
+        assertNull("Case-mismatched body must not match", folded.reactionsByMessageId["m-case"])
+        assertTrue(
+            "Ambiguous <4-char truncated prefix must stay visible",
+            folded.visibleMessages.any { it.sms.messageId == "t-short-amb" },
+        )
+        assertNull(folded.reactionsByMessageId["m-short-c1"])
+        assertEquals("‼️", folded.reactionsByMessageId["m-short-c2"]?.single()?.emoji)
+    }
+
+    @Test
+    fun `buildConversationMessageEntries microbenchmark on 500 and 2000 messages with 50 truncated tapbacks`() {
+        val oneDayMs = 86_400_000L
+        val baseTs = 1_760_000_000_000L
+        for (messageCount in listOf(500, 2_000)) {
+            val messages =
+                buildList(messageCount + 50) {
+                    for (i in 1..messageCount) {
+                        val dayOffset = (i / 100) * oneDayMs
+                        add(
+                            sampleEvaluated(
+                                id = "bench-$messageCount-$i",
+                                body = "Unique message prefix $i with extra body text for truncation testing",
+                                timestampEpochMs = baseTs + dayOffset + (i * 1_000L),
+                            ),
+                        )
+                    }
+                    val step = messageCount / 50
+                    for (t in 1..50) {
+                        val targetIndex = t * step
+                        add(
+                            sampleEvaluated(
+                                id = "tap-$messageCount-$t",
+                                body = "Liked \"Unique message prefix $targetIndex with extra…\"",
+                                timestampEpochMs = baseTs + (6 * oneDayMs) + (t * 1_000L),
+                            ),
+                        )
+                    }
+                }
+            val uiState =
+                ConversationMoveUiState(
+                    threadHeader = TraiHeaderParser.parse("+919820144120"),
+                    messages = messages,
+                    selectedMessageId = null,
+                    activeSheetMode = ActiveSheetMode.NONE,
+                    showIphoneReactionsAsEmoji = true,
+                )
+
+            val startNs = System.nanoTime()
+            val result = buildConversationMessageEntries(uiState)
+            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+            val messageItems = result.timelineItems.filterIsInstance<ConversationTimelineItem.MessageItem>()
+            assertEquals(messageCount, messageItems.size)
+            assertEquals(50, result.reactionRecordsByMessageId.size)
+            assertTrue(result.usePerDaySeparators)
+            assertTrue(
+                "Expected buildConversationMessageEntries($messageCount msgs + 50 truncated tapbacks) < 5000ms, took ${elapsedMs}ms",
+                elapsedMs < 5_000L,
+            )
+        }
     }
 
     private fun sampleMmsImageMeta(
