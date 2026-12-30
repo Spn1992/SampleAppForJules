@@ -1,21 +1,17 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,16 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -47,17 +36,12 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
-import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 data class SelectedRecipientChip(
@@ -372,13 +356,14 @@ private fun ComposeRecipientInputChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ComposeContactAvatar(
+            ContactAvatar(
                 initials = chip.initials,
                 photoUri = chip.photoThumbnailUri,
                 baseSize = 24.dp,
                 maxFontScale = 2f,
                 maxDimensionPx = 96,
                 initialsTextStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                contentColor = MaterialTheme.colorScheme.primary,
             )
             Text(
                 text = chip.label,
@@ -405,57 +390,6 @@ private fun ComposeRecipientInputChip(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun ComposeContactAvatar(
-    initials: String,
-    photoUri: String?,
-    baseSize: Dp,
-    maxFontScale: Float,
-    maxDimensionPx: Int,
-    initialsTextStyle: TextStyle,
-) {
-    val colors = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUri, key2 = maxDimensionPx) {
-        value =
-            if (photoUri.isNullOrBlank()) {
-                null
-            } else {
-                withContext(Dispatchers.IO) {
-                    decodeSampledLocalImage(context, photoUri, maxDimensionPx = maxDimensionPx)
-                }
-            }
-    }
-
-    val avatarSize = baseSize * LocalDensity.current.fontScale.coerceIn(1f, maxFontScale)
-    Box(
-        modifier =
-            Modifier
-                .size(avatarSize)
-                .clip(CircleShape)
-                .background(colors.secondaryContainer)
-                .decorativeSemantics(),
-        contentAlignment = Alignment.Center,
-    ) {
-        val loaded = bitmap
-        if (loaded != null) {
-            Image(
-                bitmap = loaded,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = initials,
-                style = initialsTextStyle,
-                color = colors.primary,
-                maxLines = 1,
-            )
         }
     }
 }

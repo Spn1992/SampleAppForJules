@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -420,13 +421,14 @@ private fun SingleNumberContactRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ComposeContactAvatar(
+        ContactAvatar(
             initials = group.avatarInitials,
             photoUri = group.photoThumbnailUri,
             baseSize = 40.dp,
             maxFontScale = 1.5f,
             maxDimensionPx = 128,
             initialsTextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            contentColor = MaterialTheme.colorScheme.primary,
         )
         Column(
             modifier = Modifier.weight(1f),
@@ -507,13 +509,14 @@ private fun MultiNumberContactRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ComposeContactAvatar(
+            ContactAvatar(
                 initials = group.avatarInitials,
                 photoUri = group.photoThumbnailUri,
                 baseSize = 40.dp,
                 maxFontScale = 1.5f,
                 maxDimensionPx = 128,
                 initialsTextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                contentColor = MaterialTheme.colorScheme.primary,
             )
             Column(
                 modifier = Modifier.weight(1f),

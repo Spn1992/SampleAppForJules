@@ -112,6 +112,7 @@ import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyManagerBottomSheet
@@ -5939,13 +5940,14 @@ private fun ContactSuggestionsCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    ComposeContactAvatar(
+                    ContactAvatar(
                         initials = contact.avatarInitials,
                         photoUri = contact.photoThumbnailUri,
                         baseSize = 40.dp,
                         maxFontScale = 1.5f,
                         maxDimensionPx = 128,
                         initialsTextStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        contentColor = MaterialTheme.colorScheme.primary,
                     )
                     Column(
                         modifier = Modifier.weight(1f),
