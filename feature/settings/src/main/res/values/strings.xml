@@ -1479,6 +1479,8 @@
     <string name="private_vault_gallery_empty_links_body">Links mentioned in this Private Vault thread will appear here without fetching external previews.</string>
     <string name="private_vault_gallery_filtered_empty_title">No matching items</string>
     <string name="private_vault_gallery_filtered_empty_body">Try a different filename or link filter.</string>
+    <string name="private_vault_gallery_loading_title">Loading media, files &amp; links</string>
+    <string name="private_vault_gallery_loading_body">Scanning encrypted messages in memory on this device.</string>
 
     <!-- Private Vault conversation multi-select & guarded SAF export -->
     <string name="private_vault_thread_select_open_cd">Select messages</string>
