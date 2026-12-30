@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
@@ -8,7 +9,6 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.TransactionDirection
-import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -120,7 +120,6 @@ private data class MutableDayBucket(
 @Suppress("TooManyFunctions")
 object PassbookActivityCalendarCalculator {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-    private const val DAYS_PER_WEEK = 7
     private const val THOUSAND_UNITS = 1_000L
     private const val LAKH_UNITS = 100_000L
     private const val MILLION_UNITS = 1_000_000L
@@ -128,7 +127,7 @@ object PassbookActivityCalendarCalculator {
     fun localDateOf(
         epochMillis: Long,
         zoneId: ZoneId = INDIA_ZONE,
-    ): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
+    ): LocalDate = CalendarGridMath.localDateOf(epochMillis, zoneId)
 
     fun resolveActivePeriodDateRange(
         periodScope: PassbookPeriodScope,
@@ -498,8 +497,7 @@ object PassbookActivityCalendarCalculator {
                     bills = baseIndex.billsByDate[date].orEmpty(),
                 )
             }
-        val firstDayOfMonth = displayedYearMonth.atDay(1)
-        val leadingEmptyCellCount = firstDayOfMonth.dayOfWeek.value % DAYS_PER_WEEK
+        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(displayedYearMonth)
         return PassbookActivityCalendarMonth(
             displayedYearMonth = displayedYearMonth,
             navigableYearMonths = navigableMonths,
