@@ -111,7 +111,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.serialization.json.Json
 import java.io.InputStream
 import java.util.Base64
 import java.util.Locale
@@ -141,11 +140,6 @@ internal class StreamingDeviceBackupDataSource(
     PassbookRefundLinkBackupDataSource,
     PassbookReceiptMetadataWatermarkSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
-    private val watermarkJson =
-        Json {
-            ignoreUnknownKeys = true
-            encodeDefaults = true
-        }
     private var lightweightWatermarkMode: Boolean = false
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
@@ -162,14 +156,10 @@ internal class StreamingDeviceBackupDataSource(
     private var capturedSmsWatermarkSummary: TelephonyWatermarkSummary? = null
     private var capturedMmsWatermarkSummary: TelephonyWatermarkSummary? = null
 
-    private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> {
-        if (lightweightWatermarkMode) {
-            return loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
-        }
-        return cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
+    private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
+        cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
             cachedHiddenMetasByProtocol = it
         }
-    }
 
     private fun getOrLoadNormalizedAddressByThreadId(): Map<Long, String> {
         cachedNormalizedAddressByThreadId?.let { return it }
@@ -1524,18 +1514,19 @@ internal class StreamingDeviceBackupDataSource(
 
     override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? {
         lightweightWatermarkMode = true
+        cachedHiddenMetasByProtocol = null
         return try {
             StreamingDeviceBackupLightweightSupport.computeLightweightWatermark(
                 contentResolver = context.contentResolver,
                 dataSource = this,
-                json = watermarkJson,
-                nowEpochMs = createdAtEpochMs,
+                generationDao = database.backupWatermarkGenerationDao(),
                 hasMmsGateway = providerGateway != null,
                 contentSelection = contentSelection,
                 capturedSmsSummary = capturedSmsWatermarkSummary,
                 capturedMmsSummary = capturedMmsWatermarkSummary,
             )
         } finally {
+            cachedHiddenMetasByProtocol = null
             lightweightWatermarkMode = false
         }
     }

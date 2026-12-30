@@ -6,13 +6,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.database.BackupWatermarkCategory
+import com.mysmsapp.privatesms.core.database.BackupWatermarkGenerationDao
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 
 internal data class TelephonyWatermarkSummary(
@@ -22,8 +23,25 @@ internal data class TelephonyWatermarkSummary(
 )
 
 internal object StreamingDeviceBackupLightweightSupport {
+    internal const val LIGHTWEIGHT_WATERMARK_VERSION = "lightweight-watermark-v3"
     private val MMS_ID_PROJECTION = arrayOf(Telephony.Mms._ID)
     private val MMS_DATE_PROJECTION = arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE)
+
+    internal fun enabledWatermarkCategories(contentSelection: BackupContentSelection): List<String> =
+        buildList {
+            add(BackupWatermarkCategory.APP_METADATA)
+            add(BackupWatermarkCategory.CONVERSATION_METADATA)
+            if (contentSelection.includeFinance) {
+                add(BackupWatermarkCategory.FINANCE)
+            }
+            if (contentSelection.includeReminders) {
+                add(BackupWatermarkCategory.REMINDERS)
+            }
+            if (contentSelection.includeRules) {
+                add(BackupWatermarkCategory.RULES)
+            }
+            add(BackupWatermarkCategory.VAULT_TRASH)
+        }
 
     fun countTelephonyMmsMessages(
         contentResolver: ContentResolver,
@@ -53,8 +71,7 @@ internal object StreamingDeviceBackupLightweightSupport {
     suspend fun computeLightweightWatermark(
         contentResolver: ContentResolver,
         dataSource: StreamingBackupDataSource,
-        json: Json,
-        nowEpochMs: Long,
+        generationDao: BackupWatermarkGenerationDao,
         hasMmsGateway: Boolean,
         contentSelection: BackupContentSelection,
         capturedSmsSummary: TelephonyWatermarkSummary?,
@@ -85,20 +102,12 @@ internal object StreamingDeviceBackupLightweightSupport {
             }
 
         val digest = MessageDigest.getInstance("SHA-256")
-        digest.updateLightweightField("lightweight-watermark-v2")
+        digest.updateLightweightField(LIGHTWEIGHT_WATERMARK_VERSION)
         appendSelection(digest, contentSelection)
         appendFilteredSettings(digest, contentSelection, dataSource::loadSettings)
         appendTelephonySummary(digest, "sms", smsSummary)
         appendTelephonySummary(digest, "mms", mmsSummary)
-        StreamingBackupWatermarkHasher.hashRoomDatasets(
-            digest = digest,
-            dataSource = dataSource,
-            json = json,
-            nowEpochMs = nowEpochMs,
-            contentSelection = contentSelection,
-            openBinaryAttachments = false,
-            includeThreadAddressLookup = false,
-        )
+        appendRoomGenerationCounters(digest, contentSelection, generationDao)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -314,6 +323,23 @@ private fun appendTelephonySummary(
     digest.updateLightweightField(summary.count.toString())
     digest.updateLightweightField(summary.maxId.toString())
     digest.updateLightweightField(summary.maxDate.toString())
+}
+
+private suspend fun appendRoomGenerationCounters(
+    digest: MessageDigest,
+    contentSelection: BackupContentSelection,
+    generationDao: BackupWatermarkGenerationDao,
+) {
+    val categories = StreamingDeviceBackupLightweightSupport.enabledWatermarkCategories(contentSelection)
+    val generationsByCategory =
+        generationDao
+            .getGenerationsForCategories(categories)
+            .associate { it.category to it.generation }
+    digest.updateLightweightField("roomGenerations")
+    for (category in categories) {
+        digest.updateLightweightField(category)
+        digest.updateLightweightField((generationsByCategory[category] ?: 0L).toString())
+    }
 }
 
 private fun MessageDigest.updateLightweightField(value: String) {

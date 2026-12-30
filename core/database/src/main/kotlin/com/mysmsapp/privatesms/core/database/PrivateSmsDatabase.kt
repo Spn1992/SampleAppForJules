@@ -7,6 +7,7 @@ import androidx.core.database.getStringOrNull
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.DatabaseConfiguration
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -3830,6 +3831,19 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v68 -> v69 (Wave N1129): Add `backup_watermark_generations` table storing monotonic
+     * per-category mutation counters, seed initial category rows, and install `AFTER INSERT`,
+     * `AFTER UPDATE`, and `AFTER DELETE` triggers on every backed-up Room table hashed by
+     * `StreamingBackupWatermarkHasher.hashRoomDatasets`.
+     */
+    val MIGRATION_68_69: Migration =
+        object : Migration(68, 69) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                BackupWatermarkTriggerSchema.createTableSeedAndInstallTriggers(db)
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3899,6 +3913,7 @@ object DatabaseMigrations {
             MIGRATION_65_66,
             MIGRATION_66_67,
             MIGRATION_67_68,
+            MIGRATION_68_69,
         )
 }
 
@@ -3957,8 +3972,9 @@ object DatabaseMigrations {
         ThreadAutoDeleteEntity::class,
         Trai1909ReportEntity::class,
         CustomSmsParserRuleEntity::class,
+        BackupWatermarkGenerationEntity::class,
     ],
-    version = 68,
+    version = 69,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -4064,6 +4080,21 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun customSmsParserRuleDao(): CustomSmsParserRuleDao
 
+    abstract fun backupWatermarkGenerationDao(): BackupWatermarkGenerationDao
+
+    override fun init(configuration: DatabaseConfiguration) {
+        val existingCallbacks = configuration.callbacks.orEmpty()
+        val effectiveConfig =
+            if (existingCallbacks.any { it is BackupWatermarkTriggerCallback }) {
+                configuration
+            } else {
+                configuration.copy(
+                    callbacks = existingCallbacks + BackupWatermarkTriggerCallback(),
+                )
+            }
+        super.init(effectiveConfig)
+    }
+
     companion object {
         const val DATABASE_NAME = DatabaseMigrations.DATABASE_NAME
         val MIGRATION_1_2: Migration = DatabaseMigrations.MIGRATION_1_2
@@ -4072,6 +4103,7 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
             Room
                 .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
+                .addCallback(BackupWatermarkTriggerCallback())
                 .setQueryExecutor(Runnable::run)
                 .setTransactionExecutor(Runnable::run)
                 .build()
@@ -4122,6 +4154,7 @@ object DatabaseModule {
             return Room
                 .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                 .allowMainThreadQueries()
+                .addCallback(BackupWatermarkTriggerCallback())
                 .build()
         }
         return openOrRecoverPrivateSmsDatabase(
@@ -4139,12 +4172,14 @@ object DatabaseModule {
                                 PrivateSmsDatabase::class.java,
                                 DatabaseMigrations.DATABASE_NAME,
                             ).openHelperFactory(sqlCipherFactory)
+                            .addCallback(BackupWatermarkTriggerCallback())
                             .addMigrations(*DatabaseMigrations.allMigrations)
                             .build()
                     },
                     fallbackInMemoryBuilder = {
                         Room
                             .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                            .addCallback(BackupWatermarkTriggerCallback())
                             .build()
                     },
                     canOpenDatabaseWithKey = { candidateKey ->
@@ -4348,6 +4383,10 @@ object DatabaseModule {
 
     @Provides
     fun provideCustomSmsParserRuleDao(database: PrivateSmsDatabase): CustomSmsParserRuleDao = database.customSmsParserRuleDao()
+
+    @Provides
+    fun provideBackupWatermarkGenerationDao(database: PrivateSmsDatabase): BackupWatermarkGenerationDao =
+        database.backupWatermarkGenerationDao()
 
     @Provides
     @Singleton
