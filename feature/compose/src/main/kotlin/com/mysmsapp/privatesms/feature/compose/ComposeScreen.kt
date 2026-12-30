@@ -1,12 +1,16 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -209,6 +213,21 @@ private const val COMPOSE_MAX_MULTI_MEDIA_ITEMS = 10
 private const val COMPOSE_RECENT_CONTACTS_LIMIT = 8
 private const val COMPOSE_RECENT_CONTACTS_PAGE_SIZE = 32
 private const val COMPOSE_RECENT_CONTACTS_MAX_PAGES = 10
+
+internal class PickPhoneDataUriContract : ActivityResultContract<Unit, Uri?>() {
+    override fun createIntent(
+        context: Context,
+        input: Unit,
+    ): Intent =
+        Intent(Intent.ACTION_PICK).apply {
+            type = ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
+        }
+
+    override fun parseResult(
+        resultCode: Int,
+        intent: Intent?,
+    ): Uri? = if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
 
 private enum class PendingContactPickAction {
     NONE,
@@ -4568,7 +4587,7 @@ fun ComposeRoute(
 
     val pickContactLauncher =
         rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickContact(),
+            contract = remember { PickPhoneDataUriContract() },
         ) { uri ->
             viewModel.onPickedContactUri(uri)
         }
@@ -4644,10 +4663,10 @@ fun ComposeRoute(
     val voiceTypingPrompt = stringResource(R.string.compose_voice_typing_prompt)
     val voiceTypingUnavailableHint = stringResource(R.string.compose_voice_typing_unavailable_hint)
     val launchContactPicker: () -> Unit = {
+        pendingContactPickAction = PendingContactPickAction.ADD_RECIPIENT
         if (uiState.hasReadContactsPermission) {
             viewModel.onOpenContactPickerSheet()
         } else {
-            pendingContactPickAction = PendingContactPickAction.ADD_RECIPIENT
             viewModel.onRequestContactsPermissionRationale()
         }
     }
@@ -4700,7 +4719,9 @@ fun ComposeRoute(
             ) {
                 pendingContactPickAction = PendingContactPickAction.NONE
                 viewModel.dismissContactsPermissionRationale()
-                pickContactLauncher.launch(null)
+                SafeActivityLauncher.launchActivityResult {
+                    pickContactLauncher.launch(Unit)
+                }
             },
         onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
         onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
