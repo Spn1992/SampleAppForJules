@@ -93,6 +93,14 @@ class SidecarBlobStagerTest {
 
                 val stagedFiles = stagingDir.listFiles().orEmpty()
                 assertEquals("Expected exactly one spilled staging file", 1, stagedFiles.size)
+                assertTrue(
+                    "Spilled temp file must use shared prefix",
+                    stagedFiles[0].name.startsWith(SidecarBlobCipher.STAGE_TEMP_FILE_PREFIX),
+                )
+                assertTrue(
+                    "Spilled temp file must use shared suffix",
+                    stagedFiles[0].name.endsWith(SidecarBlobCipher.STAGE_TEMP_FILE_SUFFIX),
+                )
                 assertFalse(
                     "Spilled temp file must be ephemerally encrypted and never contain cleartext",
                     containsSubarray(stagedFiles[0].readBytes(), marker),

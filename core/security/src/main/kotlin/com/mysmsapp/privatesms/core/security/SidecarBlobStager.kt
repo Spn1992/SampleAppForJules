@@ -115,8 +115,6 @@ internal object SidecarBlobStager {
     private const val STREAM_BUFFER_SIZE_BYTES = 64 * 1024
     private const val INITIAL_IN_MEMORY_CAPACITY_BYTES = 8 * 1024
     private const val EPHEMERAL_AAD_BYTES = 16
-    private const val TEMP_FILE_PREFIX = "psms-blob-stage-"
-    private const val TEMP_FILE_SUFFIX = ".tink.tmp"
     private val secureRandom = SecureRandom()
 
     private class ZeroizableByteArrayOutputStream(
@@ -240,7 +238,7 @@ internal object SidecarBlobStager {
                 ).build()
         val aad = ByteArray(EPHEMERAL_AAD_BYTES).also { secureRandom.nextBytes(it) }
         val streamingAead = keysetHandle.getPrimitive(RegistryConfiguration.get(), StreamingAead::class.java)
-        val tempFile = File.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, dir)
+        val tempFile = File.createTempFile(SidecarBlobCipher.STAGE_TEMP_FILE_PREFIX, SidecarBlobCipher.STAGE_TEMP_FILE_SUFFIX, dir)
         val rawOut =
             try {
                 tempFile.outputStream()
