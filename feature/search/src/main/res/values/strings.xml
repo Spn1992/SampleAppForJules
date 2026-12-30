@@ -96,7 +96,6 @@
     <string name="offline_search_live_contacts_header">Matching contacts</string>
     <string name="offline_search_live_contact_cd">Filter search by contact %1$s</string>
     <string name="offline_search_filter_sender_suggestions_header">Suggested senders</string>
-    <string name="offline_search_filter_sender_suggestion_cd">Select sender %1$s</string>
     <string name="offline_search_sim_badge">SIM %1$d</string>
     <string name="offline_search_category_transactions">Transactions</string>
     <string name="offline_search_category_promotions">Promotions</string>

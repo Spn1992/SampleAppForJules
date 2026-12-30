@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,12 +26,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.ContactAvatar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.currentChipAvailableWidth
+import com.mysmsapp.privatesms.core.designsystem.component.shouldWrapChipLabel
 
 @Composable
 internal fun SuggestedContactsStrip(
@@ -39,9 +43,13 @@ internal fun SuggestedContactsStrip(
     modifier: Modifier = Modifier,
 ) {
     if (contacts.isEmpty()) return
+    val availableWidth = currentChipAvailableWidth()
+    val shouldWrap = shouldWrapChipLabel(availableWidth = availableWidth)
     val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
     val chipMinWidth = 72.dp * fontScale.coerceAtMost(1.35f)
-    val chipMaxWidth = 104.dp * fontScale
+    val chipMaxWidth = if (shouldWrap) maxOf(chipMinWidth, availableWidth) else 104.dp * fontScale
+    val labelMaxLines = adaptiveMaxLines(standardMaxLines = 1, availableWidth = availableWidth)
+    val labelOverflow = adaptiveTextOverflow(availableWidth = availableWidth)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -98,8 +106,8 @@ internal fun SuggestedContactsStrip(
                             text = suggestion.displayName,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = labelMaxLines,
+                            overflow = labelOverflow,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -117,6 +125,11 @@ internal fun LiveContactSuggestionsStrip(
 ) {
     if (suggestions.isEmpty()) return
     val visibleSuggestions = suggestions.take(OfflineSearchViewModel.MAX_LIVE_MATCHING_CONTACTS)
+    val availableWidth = currentChipAvailableWidth()
+    val shouldWrap = shouldWrapChipLabel(availableWidth = availableWidth)
+    val chipShape = if (shouldWrap) RoundedCornerShape(16.dp) else CircleShape
+    val labelMaxLines = adaptiveMaxLines(standardMaxLines = 1, availableWidth = availableWidth)
+    val labelOverflow = adaptiveTextOverflow(availableWidth = availableWidth)
 
     Column(
         modifier =
@@ -143,10 +156,11 @@ internal fun LiveContactSuggestionsStrip(
                 val chipCd = stringResource(R.string.offline_search_live_contact_cd, suggestion.displayName)
                 PrivateSmsInteractiveTonalSurface(
                     onClick = { onSelectContact(suggestion) },
-                    shape = CircleShape,
+                    shape = chipShape,
                     role = Role.Button,
                     modifier =
                         Modifier
+                            .then(if (shouldWrap) Modifier.widthIn(max = availableWidth) else Modifier)
                             .heightIn(min = 48.dp)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = chipCd
@@ -169,9 +183,9 @@ internal fun LiveContactSuggestionsStrip(
                             text = suggestion.displayName,
                             style = MaterialTheme.typography.labelLarge,
                             color = PrivateSmsInteractiveSurfaceDefaults.tonalContentColor(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 160.dp),
+                            maxLines = labelMaxLines,
+                            overflow = labelOverflow,
+                            modifier = if (shouldWrap) Modifier else Modifier.widthIn(max = 160.dp),
                         )
                     }
                 }
@@ -187,6 +201,9 @@ internal fun FilterSheetContactAutocompleteList(
     modifier: Modifier = Modifier,
 ) {
     if (suggestions.isEmpty()) return
+    val availableWidth = currentChipAvailableWidth()
+    val textMaxLines = adaptiveMaxLines(standardMaxLines = 1, availableWidth = availableWidth)
+    val textOverflow = adaptiveTextOverflow(availableWidth = availableWidth)
     Column(
         modifier =
             modifier
@@ -198,9 +215,9 @@ internal fun FilterSheetContactAutocompleteList(
             text = stringResource(R.string.offline_search_filter_sender_suggestions_header),
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
         suggestions.forEachIndexed { index, suggestion ->
-            val rowCd = stringResource(R.string.offline_search_filter_sender_suggestion_cd, suggestion.displayName)
             PrivateSmsInteractiveRowSurface(
                 onClick = { onSelectContact(suggestion) },
                 role = Role.Button,
@@ -208,9 +225,8 @@ internal fun FilterSheetContactAutocompleteList(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = rowCd
-                        }.testTag("filter_sheet_contact_suggestion_$index"),
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("filter_sheet_contact_suggestion_$index"),
             ) {
                 Row(
                     modifier =
@@ -236,17 +252,17 @@ internal fun FilterSheetContactAutocompleteList(
                             text = suggestion.displayName,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = textMaxLines,
+                            overflow = textOverflow,
                         )
                         val subtitle = suggestion.subtitle
-                        if (subtitle != null) {
+                        if (!subtitle.isNullOrBlank()) {
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = textMaxLines,
+                                overflow = textOverflow,
                             )
                         }
                     }
