@@ -35,6 +35,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -644,7 +645,7 @@ internal fun PassbookBudgetAlertBannerItem(
     }
 }
 
-private data class PassbookBudgetCardRow(
+internal data class PassbookBudgetCardRow(
     val progress: PassbookBudgetProgress,
     val label: String,
     val rowTestTag: String,
@@ -653,6 +654,7 @@ private data class PassbookBudgetCardRow(
     val iconKey: String? = null,
     val colorToken: String? = null,
     val group: PassbookCategoryGroup? = null,
+    @StringRes val labelResId: Int? = null,
 )
 
 @Suppress("LongMethod", "LongParameterList")
@@ -692,7 +694,7 @@ private fun PassbookBudgetProgressCard(
                     modifier = Modifier.testTag(scopeNoteTestTag),
                 )
             }
-            val hasGroupedRows = rows.any { it.group != null }
+            val hasGroupedRows = remember(rows) { rows.any { it.group != null } }
             var lastGroupId: String? = null
             rows.forEach { row ->
                 val rowGroup = row.group
@@ -700,6 +702,7 @@ private fun PassbookBudgetProgressCard(
                     lastGroupId = rowGroup.id
                     PassbookCategoryGroupSectionHeader(group = rowGroup)
                 }
+                val rowLabel = row.labelResId?.let { stringResource(it) } ?: row.label
                 val progress = row.progress
                 val spentDisplay = passbookMaskedAmountDisplay(progress.spentPaise, hideBalances)
                 val limitDisplay = passbookMaskedAmountDisplay(progress.limitPaise, hideBalances)
@@ -712,7 +715,7 @@ private fun PassbookBudgetProgressCard(
                     )
                 val rowCd =
                     budgetProgressContentDescription(
-                        scopeTitle = row.label,
+                        scopeTitle = rowLabel,
                         progress = progress,
                         spentSpokenText = spentDisplay.spokenText,
                         limitSpokenText = limitDisplay.spokenText,
@@ -759,7 +762,7 @@ private fun PassbookBudgetProgressCard(
                                 )
                             }
                             Text(
-                                text = row.label,
+                                text = rowLabel,
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -800,6 +803,62 @@ private fun PassbookBudgetProgressCard(
     }
 }
 
+internal fun buildPassbookCategoryBudgetRows(
+    categoryProgresses: List<PassbookBudgetProgress>,
+    customCategoriesById: Map<String, PassbookCustomCategory>,
+    customGroupsById: Map<String, PassbookCategoryGroup>,
+    onClickCategory: (PassbookCategoryKey, PassbookExpenseCategory?) -> Unit,
+): List<PassbookBudgetCardRow> =
+    categoryProgresses
+        .mapNotNull { progress ->
+            val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@mapNotNull null
+            val builtIn = progress.category
+            val resolvedCategory = resolvePassbookCategory(categoryKey, customCategoriesById)
+            val resolvedGroup = resolvePassbookCategoryGroup(resolvedCategory.groupId, customGroupsById)
+            val categoryLabel =
+                builtIn?.label
+                    ?: progress.categoryLabel
+                    ?: return@mapNotNull null
+            val rowTag =
+                if (builtIn != null) {
+                    PassbookBudgetTestTags.categoryRow(builtIn)
+                } else {
+                    PassbookBudgetTestTags.categoryRowByKey(categoryKey)
+                }
+            PassbookBudgetCardRow(
+                progress = progress,
+                label = categoryLabel,
+                rowTestTag = rowTag,
+                rolloverTestTag = PassbookBudgetTestTags.categoryRolloverBreakdown(progress.scopeKey),
+                onClick = { onClickCategory(categoryKey, builtIn) },
+                iconKey = resolvedCategory.iconKey,
+                colorToken = resolvedCategory.colorToken,
+                group = resolvedGroup,
+                labelResId = builtIn?.labelResId,
+            )
+        }.sortedWith(
+            compareBy<PassbookBudgetCardRow> { it.group?.sortOrder ?: Int.MAX_VALUE }
+                .thenBy { it.group?.label.orEmpty() },
+        )
+
+internal fun buildPassbookMerchantBudgetRows(
+    merchantProgresses: List<PassbookBudgetProgress>,
+    onClickMerchant: (merchantKey: String, displayName: String) -> Unit,
+): List<PassbookBudgetCardRow> =
+    merchantProgresses.mapNotNull { progress ->
+        val merchantKey = progress.merchantKey ?: return@mapNotNull null
+        val merchantLabel =
+            progress.merchantLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey)
+        PassbookBudgetCardRow(
+            progress = progress,
+            label = merchantLabel,
+            rowTestTag = PassbookBudgetTestTags.merchantRow(merchantKey),
+            rolloverTestTag = PassbookBudgetTestTags.merchantRolloverBreakdown(progress.scopeKey),
+            onClick = { onClickMerchant(merchantKey, merchantLabel) },
+        )
+    }
+
 @Suppress("LongParameterList")
 @Composable
 internal fun PassbookCategoryBudgetsCard(
@@ -812,43 +871,32 @@ internal fun PassbookCategoryBudgetsCard(
     customCategories: List<PassbookCustomCategory> = emptyList(),
     customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
 ) {
+    val latestOnEditCategoryBudgetState = rememberUpdatedState(onEditCategoryBudget)
+    val latestOnEditCategoryBudgetKeyState = rememberUpdatedState(onEditCategoryBudgetKey)
+    val customCategoriesById =
+        remember(customCategories) {
+            indexPassbookCustomCategoriesById(customCategories)
+        }
+    val customGroupsById =
+        remember(customCategoryGroups) {
+            indexPassbookCategoryGroupsById(customCategoryGroups)
+        }
     val rows =
-        categoryProgresses
-            .mapNotNull { progress ->
-                val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@mapNotNull null
-                val builtIn = progress.category
-                val resolvedCategory = resolvePassbookCategory(categoryKey, customCategories)
-                val resolvedGroup = resolvePassbookCategoryGroup(resolvedCategory.groupId, customCategoryGroups)
-                val categoryLabel =
-                    builtIn?.let { stringResource(it.labelResId) }
-                        ?: progress.categoryLabel
-                        ?: return@mapNotNull null
-                val rowTag =
-                    if (builtIn != null) {
-                        PassbookBudgetTestTags.categoryRow(builtIn)
-                    } else {
-                        PassbookBudgetTestTags.categoryRowByKey(categoryKey)
+        remember(categoryProgresses, customCategoriesById, customGroupsById) {
+            buildPassbookCategoryBudgetRows(
+                categoryProgresses = categoryProgresses,
+                customCategoriesById = customCategoriesById,
+                customGroupsById = customGroupsById,
+                onClickCategory = { categoryKey, builtIn ->
+                    val editByKey = latestOnEditCategoryBudgetKeyState.value
+                    if (editByKey != null) {
+                        editByKey(categoryKey)
+                    } else if (builtIn != null) {
+                        latestOnEditCategoryBudgetState.value(builtIn)
                     }
-                PassbookBudgetCardRow(
-                    progress = progress,
-                    label = categoryLabel,
-                    rowTestTag = rowTag,
-                    rolloverTestTag = PassbookBudgetTestTags.categoryRolloverBreakdown(progress.scopeKey),
-                    onClick = {
-                        if (onEditCategoryBudgetKey != null) {
-                            onEditCategoryBudgetKey(categoryKey)
-                        } else if (builtIn != null) {
-                            onEditCategoryBudget(builtIn)
-                        }
-                    },
-                    iconKey = resolvedCategory.iconKey,
-                    colorToken = resolvedCategory.colorToken,
-                    group = resolvedGroup,
-                )
-            }.sortedWith(
-                compareBy<PassbookBudgetCardRow> { it.group?.sortOrder ?: Int.MAX_VALUE }
-                    .thenBy { it.group?.label.orEmpty() },
+                },
             )
+        }
     PassbookBudgetProgressCard(
         title = stringResource(R.string.passbook_budget_categories_title),
         cardTestTag = PassbookBudgetTestTags.CATEGORY_BUDGETS_CARD,
@@ -869,18 +917,14 @@ internal fun PassbookMerchantBudgetsCard(
     modifier: Modifier = Modifier,
     selectedAccountDisplayName: String? = null,
 ) {
+    val latestOnEditMerchantBudgetState = rememberUpdatedState(onEditMerchantBudget)
     val rows =
-        merchantProgresses.mapNotNull { progress ->
-            val merchantKey = progress.merchantKey ?: return@mapNotNull null
-            val merchantLabel =
-                progress.merchantLabel?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: PassbookBudgetCalculator.formatFallbackMerchantDisplayName(merchantKey)
-            PassbookBudgetCardRow(
-                progress = progress,
-                label = merchantLabel,
-                rowTestTag = PassbookBudgetTestTags.merchantRow(merchantKey),
-                rolloverTestTag = PassbookBudgetTestTags.merchantRolloverBreakdown(progress.scopeKey),
-                onClick = { onEditMerchantBudget(merchantKey, merchantLabel) },
+        remember(merchantProgresses) {
+            buildPassbookMerchantBudgetRows(
+                merchantProgresses = merchantProgresses,
+                onClickMerchant = { merchantKey, displayName ->
+                    latestOnEditMerchantBudgetState.value(merchantKey, displayName)
+                },
             )
         }
     PassbookBudgetProgressCard(
