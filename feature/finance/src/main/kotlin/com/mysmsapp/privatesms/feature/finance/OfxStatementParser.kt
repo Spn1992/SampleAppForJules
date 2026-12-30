@@ -416,13 +416,7 @@ internal object OfxStatementParser {
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val hashBytes = digest.digest("$accountId|${rawFitId.trim()}".toByteArray(Charsets.UTF_8))
-        val hex = StringBuilder(FITID_HASH_HEX_LENGTH)
-        for (byte in hashBytes) {
-            if (hex.length >= FITID_HASH_HEX_LENGTH) break
-            val unsigned = byte.toInt() and 0xFF
-            hex.append(HEX_CHARS[unsigned ushr 4])
-            hex.append(HEX_CHARS[unsigned and 0x0F])
-        }
+        val hex = hashBytes.toHexString(startIndex = 0, endIndex = FITID_HASH_HEX_LENGTH / 2)
         return "$FITID_TOKEN_PREFIX$hex"
     }
 
@@ -562,6 +556,4 @@ internal object OfxStatementParser {
             }
         }
     }
-
-    private val HEX_CHARS: CharArray = "0123456789abcdef".toCharArray()
 }

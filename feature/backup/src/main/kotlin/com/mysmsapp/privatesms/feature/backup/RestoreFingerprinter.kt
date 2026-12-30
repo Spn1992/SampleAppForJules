@@ -261,7 +261,7 @@ private class CanonicalFrameDigester(
         return this
     }
 
-    fun finishHex(): String = digest.digest().toLowercaseHex()
+    fun finishHex(): String = digest.digest().toHexString()
 
     companion object {
         private const val NEWLINE_BYTE: Byte = '\n'.code.toByte()

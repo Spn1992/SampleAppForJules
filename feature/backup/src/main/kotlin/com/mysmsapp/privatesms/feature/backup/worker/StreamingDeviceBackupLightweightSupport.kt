@@ -108,7 +108,7 @@ internal object StreamingDeviceBackupLightweightSupport {
         appendTelephonySummary(digest, "sms", smsSummary)
         appendTelephonySummary(digest, "mms", mmsSummary)
         appendRoomGenerationCounters(digest, contentSelection, generationDao)
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     @Suppress("LongParameterList")

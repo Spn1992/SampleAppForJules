@@ -509,7 +509,7 @@ internal object StreamingBackupWatermarkHasher {
             includeThreadAddressLookup = true,
             streamBuffer = streamBuffer,
         )
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     @Suppress("LongParameterList")
