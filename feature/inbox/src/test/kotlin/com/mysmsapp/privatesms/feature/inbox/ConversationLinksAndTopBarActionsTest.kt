@@ -101,6 +101,40 @@ class ConversationLinksAndTopBarActionsTest {
     }
 
     @Test
+    fun `rememberDetectedLinks resolves normal-length uncached messages on frame 1 and offloads long bodies`() {
+        ConversationLinkDetector.clearCacheForTesting()
+        val normalBody = "Track order at https://example.com/order?id=42 or call +91 98201 44510."
+        val longBody = "${"a".repeat(SYNC_LINK_DETECTION_MAX_LENGTH)} https://example.com/long-body"
+        assertTrue(normalBody.length <= SYNC_LINK_DETECTION_MAX_LENGTH)
+        assertTrue(longBody.length > SYNC_LINK_DETECTION_MAX_LENGTH)
+        assertNull(ConversationLinkDetector.lookupCachedLinks(normalBody))
+        assertNull(ConversationLinkDetector.lookupCachedLinks(longBody))
+
+        val normalEmissions = mutableListOf<List<DetectedLinkSpan>>()
+        val longEmissions = mutableListOf<List<DetectedLinkSpan>>()
+
+        composeRule.setContent {
+            normalEmissions += rememberDetectedLinks(body = normalBody)
+            longEmissions += rememberDetectedLinks(body = longBody)
+        }
+
+        assertTrue("Expected frame-1 emission for normal-length body", normalEmissions.isNotEmpty())
+        assertEquals(2, normalEmissions.first().size)
+        assertEquals("https://example.com/order?id=42", normalEmissions.first()[0].normalizedTarget)
+        assertEquals("+919820144510", normalEmissions.first()[1].normalizedTarget)
+        assertNotNull("Expected normal body to populate link cache", ConversationLinkDetector.lookupCachedLinks(normalBody))
+
+        assertTrue("Expected frame-1 emission for long body", longEmissions.isNotEmpty())
+        assertTrue("Long uncached body should offload off frame 1", longEmissions.first().isEmpty())
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            longEmissions.lastOrNull()?.size == 1
+        }
+        assertEquals("https://example.com/long-body", longEmissions.last().single().normalizedTarget)
+        assertNotNull("Expected long body to populate link cache", ConversationLinkDetector.lookupCachedLinks(longBody))
+    }
+
+    @Test
     fun `buildMessageBodyAnnotatedString matches default and precomputed links with search highlights`() {
         ConversationLinkDetector.clearCacheForTesting()
         val body = "Order update at https://example.com/track?id=99 or call +91 98201 44510 or email care@example.org."

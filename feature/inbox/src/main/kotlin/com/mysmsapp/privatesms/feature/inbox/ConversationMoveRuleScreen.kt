@@ -7243,20 +7243,26 @@ private fun OutboundSmsBubble(
     )
 }
 
+internal const val SYNC_LINK_DETECTION_MAX_LENGTH = 512
+
 @Composable
-private fun rememberDetectedLinks(body: String): List<DetectedLinkSpan> {
-    val cached =
+internal fun rememberDetectedLinks(body: String): List<DetectedLinkSpan> {
+    val immediate =
         remember(body) {
             ConversationLinkDetector.lookupCachedLinks(body)
+                ?: if (body.length <= SYNC_LINK_DETECTION_MAX_LENGTH) {
+                    ConversationLinkDetector.detectLinks(body)
+                } else {
+                    null
+                }
         }
+    if (immediate != null) {
+        return immediate
+    }
     val resolved by produceState(
-        initialValue = body to (cached ?: emptyList()),
+        initialValue = body to emptyList<DetectedLinkSpan>(),
         key1 = body,
     ) {
-        if (cached != null) {
-            value = body to cached
-            return@produceState
-        }
         value = body to emptyList()
         val detected =
             withContext(Dispatchers.Default) {
@@ -7264,7 +7270,7 @@ private fun rememberDetectedLinks(body: String): List<DetectedLinkSpan> {
             }
         value = body to detected
     }
-    return cached ?: if (resolved.first == body) resolved.second else emptyList()
+    return if (resolved.first == body) resolved.second else emptyList()
 }
 
 @Composable
