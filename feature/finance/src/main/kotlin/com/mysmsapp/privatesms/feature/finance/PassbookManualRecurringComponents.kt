@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -711,7 +712,8 @@ internal fun PassbookManualRecurringTemplateSheet(
         )
 
         val startDateEpoch = PassbookManualRecurringScheduleEngine.dueDateNoonEpochMillis(startDate)
-        val formattedStartDate = formatEpochMillisForCashDateDisplay(startDateEpoch)
+        val locale = LocalLocale.current.platformLocale
+        val formattedStartDate = formatEpochMillisForCashDateDisplay(startDateEpoch, locale = locale)
         PassbookDateSelectorField(
             label = stringResource(R.string.passbook_manual_recurring_start_date_label),
             selectedEpochMillis = startDateEpoch,

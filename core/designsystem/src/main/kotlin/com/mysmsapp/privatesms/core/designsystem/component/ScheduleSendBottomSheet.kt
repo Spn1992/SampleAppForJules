@@ -505,7 +505,7 @@ fun ScheduleSendBottomSheet(
                         if (
                             selectedPreset == ScheduleSendPreset.CUSTOM && customScheduledEpochMillis != null
                         ) {
-                            ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis)
+                            ScheduleSendTimeCalculator.formatDateTime(customScheduledEpochMillis, locale = locale)
                         } else {
                             ""
                         }

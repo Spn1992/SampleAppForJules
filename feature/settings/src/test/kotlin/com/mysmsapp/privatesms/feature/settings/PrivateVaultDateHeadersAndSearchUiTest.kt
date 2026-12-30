@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -47,79 +48,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
 class PrivateVaultDateHeadersAndSearchUiTest {
     @get:Rule
     val composeRule = createComposeRule()
-
-    private fun testThread(
-        threadKey: String = "thread:10",
-        title: String = "Alice Vance",
-    ): PrivateVaultThreadSummary =
-        PrivateVaultThreadSummary(
-            threadKey = threadKey,
-            threadId = 10L,
-            address = "+15551112222",
-            normalizedAddress = "+15551112222",
-            displayTitle = title,
-        )
-
-    private fun epochAt(
-        date: LocalDate,
-        hour: Int,
-    ): Long =
-        date
-            .atTime(hour, 0)
-            .atZone(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
-
-    private fun itemAt(
-        id: Long,
-        timestampMillis: Long,
-        body: String,
-        subject: String? = null,
-        isOutbound: Boolean = false,
-    ): PrivateVaultConversationItem =
-        PrivateVaultConversationItem(
-            meta =
-                MessageMetaRecord(
-                    messageMetaId = id,
-                    threadId = 10L,
-                    address = "+15551112222",
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = null,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    originBeforeTrash = null,
-                    timestampMillis = timestampMillis,
-                    isRead = true,
-                    displayTitle = "Alice Vance",
-                    previewSummary = body,
-                    attachmentCount = 0,
-                    mmsPhotoCount = 0,
-                    trashedAtMillis = null,
-                    purgeEligibleAtMillis = null,
-                    isOutbound = isOutbound,
-                ),
-            bodyText = body,
-            subject = subject,
-            isOutbound = isOutbound,
-            timestampMillis = timestampMillis,
-        )
 
     private fun assertActiveMatchState(tag: String) {
         composeRule
@@ -173,52 +124,6 @@ class PrivateVaultDateHeadersAndSearchUiTest {
             }.getOrDefault(false)
         }
         composeRule.onNodeWithTag("vault_thread_search_counter").assertIsDisplayed().assertTextEquals(expectedText)
-    }
-
-    private fun buildLockedVaultFixture(timestampMillis: Long): Pair<MessageMetaRecord, ArchivedSmsEnvelopeEntity> {
-        val msg =
-            MessageMetaRecord(
-                messageMetaId = 501L,
-                threadId = 50L,
-                address = "+15557778888",
-                protocol = MessageProtocol.SMS,
-                providerMessageId = null,
-                storageState = MessageStorageState.VAULT_OWNED,
-                originBeforeTrash = null,
-                timestampMillis = timestampMillis,
-                isRead = true,
-                displayTitle = "Dana",
-                previewSummary = "Classified payload",
-                attachmentCount = 0,
-                mmsPhotoCount = 0,
-                trashedAtMillis = null,
-                purgeEligibleAtMillis = null,
-                isOutbound = false,
-            )
-        val envelope =
-            ArchivedSmsEnvelopeEntity(
-                messageMetaId = 501L,
-                originalProviderId = 1L,
-                originalThreadId = 50L,
-                address = "+15557778888",
-                body = "Classified payload",
-                dateMillis = timestampMillis,
-                dateSentMillis = timestampMillis,
-                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                read = true,
-                seen = true,
-                status = Telephony.Sms.STATUS_NONE,
-                subject = null,
-                serviceCenter = null,
-                protocolId = null,
-                replyPathPresent = false,
-                locked = false,
-                subId = 1,
-                errorCode = 0,
-                creator = null,
-                person = null,
-            )
-        return msg to envelope
     }
 
     @Test
@@ -710,6 +615,51 @@ class PrivateVaultDateHeadersAndSearchUiTest {
         counter.assertTextEquals("0 / 0").assertContentDescriptionEquals("No matches")
     }
 
+    @Test
+    fun conversationBubble_formatsTimestampUsingLocalLocaleAndRecomposesOnLocaleChange() {
+        val context = RuntimeEnvironment.getApplication()
+        val timestampMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
+        val expectedFr = formatVaultReaderTimestamp(context = context, timestampMillis = timestampMillis, locale = Locale.FRANCE)
+        val expectedUs = formatVaultReaderTimestamp(context = context, timestampMillis = timestampMillis, locale = Locale.US)
+        assertNotEquals(expectedFr, expectedUs)
+
+        val messages = listOf(itemAt(1L, timestampMillis, "Locale sensitive bubble"))
+        var localeTag by mutableStateOf("fr-FR")
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(localeTag)) {
+                MySmsTheme {
+                    PrivateVaultConversationScreen(
+                        thread = testThread(),
+                        messages = messages,
+                        isLoading = false,
+                        onDraftChange = {},
+                        isDefaultSmsApp = true,
+                        activeSims = emptyList(),
+                        selectedSubId = -1,
+                        onSelectSim = {},
+                        isSending = false,
+                        retryingMessageIds = emptySet(),
+                        onSendReply = {},
+                        onRetryFailedMessage = {},
+                        onOpenMessageDetails = {},
+                        onNavigateBack = {},
+                        onUserInteraction = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { localeTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedUs, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
     private fun assertMergedActiveMatchWithTexts(
         tag: String,
         vararg expectedSnippets: String,
@@ -728,4 +678,105 @@ class PrivateVaultDateHeadersAndSearchUiTest {
                     },
             ).assertIsDisplayed()
     }
+}
+
+private fun testThread(
+    threadKey: String = "thread:10",
+    title: String = "Alice Vance",
+): PrivateVaultThreadSummary =
+    PrivateVaultThreadSummary(
+        threadKey = threadKey,
+        threadId = 10L,
+        address = "+15551112222",
+        normalizedAddress = "+15551112222",
+        displayTitle = title,
+    )
+
+private fun epochAt(
+    date: LocalDate,
+    hour: Int,
+): Long =
+    date
+        .atTime(hour, 0)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+private fun itemAt(
+    id: Long,
+    timestampMillis: Long,
+    body: String,
+    subject: String? = null,
+    isOutbound: Boolean = false,
+): PrivateVaultConversationItem =
+    PrivateVaultConversationItem(
+        meta =
+            MessageMetaRecord(
+                messageMetaId = id,
+                threadId = 10L,
+                address = "+15551112222",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = null,
+                storageState = MessageStorageState.VAULT_OWNED,
+                originBeforeTrash = null,
+                timestampMillis = timestampMillis,
+                isRead = true,
+                displayTitle = "Alice Vance",
+                previewSummary = body,
+                attachmentCount = 0,
+                mmsPhotoCount = 0,
+                trashedAtMillis = null,
+                purgeEligibleAtMillis = null,
+                isOutbound = isOutbound,
+            ),
+        bodyText = body,
+        subject = subject,
+        isOutbound = isOutbound,
+        timestampMillis = timestampMillis,
+    )
+
+private fun buildLockedVaultFixture(timestampMillis: Long): Pair<MessageMetaRecord, ArchivedSmsEnvelopeEntity> {
+    val msg =
+        MessageMetaRecord(
+            messageMetaId = 501L,
+            threadId = 50L,
+            address = "+15557778888",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.VAULT_OWNED,
+            originBeforeTrash = null,
+            timestampMillis = timestampMillis,
+            isRead = true,
+            displayTitle = "Dana",
+            previewSummary = "Classified payload",
+            attachmentCount = 0,
+            mmsPhotoCount = 0,
+            trashedAtMillis = null,
+            purgeEligibleAtMillis = null,
+            isOutbound = false,
+        )
+    val envelope =
+        ArchivedSmsEnvelopeEntity(
+            messageMetaId = 501L,
+            originalProviderId = 1L,
+            originalThreadId = 50L,
+            address = "+15557778888",
+            body = "Classified payload",
+            dateMillis = timestampMillis,
+            dateSentMillis = timestampMillis,
+            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            read = true,
+            seen = true,
+            status = Telephony.Sms.STATUS_NONE,
+            subject = null,
+            serviceCenter = null,
+            protocolId = null,
+            replyPathPresent = false,
+            locked = false,
+            subId = 1,
+            errorCode = 0,
+            creator = null,
+            person = null,
+        )
+    return msg to envelope
 }

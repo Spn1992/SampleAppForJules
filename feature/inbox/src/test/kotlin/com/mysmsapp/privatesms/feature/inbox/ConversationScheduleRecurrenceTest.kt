@@ -10,9 +10,11 @@ import android.os.Build
 import android.os.Looper
 import android.view.View
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -70,6 +74,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Instant
+import java.util.Locale
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -523,6 +530,92 @@ class ConversationScheduleRecurrenceTest {
     }
 
     @Test
+    fun `InlineScheduledMessageCard formats scheduled time and recurrence end date using LocalLocale`() {
+        val scheduledMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
+        val endMillis = Instant.parse("2026-08-20T23:59:59Z").toEpochMilli()
+        val expectedTimeFr = ScheduleSendTimeCalculator.formatDateTime(scheduledMillis, locale = Locale.FRANCE)
+        val expectedTimeUs = ScheduleSendTimeCalculator.formatDateTime(scheduledMillis, locale = Locale.US)
+        val expectedEndFr = ScheduleSendTimeCalculator.formatDateOnly(endMillis, locale = Locale.FRANCE)
+        val expectedEndUs = ScheduleSendTimeCalculator.formatDateOnly(endMillis, locale = Locale.US)
+        assertNotEquals(expectedTimeFr, expectedTimeUs)
+        assertNotEquals(expectedEndFr, expectedEndUs)
+
+        val scheduled =
+            InlineScheduledMessageUiModel(
+                scheduleUuid = "uuid-locale-card",
+                bodyText = "Quarterly review",
+                scheduledForEpochMillis = scheduledMillis,
+                recurrenceRule = "FREQ=WEEKLY;INTERVAL=1",
+                recurrenceEndEpochMillis = endMillis,
+            )
+        var localeTag by mutableStateOf("fr-FR")
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(localeTag)) {
+                MySmsTheme {
+                    InlineScheduledMessageCard(
+                        scheduled = scheduled,
+                        onEditClick = {},
+                        onSendNowClick = {},
+                        onCancelClick = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedTimeFr, substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("inline_scheduled_recurrence_progress_uuid-locale-card")
+            .assertTextContains(expectedEndFr, substring = true)
+
+        composeRule.runOnIdle { localeTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedTimeUs, substring = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("inline_scheduled_recurrence_progress_uuid-locale-card")
+            .assertTextContains(expectedEndUs, substring = true)
+    }
+
+    @Test
+    fun `EditScheduledMessageDialog formats scheduled time using LocalLocale and recomposes on change`() {
+        val scheduledMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
+        val expectedFr = ScheduleSendTimeCalculator.formatDateTime(scheduledMillis, locale = Locale.FRANCE)
+        val expectedUs = ScheduleSendTimeCalculator.formatDateTime(scheduledMillis, locale = Locale.US)
+        assertNotEquals(expectedFr, expectedUs)
+
+        val scheduled =
+            InlineScheduledMessageUiModel(
+                scheduleUuid = "uuid-locale-edit",
+                bodyText = "Standup reminder",
+                scheduledForEpochMillis = scheduledMillis,
+            )
+        var localeTag by mutableStateOf("fr-FR")
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(localeTag)) {
+                MySmsTheme {
+                    EditScheduledMessageDialog(
+                        scheduled = scheduled,
+                        onConfirmEdit = { _, _ -> },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedFr, substring = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { localeTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedUs, substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr, substring = true).assertDoesNotExist()
+    }
+
+    @Test
     @Suppress("LongMethod")
     fun `LiveConversationViewModel syncs selectedScheduleRecurrenceRule with uiState and forwards bridge edits`() =
         runBlocking {
@@ -613,27 +706,6 @@ class ConversationScheduleRecurrenceTest {
             assertNull(capturedEdits[1].recurrenceRule)
             assertEquals(true, capturedEdits[1].updateRecurrenceRule)
         }
-
-    private fun createTestBridge(
-        onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
-        onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
-    ): ConversationActionBridge =
-        ConversationActionBridge(
-            onToggleMuteChat = {},
-            onSelectNotificationMode = {},
-            onSnoozeChat = {},
-            onClearChatSnooze = {},
-            onScheduleRemindMe = { _, _ -> },
-            onReportNotSpam = {},
-            onEmptySpam = {},
-            onSetCustomScheduleEpochMillis = {},
-            onEditScheduledMessage = { _, _, _ -> },
-            onSendScheduledMessageNow = {},
-            onCancelScheduledMessage = {},
-            onSelectChatThemeColor = {},
-            onSelectScheduleRecurrenceRule = onSelectScheduleRecurrenceRule,
-            onEditScheduledMessageWithRecurrence = onEditScheduledMessageWithRecurrence,
-        )
 
     private fun createViewModel(
         updateScheduledMessageWithRecurrenceAction: suspend (
@@ -728,67 +800,88 @@ class ConversationScheduleRecurrenceTest {
             updateScheduledMessageWithRecurrenceAction = updateScheduledMessageWithRecurrenceAction,
         )
     }
+}
 
-    private class FakeThreadRepo : TelephonyThreadRepository {
-        override suspend fun loadMessagesForThread(
-            threadId: Long,
-            fallbackAddress: String?,
-        ): List<ThreadSmsRecord> = emptyList()
+private fun createTestBridge(
+    onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
+    onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
+): ConversationActionBridge =
+    ConversationActionBridge(
+        onToggleMuteChat = {},
+        onSelectNotificationMode = {},
+        onSnoozeChat = {},
+        onClearChatSnooze = {},
+        onScheduleRemindMe = { _, _ -> },
+        onReportNotSpam = {},
+        onEmptySpam = {},
+        onSetCustomScheduleEpochMillis = {},
+        onEditScheduledMessage = { _, _, _ -> },
+        onSendScheduledMessageNow = {},
+        onCancelScheduledMessage = {},
+        onSelectChatThemeColor = {},
+        onSelectScheduleRecurrenceRule = onSelectScheduleRecurrenceRule,
+        onEditScheduledMessageWithRecurrence = onEditScheduledMessageWithRecurrence,
+    )
 
-        override suspend fun loadMessagesPageForThread(
-            threadId: Long,
-            fallbackAddress: String?,
-            beforeTimestampEpochMs: Long?,
-            pageSize: Int,
-            beforeCursor: ThreadMessageCursor?,
-        ): ThreadMessagePage = ThreadMessagePage(records = emptyList(), hasMoreOlder = false)
+private class FakeThreadRepo : TelephonyThreadRepository {
+    override suspend fun loadMessagesForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): List<ThreadSmsRecord> = emptyList()
 
-        override suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
+    override suspend fun loadMessagesPageForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+        beforeTimestampEpochMs: Long?,
+        pageSize: Int,
+        beforeCursor: ThreadMessageCursor?,
+    ): ThreadMessagePage = ThreadMessagePage(records = emptyList(), hasMoreOlder = false)
 
-        override suspend fun readThreadSignature(
-            threadId: Long,
-            fallbackAddress: String?,
-        ): ThreadChangeSignature =
-            ThreadChangeSignature(
-                smsCount = 0,
-                maxSmsId = 0L,
-                mmsCount = 0,
-                maxMmsId = 0L,
-                latestSmsStatusHash = 0,
-                latestMmsStatusHash = 0,
-            )
+    override suspend fun loadThreadParticipants(threadId: Long): List<String> = emptyList()
 
-        override suspend fun resolveThreadId(address: String): Long = 42L
+    override suspend fun readThreadSignature(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): ThreadChangeSignature =
+        ThreadChangeSignature(
+            smsCount = 0,
+            maxSmsId = 0L,
+            mmsCount = 0,
+            maxMmsId = 0L,
+            latestSmsStatusHash = 0,
+            latestMmsStatusHash = 0,
+        )
 
-        override suspend fun markThreadAsRead(
-            threadId: Long,
-            fallbackAddress: String?,
-        ): Int = 0
+    override suspend fun resolveThreadId(address: String): Long = 42L
 
-        override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+    override suspend fun markThreadAsRead(
+        threadId: Long,
+        fallbackAddress: String?,
+    ): Int = 0
+
+    override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+}
+
+private fun saveAllRootViewsScreenshot(outputFile: File) {
+    val views: List<View> = getWindowRootViews()
+    require(views.isNotEmpty()) { "No root views found to render screenshot" }
+    val baseRoot = views.first()
+    val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
+    val width = baseView.width.coerceAtLeast(1)
+    val height = baseView.height.coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    views.forEach { view -> view.draw(canvas) }
+    outputFile.parentFile?.mkdirs()
+    FileOutputStream(outputFile).use { fos ->
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
     }
+}
 
-    private fun saveAllRootViewsScreenshot(outputFile: File) {
-        val views: List<View> = getWindowRootViews()
-        require(views.isNotEmpty()) { "No root views found to render screenshot" }
-        val baseRoot = views.first()
-        val baseView = baseRoot.findViewById<View>(android.R.id.content) ?: baseRoot
-        val width = baseView.width.coerceAtLeast(1)
-        val height = baseView.height.coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        views.forEach { view -> view.draw(canvas) }
-        outputFile.parentFile?.mkdirs()
-        FileOutputStream(outputFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
-        }
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    private fun getWindowRootViews(): List<View> {
-        val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-        val wmg = wmgClass.getMethod("getInstance").invoke(null)
-        val viewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
-        return (viewsField.get(wmg) as? List<View>).orEmpty()
-    }
+@Suppress("UNCHECKED_CAST")
+private fun getWindowRootViews(): List<View> {
+    val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+    val wmg = wmgClass.getMethod("getInstance").invoke(null)
+    val viewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+    return (viewsField.get(wmg) as? List<View>).orEmpty()
 }

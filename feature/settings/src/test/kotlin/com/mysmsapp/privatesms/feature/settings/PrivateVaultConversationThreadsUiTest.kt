@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -81,10 +83,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -1974,6 +1979,43 @@ class PrivateVaultConversationThreadsUiTest {
             }.getOrDefault(false)
         }
         assertActiveSearchBubble("vault_thread_msg_923")
+    }
+
+    @Test
+    fun threadRow_formatsTimestampUsingLocalLocaleAndRecomposesOnLocaleChange() {
+        val context = RuntimeEnvironment.getApplication()
+        val timestampMillis = Instant.parse("2026-05-15T14:30:00Z").toEpochMilli()
+        val expectedFr = formatVaultReaderTimestamp(context = context, timestampMillis = timestampMillis, locale = Locale.FRANCE)
+        val expectedUs = formatVaultReaderTimestamp(context = context, timestampMillis = timestampMillis, locale = Locale.US)
+        assertNotEquals(expectedFr, expectedUs)
+
+        val message = inboundAlice.copy(timestampMillis = timestampMillis)
+        var localeTag by mutableStateOf("fr-FR")
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(localeTag)) {
+                MySmsTheme {
+                    PrivateVaultManagementScreen(
+                        isUnlocked = true,
+                        vaultMessages = listOf(message),
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                        onUnvaultMessagesToInbox = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { localeTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedUs, substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr, substring = true, useUnmergedTree = true).assertDoesNotExist()
     }
 
     private fun annotatedTextInBubble(

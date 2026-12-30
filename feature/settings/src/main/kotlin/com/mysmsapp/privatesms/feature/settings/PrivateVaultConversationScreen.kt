@@ -1169,9 +1169,14 @@ private fun PrivateVaultConversationBubble(
         } else {
             RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
         }
+    val locale = LocalLocale.current.platformLocale
     val formattedTime =
-        remember(context, item.timestampMillis) {
-            formatVaultReaderTimestamp(context = context, timestampMillis = item.timestampMillis)
+        remember(context, item.timestampMillis, locale) {
+            formatVaultReaderTimestamp(
+                context = context,
+                timestampMillis = item.timestampMillis,
+                locale = locale,
+            )
         }
     val senderLabel =
         if (isOutbound) {
