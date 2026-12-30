@@ -384,6 +384,10 @@ private fun ComposeRecipientInputChip(
                 text = chip.label,
                 style = MaterialTheme.typography.labelLarge,
                 color = colors.onSurface,
+                modifier =
+                    Modifier
+                        .weight(1f, fill = false)
+                        .padding(vertical = 8.dp),
             )
             if (removable) {
                 IconButton(
