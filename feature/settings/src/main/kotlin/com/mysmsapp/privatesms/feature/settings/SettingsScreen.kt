@@ -114,6 +114,7 @@ import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
@@ -215,6 +216,11 @@ object SettingsTestTags {
     const val SETTINGS_ENTER_KEY_SENDS_CARD = "settings_enter_key_sends_card"
     const val SETTINGS_ENTER_KEY_SENDS_SWITCH = "settings_enter_key_sends_switch"
     const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
+    const val SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_GROUP = "settings_notification_preview_privacy_group"
+
+    fun notificationPreviewPrivacyModeOption(mode: NotificationPreviewPrivacyMode): String =
+        "settings_notification_preview_privacy_${mode.name.lowercase()}"
+
     const val SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH = "settings_per_sim_notification_channels_switch"
     const val SETTINGS_QUIET_HOURS_SECTION = "settings_quiet_hours_section"
     const val SETTINGS_QUIET_HOURS_SWITCH = "settings_quiet_hours_switch"
@@ -798,6 +804,7 @@ fun SettingsRoute(
             onToggleKeywordRuleEnabled = viewModel::onToggleKeywordRuleEnabled,
             onDeleteKeywordRule = viewModel::onDeleteKeywordRule,
             onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
+            onSelectNotificationPreviewPrivacyMode = viewModel::onSelectNotificationPreviewPrivacyMode,
             onSelectRepeatUnreadIntervalMinutes = viewModel::onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
             onSelectNotificationActionSlot = viewModel::onSelectNotificationActionSlot,
@@ -980,6 +987,9 @@ fun SettingsScreen(
     onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    onSelectNotificationPreviewPrivacyMode: (NotificationPreviewPrivacyMode) -> Unit = { mode ->
+        onToggleHideNotificationPreviews(mode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+    },
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
@@ -1591,6 +1601,7 @@ fun SettingsScreen(
                         onOpenAppNotificationSettings = onOpenAppNotificationSettings,
                         onOpenChannelSettings = onOpenChannelSettings,
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+                        onSelectNotificationPreviewPrivacyMode = onSelectNotificationPreviewPrivacyMode,
                         onOpenRepeatUnreadAlerts = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.REPEAT_UNREAD_ALERTS,

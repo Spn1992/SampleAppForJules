@@ -507,6 +507,67 @@ class MmsNotificationImagePreviewTest {
         }
 
     @Test
+    fun `SHOW_SENDER_ONLY skips thumbnail staging, keeps sender title, and releases prior staged thumbnails`() =
+        runTest {
+            val spyContext = UriPermissionSpyContext(context)
+            val previewStore = FakePreviewPreferencesStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY)
+            val dispatcher =
+                createDispatcher(
+                    dispatcherContext = spyContext,
+                    previewStore = previewStore,
+                )
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val providerCalls = AtomicInteger(0)
+            val (stagedUri, stagedFile) = stageFakeThumbnailFile("thumb_abababababababababababababababab.jpg")
+
+            dispatcher.notifyIncomingMmsSuspend(
+                mmsUri = Uri.parse("content://mms/inbox/412"),
+                sender = "+15551112232",
+                subject = "beach_vacation.jpg",
+                retryableDownloadPending = false,
+                threadId = 412L,
+                senderDisplayName = "Alex",
+                mediaAttachment = NotificationMediaAttachment("image/jpeg", stagedUri),
+                mediaAttachmentProvider = {
+                    providerCalls.incrementAndGet()
+                    NotificationMediaAttachment("image/jpeg", stagedUri)
+                },
+            )
+
+            assertEquals("Thumbnail staging must not run under SHOW_SENDER_ONLY", 0, providerCalls.get())
+            assertTrue("SystemUI URI permission must not be granted under SHOW_SENDER_ONLY", spyContext.granted.isEmpty())
+            val notificationId = dispatcher.threadNotificationId(412L, "+15551112232")
+            val posted = activeNonSummaryNotification(manager, notificationId)!!
+            assertEquals("Alex", posted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+            assertEquals(
+                context.getString(R.string.notification_redacted_new_mms),
+                posted.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            )
+            assertNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(posted))
+            assertTrue(posted.actions.isNullOrEmpty())
+
+            // Stage a thumbnail under SHOW_FULL_PREVIEWS, then switch to SHOW_SENDER_ONLY and verify cleanup
+            previewStore.setMode(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+            postPhotoMms(dispatcher, threadId = 413L, sender = "+15551112233", stagedUri = stagedUri)
+            assertTrue(stagedFile.exists())
+            assertTrue(stagedUri in dispatcher.activeStagedThumbnailUris())
+
+            previewStore.setMode(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY)
+            dispatcher.notifyIncomingSmsSuspend(
+                messageUri = Uri.parse("content://sms/inbox/414"),
+                sender = "+15551112233",
+                body = "Second message after switching to sender-only",
+                threadId = 413L,
+                senderDisplayName = "Casey",
+            )
+            assertFalse("Switching to SHOW_SENDER_ONLY must delete previously staged thumbnail", stagedFile.exists())
+            assertTrue(
+                "Switching to SHOW_SENDER_ONLY must revoke SystemUI read permission",
+                spyContext.revoked.any { it.uri == stagedUri && it.modeFlags == Intent.FLAG_GRANT_READ_URI_PERMISSION },
+            )
+        }
+
+    @Test
     fun `whole-app lock skips thumbnail staging and posts redacted text-only notification`() =
         runTest {
             val auth =

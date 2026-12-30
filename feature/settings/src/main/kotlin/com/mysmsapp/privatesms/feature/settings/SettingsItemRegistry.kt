@@ -467,13 +467,14 @@ private val NotificationsEntries: List<SettingsRegistryEntry> =
             hostSubScreen = SettingsSubScreen.NOTIFICATIONS,
             sectionGroup = SettingsSectionGroup.ALERTS_CHANNELS,
             titleRes = R.string.settings_notifications_title,
-            keywords = "notifications preview hide sensitive alerts channels",
+            keywords = "notifications preview sender only otp hide sensitive alerts channels",
             localizedSearchResIds =
                 listOf(
                     R.string.settings_notifications_title,
                     R.string.settings_notifications_subtitle,
-                    R.string.settings_notifications_hide_previews_title,
-                    R.string.settings_notifications_hide_previews_subtitle,
+                    R.string.settings_notifications_preview_privacy_title,
+                    R.string.settings_notifications_preview_privacy_subtitle,
+                    R.string.settings_notifications_preview_mode_sender_only_title,
                 ),
         ),
         SettingsRegistryEntry(

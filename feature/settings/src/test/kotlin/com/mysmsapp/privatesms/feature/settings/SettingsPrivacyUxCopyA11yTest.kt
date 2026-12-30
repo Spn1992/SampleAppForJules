@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndTo
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.DatabaseKeyHealth
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
@@ -113,7 +114,86 @@ class SettingsPrivacyUxCopyA11yTest {
                 nowMillis = 3_000L,
             )
             assertTrue(store.observePreferences().first().hideNotificationPreviews)
+            assertEquals(
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                store.observePreferences().first().notificationPreviewPrivacyMode,
+            )
+
+            // Multi-option persistence supports SHOW_SENDER_ONLY and clears legacy hide flag
+            dao.upsertValue(
+                key = SettingsExperiencePreferencesStore.KEY_HIDE_NOTIFICATION_PREVIEWS,
+                value = "true",
+                nowMillis = 3_500L,
+            )
+            assertEquals(
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                store.observePreferences().first().notificationPreviewPrivacyMode,
+            )
+
+            store.setNotificationPreviewPrivacyMode(
+                mode = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY,
+                nowMillis = 4_000L,
+            )
+            assertEquals(
+                SettingsExperiencePreferencesStore.PRIVACY_MODE_SHOW_SENDER_ONLY,
+                dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
+            )
+            assertNull(dao.getByKey(SettingsExperiencePreferencesStore.KEY_HIDE_NOTIFICATION_PREVIEWS))
+            val senderOnlyPrefs = store.observePreferences().first()
+            assertEquals(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY, senderOnlyPrefs.notificationPreviewPrivacyMode)
+            assertFalse(senderOnlyPrefs.hideNotificationPreviews)
         }
+
+    @Test
+    fun `SettingsNotificationsCard renders accessible 4-option notification preview selector with RadioButton semantics`() {
+        var selectedMode = NotificationPreviewPrivacyMode.HIDE_OTP_CODES
+        composeRule.setContent {
+            MySmsTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsNotificationsCard(
+                        isNotificationsGranted = true,
+                        channels = emptyList(),
+                        onOpenAppNotificationSettings = {},
+                        onOpenChannelSettings = {},
+                        notificationPreviewPrivacyMode = selectedMode,
+                        onSelectNotificationPreviewPrivacyMode = { selectedMode = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_GROUP)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+
+        val isRadioButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        NotificationPreviewPrivacyMode.entries.forEach { mode ->
+            val node = composeRule.onNodeWithTag(SettingsTestTags.notificationPreviewPrivacyModeOption(mode))
+            node
+                .assertIsDisplayed()
+                .assert(isRadioButton)
+                .assert(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.Selected,
+                        mode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES,
+                    ),
+                )
+        }
+
+        // Plain user-facing copy without raw enum names
+        composeRule.onNodeWithText("Sender name only").assertIsDisplayed()
+        composeRule.onNodeWithText("SHOW_SENDER_ONLY", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("HIDE_OTP_CODES", substring = true).assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag(
+                SettingsTestTags.notificationPreviewPrivacyModeOption(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY),
+            ).performClick()
+        composeRule.waitForIdle()
+        assertEquals(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY, selectedMode)
+    }
 
     @Test
     fun `chat font size persists both chat_font_size_option and chat_font_scale and reflects external scale updates`() =

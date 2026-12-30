@@ -14,6 +14,8 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -69,6 +71,23 @@ class NotificationPreviewPrivacyModeTest {
             )
             assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT, store.getMode())
             assertEquals(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT, store.observeMode().first())
+
+            dao.upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
+                nowMillis = 1_500L,
+            )
+            assertEquals(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY, store.getMode())
+            assertEquals(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY, store.observeMode().first())
+
+            // Legacy hide-previews flag keeps precedence over SHOW_SENDER_ONLY until cleared
+            assertEquals(
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                NotificationPreviewPrivacyMode.resolveEffectiveMode(
+                    persistedModeRaw = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
+                    hideSensitivePreviewsRaw = "true",
+                ),
+            )
 
             dao.upsertValue(
                 key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
@@ -320,6 +339,242 @@ class NotificationPreviewPrivacyModeTest {
             assertNull(NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif))
             assertTrue(notif.actions.isNullOrEmpty())
         }
+
+    @Test
+    fun `SHOW_SENDER_ONLY shows sender or conversation title with redacted body and suppresses history actions and bubbles`() =
+        runBlocking {
+            val context = prepareContext()
+            val dispatcher = createSenderOnlyDispatcher(context)
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/601"),
+                sender = "+919876543210",
+                body = "Use OTP 739104 to verify your secret login.",
+                subId = 1,
+                threadId = 61L,
+                senderDisplayName = "Aarav Sharma",
+            )
+            dispatcher.appendInlineReply(
+                notificationId = 663,
+                sender = "+919876543213",
+                replyText = "Secret reply body 998877",
+                threadId = 63L,
+                subId = 1,
+                senderDisplayName = "Meera Iyer",
+            )
+
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val smsNotifId = dispatcher.threadNotificationId(61L, "+919876543210")
+            val byId = manager.activeNotifications.associateBy({ it.id }, { it.notification })
+
+            assertSenderOnlyNotification(
+                notif = byId[smsNotifId]!!,
+                expectedTitle = "Aarav Sharma",
+                expectedBody = "New message",
+                forbiddenSubstrings = listOf("739104", "secret login", "••••••"),
+            )
+            assertSenderOnlyNotification(
+                notif = byId[663]!!,
+                expectedTitle = "Meera Iyer",
+                expectedBody = "New message",
+                forbiddenSubstrings = listOf("Secret reply", "998877"),
+            )
+        }
+
+    @Test
+    fun `SHOW_SENDER_ONLY group MMS and repeating unread alert keep conversation title without leaking snippets`() =
+        runBlocking {
+            val context = prepareContext()
+            val dispatcher = createSenderOnlyDispatcher(context)
+
+            dispatcher.notifyIncomingMms(
+                mmsUri = Uri.parse("content://mms/inbox/602"),
+                sender = "+919876543211",
+                subject = "confidential_invoice_2026.pdf",
+                retryableDownloadPending = false,
+                subId = 1,
+                threadId = 62L,
+                senderDisplayName = "Family Group",
+                routingOptions = IncomingNotificationRoutingOptions(isGroupThread = true),
+            )
+
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val mmsNotifId = dispatcher.threadNotificationId(62L, "+919876543211")
+            val mmsNotif = manager.activeNotifications.first { it.id == mmsNotifId }.notification
+            assertSenderOnlyNotification(
+                notif = mmsNotif,
+                expectedTitle = "Family Group",
+                expectedBody = "New multimedia message",
+                forbiddenSubstrings = listOf("confidential_invoice_2026.pdf", "invoice"),
+            )
+
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES,
+                value = "5",
+                nowMillis = 1_100L,
+            )
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT,
+                value = "3",
+                nowMillis = 1_100L,
+            )
+            val repeated =
+                dispatcher.handleRepeatingUnreadAlertSuspend(
+                    notificationId = mmsNotifId,
+                    threadId = 62L,
+                    attemptIndex = 1,
+                    maxRepeats = 3,
+                    intervalMinutes = 5,
+                )
+            assertTrue("Repeating unread alert should post in SHOW_SENDER_ONLY mode", repeated)
+            val repeatedMmsNotif = manager.activeNotifications.first { it.id == mmsNotifId }.notification
+            assertSenderOnlyNotification(
+                notif = repeatedMmsNotif,
+                expectedTitle = "Family Group",
+                expectedBody = "New multimedia message",
+                forbiddenSubstrings = listOf("confidential_invoice_2026.pdf", "invoice"),
+            )
+        }
+
+    private suspend fun createSenderOnlyDispatcher(context: Context): AndroidSmsNotificationDispatcher {
+        val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+        db.appMetadataDao().upsertValue(
+            key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+            value = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
+            nowMillis = 1_000L,
+        )
+        return AndroidSmsNotificationDispatcher(
+            context = context,
+            privacyFilter = allowAllPrivacyFilter,
+            previewPreferencesStore = store,
+            routingStores = NotificationRoutingStores(appMetadataDao = db.appMetadataDao()),
+            unreadThreadChecker = { _, _ -> true },
+        )
+    }
+
+    @Test
+    fun `Whole-App Lock overrides SHOW_SENDER_ONLY with full redaction`() =
+        runBlocking {
+            val context = prepareContext()
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
+                nowMillis = 1_000L,
+            )
+
+            val lockedSessionManager =
+                VaultAuthSessionManager().apply {
+                    setAppLockEnabled(true)
+                    lockSession()
+                }
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = allowAllPrivacyFilter,
+                    vaultAuthSessionManager = lockedSessionManager,
+                    previewPreferencesStore = store,
+                )
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/607"),
+                sender = "+919876543210",
+                body = "Private message text",
+                subId = 1,
+                threadId = 67L,
+                senderDisplayName = "Aarav Sharma",
+            )
+
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val notif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+            assertFullyRedactedNotification(notif)
+        }
+
+    @Test
+    fun `preference storage error fails closed to HIDE_SENDER_AND_CONTENT`() =
+        runBlocking {
+            val context = prepareContext()
+            val failingStore =
+                object : NotificationPreviewPreferencesStore {
+                    override fun observeMode(): Flow<NotificationPreviewPrivacyMode> = emptyFlow()
+
+                    override suspend fun getMode(): NotificationPreviewPrivacyMode {
+                        error("Simulated preference storage failure")
+                    }
+                }
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = allowAllPrivacyFilter,
+                    previewPreferencesStore = failingStore,
+                )
+
+            dispatcher.notifyIncomingSms(
+                messageUri = Uri.parse("content://sms/inbox/608"),
+                sender = "+919876543210",
+                body = "Secret content",
+                subId = 1,
+                threadId = 68L,
+                senderDisplayName = "Aarav Sharma",
+            )
+
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val notif =
+                shadowOf(manager)
+                    .allNotifications
+                    .first { (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+            assertFullyRedactedNotification(notif)
+        }
+
+    private fun assertSenderOnlyNotification(
+        notif: Notification,
+        expectedTitle: String,
+        expectedBody: String,
+        forbiddenSubstrings: List<String>,
+    ) {
+        val title =
+            notif.extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString()
+                .orEmpty()
+        val text =
+            notif.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString()
+                .orEmpty()
+        assertEquals(expectedTitle, title)
+        assertEquals(expectedBody, text)
+        forbiddenSubstrings.forEach { forbidden ->
+            assertFalse("Notification title must not leak '$forbidden': $title", title.contains(forbidden))
+            assertFalse("Notification text must not leak '$forbidden': $text", text.contains(forbidden))
+        }
+        assertNull(
+            "MessagingStyle must be suppressed in SHOW_SENDER_ONLY",
+            NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notif),
+        )
+        assertTrue(
+            "Quick actions (reply/OTP/smart replies) must be suppressed in SHOW_SENDER_ONLY",
+            notif.actions.isNullOrEmpty(),
+        )
+        assertNull("Bubbles must be suppressed in SHOW_SENDER_ONLY", notif.bubbleMetadata)
+        assertEquals(Notification.VISIBILITY_PRIVATE, notif.visibility)
+        assertNotNull("Lock-screen publicVersion must still be attached", notif.publicVersion)
+        val publicTitle =
+            notif.publicVersion.extras
+                .getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString()
+                .orEmpty()
+        val publicText =
+            notif.publicVersion.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString()
+                .orEmpty()
+        assertFalse("Lock-screen publicVersion must not leak sender name", publicTitle.contains(expectedTitle))
+        assertEquals(expectedBody, publicText)
+    }
 
     @Test
     fun `maskOtpCodeInText fast path preserves ASCII boundary and fallback parity`() {

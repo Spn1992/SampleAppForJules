@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.OutgoingSendModeContract
@@ -146,7 +147,9 @@ enum class SmsSendDelayOption(
 }
 
 data class SettingsExperiencePreferences(
-    val hideNotificationPreviews: Boolean = false,
+    val notificationPreviewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
+    val hideNotificationPreviews: Boolean =
+        notificationPreviewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
     val leftSwipeOverride: SwipeActionUiOption? = null,
@@ -190,12 +193,15 @@ class SettingsExperiencePreferencesStore
 
         private fun parsePreferences(entities: List<AppMetadataEntity>): SettingsExperiencePreferences {
             val byKey = entities.associateBy { it.metadataKey }
+            val previewPrivacyMode =
+                NotificationPreviewPrivacyMode.resolveEffectiveMode(
+                    persistedModeRaw = byKey[KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE]?.metadataValue,
+                    hideSensitivePreviewsRaw = byKey[KEY_HIDE_NOTIFICATION_PREVIEWS]?.metadataValue,
+                )
             return SettingsExperiencePreferences(
+                notificationPreviewPrivacyMode = previewPrivacyMode,
                 hideNotificationPreviews =
-                    resolveHideNotificationPreviews(
-                        privacyMode = byKey[KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
-                        legacyHidePreviews = byKey[KEY_HIDE_NOTIFICATION_PREVIEWS],
-                    ),
+                    previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
                 chatFontSize =
                     resolveChatFontSize(
                         fontSize = byKey[KEY_CHAT_FONT_SIZE],
@@ -245,17 +251,25 @@ class SettingsExperiencePreferencesStore
         private fun parseBooleanMetadata(entity: AppMetadataEntity?): Boolean =
             entity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true
 
+        suspend fun setNotificationPreviewPrivacyMode(
+            mode: NotificationPreviewPrivacyMode,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE, mode.name, nowMillis)
+            appMetadataDao.deleteByKey(KEY_HIDE_NOTIFICATION_PREVIEWS)
+        }
+
         suspend fun setHideNotificationPreviews(
             enabled: Boolean,
             nowMillis: Long = System.currentTimeMillis(),
         ) {
             val privacyMode =
                 if (enabled) {
-                    PRIVACY_MODE_HIDE_SENDER_AND_CONTENT
+                    NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
                 } else {
-                    PRIVACY_MODE_HIDE_OTP_CODES
+                    NotificationPreviewPrivacyMode.HIDE_OTP_CODES
                 }
-            upsert(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE, privacyMode, nowMillis)
+            setNotificationPreviewPrivacyMode(privacyMode, nowMillis)
         }
 
         suspend fun setChatFontSize(
@@ -450,8 +464,10 @@ class SettingsExperiencePreferencesStore
                     KEY_NOTIFICATION_ACTION_SLOT_3,
                     KEY_NOTIFICATION_SHADE_MUTE_DURATION,
                 )
-            const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
+            const val PRIVACY_MODE_SHOW_FULL_PREVIEWS = "SHOW_FULL_PREVIEWS"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
+            const val PRIVACY_MODE_SHOW_SENDER_ONLY = "SHOW_SENDER_ONLY"
+            const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
                 OutgoingSendModeContract.MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
             const val MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
@@ -475,19 +491,6 @@ class SettingsExperiencePreferencesStore
                     NotificationActionContract.REPEAT_UNREAD_MAX_COUNT_PRESETS.max(),
                 )
         }
-    }
-
-private fun resolveHideNotificationPreviews(
-    privacyMode: AppMetadataEntity?,
-    legacyHidePreviews: AppMetadataEntity?,
-): Boolean =
-    if (privacyMode != null) {
-        privacyMode.metadataValue.equals(
-            SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_SENDER_AND_CONTENT,
-            ignoreCase = true,
-        )
-    } else {
-        legacyHidePreviews?.metadataValue?.toBooleanStrictOrNull() ?: false
     }
 
 private fun resolveChatFontSize(
