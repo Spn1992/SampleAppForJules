@@ -686,6 +686,50 @@ class ThemeBoundaryAndOverlayContrastTest {
     }
 
     @Test
+    fun `mediaOverlay accent and border tokens meet WCAG 2_2 AA over white, mid-gray, and black photos`() {
+        val photoBackdrops =
+            listOf(
+                "#FFFFFF" to Color.White,
+                "#808080" to Color(0xFF808080),
+                "#000000" to Color.Black,
+            )
+        matrices.forEach { (name, _, extended) ->
+            val overlay = extended.mediaOverlay
+            assertEquals(1f, overlay.accent.container.alpha, "$name mediaOverlay.accent.container must be opaque")
+            assertEquals(1f, overlay.accent.content.alpha, "$name mediaOverlay.accent.content must be opaque")
+            assertEquals(1f, overlay.border.alpha, "$name mediaOverlay.border must be opaque")
+            assertContrast(
+                "$name: mediaOverlay.accent.content on mediaOverlay.accent.container",
+                overlay.accent.content,
+                overlay.accent.container,
+                4.5,
+            )
+            photoBackdrops.forEach { (photoLabel, photoColor) ->
+                val overlayBackground = overlay.container.compositeOver(photoColor)
+                val unselectedChipFill = Color.White.copy(alpha = 0.14f).compositeOver(overlayBackground)
+                assertContrast(
+                    "$name: mediaOverlay.accent.container on mediaOverlay.container over $photoLabel photo",
+                    overlay.accent.container,
+                    overlayBackground,
+                    3.0,
+                )
+                assertContrast(
+                    "$name: mediaOverlay.border on mediaOverlay.container over $photoLabel photo",
+                    overlay.border,
+                    overlayBackground,
+                    3.0,
+                )
+                assertContrast(
+                    "$name: mediaOverlay.border on 14% white unselected chip fill over $photoLabel photo",
+                    overlay.border,
+                    unselectedChipFill,
+                    3.0,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `chat theme swatch border tokens meet WCAG 2_2 AA across Light, Dark, and AMOLED`() {
         matrices.forEach { (name, scheme, _) ->
             assertEquals(1f, scheme.outline.alpha, "$name outline must be opaque")

@@ -57,6 +57,14 @@ data class ColorPair(
 )
 
 @Immutable
+data class MediaOverlayColors(
+    val container: Color,
+    val content: Color,
+    val accent: ColorPair,
+    val border: Color,
+)
+
+@Immutable
 data class PrivateSmsExtendedColors(
     val primaryFixed: Color,
     val onPrimaryFixed: Color,
@@ -89,7 +97,7 @@ data class PrivateSmsExtendedColors(
         outboundAttachment.content.copy(alpha = 0.65f).compositeOver(outboundAttachment.container),
     val destructiveControlBorder: Color = LightColors.error,
     val activeNavIndicatorBorder: Color = primaryAction.container,
-    val mediaOverlay: ColorPair = DefaultMediaOverlay,
+    val mediaOverlay: MediaOverlayColors = DefaultMediaOverlay,
     val onSolidBadge: ColorPair = DefaultOnSolidBadge,
     val selectedSurface: ColorPair =
         ColorPair(
@@ -178,9 +186,15 @@ internal val AmoledColors =
 private val StitchPrimaryContainerSolid = Color(0xFF0F766E)
 
 private val DefaultMediaOverlay =
-    ColorPair(
+    MediaOverlayColors(
         container = Color.Black.copy(alpha = 0.72f),
         content = Color.White,
+        accent =
+            ColorPair(
+                container = DarkColors.primary,
+                content = DarkColors.onPrimary,
+            ),
+        border = StitchOutlineVariant,
     )
 
 private val DefaultOnSolidBadge =
