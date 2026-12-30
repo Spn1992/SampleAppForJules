@@ -239,8 +239,6 @@ internal class NoOpReadOnlyProviderGuardGateway : TelephonyProviderGateway {
 
 data class DefaultSmsRoleSnapshot(
     val isDefaultSmsApp: Boolean,
-    val currentDefaultPackage: String?,
-    val ourPackageName: String,
 )
 
 /**
@@ -253,7 +251,6 @@ class DefaultSmsRoleController(
     fun refreshRoleState(): DefaultSmsRoleSnapshot = queryRoleState()
 
     private fun queryRoleState(): DefaultSmsRoleSnapshot {
-        val pkg = context.packageName
         val defaultPkg = runCatching { Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull()
         val holdsRole =
             SmsRolePlatformHelper.isSmsRoleHeld(
@@ -263,8 +260,6 @@ class DefaultSmsRoleController(
             )
         return DefaultSmsRoleSnapshot(
             isDefaultSmsApp = holdsRole,
-            currentDefaultPackage = defaultPkg,
-            ourPackageName = pkg,
         )
     }
 

@@ -3104,8 +3104,30 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    val isPinShortcutActionAvailable =
+                                        remember(
+                                            isAuthStateHydrated,
+                                            isAppLockRequired,
+                                            conversationState.isVaultOwnedThread,
+                                            senderAddress,
+                                        ) {
+                                            isAuthStateHydrated &&
+                                                !isAppLockRequired &&
+                                                !conversationState.isVaultOwnedThread &&
+                                                senderAddress.isNotBlank() &&
+                                                ConversationShortcutManager.canRequestPinShortcut(this@MainActivity)
+                                        }
+
                                     val conversationCallbacks =
-                                        remember(senderAddress, threadId, otpClipboardAutoClearSeconds, navController) {
+                                        remember(
+                                            senderAddress,
+                                            threadId,
+                                            otpClipboardAutoClearSeconds,
+                                            navController,
+                                            isPinShortcutActionAvailable,
+                                            conversationState.headerDisplayTitle,
+                                            conversationState.isVaultOwnedThread,
+                                        ) {
                                             ConversationHostCallbacks(
                                                 onClose = { navController.popBackStack() },
                                                 onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
@@ -3170,6 +3192,48 @@ class MainActivity : FragmentActivity() {
                                                         launchSingleTop = true
                                                     }
                                                 },
+                                                onForwardToChats = { chats, body, attachmentUris ->
+                                                    conversationViewModel.forwardPayloadToChats(
+                                                        targets = chats,
+                                                        body = body,
+                                                        attachmentUris = attachmentUris,
+                                                        isPrivateVaultLocked = !vaultAuthSessionManager.get().isUnlocked.value,
+                                                        onCompleted = { backgroundInboxSorter.refreshInboxIfAuthorized() },
+                                                    )
+                                                },
+                                                onAddToHomeScreen =
+                                                    if (isPinShortcutActionAvailable) {
+                                                        {
+                                                            preLockScope.launch {
+                                                                val feedback =
+                                                                    requestPinConversationShortcutWithFeedback(
+                                                                        context = this@MainActivity,
+                                                                        threadId = threadId,
+                                                                        senderAddress = senderAddress,
+                                                                        displayTitle =
+                                                                            conversationState.headerDisplayTitle.ifBlank {
+                                                                                senderAddress
+                                                                            },
+                                                                        isAppLockEnabled = isAppLockRequired,
+                                                                        isAuthStateHydrated = isAuthStateHydrated,
+                                                                        isVaultOwnedThread = conversationState.isVaultOwnedThread,
+                                                                        vaultTrashDaoProvider = {
+                                                                            privateSmsDatabase.get().vaultTrashDao()
+                                                                        },
+                                                                        blockRuleMatcherProvider = { blockRuleMatcher.get() },
+                                                                        vaultMembershipResolverProvider = {
+                                                                            VaultMembershipResolver(
+                                                                                privateSmsDatabase.get().vaultTrashDao(),
+                                                                                privateSmsDatabase.get().appMetadataDao(),
+                                                                            )
+                                                                        },
+                                                                    )
+                                                                conversationViewModel.showActionFeedback(feedback)
+                                                            }
+                                                        }
+                                                    } else {
+                                                        null
+                                                    },
                                                 onOpenBlocking = {
                                                     targetSender,
                                                     reportBody,
@@ -4291,6 +4355,62 @@ internal suspend fun syncLauncherShortcuts(
         lastSyncedSignature.set(nextSignature)
     }
     return synced
+}
+
+@Suppress("LongParameterList")
+internal suspend fun requestPinConversationShortcutWithFeedback(
+    context: Context,
+    threadId: Long,
+    senderAddress: String,
+    displayTitle: String,
+    isAppLockEnabled: Boolean,
+    isAuthStateHydrated: Boolean,
+    isVaultOwnedThread: Boolean,
+    vaultTrashDaoProvider: () -> VaultTrashDao,
+    blockRuleMatcherProvider: () -> BlockRuleMatcher,
+    vaultMembershipResolverProvider: (() -> VaultMembershipResolver)? = null,
+): String {
+    val result =
+        if (!isAuthStateHydrated || isAppLockEnabled) {
+            PinConversationShortcutResult.SUPPRESSED
+        } else if (isVaultOwnedThread || senderAddress.isBlank()) {
+            PinConversationShortcutResult.INELIGIBLE
+        } else {
+            val inputs =
+                withContext(Dispatchers.IO) {
+                    loadShortcutFilterInputs(
+                        vaultTrashDaoProvider = vaultTrashDaoProvider,
+                        blockRuleMatcherProvider = blockRuleMatcherProvider,
+                        vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+                    )
+                }
+            if (inputs == null) {
+                PinConversationShortcutResult.INELIGIBLE
+            } else {
+                val blocked = inputs.matcher.isBlocked(inputs.blockSnapshot, senderAddress, "")
+                ConversationShortcutManager.requestPinConversationShortcut(
+                    context = context,
+                    threadId = threadId,
+                    senderAddress = senderAddress,
+                    displayTitle = displayTitle,
+                    isAppLockEnabled = false,
+                    isAuthStateHydrated = true,
+                    isVaultOwnedThread = false,
+                    vaultedThreadIds = inputs.vaultedIds,
+                    vaultedNormalizedAddresses = inputs.vaultedAddresses,
+                    trashedThreadIds = inputs.trashedIds,
+                    isBlocked = blocked,
+                )
+            }
+        }
+    return when (result) {
+        PinConversationShortcutResult.PINNED -> context.getString(R.string.conversation_shortcut_pinned_feedback)
+        PinConversationShortcutResult.UNSUPPORTED_LAUNCHER ->
+            context.getString(R.string.conversation_shortcut_unsupported_feedback)
+        PinConversationShortcutResult.SUPPRESSED,
+        PinConversationShortcutResult.INELIGIBLE,
+        -> context.getString(R.string.conversation_shortcut_ineligible_feedback)
+    }
 }
 
 internal data class RawComposeIntentSnapshot(

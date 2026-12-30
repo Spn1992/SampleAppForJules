@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Block
@@ -413,6 +414,17 @@ private fun ConversationOptionsThreadActionsSection(
             onClick = {
                 onDismiss()
                 onOpenJumpToDate()
+            },
+        )
+    }
+    triageActions.onAddToHomeScreen?.let { onAddToHomeScreen ->
+        ConversationOptionsActionRow(
+            label = stringResource(R.string.inbox_menu_add_to_home_screen),
+            icon = Icons.AutoMirrored.Outlined.AddToHomeScreen,
+            testTag = "conversation_menu_add_to_home_screen",
+            onClick = {
+                onDismiss()
+                onAddToHomeScreen()
             },
         )
     }

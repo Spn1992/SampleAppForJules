@@ -48,6 +48,7 @@ data class VaultMembershipSnapshot(
  * any Room schema migration.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class VaultMembershipResolver private constructor(
     private val vaultTrashDao: VaultTrashDao,
     private val preRegisteredContactsStore: VaultPreRegisteredContactsStore?,
@@ -213,6 +214,12 @@ class VaultMembershipResolver private constructor(
         val preRegistered = preRegisteredContactsStore.getNormalizedAddressesStrict()
         return canonicalNormalized.any { it in preRegistered }
     }
+
+    /**
+     * Observes `vaulted_thread_rule` from [vaultTrashDao] and strict pre-registered Private Vault
+     * contacts into a reactive [VaultMembershipSnapshot] stream.
+     */
+    fun observeSnapshot(): Flow<VaultMembershipSnapshot> = observeSnapshot(vaultTrashDao.observeAllVaultedThreads())
 
     /**
      * Combines an upstream `vaulted_thread_rule` flow with strict pre-registered Private Vault

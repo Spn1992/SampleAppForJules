@@ -324,4 +324,79 @@ class PassbookSavingsGoalLinksTest {
         assertTrue(store.goals.value.isEmpty())
         assertTrue(store.links.value.isEmpty())
     }
+
+    @Test
+    fun `toDraft and validateSavingsGoalLinkDrafts preserve zero-decimal JPY cap without 100x scaling`() {
+        val jpyLink =
+            link(
+                id = "l-jpy",
+                goalId = "g-jpy",
+                linkType = PassbookSavingsGoalLinkType.MANUAL_ACCOUNT,
+                targetId = "man-jpy",
+                capPaise = 10_000L,
+            )
+
+        val draft = jpyLink.toDraft(currencyCode = "JPY")
+        assertEquals("10000", draft.capRupeesInput)
+
+        val unchangedValidation = validateSavingsGoalLinkDrafts(drafts = listOf(draft), currencyCode = "JPY")
+        assertTrue(unchangedValidation.isValid)
+        assertEquals(10_000L, unchangedValidation.inputs.single().allocationCapPaise)
+
+        val reenteredValidation =
+            validateSavingsGoalLinkDrafts(
+                drafts = listOf(draft.copy(capRupeesInput = "10000", hasEditedCap = true)),
+                currencyCode = "JPY",
+            )
+        assertTrue(reenteredValidation.isValid)
+        assertEquals(10_000L, reenteredValidation.inputs.single().allocationCapPaise)
+    }
+
+    @Test
+    fun `validateSavingsGoalLinkDrafts rejects fractional KRW cap and parses currency-prefixed KRW and USD caps`() {
+        val krwFractionalDraft =
+            PassbookSavingsGoalLinkDraft(
+                linkType = PassbookSavingsGoalLinkType.MANUAL_ACCOUNT,
+                targetId = "man-krw",
+                capRupeesInput = "10000.5",
+                hasEditedCap = true,
+            )
+        val krwFractionalResult =
+            validateSavingsGoalLinkDrafts(
+                drafts = listOf(krwFractionalDraft),
+                currencyCode = "KRW",
+            )
+        assertFalse(krwFractionalResult.isValid)
+        assertEquals("man-krw", krwFractionalResult.capErrorTargetId)
+
+        val krwPrefixedDraft =
+            PassbookSavingsGoalLinkDraft(
+                linkType = PassbookSavingsGoalLinkType.MANUAL_ACCOUNT,
+                targetId = "man-krw",
+                capRupeesInput = "KRW 50000",
+                hasEditedCap = true,
+            )
+        val krwPrefixedResult =
+            validateSavingsGoalLinkDrafts(
+                drafts = listOf(krwPrefixedDraft),
+                currencyCode = "KRW",
+            )
+        assertTrue(krwPrefixedResult.isValid)
+        assertEquals(50_000L, krwPrefixedResult.inputs.single().allocationCapPaise)
+
+        val usdSymbolDraft =
+            PassbookSavingsGoalLinkDraft(
+                linkType = PassbookSavingsGoalLinkType.MANUAL_ACCOUNT,
+                targetId = "man-usd",
+                capRupeesInput = "$250.50",
+                hasEditedCap = true,
+            )
+        val usdSymbolResult =
+            validateSavingsGoalLinkDrafts(
+                drafts = listOf(usdSymbolDraft),
+                currencyCode = "USD",
+            )
+        assertTrue(usdSymbolResult.isValid)
+        assertEquals(25_050L, usdSymbolResult.inputs.single().allocationCapPaise)
+    }
 }
