@@ -6,6 +6,8 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +37,8 @@ import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -294,6 +298,120 @@ class RemindersCalendarUiTest {
                 .boundsInRoot
         val prevHeightDp = with(composeRule.density) { prevBounds.height.toDp() }
         assertTrue("Prev month button height ($prevHeightDp) must be >= 48.dp", prevHeightDp >= 48.dp)
+    }
+
+    @Test
+    fun rememberRemindersCalendarMonth_skipsBuildsInListMode_andReusesSameDayCacheInCalendarMode() {
+        val activeReminders = sampleUiState().activeReminders
+        var viewMode by mutableStateOf(RemindersViewMode.LIST)
+        var nowMillis by mutableLongStateOf(epochMillis(2026, 5, 15, 10, 0))
+        var tick by mutableIntStateOf(0)
+        var buildCount = 0
+        var latestMonth: RemindersCalendarMonth? = null
+
+        composeRule.setContent {
+            tick
+            latestMonth =
+                rememberRemindersCalendarMonth(
+                    selectedViewMode = viewMode,
+                    filteredActive = activeReminders,
+                    filteredSuggested = emptyList(),
+                    completedReminders = emptyList(),
+                    isCompletedFilter = false,
+                    displayedYearMonth = null,
+                    selectedCalendarDate = null,
+                    currentTimeMillisProvider = { nowMillis },
+                    zoneIdProvider = { zoneId },
+                    buildCalendarMonth = { reminders, month, selected, refMillis, zone ->
+                        buildCount += 1
+                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone)
+                    },
+                )
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, buildCount)
+        assertNull(latestMonth)
+
+        nowMillis = epochMillis(2026, 5, 15, 10, 5)
+        tick += 1
+        composeRule.waitForIdle()
+        assertEquals(0, buildCount)
+        assertNull(latestMonth)
+
+        viewMode = RemindersViewMode.CALENDAR
+        composeRule.waitForIdle()
+        assertEquals(1, buildCount)
+        assertNotNull(latestMonth)
+        assertEquals(LocalDate.of(2026, 5, 15), latestMonth?.today)
+
+        nowMillis += 250L
+        tick += 1
+        composeRule.waitForIdle()
+        nowMillis = epochMillis(2026, 5, 15, 23, 59) + 59_999L
+        tick += 1
+        composeRule.waitForIdle()
+        assertEquals(1, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 15), latestMonth?.today)
+
+        viewMode = RemindersViewMode.LIST
+        composeRule.waitForIdle()
+        assertEquals(1, buildCount)
+        assertNull(latestMonth)
+    }
+
+    @Test
+    fun rememberRemindersCalendarMonth_rebuildsOnMidnightRolloverAndZoneIdChange() {
+        val activeReminders = sampleUiState().activeReminders
+        var nowMillis by mutableLongStateOf(epochMillis(2026, 5, 15, 23, 59) + 59_000L)
+        var currentZone by mutableStateOf(zoneId)
+        var buildCount = 0
+        var latestMonth: RemindersCalendarMonth? = null
+
+        composeRule.setContent {
+            latestMonth =
+                rememberRemindersCalendarMonth(
+                    selectedViewMode = RemindersViewMode.CALENDAR,
+                    filteredActive = activeReminders,
+                    filteredSuggested = emptyList(),
+                    completedReminders = emptyList(),
+                    isCompletedFilter = false,
+                    displayedYearMonth = null,
+                    selectedCalendarDate = null,
+                    currentTimeMillisProvider = { nowMillis },
+                    zoneIdProvider = { currentZone },
+                    buildCalendarMonth = { reminders, month, selected, refMillis, zone ->
+                        buildCount += 1
+                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone)
+                    },
+                )
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 15), latestMonth?.today)
+
+        // Crossing midnight in Asia/Kolkata updates calendarToday and triggers a rebuild.
+        nowMillis = epochMillis(2026, 5, 16, 0, 0) + 1_000L
+        composeRule.waitForIdle()
+        assertEquals(2, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 16), latestMonth?.today)
+
+        // Changing ZoneId to a zone where the same instant is the previous local date rebuilds.
+        currentZone = ZoneId.of("America/Los_Angeles")
+        composeRule.waitForIdle()
+        assertEquals(3, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 15), latestMonth?.today)
+
+        // Changing ZoneId when localDate is unchanged still rebuilds because ZoneId is a remember key.
+        nowMillis = epochMillis(2026, 5, 16, 12, 0)
+        currentZone = ZoneId.of("Asia/Kolkata")
+        composeRule.waitForIdle()
+        assertEquals(4, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 16), latestMonth?.today)
+
+        currentZone = ZoneId.of("UTC")
+        composeRule.waitForIdle()
+        assertEquals(5, buildCount)
+        assertEquals(LocalDate.of(2026, 5, 16), latestMonth?.today)
     }
 
     private fun scrollToNode(matcher: SemanticsMatcher) {
