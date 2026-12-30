@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -37,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +63,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.NotificationPermissionBlockedBanner
+import com.mysmsapp.privatesms.core.designsystem.component.PoliteStatusAnnouncement
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsActionChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -106,6 +108,7 @@ object PassbookBudgetTestTags {
     const val BUDGET_AUTOFILL_ROW = "passbook_budget_autofill_row"
     const val BUDGET_AUTOFILL_LAST_MONTH_CHIP = "passbook_budget_autofill_last_month_chip"
     const val BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP = "passbook_budget_autofill_three_month_avg_chip"
+    const val BUDGET_AUTOFILL_STATUS_ANNOUNCEMENT = "passbook_budget_autofill_status_announcement"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
     const val BUDGET_ROLLOVER_PREVIEW = "passbook_budget_rollover_preview"
     const val BUDGET_ALERT_NOTIFICATIONS_TOGGLE = "passbook_budget_alert_notifications_toggle"
@@ -1097,6 +1100,9 @@ internal fun PassbookBudgetEditorDialog(
             monthOnly,
         )
     var showAmountError by remember(editorFormScopeKey, monthOnly) { mutableStateOf(false) }
+    var autoFillStatusPaise by remember(editorFormScopeKey, monthOnly) { mutableStateOf<Long?>(null) }
+    var autoFillAnnouncementNonce by remember(editorFormScopeKey, monthOnly) { mutableIntStateOf(0) }
+    val autoFillStatusMessage = passbookBudgetAutoFillStatusMessage(autoFillStatusPaise, hideBalances)
     var alertsEnabled by remember(budgetAlertNotificationsEnabled) {
         mutableStateOf(budgetAlertNotificationsEnabled)
     }
@@ -1273,6 +1279,7 @@ internal fun PassbookBudgetEditorDialog(
                 onUserValueChange = {
                     lockMerchantBaselineIfNeeded()
                     showAmountError = false
+                    autoFillStatusPaise = null
                 },
                 inputTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT,
                 errorTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR,
@@ -1289,8 +1296,16 @@ internal fun PassbookBudgetEditorDialog(
                         lockMerchantBaselineIfNeeded()
                         amountState.onValueChange(PassbookBudgetCalculator.formatPaiseForInput(paise))
                         showAmountError = false
+                        autoFillStatusPaise = paise
+                        autoFillAnnouncementNonce += 1
                     },
                 )
+                key(autoFillAnnouncementNonce) {
+                    PoliteStatusAnnouncement(
+                        announcement = autoFillStatusMessage,
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_STATUS_ANNOUNCEMENT),
+                    )
+                }
             }
 
             if (monthLabel.isNotBlank() && activeYearMonth.isNotBlank()) {
@@ -2158,6 +2173,20 @@ private fun LeftToBudgetMetricColumn(
 }
 
 @Composable
+private fun passbookBudgetAutoFillStatusMessage(
+    appliedPaise: Long?,
+    hideBalances: Boolean,
+): String {
+    val paise = appliedPaise ?: return ""
+    return if (hideBalances) {
+        stringResource(R.string.passbook_budget_autofill_applied_masked_status)
+    } else {
+        val spokenAmount = passbookMaskedAmountDisplay(paise, hideBalances = false).spokenText
+        stringResource(R.string.passbook_budget_autofill_applied_status, spokenAmount)
+    }
+}
+
+@Composable
 private fun PassbookBudgetAutoFillRow(
     suggestions: BudgetAutoFillSuggestions,
     hideBalances: Boolean,
@@ -2171,8 +2200,8 @@ private fun PassbookBudgetAutoFillRow(
                 .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_ROW),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = stringResource(R.string.passbook_budget_autofill_section_label),
+        SectionHeader(
+            title = stringResource(R.string.passbook_budget_autofill_section_label),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -2185,12 +2214,11 @@ private fun PassbookBudgetAutoFillRow(
                 val display = passbookMaskedAmountDisplay(lastMonthPaise, hideBalances)
                 val chipVisualLabel = stringResource(R.string.passbook_budget_autofill_last_month, display.visualText)
                 val chipSpokenLabel = stringResource(R.string.passbook_budget_autofill_last_month_cd, display.spokenText)
-                AssistChip(
+                PrivateSmsActionChip(
                     onClick = { onApplyPaise(lastMonthPaise) },
                     label = { Text(text = chipVisualLabel, style = MaterialTheme.typography.labelMedium) },
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
                             .semantics { contentDescription = chipSpokenLabel }
                             .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP),
                 )
@@ -2200,12 +2228,11 @@ private fun PassbookBudgetAutoFillRow(
                 val chipVisualLabel = stringResource(R.string.passbook_budget_autofill_three_month_avg, display.visualText)
                 val chipSpokenLabel =
                     stringResource(R.string.passbook_budget_autofill_three_month_avg_cd, display.spokenText)
-                AssistChip(
+                PrivateSmsActionChip(
                     onClick = { onApplyPaise(avgPaise) },
                     label = { Text(text = chipVisualLabel, style = MaterialTheme.typography.labelMedium) },
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
                             .semantics { contentDescription = chipSpokenLabel }
                             .testTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP),
                 )
