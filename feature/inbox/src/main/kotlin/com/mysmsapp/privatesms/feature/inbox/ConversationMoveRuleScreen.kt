@@ -176,6 +176,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
@@ -248,6 +250,8 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import com.mysmsapp.privatesms.core.model.computeRemainingSnoozeDelayMillis
+import com.mysmsapp.privatesms.core.model.isSnoozeActiveAt
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -284,6 +288,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -472,6 +477,9 @@ class ConversationActionBridge(
     val onConfirmSendPromoStop: (() -> Unit)? = null,
     val onConfirmLocalPromoMute: (() -> Unit)? = null,
     val onUndoPromoOptOut: (() -> Unit)? = null,
+    val onRetryPromoOptOutPersistence: (() -> Unit)? = null,
+    val onDismissPromoOptOutError: (() -> Unit)? = null,
+    val onRefreshExpiredSnoozeState: (() -> Unit)? = null,
     val onConversationMovedToVaultOrTrash: (() -> Unit)? = null,
     val onEditStagedPhotoAttachment: (suspend (String, StagedPhotoTransform) -> Boolean)? = null,
 )
@@ -624,6 +632,7 @@ data class ConversationMoveUiState(
     val highlightJumpNonce: Int = 0,
     val failedSendSummary: FailedSendSummaryUiState = FailedSendSummaryUiState(),
     val promoOptOutRecord: PromoOptOutRecord? = null,
+    val promoOptOutErrorMessage: String? = null,
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -844,6 +853,7 @@ fun ConversationMoveRuleScreen(
     onAddToHomeScreen: (() -> Unit)? = null,
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
     scheduleNowProvider: () -> Long = System::currentTimeMillis,
+    snoozeNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1224,11 +1234,47 @@ fun ConversationMoveRuleScreen(
     }
 
     val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
+    var nowEpochMillis by remember { mutableLongStateOf(snoozeNowProvider()) }
+    val currentSnoozeNowProvider by rememberUpdatedState(snoozeNowProvider)
+    val currentOnRefreshExpiredSnoozeState by rememberUpdatedState(state.actionBridge?.onRefreshExpiredSnoozeState)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val refreshedNow = currentSnoozeNowProvider()
+        nowEpochMillis = refreshedNow
+        if (localSnoozedUntilEpochMillis != null && !isSnoozeActiveAt(localSnoozedUntilEpochMillis, refreshedNow)) {
+            localSnoozedUntilEpochMillis = null
+        }
+        if (effectiveSnoozedUntil != null && !isSnoozeActiveAt(effectiveSnoozedUntil, refreshedNow)) {
+            currentOnRefreshExpiredSnoozeState?.invoke()
+        }
+    }
+    LaunchedEffect(effectiveSnoozedUntil) {
+        val until = effectiveSnoozedUntil ?: return@LaunchedEffect
+        val currentNow = maxOf(nowEpochMillis, currentSnoozeNowProvider())
+        nowEpochMillis = currentNow
+        val remainingMillis = computeRemainingSnoozeDelayMillis(until, currentNow)
+        if (remainingMillis > 0L) {
+            delay(remainingMillis)
+        }
+        val expiredNow = maxOf(currentSnoozeNowProvider(), until)
+        nowEpochMillis = expiredNow
+        if (localSnoozedUntilEpochMillis != null && !isSnoozeActiveAt(localSnoozedUntilEpochMillis, expiredNow)) {
+            localSnoozedUntilEpochMillis = null
+        }
+        currentOnRefreshExpiredSnoozeState?.invoke()
+    }
+    val isCurrentlySnoozed = isSnoozeActiveAt(effectiveSnoozedUntil, nowEpochMillis)
+    val activeSnoozedUntil = effectiveSnoozedUntil.takeIf { isCurrentlySnoozed }
     val effectiveChatMuted =
         if (resolvedOnToggleMuteChat != null) {
             state.isChatMuted
         } else {
             localChatMuted ?: state.isChatMuted
+        }
+    val effectiveChatMutedForSheet =
+        if (effectiveSnoozedUntil != null && !isCurrentlySnoozed) {
+            false
+        } else {
+            effectiveChatMuted
         }
     val effectiveChatNotificationMode =
         if (resolvedOnSelectNotificationMode != null) {
@@ -2253,7 +2299,7 @@ fun ConversationMoveRuleScreen(
 
     if (showChatSnoozeSheet) {
         ChatSnoozeBottomSheet(
-            isCurrentlySnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
+            isCurrentlySnoozed = isCurrentlySnoozed,
             onSelectPreset = handleSnoozeChat,
             onClearSnooze = handleClearChatSnooze,
             onDismiss = { showChatSnoozeSheet = false },
@@ -2262,9 +2308,9 @@ fun ConversationMoveRuleScreen(
 
     if (showNotificationSettingsSheet) {
         ChatNotificationSettingsSheet(
-            isMuted = effectiveChatMuted,
-            isSnoozed = effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L,
-            mutedUntilEpochMillis = effectiveSnoozedUntil,
+            isMuted = effectiveChatMutedForSheet,
+            isSnoozed = isCurrentlySnoozed,
+            mutedUntilEpochMillis = activeSnoozedUntil,
             notificationMode = effectiveChatNotificationMode,
             vibrationPattern = effectiveChatVibrationPattern,
             onToggleMute = handleToggleMuteChat,
@@ -2644,9 +2690,9 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            if (effectiveSnoozedUntil != null && effectiveSnoozedUntil > 0L) {
+            if (activeSnoozedUntil != null) {
                 ConversationSnoozeBanner(
-                    snoozedUntilEpochMillis = effectiveSnoozedUntil,
+                    snoozedUntilEpochMillis = activeSnoozedUntil,
                     onUnsnooze = handleClearChatSnooze,
                 )
             }
@@ -2811,6 +2857,9 @@ fun ConversationMoveRuleScreen(
                     localMediaError = null
                     onDismissMmsStatus()
                 },
+                promoOptOutErrorMessage = state.promoOptOutErrorMessage,
+                onRetryPromoOptOutPersistence = state.actionBridge?.onRetryPromoOptOutPersistence,
+                onDismissPromoOptOutError = state.actionBridge?.onDismissPromoOptOutError,
                 scheduleConfirmationMessage = state.scheduleConfirmationMessage,
                 onOpenSchedulerClick = onOpenSchedulerClick,
                 onDismissScheduleConfirmation = onDismissScheduleConfirmation,
@@ -4143,6 +4192,9 @@ private fun ConversationStatusBanners(
     canRetryReplySend: Boolean,
     onRetryReplySend: () -> Unit,
     onDismissMmsStatus: () -> Unit,
+    promoOptOutErrorMessage: String? = null,
+    onRetryPromoOptOutPersistence: (() -> Unit)? = null,
+    onDismissPromoOptOutError: (() -> Unit)? = null,
     scheduleConfirmationMessage: String?,
     onOpenSchedulerClick: () -> Unit,
     onDismissScheduleConfirmation: () -> Unit,
@@ -4234,6 +4286,45 @@ private fun ConversationStatusBanners(
                         text = stringResource(R.string.inbox_mms_status_dismiss),
                         color = colors.error,
                     )
+                }
+            },
+        )
+    }
+
+    promoOptOutErrorMessage?.let { errorText ->
+        AccessibleStatusBanner(
+            message = errorText,
+            severity = AccessibleStatusBannerSeverity.Error,
+            modifier = Modifier.testTag("conversation_promo_opt_out_error_banner"),
+            hasInteractiveTrailingContent = true,
+            trailingContent = {
+                onRetryPromoOptOutPersistence?.let { onRetry ->
+                    TextButton(
+                        onClick = onRetry,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_promo_opt_out_retry_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_mms_status_retry),
+                            color = colors.primary,
+                        )
+                    }
+                }
+                onDismissPromoOptOutError?.let { onDismiss ->
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("conversation_promo_opt_out_dismiss_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_mms_status_dismiss),
+                            color = colors.error,
+                        )
+                    }
                 }
             },
         )

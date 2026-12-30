@@ -84,6 +84,7 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
+import com.mysmsapp.privatesms.core.model.isSnoozeActiveAt
 import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -638,6 +639,9 @@ class LiveConversationViewModel(
             onConfirmSendPromoStop = { confirmSendPromoStop() },
             onConfirmLocalPromoMute = { confirmLocalPromoMute() },
             onUndoPromoOptOut = { undoPromoOptOut() },
+            onRetryPromoOptOutPersistence = { retryPendingPromoOptOutPersistence() },
+            onDismissPromoOptOutError = { onDismissPromoOptOutError() },
+            onRefreshExpiredSnoozeState = { refreshExpiredSnoozeState() },
             onConversationMovedToVaultOrTrash = { onThreadMovedToVaultOrTrash() },
             onEditStagedPhotoAttachment = { oldUri, transform ->
                 editStagedPhotoAttachment(oldUri, transform)
@@ -1342,6 +1346,7 @@ class LiveConversationViewModel(
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
         initialUnreadMessageCount = 0
+        pendingPromoOptOutRetryAction = null
     }
 
     private fun resetStateForConversationBind(
@@ -1436,6 +1441,7 @@ class LiveConversationViewModel(
             highlightJumpNonce = 0,
             failedSendSummary = FailedSendSummaryUiState(),
             promoOptOutRecord = null,
+            promoOptOutErrorMessage = null,
         )
 
     private suspend fun runInitialThreadBind(
@@ -2678,16 +2684,18 @@ class LiveConversationViewModel(
         resolvedSender: String,
         evaluated: List<EvaluatedSmsMessage>,
         outboundMeta: Map<String, OutboundMessageMeta>,
-    ): UnansweredNudgeResult? =
-        computeActiveUnansweredNudge(
+    ): UnansweredNudgeResult? {
+        val nowMillis = System.currentTimeMillis()
+        return computeActiveUnansweredNudge(
             threadKey = resolveCanonicalNotificationThreadKey(boundThreadId, resolvedSender),
             messages = evaluated,
             outboundMetaByMessageId = outboundMeta,
-            isMuted = current.isChatMuted || (current.snoozedUntilEpochMillis != null && current.snoozedUntilEpochMillis > 0L),
+            isMuted = isConversationMutedAt(current.isChatMuted, current.snoozedUntilEpochMillis, nowMillis),
             isSpamThread = current.isSpamThread,
             hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
-            nowMillis = System.currentTimeMillis(),
+            nowMillis = nowMillis,
         )
+    }
 
     private data class RecomputedThreadSearchState(
         val matchIds: List<String>,
@@ -3438,9 +3446,13 @@ class LiveConversationViewModel(
             if (next.isNotBlank()) {
                 null
             } else {
+                val nowMillis = System.currentTimeMillis()
                 val isMutedOrSnoozed =
-                    currentUi.isChatMuted ||
-                        (currentUi.snoozedUntilEpochMillis != null && currentUi.snoozedUntilEpochMillis > 0L)
+                    isConversationMutedAt(
+                        isChatMuted = currentUi.isChatMuted,
+                        snoozedUntilEpochMillis = currentUi.snoozedUntilEpochMillis,
+                        nowMillis = nowMillis,
+                    )
                 computeActiveUnansweredNudge(
                     threadKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty()),
                     messages = currentUi.messages,
@@ -3448,7 +3460,7 @@ class LiveConversationViewModel(
                     isMuted = isMutedOrSnoozed,
                     isSpamThread = currentUi.isSpamThread,
                     hasDraft = false,
-                    nowMillis = System.currentTimeMillis(),
+                    nowMillis = nowMillis,
                 )
             }
         val shouldResetForceSms = next.isBlank() && currentUi.forceSmsForLongDraft
@@ -4756,7 +4768,6 @@ class LiveConversationViewModel(
     }
 
     fun onDismissMmsStatus() {
-        pendingPromoOptOutRetryAction = null
         _uiState.update { it.copy(mmsStatusMessage = null, canRetryReplySend = false) }
     }
 
@@ -6279,10 +6290,6 @@ class LiveConversationViewModel(
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
         val hasRecipient = if (isGroupThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
         val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
-        if (!hasPayload && pendingPromoOptOutRetryAction != null) {
-            retryPendingPromoOptOutPersistence()
-            return
-        }
         val readyToSend = hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.pendingDelayedSend == null
         if (readyToSend && !snapshot.isSmsRoleHeld) {
             showDefaultSmsRoleRequiredError()
@@ -6631,7 +6638,13 @@ class LiveConversationViewModel(
                             resolveText = { resId, fallback -> resolveText(resId, fallback) },
                         )
                 pendingPromoOptOutRetryAction = null
-                _uiState.update { it.copy(mmsStatusMessage = feedbackMessage, canRetryReplySend = false) }
+                _uiState.update {
+                    it.copy(
+                        mmsStatusMessage = feedbackMessage,
+                        canRetryReplySend = false,
+                        promoOptOutErrorMessage = null,
+                    )
+                }
             }
         }
     }
@@ -6682,8 +6695,7 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         promoOptOutRecord = null,
-                        mmsStatusMessage = null,
-                        canRetryReplySend = false,
+                        promoOptOutErrorMessage = null,
                         actionFeedbackMessage =
                             resolveText(
                                 R.string.inbox_feedback_promo_opt_out_undone,
@@ -6696,14 +6708,24 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         actionFeedbackMessage = null,
-                        mmsStatusMessage =
+                        promoOptOutErrorMessage =
                             resolveText(
                                 R.string.inbox_error_promo_undo_save_failed,
                                 "Couldn't re-enable promotional alerts. Tap Retry to try again.",
                             ),
-                        canRetryReplySend = true,
                     )
                 }
+            }
+        }
+    }
+
+    fun onDismissPromoOptOutError() {
+        pendingPromoOptOutRetryAction = null
+        _uiState.update { current ->
+            if (current.promoOptOutErrorMessage == null) {
+                current
+            } else {
+                current.copy(promoOptOutErrorMessage = null)
             }
         }
     }
@@ -6774,8 +6796,7 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     promoOptOutRecord = persisted,
-                    mmsStatusMessage = null,
-                    canRetryReplySend = false,
+                    promoOptOutErrorMessage = null,
                     actionFeedbackMessage = successMessage,
                 )
             }
@@ -6784,8 +6805,7 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     actionFeedbackMessage = null,
-                    mmsStatusMessage = failureMessage,
-                    canRetryReplySend = true,
+                    promoOptOutErrorMessage = failureMessage,
                 )
             }
         }
@@ -9996,6 +10016,39 @@ class LiveConversationViewModel(
         }
     }
 
+    fun refreshExpiredSnoozeState(nowMillis: Long = System.currentTimeMillis()) {
+        _uiState.update { current ->
+            val snoozedUntil = current.snoozedUntilEpochMillis ?: return@update current
+            if (isSnoozeActiveAt(snoozedUntil, nowMillis)) return@update current
+            val nextNudge =
+                computeActiveUnansweredNudge(
+                    threadKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty()),
+                    messages = current.messages,
+                    outboundMetaByMessageId = current.outboundMetaByMessageId,
+                    isMuted = false,
+                    isSpamThread = current.isSpamThread,
+                    hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
+                    nowMillis = nowMillis,
+                )
+            current.copy(
+                isChatMuted = false,
+                snoozedUntilEpochMillis = null,
+                activeUnansweredNudge = nextNudge,
+            )
+        }
+    }
+
+    private fun isConversationMutedAt(
+        isChatMuted: Boolean,
+        snoozedUntilEpochMillis: Long?,
+        nowMillis: Long,
+    ): Boolean =
+        if (snoozedUntilEpochMillis != null) {
+            isSnoozeActiveAt(snoozedUntilEpochMillis, nowMillis)
+        } else {
+            isChatMuted
+        }
+
     fun clearChatSnooze(nowMillis: Long = System.currentTimeMillis()) {
         val currentMode = _uiState.value.chatNotificationMode
         _uiState.update { current ->
@@ -10300,13 +10353,13 @@ class LiveConversationViewModel(
                     threadKey = threadKey,
                     messages = current.messages,
                     outboundMetaByMessageId = current.outboundMetaByMessageId,
-                    isMuted = restored.isMuted || (restored.snoozedUntilEpochMillis != null && restored.snoozedUntilEpochMillis > 0L),
+                    isMuted = isConversationMutedAt(restored.isMuted, restored.snoozedUntilEpochMillis, now),
                     isSpamThread = effectiveIsSpamThread,
                     hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
                     nowMillis = now,
                 )
             current.copy(
-                snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis,
+                snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis.takeIf { isSnoozeActiveAt(it, now) },
                 isChatMuted = restored.isMuted,
                 isChatArchived = restored.isArchived,
                 chatNotificationMode = restored.notificationMode,

@@ -147,6 +147,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -222,6 +224,7 @@ import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.model.computeRemainingSnoozeDelayMillis
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -5116,6 +5119,28 @@ fun InboxHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val inboxContext = LocalContext.current
+    var inboxNowEpochMillis by remember { mutableLongStateOf(nowEpochMsProvider()) }
+    val currentNowEpochMsProvider by rememberUpdatedState(nowEpochMsProvider)
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        inboxNowEpochMillis = currentNowEpochMsProvider()
+    }
+    val nextSnoozeExpiryMillis =
+        remember(threads, inboxNowEpochMillis) {
+            threads
+                .mapNotNull { it.snoozedUntilEpochMillis }
+                .filter { it > inboxNowEpochMillis }
+                .minOrNull()
+        }
+    LaunchedEffect(nextSnoozeExpiryMillis) {
+        val nextExpiry = nextSnoozeExpiryMillis ?: return@LaunchedEffect
+        val currentNow = maxOf(inboxNowEpochMillis, currentNowEpochMsProvider())
+        inboxNowEpochMillis = currentNow
+        val remainingMillis = computeRemainingSnoozeDelayMillis(nextExpiry, currentNow)
+        if (remainingMillis > 0L) {
+            delay(remainingMillis)
+        }
+        inboxNowEpochMillis = maxOf(currentNowEpochMsProvider(), nextExpiry)
+    }
     onInboxHomeScreenComposedForTest?.let { observer ->
         SideEffect { observer() }
     }
@@ -5366,6 +5391,7 @@ fun InboxHomeScreen(
             onToggleStarThreads,
             onToggleMuteThreads,
             onMoveThreadsToTrash,
+            inboxNowEpochMillis,
         ) {
             { thread, action ->
                 when (action) {
@@ -5379,7 +5405,7 @@ fun InboxHomeScreen(
                     InboxSwipeAction.ARCHIVE -> onToggleArchiveThreads(listOf(thread), !thread.isArchived)
                     InboxSwipeAction.MOVE_TO -> moveToSheetThreads = listOf(thread)
                     InboxSwipeAction.STAR -> onToggleStarThreads(listOf(thread), !thread.isStarred)
-                    InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMuted)
+                    InboxSwipeAction.MUTE -> onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMutedAt(inboxNowEpochMillis))
                     InboxSwipeAction.SNOOZE -> snoozeSheetThreads = listOf(thread)
                     InboxSwipeAction.MOVE_TO_TRASH -> {
                         if (isSmsRoleHeld) {
@@ -5411,7 +5437,7 @@ fun InboxHomeScreen(
                 val selectionContentColor = LocalPrivateSmsExtendedColors.current.prominentContainer.content
                 val allPinned = selectedThreads.isNotEmpty() && selectedThreads.all { it.isPinned }
                 val allStarred = selectedThreads.isNotEmpty() && selectedThreads.all { it.isStarred }
-                val allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isEffectivelyMuted }
+                val allMuted = selectedThreads.isNotEmpty() && selectedThreads.all { it.isEffectivelyMutedAt(inboxNowEpochMillis) }
                 val allArchived = selectedThreads.isNotEmpty() && selectedThreads.all { it.isArchived }
                 val anyUnread = selectedThreads.any { it.isUnread }
                 val blockableSelection =
@@ -6248,13 +6274,19 @@ fun InboxHomeScreen(
                                         onToggleMuteThreads,
                                         requestLockThreadsToVault,
                                         onMoveThreadsToTrash,
+                                        inboxNowEpochMillis,
                                     ) {
                                         InboxThreadMenuActions(
                                             onTogglePin = { onTogglePinThreads(listOf(thread), !thread.isPinned) },
                                             onToggleStar = { onToggleStarThreads(listOf(thread), !thread.isStarred) },
                                             onToggleRead = { onToggleReadThreads(listOf(thread), thread.isUnread) },
                                             onToggleArchive = { onToggleArchiveThreads(listOf(thread), !thread.isArchived) },
-                                            onToggleMute = { onToggleMuteThreads(listOf(thread), !thread.isEffectivelyMuted) },
+                                            onToggleMute = {
+                                                onToggleMuteThreads(
+                                                    listOf(thread),
+                                                    !thread.isEffectivelyMutedAt(inboxNowEpochMillis),
+                                                )
+                                            },
                                             onSnooze = { snoozeSheetThreads = listOf(thread) },
                                             onMoveTo = { moveToSheetThreads = listOf(thread) },
                                             onDiscardDraft = {
@@ -6320,6 +6352,7 @@ fun InboxHomeScreen(
                                     onClick = onRowClick,
                                     onLongClick = onRowLongClick,
                                     onRetryMmsClick = onRowRetryMmsClick,
+                                    nowEpochMillis = inboxNowEpochMillis,
                                 )
                                 if (index < displayedThreads.lastIndex) {
                                     HorizontalDivider(
@@ -6366,7 +6399,7 @@ fun InboxHomeScreen(
 
     if (snoozeSheetThreads.isNotEmpty()) {
         ChatSnoozeBottomSheet(
-            isCurrentlySnoozed = snoozeSheetThreads.any { it.isSnoozed },
+            isCurrentlySnoozed = snoozeSheetThreads.any { it.isSnoozedAt(inboxNowEpochMillis) },
             onSelectPreset = { preset ->
                 val targets = snoozeSheetThreads
                 snoozeSheetThreads = emptyList()
@@ -6522,6 +6555,7 @@ private fun InboxThreadSelectionSlot(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRetryMmsClick: () -> Unit,
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     val threadKey = thread.threadKey
     val isThreadSelected by
@@ -6555,6 +6589,7 @@ private fun InboxThreadSelectionSlot(
             onClick = onClick,
             onLongClick = onLongClick,
             onRetryMmsClick = onRetryMmsClick,
+            nowEpochMillis = nowEpochMillis,
         )
     }
 }
@@ -6996,6 +7031,7 @@ internal fun InboxThreadRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRetryMmsClick: () -> Unit = {},
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     val (avatarBg, avatarFg) = avatarPaletteFor(paletteIndex)
     onInboxThreadRowComposedForTest?.let { observer ->
@@ -7283,7 +7319,7 @@ internal fun InboxThreadRow(
                                     .testTag(InboxTestTags.starIndicator(thread.threadKey)),
                         )
                     }
-                    if (thread.isSnoozed) {
+                    if (thread.isSnoozedAt(nowEpochMillis)) {
                         Icon(
                             imageVector = Icons.Outlined.Snooze,
                             contentDescription = stringResource(R.string.inbox_indicator_snoozed),
@@ -7293,7 +7329,7 @@ internal fun InboxThreadRow(
                                     .size(15.dp)
                                     .testTag(InboxTestTags.snoozeIndicator(thread.threadKey)),
                         )
-                    } else if (thread.isEffectivelyMuted) {
+                    } else if (thread.isEffectivelyMutedAt(nowEpochMillis)) {
                         Icon(
                             imageVector = Icons.Outlined.NotificationsOff,
                             contentDescription = stringResource(R.string.inbox_indicator_muted),

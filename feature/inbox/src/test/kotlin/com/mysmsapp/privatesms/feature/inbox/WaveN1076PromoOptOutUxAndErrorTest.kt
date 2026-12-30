@@ -28,6 +28,10 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -202,17 +206,18 @@ class WaveN1076PromoOptOutUxAndErrorTest {
 
                 viewModel.bindConversation(senderAddress = "56161", threadId = 42L)
 
-                // 1. Local mute storage failure must NOT report success or mark opted out
+                // 1. Local mute storage failure writes dedicated promoOptOutErrorMessage (never mmsStatusMessage/canRetryReplySend)
                 failingDao.failUpsert = true
                 viewModel.confirmLocalPromoMute()
                 assertNull(viewModel.uiState.value.promoOptOutRecord)
                 assertNull(viewModel.uiState.value.actionFeedbackMessage)
-                assertTrue(viewModel.uiState.value.canRetryReplySend)
-                assertNotNull(viewModel.uiState.value.mmsStatusMessage)
+                assertFalse(viewModel.uiState.value.canRetryReplySend)
+                assertNull(viewModel.uiState.value.mmsStatusMessage)
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
 
-                // Retrying persistence via onSendReply() succeeds without sending SMS
+                // Retrying persistence via dedicated retry callback succeeds without sending SMS
                 failingDao.failUpsert = false
-                viewModel.onSendReply()
+                assertTrue(viewModel.retryPendingPromoOptOutPersistence())
                 assertEquals(0, sentPayloads.size)
                 assertEquals(
                     PromoOptOutMode.LOCAL_PROMO_MUTE,
@@ -220,23 +225,25 @@ class WaveN1076PromoOptOutUxAndErrorTest {
                         ?.mode,
                 )
                 assertNotNull(store.getOptOut("56161"))
-                assertFalse(viewModel.uiState.value.canRetryReplySend)
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
 
-                // 2. Undo storage failure must preserve existing opt-out record and show retryable error
+                // 2. Undo storage failure preserves existing opt-out record and shows dedicated retryable error
                 failingDao.failDelete = true
                 viewModel.undoPromoOptOut()
                 assertNotNull(viewModel.uiState.value.promoOptOutRecord)
-                assertTrue(viewModel.uiState.value.canRetryReplySend)
+                assertFalse(viewModel.uiState.value.canRetryReplySend)
+                assertNull(viewModel.uiState.value.mmsStatusMessage)
                 assertTrue(
-                    viewModel.uiState.value.mmsStatusMessage
+                    viewModel.uiState.value.promoOptOutErrorMessage
                         .orEmpty()
                         .contains("re-enable", ignoreCase = true),
                 )
 
                 // Retrying undo clears the record
                 failingDao.failDelete = false
-                viewModel.retryPendingPromoOptOutPersistence()
+                assertTrue(viewModel.retryPendingPromoOptOutPersistence())
                 assertNull(viewModel.uiState.value.promoOptOutRecord)
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
                 assertNull(store.getOptOut("56161"))
 
                 // 3. STOP SMS sent + local save failure shows partial-success warning; retry saves WITHOUT re-sending STOP SMS
@@ -244,26 +251,247 @@ class WaveN1076PromoOptOutUxAndErrorTest {
                 viewModel.confirmSendPromoStop()
                 assertEquals(1, sentPayloads.size)
                 assertNull(viewModel.uiState.value.promoOptOutRecord)
-                assertTrue(viewModel.uiState.value.canRetryReplySend)
+                assertFalse(viewModel.uiState.value.canRetryReplySend)
+                assertNull(viewModel.uiState.value.mmsStatusMessage)
                 assertTrue(
-                    viewModel.uiState.value.mmsStatusMessage
+                    viewModel.uiState.value.promoOptOutErrorMessage
                         .orEmpty()
                         .contains("STOP SMS was sent", ignoreCase = true),
                 )
 
                 failingDao.failUpsert = false
-                viewModel.onSendReply()
+                assertTrue(viewModel.retryPendingPromoOptOutPersistence())
                 assertEquals("Retry save must not re-send STOP SMS", 1, sentPayloads.size)
                 assertEquals(
                     PromoOptOutMode.STOP_SMS_SENT,
                     viewModel.uiState.value.promoOptOutRecord
                         ?.mode,
                 )
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
                 assertEquals(PromoOptOutMode.STOP_SMS_SENT, store.getOptOut("56161")?.mode)
             } finally {
                 db.close()
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun promoOptOutRetry_withDraftAttachmentSubjectAndNoSmsRole_retriesOnlyLocalPersistenceAndPreservesComposer() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val sentPayloads = mutableListOf<Pair<String, String>>()
+            try {
+                val failingDao = FailingAppMetadataDao(db.appMetadataDao())
+                val store = PromoOptOutStore(failingDao)
+                val roleController = FakeSmsRoleController(context.packageName, roleHeld = false)
+                val viewModel =
+                    createPromoTestViewModel(
+                        context = context,
+                        db = db,
+                        failingDao = failingDao,
+                        sentPayloads = sentPayloads,
+                        roleController = roleController,
+                    )
+                viewModel.bindConversation(senderAddress = "56161", threadId = 42L)
+                viewModel.onReplyDraftChanged("Unsent private draft")
+                viewModel.onReplySubjectChanged("Private subject")
+                viewModel.onAddAttachments(listOf(Uri.parse("content://test/attachment.jpg")))
+
+                // Fail local mute while draft, attachment, subject exist and SMS role is NOT held
+                failingDao.failUpsert = true
+                viewModel.confirmLocalPromoMute()
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                assertNull(viewModel.uiState.value.mmsStatusMessage)
+
+                // Triggering a role error via onSendReply must NOT overwrite promoOptOutErrorMessage or retry opt-out
+                viewModel.onSendReply()
+                assertEquals(0, sentPayloads.size)
+                assertNotNull(viewModel.uiState.value.mmsStatusMessage)
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+
+                // Retrying opt-out via dedicated bridge callback succeeds even without SMS role and preserves composer
+                failingDao.failUpsert = false
+                viewModel.uiState.value.actionBridge
+                    ?.onRetryPromoOptOutPersistence
+                    ?.invoke()
+                assertEquals(0, sentPayloads.size)
+                assertEquals(PromoOptOutMode.LOCAL_PROMO_MUTE, store.getOptOut("56161")?.mode)
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                assertEquals("Unsent private draft", viewModel.replyDraftState.value.draft)
+                assertEquals("Private subject", viewModel.replyDraftState.value.subject)
+                assertEquals(1, viewModel.uiState.value.pendingAttachments.size)
+
+                // Undo failure without SMS role also retries cleanly without touching draft
+                failingDao.failDelete = true
+                viewModel.undoPromoOptOut()
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                failingDao.failDelete = false
+                viewModel.uiState.value.actionBridge
+                    ?.onRetryPromoOptOutPersistence
+                    ?.invoke()
+                assertNull(store.getOptOut("56161"))
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                assertEquals("Unsent private draft", viewModel.replyDraftState.value.draft)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun promoOptOutError_onSendReplyDispatchesDraftOnlyAndDismissOrSwitchClearsPendingRetry() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val sentPayloads = mutableListOf<Pair<String, String>>()
+            try {
+                val failingDao = FailingAppMetadataDao(db.appMetadataDao())
+                val store = PromoOptOutStore(failingDao)
+                val viewModel =
+                    createPromoTestViewModel(
+                        context = context,
+                        db = db,
+                        failingDao = failingDao,
+                        sentPayloads = sentPayloads,
+                        roleController = FakeSmsRoleController(context.packageName, roleHeld = true),
+                    )
+                viewModel.bindConversation(senderAddress = "56161", threadId = 42L)
+                failingDao.failUpsert = true
+                viewModel.confirmLocalPromoMute()
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+
+                // Composer Send dispatches draft and does NOT trigger opt-out persistence retry
+                failingDao.failUpsert = false
+                viewModel.onReplyDraftChanged("Hello promo")
+                viewModel.onSendReply()
+                assertEquals(listOf("56161" to "Hello promo"), sentPayloads)
+                assertNull(store.getOptOut("56161"))
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+
+                // Dismissing opt-out error clears retry state and banner without modifying new draft
+                viewModel.onReplyDraftChanged("Keep this draft")
+                viewModel.onDismissPromoOptOutError()
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                assertFalse(viewModel.retryPendingPromoOptOutPersistence())
+                assertEquals("Keep this draft", viewModel.replyDraftState.value.draft)
+
+                // Switching conversations clears pending retry and error banner
+                failingDao.failUpsert = true
+                viewModel.confirmLocalPromoMute()
+                assertNotNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                viewModel.bindConversation(senderAddress = "56162", threadId = 43L)
+                assertNull(viewModel.uiState.value.promoOptOutErrorMessage)
+                assertFalse(viewModel.retryPendingPromoOptOutPersistence())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun conversationMoveRuleScreen_promoOptOutErrorBanner_rendersDedicatedRetryAndDismissButtons() {
+        var retryClicks = 0
+        var dismissClicks = 0
+        var sendReplyClicks = 0
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("56161"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                promoOptOutErrorMessage = "Couldn't save local promotional mute. Tap Retry to try again.",
+                actionBridge =
+                    ConversationActionBridge(
+                        onToggleMuteChat = {},
+                        onSelectNotificationMode = {},
+                        onSnoozeChat = {},
+                        onClearChatSnooze = {},
+                        onScheduleRemindMe = { _, _ -> },
+                        onReportNotSpam = {},
+                        onEmptySpam = {},
+                        onSetCustomScheduleEpochMillis = {},
+                        onEditScheduledMessage = { _, _, _ -> },
+                        onSendScheduledMessageNow = {},
+                        onCancelScheduledMessage = {},
+                        onSelectChatThemeColor = {},
+                        onRetryPromoOptOutPersistence = { retryClicks += 1 },
+                        onDismissPromoOptOutError = { dismissClicks += 1 },
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = state,
+                    onSendReply = { sendReplyClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_promo_opt_out_error_banner").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_promo_opt_out_retry_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag("conversation_promo_opt_out_dismiss_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, retryClicks)
+        assertEquals(1, dismissClicks)
+        assertEquals(0, sendReplyClicks)
+    }
+
+    private fun createPromoTestViewModel(
+        context: Context,
+        db: PrivateSmsDatabase,
+        failingDao: FailingAppMetadataDao,
+        sentPayloads: MutableList<Pair<String, String>>,
+        roleController: FakeSmsRoleController,
+    ): LiveConversationViewModel {
+        val initialRecord =
+            ThreadSmsRecord(
+                providerId = 901L,
+                threadId = 42L,
+                address = "56161",
+                body = "Mega sale! Reply STOP to unsubscribe.",
+                timestampEpochMs = 1_766_000_000_000L,
+                smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                subId = 1,
+                isRead = true,
+            )
+        return LiveConversationViewModel(
+            scopedInboxRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined),
+            offlinePassbookRepository = OfflinePassbookRepository(db.passbookDao()),
+            telephonyThreadRepository = FakeInMemoryTelephonyThreadRepository(listOf(initialRecord), resolvedThreadId = 42L),
+            outboundSmsCustodyHandler = createCustodyHandler(context, sentPayloads),
+            smsRoleController = roleController,
+            mmsAttachmentUriLoader = FakeAttachmentUriLoader(),
+            appMetadataDao = failingDao,
+            starredMessageDao = db.starredMessageDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+    }
+
+    private class FakeAttachmentUriLoader : MmsAttachmentUriLoader {
+        override fun inspectUri(uri: Uri): DraftMmsAttachment =
+            DraftMmsAttachment(
+                uri = uri.toString(),
+                contentType = "image/jpeg",
+                displayName = "attachment.jpg",
+                sizeBytes = 1024L,
+            )
+
+        override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+            MmsAttachmentInput(
+                contentType = "image/jpeg",
+                filename = "attachment.jpg",
+                bytes = byteArrayOf(1, 2, 3),
+            )
+    }
 
     private fun createCustodyHandler(
         context: Context,
@@ -349,12 +577,13 @@ class WaveN1076PromoOptOutUxAndErrorTest {
 
     private class FakeSmsRoleController(
         override val packageName: String,
+        private val roleHeld: Boolean = true,
     ) : SmsRoleController {
         override val sdkInt: Int = 34
 
         override fun isSmsRoleAvailable(): Boolean = true
 
-        override fun isSmsRoleHeld(): Boolean = true
+        override fun isSmsRoleHeld(): Boolean = roleHeld
 
         override fun isNotificationsPermissionGranted(): Boolean = true
 
