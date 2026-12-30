@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Autorenew
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.MedicalServices
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Pets
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material.icons.outlined.School
@@ -243,7 +243,7 @@ object PassbookCategoryVisualPalette {
     val iconOptions: List<PassbookCategoryIconOption> =
         listOf(
             PassbookCategoryIconOption("restaurant", "Dining", Icons.Outlined.Restaurant),
-            PassbookCategoryIconOption("receipt_long", "Bills", Icons.Outlined.ReceiptLong),
+            PassbookCategoryIconOption("receipt_long", "Bills", Icons.AutoMirrored.Outlined.ReceiptLong),
             PassbookCategoryIconOption("shopping_bag", "Shopping", Icons.Outlined.ShoppingBag),
             PassbookCategoryIconOption("flight", "Travel", Icons.Outlined.Flight),
             PassbookCategoryIconOption("autorenew", "Subscriptions", Icons.Outlined.Autorenew),
