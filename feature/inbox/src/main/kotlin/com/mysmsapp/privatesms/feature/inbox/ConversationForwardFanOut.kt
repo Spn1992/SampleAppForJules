@@ -17,9 +17,15 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 const val MAX_MULTI_FORWARD_CHATS = 10
+internal const val DEFAULT_MULTI_FORWARD_CONCURRENCY = 4
 
 data class ForwardFanOutResult(
     val totalCount: Int,
@@ -28,6 +34,26 @@ data class ForwardFanOutResult(
     val blockedByVaultCount: Int = 0,
     val abortedErrorMessage: String? = null,
 )
+
+private sealed interface PreparedForwardTarget {
+    data object VaultBlocked : PreparedForwardTarget
+
+    data object EmptyRecipients : PreparedForwardTarget
+
+    data class Sms(
+        val recipient: String,
+    ) : PreparedForwardTarget
+
+    data class Mms(
+        val recipients: List<String>,
+    ) : PreparedForwardTarget
+}
+
+private enum class TargetDispatchOutcome {
+    SENT,
+    FAILED,
+    BLOCKED_BY_VAULT,
+}
 
 internal object ConversationForwardFanOutDispatcher {
     @Suppress("LongParameterList", "ReturnCount")
@@ -45,6 +71,7 @@ internal object ConversationForwardFanOutDispatcher {
         vaultedThreadLookupDao: VaultedThreadLookupDao? = null,
         appMetadataDao: AppMetadataDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        maxConcurrentTargets: Int = DEFAULT_MULTI_FORWARD_CONCURRENCY,
     ): ForwardFanOutResult {
         if (targets.isEmpty() || (body.isBlank() && attachmentUris.isEmpty())) {
             return ForwardFanOutResult(totalCount = 0, sentCount = 0, failedCount = 0)
@@ -92,6 +119,7 @@ internal object ConversationForwardFanOutDispatcher {
             mmsTransportCoordinator = mmsTransportCoordinator,
             isGroupMmsCarrierSupported = isGroupMmsCarrierSupported,
             ioDispatcher = ioDispatcher,
+            maxConcurrentTargets = maxConcurrentTargets,
         )
     }
 
@@ -107,36 +135,51 @@ internal object ConversationForwardFanOutDispatcher {
         mmsTransportCoordinator: MmsTransportCoordinator?,
         isGroupMmsCarrierSupported: suspend (Int) -> Boolean,
         ioDispatcher: CoroutineDispatcher,
+        maxConcurrentTargets: Int,
     ): ForwardFanOutResult {
-        var sentCount = 0
-        var failedCount = 0
-        var blockedByVaultCount = 0
-
-        for (target in targets) {
-            if (isTargetVaultBlocked(target, vaultSnapshot)) {
-                blockedByVaultCount += 1
-                failedCount += 1
-                continue
-            }
-            val failureReason =
-                dispatchSingleTarget(
+        val preparedTargets =
+            targets.map { target ->
+                prepareTarget(
                     target = target,
-                    body = body,
                     resolvedAttachments = resolvedAttachments,
-                    subId = subId,
-                    effectiveSubId = effectiveSubId,
-                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
-                    mmsTransportCoordinator = mmsTransportCoordinator,
-                    isGroupMmsCarrierSupported = isGroupMmsCarrierSupported,
-                    ioDispatcher = ioDispatcher,
+                    vaultSnapshot = vaultSnapshot,
                 )
-            if (failureReason == null) {
-                sentCount += 1
-            } else {
-                failedCount += 1
             }
-        }
+        val needsGroupMmsCheck =
+            mmsTransportCoordinator != null &&
+                preparedTargets.any { it is PreparedForwardTarget.Mms && it.recipients.size > 1 }
+        val groupMmsSupported =
+            if (needsGroupMmsCheck) {
+                isGroupMmsCarrierSupported(effectiveSubId)
+            } else {
+                true
+            }
 
+        val semaphore = Semaphore(maxConcurrentTargets.coerceAtLeast(1))
+        val outcomes =
+            coroutineScope {
+                preparedTargets
+                    .map { prepared ->
+                        async {
+                            dispatchPreparedTarget(
+                                prepared = prepared,
+                                body = body,
+                                resolvedAttachments = resolvedAttachments,
+                                subId = subId,
+                                effectiveSubId = effectiveSubId,
+                                outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                                mmsTransportCoordinator = mmsTransportCoordinator,
+                                groupMmsSupported = groupMmsSupported,
+                                semaphore = semaphore,
+                                ioDispatcher = ioDispatcher,
+                            )
+                        }
+                    }.awaitAll()
+            }
+
+        val sentCount = outcomes.count { it == TargetDispatchOutcome.SENT }
+        val blockedByVaultCount = outcomes.count { it == TargetDispatchOutcome.BLOCKED_BY_VAULT }
+        val failedCount = outcomes.size - sentCount
         return ForwardFanOutResult(
             totalCount = targets.size,
             sentCount = sentCount,
@@ -145,18 +188,14 @@ internal object ConversationForwardFanOutDispatcher {
         )
     }
 
-    @Suppress("LongParameterList")
-    private suspend fun dispatchSingleTarget(
+    private fun prepareTarget(
         target: ForwardRecentChatItem,
-        body: String,
         resolvedAttachments: List<MmsAttachmentInput>,
-        subId: Int,
-        effectiveSubId: Int,
-        outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
-        mmsTransportCoordinator: MmsTransportCoordinator?,
-        isGroupMmsCarrierSupported: suspend (Int) -> Boolean,
-        ioDispatcher: CoroutineDispatcher,
-    ): String? {
+        vaultSnapshot: VaultMembershipSnapshot,
+    ): PreparedForwardTarget {
+        if (isTargetVaultBlocked(target, vaultSnapshot)) {
+            return PreparedForwardTarget.VaultBlocked
+        }
         val recipients =
             target.recipientAddresses
                 .asSequence()
@@ -164,28 +203,63 @@ internal object ConversationForwardFanOutDispatcher {
                 .filter(String::isNotEmpty)
                 .distinct()
                 .toList()
-        if (recipients.isEmpty()) return "empty_recipients"
+        if (recipients.isEmpty()) return PreparedForwardTarget.EmptyRecipients
         val useMms = target.isGroup || recipients.size > 1 || resolvedAttachments.isNotEmpty()
         return if (useMms) {
-            dispatchSingleMmsTarget(
-                recipients = recipients,
-                body = body,
-                attachments = resolvedAttachments,
-                effectiveSubId = effectiveSubId,
-                mmsTransportCoordinator = mmsTransportCoordinator,
-                isGroupMmsCarrierSupported = isGroupMmsCarrierSupported,
-                ioDispatcher = ioDispatcher,
-            )
+            PreparedForwardTarget.Mms(recipients)
         } else {
-            dispatchSingleSmsTarget(
-                recipient = recipients.first(),
-                body = body,
-                subId = subId,
-                outboundSmsCustodyHandler = outboundSmsCustodyHandler,
-                ioDispatcher = ioDispatcher,
-            )
+            PreparedForwardTarget.Sms(recipients.first())
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun dispatchPreparedTarget(
+        prepared: PreparedForwardTarget,
+        body: String,
+        resolvedAttachments: List<MmsAttachmentInput>,
+        subId: Int,
+        effectiveSubId: Int,
+        outboundSmsCustodyHandler: OutboundSmsCustodyHandler,
+        mmsTransportCoordinator: MmsTransportCoordinator?,
+        groupMmsSupported: Boolean,
+        semaphore: Semaphore,
+        ioDispatcher: CoroutineDispatcher,
+    ): TargetDispatchOutcome =
+        when (prepared) {
+            PreparedForwardTarget.VaultBlocked -> TargetDispatchOutcome.BLOCKED_BY_VAULT
+            PreparedForwardTarget.EmptyRecipients -> TargetDispatchOutcome.FAILED
+            is PreparedForwardTarget.Sms -> {
+                val failureReason =
+                    semaphore.withPermit {
+                        dispatchSingleSmsTarget(
+                            recipient = prepared.recipient,
+                            body = body,
+                            subId = subId,
+                            outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                            ioDispatcher = ioDispatcher,
+                        )
+                    }
+                if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
+            }
+            is PreparedForwardTarget.Mms -> {
+                if (mmsTransportCoordinator == null || (prepared.recipients.size > 1 && !groupMmsSupported)) {
+                    TargetDispatchOutcome.FAILED
+                } else {
+                    val failureReason =
+                        semaphore.withPermit {
+                            dispatchSingleMmsTarget(
+                                recipients = prepared.recipients,
+                                body = body,
+                                attachments = resolvedAttachments,
+                                effectiveSubId = effectiveSubId,
+                                mmsTransportCoordinator = mmsTransportCoordinator,
+                                ioDispatcher = ioDispatcher,
+                            )
+                        }
+                    if (failureReason == null) TargetDispatchOutcome.SENT else TargetDispatchOutcome.FAILED
+                }
+            }
+        }
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun dispatchSingleSmsTarget(
@@ -216,21 +290,16 @@ internal object ConversationForwardFanOutDispatcher {
             "sms_failed"
         }
 
-    @Suppress("LongParameterList", "TooGenericExceptionCaught", "ReturnCount")
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
     private suspend fun dispatchSingleMmsTarget(
         recipients: List<String>,
         body: String,
         attachments: List<MmsAttachmentInput>,
         effectiveSubId: Int,
-        mmsTransportCoordinator: MmsTransportCoordinator?,
-        isGroupMmsCarrierSupported: suspend (Int) -> Boolean,
+        mmsTransportCoordinator: MmsTransportCoordinator,
         ioDispatcher: CoroutineDispatcher,
-    ): String? {
-        if (mmsTransportCoordinator == null) return "mms_unavailable"
-        if (recipients.size > 1 && !isGroupMmsCarrierSupported(effectiveSubId)) {
-            return "group_mms_unsupported"
-        }
-        return try {
+    ): String? =
+        try {
             val result =
                 withContext(ioDispatcher) {
                     mmsTransportCoordinator.sendMultimediaMessageSuspend(
@@ -252,7 +321,6 @@ internal object ConversationForwardFanOutDispatcher {
         } catch (_: Throwable) {
             "mms_failed"
         }
-    }
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun loadForwardAttachmentsStrict(
