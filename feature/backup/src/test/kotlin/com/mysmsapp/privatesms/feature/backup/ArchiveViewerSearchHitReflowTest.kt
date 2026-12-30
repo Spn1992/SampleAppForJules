@@ -61,7 +61,6 @@ class ArchiveViewerSearchHitReflowTest {
                     onLoadMoreConversations = {},
                     onLoadMoreSearchHits = {},
                     onOpenConversation = onOpenConversation,
-                    onBackToConversations = {},
                     onLoadMoreMessages = {},
                     onRestoreConversation = {},
                     onRequestUnlockVault = {},

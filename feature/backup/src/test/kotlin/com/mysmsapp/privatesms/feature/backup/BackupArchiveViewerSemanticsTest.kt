@@ -428,7 +428,6 @@ private fun renderViewer(
                 onLoadMoreConversations = {},
                 onLoadMoreSearchHits = {},
                 onOpenConversation = onOpenConversation,
-                onBackToConversations = {},
                 onLoadMoreMessages = {},
                 onRestoreConversation = {},
                 onRequestUnlockVault = onRequestUnlockVault,
