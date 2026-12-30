@@ -1428,27 +1428,37 @@ class ScopedInboxRepository(
         val likePattern = if (useSqlLike) buildEscapedLikeContainsPattern(trimmed) else ""
         var afterSmsId = ""
         while (true) {
-            val rows =
-                if (useSqlLike) {
+            val rows: List<SmsMessageMetaEntity>
+            val reachedEnd: Boolean
+            if (useSqlLike) {
+                rows =
                     boundedDao.getPassbookSmsMatchingBodyPage(
                         likePattern = likePattern,
                         afterSmsId = afterSmsId,
                         limit = REMATERIALIZATION_BATCH_SIZE,
                     )
-                } else {
-                    val idPage = passbookDao.getSmsIdsPage(afterSmsId, REMATERIALIZATION_BATCH_SIZE)
-                    if (idPage.isEmpty()) emptyList() else passbookDao.getSmsByIds(idPage)
+                if (rows.isNotEmpty()) {
+                    afterSmsId = rows.last().smsId
                 }
-            if (rows.isEmpty()) break
-            afterSmsId = rows.last().smsId
-            val matchedBatch =
-                rows.mapNotNull { row ->
-                    val sms = row.toIncomingSms()
-                    if (specMatcher.findFirstMatch(sms.body) != null) sms else null
+                reachedEnd = rows.size < REMATERIALIZATION_BATCH_SIZE
+            } else {
+                val idPage = passbookDao.getSmsIdsPage(afterSmsId, REMATERIALIZATION_BATCH_SIZE)
+                if (idPage.isNotEmpty()) {
+                    afterSmsId = idPage.last()
                 }
-            rematerializeBatch(matchedBatch, filter = null, state = state)
+                rows = if (idPage.isEmpty()) emptyList() else passbookDao.getSmsByIds(idPage)
+                reachedEnd = idPage.size < REMATERIALIZATION_BATCH_SIZE
+            }
+            if (rows.isNotEmpty()) {
+                val matchedBatch =
+                    rows.mapNotNull { row ->
+                        val sms = row.toIncomingSms()
+                        if (specMatcher.findFirstMatch(sms.body) != null) sms else null
+                    }
+                rematerializeBatch(matchedBatch, filter = null, state = state)
+            }
             yield()
-            if (rows.size < REMATERIALIZATION_BATCH_SIZE) break
+            if (reachedEnd) break
         }
     }
 

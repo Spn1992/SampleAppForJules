@@ -4498,6 +4498,91 @@ class LiveConversationViewModel(
             ioDispatcher = ioDispatcher,
         )
 
+    fun forwardPayloadToChats(
+        targets: List<ForwardRecentChatItem>,
+        body: String,
+        attachmentUris: List<String>,
+        isPrivateVaultLocked: Boolean = true,
+        onCompleted: ((ForwardFanOutResult) -> Unit)? = null,
+    ) {
+        if (targets.isEmpty() || (body.isBlank() && attachmentUris.isEmpty())) return
+        if (smsRoleController?.isSmsRoleHeld() == false) {
+            _uiState.update {
+                it.copy(
+                    isSmsRoleHeld = false,
+                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.defaultSmsRoleRequired()),
+                )
+            }
+            return
+        }
+        val subId =
+            _uiState.value.selectedSubscriptionId
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: activeSimProvider.getDefaultSmsSubscriptionId()
+        viewModelScope.launch {
+            val result =
+                ConversationForwardFanOutDispatcher.dispatch(
+                    targets = targets,
+                    body = body,
+                    attachmentUris = attachmentUris,
+                    subId = subId,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    mmsTransportCoordinator = mmsTransportCoordinator,
+                    mmsAttachmentUriLoader = mmsAttachmentUriLoader,
+                    isGroupMmsCarrierSupported = { effectiveSubId ->
+                        withContext(ioDispatcher) {
+                            effectiveSendModeCoordinator.resolveCarrierConfig(effectiveSubId).groupMmsEnabled
+                        }
+                    },
+                    vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) },
+                    ioDispatcher = ioDispatcher,
+                )
+            val feedbackMessage = formatForwardFanOutFeedback(result)
+            if (feedbackMessage != null) {
+                _uiState.update { it.copy(actionFeedbackMessage = feedbackMessage) }
+            }
+            val currentThreadId = boundThreadId
+            val currentSender = boundSenderAddress?.trim().orEmpty()
+            val touchedCurrentThread =
+                targets.any { target ->
+                    (currentThreadId > 0L && target.threadId == currentThreadId) ||
+                        (currentSender.isNotEmpty() && target.recipientAddresses.any { it.equals(currentSender, ignoreCase = true) })
+                }
+            if (touchedCurrentThread && currentSender.isNotEmpty()) {
+                refreshThreadFromTelephony(currentSender, currentThreadId)
+            }
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
+            onCompleted?.invoke(result)
+        }
+    }
+
+    private fun formatForwardFanOutFeedback(result: ForwardFanOutResult): String? {
+        if (result.totalCount <= 0) return null
+        result.abortedErrorMessage?.let { return it }
+        return when {
+            result.failedCount == 0 ->
+                appContext?.resources?.getQuantityString(
+                    R.plurals.inbox_forward_summary_all_sent,
+                    result.totalCount,
+                    result.sentCount,
+                    result.totalCount,
+                ) ?: "Forwarded to ${result.sentCount} of ${result.totalCount} chats"
+            result.sentCount > 0 ->
+                appContext?.getString(
+                    R.string.inbox_forward_summary_partial,
+                    result.sentCount,
+                    result.failedCount,
+                ) ?: "${result.sentCount} sent, ${result.failedCount} failed"
+            else ->
+                appContext?.resources?.getQuantityString(
+                    R.plurals.inbox_forward_summary_all_failed,
+                    result.failedCount,
+                    result.failedCount,
+                ) ?: "Failed to forward to ${result.failedCount} chats"
+        }
+    }
+
     fun onAddAttachments(uris: List<Uri>) {
         val distinctUris = uris.distinctBy { it.toString() }
         if (distinctUris.isEmpty()) return

@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.settings
 
 import android.telephony.SubscriptionManager
@@ -34,6 +36,8 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -151,6 +155,7 @@ fun PrivateVaultConversationScreen(
     onOpenMessageDetails: (MessageMetaRecord) -> Unit,
     onNavigateBack: () -> Unit,
     onUserInteraction: () -> Unit = {},
+    onDeleteFailedMessage: ((Long) -> Unit)? = null,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)? = null,
     onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
     onDecodeVaultImage: (suspend (EncryptedAttachmentMetadata, Int) -> DecodedVaultBitmap?)? = null,
@@ -182,7 +187,12 @@ fun PrivateVaultConversationScreen(
     val fallbackDraftTextState = rememberUpdatedState(draftText)
     val effectiveDraftTextState = draftTextState ?: fallbackDraftTextState
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
     val latestOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
+    val effectiveOnDeleteFailedMessage =
+        onDeleteFailedMessage
+            ?: onMoveSelectedMessagesToTrash?.let { onTrash -> { id: Long -> onTrash(listOf(id)) } }
+    val latestOnDeleteFailedMessage by rememberUpdatedState(effectiveOnDeleteFailedMessage)
     val latestOnOpenMessageDetails by rememberUpdatedState(onOpenMessageDetails)
     val latestOnCopySelectedText by rememberUpdatedState(onCopySelectedText)
     val locale = LocalLocale.current.platformLocale
@@ -795,11 +805,35 @@ fun PrivateVaultConversationScreen(
                                     val item = entry.item
                                     val messageMetaId = item.meta.messageMetaId
                                     val latestItemMeta by rememberUpdatedState(item.meta)
+                                    val latestItemBodyText by rememberUpdatedState(item.bodyText)
                                     val onRetryItem =
                                         remember(messageMetaId) {
                                             {
                                                 latestOnUserInteraction()
                                                 latestOnRetryFailedMessage(messageMetaId)
+                                            }
+                                        }
+                                    val onEditItemInComposer =
+                                        remember(messageMetaId) {
+                                            {
+                                                latestOnUserInteraction()
+                                                val mergedDraft =
+                                                    mergeRestoredVaultDraft(
+                                                        currentDraft = effectiveDraftTextState.value,
+                                                        restoredBody = latestItemBodyText,
+                                                    )
+                                                latestOnDraftChange(mergedDraft)
+                                            }
+                                        }
+                                    val onDeleteFailedItem: (() -> Unit)? =
+                                        remember(messageMetaId, effectiveOnDeleteFailedMessage != null) {
+                                            if (effectiveOnDeleteFailedMessage != null) {
+                                                {
+                                                    latestOnUserInteraction()
+                                                    latestOnDeleteFailedMessage?.invoke(messageMetaId)
+                                                }
+                                            } else {
+                                                null
                                             }
                                         }
                                     val onOpenItemDetails =
@@ -828,6 +862,8 @@ fun PrivateVaultConversationScreen(
                                         onEnterMultiSelect = onEnterItemMultiSelect,
                                         onToggleSelect = onToggleItemSelect,
                                         onRetryFailedMessage = onRetryItem,
+                                        onEditFailedInComposer = onEditItemInComposer,
+                                        onDeleteFailedMessage = onDeleteFailedItem,
                                         onOpenMessageDetails = onOpenItemDetails,
                                         onUserInteraction = latestOnUserInteraction,
                                         onOpenPhotoPreview = onOpenPhotoPreview,
@@ -1018,6 +1054,8 @@ private fun PrivateVaultConversationBubble(
     onEnterMultiSelect: () -> Unit = {},
     onToggleSelect: () -> Unit = {},
     onRetryFailedMessage: () -> Unit,
+    onEditFailedInComposer: () -> Unit = {},
+    onDeleteFailedMessage: (() -> Unit)? = null,
     onOpenMessageDetails: () -> Unit,
     onUserInteraction: () -> Unit,
     onOpenPhotoPreview: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
@@ -1413,11 +1451,76 @@ private fun PrivateVaultConversationBubble(
                                     },
                             )
                         }
+                    } else if (!canRetry && !isMultiSelectMode) {
+                        val editContentDescription =
+                            stringResource(
+                                R.string.private_vault_msg_edit_in_composer_cd_format,
+                                senderLabel,
+                                formattedTime,
+                            )
+                        val deleteContentDescription =
+                            stringResource(
+                                R.string.private_vault_msg_delete_failed_cd_format,
+                                senderLabel,
+                                formattedTime,
+                            )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("vault_failed_recovery_actions_${item.meta.messageMetaId}"),
+                        ) {
+                            TextButton(
+                                onClick = onEditFailedInComposer,
+                                enabled = item.bodyText.isNotBlank(),
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .semantics { contentDescription = editContentDescription }
+                                        .testTag("vault_edit_in_composer_btn_${item.meta.messageMetaId}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = stringResource(R.string.private_vault_msg_edit_in_composer_cta))
+                            }
+                            if (onDeleteFailedMessage != null) {
+                                TextButton(
+                                    onClick = onDeleteFailedMessage,
+                                    modifier =
+                                        Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .semantics { contentDescription = deleteContentDescription }
+                                            .testTag("vault_delete_failed_btn_${item.meta.messageMetaId}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(text = stringResource(R.string.private_vault_msg_delete_failed_cta))
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+internal fun mergeRestoredVaultDraft(
+    currentDraft: String,
+    restoredBody: String,
+): String {
+    val cleanedRestored = restoredBody.trim()
+    if (cleanedRestored.isEmpty()) return currentDraft
+    if (currentDraft.isBlank()) return cleanedRestored
+    if (currentDraft.trim() == cleanedRestored) return currentDraft
+    return "$currentDraft\n$cleanedRestored"
 }
 
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")

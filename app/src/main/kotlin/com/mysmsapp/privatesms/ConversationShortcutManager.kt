@@ -26,6 +26,13 @@ internal data class ConversationShortcutCandidate(
     val timestampEpochMs: Long,
 )
 
+internal enum class PinConversationShortcutResult {
+    PINNED,
+    UNSUPPORTED_LAUNCHER,
+    SUPPRESSED,
+    INELIGIBLE,
+}
+
 /**
  * Manages Android dynamic and pinned launcher conversation shortcuts via [ShortcutManagerCompat]
  * without any new permissions or dependencies.
@@ -162,6 +169,66 @@ internal object ConversationShortcutManager {
         return synced
     }
 
+    fun canRequestPinShortcut(context: Context): Boolean =
+        runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(context) }
+            .getOrDefault(false)
+
+    @Suppress("LongParameterList", "ReturnCount")
+    fun requestPinConversationShortcut(
+        context: Context,
+        threadId: Long,
+        senderAddress: String,
+        displayTitle: String,
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean = false,
+        isVaultOwnedThread: Boolean = false,
+        vaultedThreadIds: Set<Long> = emptySet(),
+        vaultedNormalizedAddresses: Set<String> = emptySet(),
+        trashedThreadIds: Set<Long> = emptySet(),
+        isBlocked: Boolean = false,
+    ): PinConversationShortcutResult {
+        if (areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)) {
+            return PinConversationShortcutResult.SUPPRESSED
+        }
+        val trimmedSender = senderAddress.trim()
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+        val isThreadIneligible =
+            isVaultOwnedThread ||
+                trimmedSender.isEmpty() ||
+                isBlocked ||
+                (threadId > 0L && (threadId in vaultedThreadIds || threadId in trashedThreadIds)) ||
+                (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses)
+        if (isThreadIneligible) {
+            return PinConversationShortcutResult.INELIGIBLE
+        }
+        val shortcutId =
+            shortcutIdForConversation(threadId, trimmedSender)
+                ?: return PinConversationShortcutResult.INELIGIBLE
+        if (!canRequestPinShortcut(context)) {
+            return PinConversationShortcutResult.UNSUPPORTED_LAUNCHER
+        }
+        val candidate =
+            ConversationShortcutCandidate(
+                shortcutId = shortcutId,
+                threadId = threadId,
+                senderAddress = trimmedSender,
+                displayTitle = displayTitle.trim().ifBlank { trimmedSender },
+                isPinned = false,
+                timestampEpochMs = 0L,
+            )
+        val shortcutInfo = buildShortcutInfo(context = context, candidate = candidate, rank = 0)
+        val requested =
+            runCatching {
+                ShortcutManagerCompat.requestPinShortcut(context, shortcutInfo, null)
+            }.getOrDefault(false)
+        return if (requested) {
+            PinConversationShortcutResult.PINNED
+        } else {
+            PinConversationShortcutResult.UNSUPPORTED_LAUNCHER
+        }
+    }
+
     /**
      * Revokes long-lived `conv_*` Bubble shortcuts and disables pinned `chat_*` / `conv_*`
      * launcher shortcuts for hidden (vaulted or trashed) conversations using a neutral locked
@@ -261,35 +328,40 @@ internal object ConversationShortcutManager {
             ShortcutManagerCompat.removeAllDynamicShortcuts(context)
         }
     }
+}
 
-    private fun isEligibleForShortcut(
-        thread: InboxThreadSummary,
-        vaultedThreadIds: Set<Long>,
-        vaultedNormalizedAddresses: Set<String>,
-        trashedThreadIds: Set<Long>,
-        isBlocked: (InboxThreadSummary) -> Boolean,
-    ): Boolean {
-        if (thread.threadId > 0L && thread.threadId in vaultedThreadIds) return false
-        if (thread.threadId > 0L && thread.threadId in trashedThreadIds) return false
-        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress)
-        if (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses) return false
-        return !isBlocked(thread)
-    }
+private fun isEligibleForShortcut(
+    thread: InboxThreadSummary,
+    vaultedThreadIds: Set<Long>,
+    vaultedNormalizedAddresses: Set<String>,
+    trashedThreadIds: Set<Long>,
+    isBlocked: (InboxThreadSummary) -> Boolean,
+): Boolean {
+    if (thread.threadId > 0L && thread.threadId in vaultedThreadIds) return false
+    if (thread.threadId > 0L && thread.threadId in trashedThreadIds) return false
+    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress)
+    if (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses) return false
+    return !isBlocked(thread)
+}
 
-    private fun buildShortcutInfo(
-        context: Context,
-        candidate: ConversationShortcutCandidate,
-        rank: Int,
-    ): ShortcutInfoCompat {
-        val intent = buildConversationShortcutIntent(context, candidate.threadId, candidate.senderAddress)
-        val icon = IconCompat.createWithResource(context, android.R.drawable.sym_action_chat)
-        return ShortcutInfoCompat
-            .Builder(context, candidate.shortcutId)
-            .setShortLabel(candidate.displayTitle)
-            .setLongLabel(candidate.displayTitle)
-            .setIcon(icon)
-            .setRank(rank)
-            .setIntent(intent)
-            .build()
-    }
+private fun buildShortcutInfo(
+    context: Context,
+    candidate: ConversationShortcutCandidate,
+    rank: Int,
+): ShortcutInfoCompat {
+    val intent =
+        ConversationShortcutManager.buildConversationShortcutIntent(
+            context,
+            candidate.threadId,
+            candidate.senderAddress,
+        )
+    val icon = IconCompat.createWithResource(context, android.R.drawable.sym_action_chat)
+    return ShortcutInfoCompat
+        .Builder(context, candidate.shortcutId)
+        .setShortLabel(candidate.displayTitle)
+        .setLongLabel(candidate.displayTitle)
+        .setIcon(icon)
+        .setRank(rank)
+        .setIntent(intent)
+        .build()
 }

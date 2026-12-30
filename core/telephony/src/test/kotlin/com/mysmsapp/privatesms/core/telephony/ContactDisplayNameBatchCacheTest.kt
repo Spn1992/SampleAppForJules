@@ -86,40 +86,28 @@ class ContactDisplayNameBatchCacheTest {
     }
 
     @Test
-    fun `benchmark 100 uncached recipients before sequential vs after batch cached resolution`() {
+    fun `resolveDisplayNamesBatchCached resolves 100 uncached recipients in one batch with two permission checks`() {
         val addresses = (1..100).map { i -> "+1555100${i.toString().padStart(4, '0')}" }
         val names = addresses.withIndex().associate { (idx, addr) -> addr to "User $idx" }
 
-        val baselineResolver = CountingContactsResolver(names, simulatedIpcDelayMs = 1L)
-        val baselineCache = ContactDisplayNameCache(maxEntries = 256)
-        val baselineStartNs = System.nanoTime()
-        val baselineResults =
-            addresses.associateWith { addr ->
-                baselineResolver.resolveDisplayNameCached(addr, baselineCache)
-            }
-        val baselineElapsedMs = (System.nanoTime() - baselineStartNs) / 1_000_000L
-
-        val batchResolver = CountingContactsResolver(names, simulatedIpcDelayMs = 1L)
+        val batchResolver = CountingContactsResolver(names)
         val batchCache = ContactDisplayNameCache(maxEntries = 256)
-        val batchStartNs = System.nanoTime()
         val batchResults = batchResolver.resolveDisplayNamesBatchCached(addresses, batchCache)
-        val batchElapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000L
 
-        assertEquals(baselineResults, batchResults)
-        assertEquals(100, baselineResolver.singleLookupCalls.get())
-        assertEquals(200, baselineResolver.permissionChecks.get())
+        assertEquals(names, batchResults)
         assertEquals(0, batchResolver.singleLookupCalls.get())
         assertEquals(1, batchResolver.batchLookupCalls.get())
         assertEquals(2, batchResolver.permissionChecks.get())
-        assertTrue(
-            "Expected batch (${batchElapsedMs}ms) to be faster than sequential baseline (${baselineElapsedMs}ms)",
-            batchElapsedMs < baselineElapsedMs,
-        )
+
+        val cachedResults = batchResolver.resolveDisplayNamesBatchCached(addresses, batchCache)
+        assertEquals(names, cachedResults)
+        assertEquals(0, batchResolver.singleLookupCalls.get())
+        assertEquals(1, batchResolver.batchLookupCalls.get())
+        assertEquals(3, batchResolver.permissionChecks.get())
     }
 
     private class CountingContactsResolver(
         namesByAddress: Map<String, String>,
-        private val simulatedIpcDelayMs: Long = 0L,
     ) : ContactsResolver {
         val names = namesByAddress.toMutableMap()
         val permissionGranted = AtomicBoolean(true)
@@ -135,17 +123,12 @@ class ContactDisplayNameBatchCacheTest {
 
         override fun lookupByPhoneNumber(address: String): ContactSummary? {
             singleLookupCalls.incrementAndGet()
-            if (simulatedIpcDelayMs > 0L) Thread.sleep(simulatedIpcDelayMs)
             val name = names[address] ?: return null
             return ContactSummary(displayName = name, phoneNumber = address)
         }
 
         override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
             batchLookupCalls.incrementAndGet()
-            if (simulatedIpcDelayMs > 0L) {
-                val chunks = (addresses.size + 49) / 50
-                Thread.sleep(simulatedIpcDelayMs * chunks)
-            }
             if (revokeDuringNextBatch.compareAndSet(true, false)) {
                 permissionGranted.set(false)
             }

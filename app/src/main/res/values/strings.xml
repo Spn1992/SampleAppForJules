@@ -443,4 +443,9 @@
     <string name="launcher_alias_calculator_label">Calculator</string>
     <string name="launcher_alias_notes_label">Notes</string>
     <string name="launcher_alias_weather_label">Weather</string>
+
+    <!-- Home screen conversation shortcut pinning feedback -->
+    <string name="conversation_shortcut_pinned_feedback">Added to home screen</string>
+    <string name="conversation_shortcut_unsupported_feedback">Home screen shortcuts aren\'t supported by your launcher</string>
+    <string name="conversation_shortcut_ineligible_feedback">Can\'t pin this conversation to the home screen</string>
 </resources>

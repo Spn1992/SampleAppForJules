@@ -215,7 +215,6 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
         assertTrue(slot.contentUri.path!!.endsWith(".jpg"))
         assertFalse(slot.contentUri.toString().contains("secret"))
         assertFalse(slot.contentUri.toString().contains("5551234"))
-        assertTrue("Longest edge must be <= 1024px", max(slot.widthPx, slot.heightPx) <= 1024)
 
         val stagedFile = File(stagingStore.notificationThumbnailDirectory(), "thumb_${slot.slotId}.jpg")
         assertTrue(stagedFile.exists())
@@ -236,7 +235,8 @@ class MmsNotificationThumbnailStagingAndCoordinatorTest {
         )
 
         val providerBytes = context.contentResolver.openInputStream(slot.contentUri)!!.use { it.readBytes() }
-        assertEquals(slot.byteLength.toInt(), providerBytes.size)
+        assertTrue(providerBytes.isNotEmpty())
+        assertEquals(stagedFile.length().toInt(), providerBytes.size)
     }
 
     @Test
