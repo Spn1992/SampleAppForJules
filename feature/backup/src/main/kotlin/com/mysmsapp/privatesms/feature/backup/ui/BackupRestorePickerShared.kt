@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -20,10 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -32,6 +36,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +60,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -71,6 +80,10 @@ internal data class BackupRestorePickerTags(
     val archiveListTag: String,
     val continueBtnTag: String,
     val secondaryActionBtnTag: String,
+    val archiveRowTagPrefix: String,
+    val archiveDeleteBtnTagPrefix: String,
+    val deleteConfirmDialogTag: String,
+    val deleteConfirmBtnTag: String,
     val viewBackupBtnTag: String? = null,
 )
 
@@ -84,6 +97,9 @@ internal data class BackupRestorePickerCopy(
     val continueLabel: String,
     val refreshLabel: String,
     val secondaryActionLabel: String,
+    @StringRes val deleteButtonContentDescriptionRes: Int,
+    val deleteDialogTitle: String,
+    @StringRes val deleteDialogBodyRes: Int,
     val viewBackupLabel: String? = null,
 )
 
@@ -116,7 +132,109 @@ internal fun copySensitiveTextToClipboard(
     }
 
 @Composable
-internal fun BackupRestorePickerSheetShell(
+@Suppress("LongParameterList")
+internal fun <T> BackupRestorePickerBottomSheet(
+    tags: BackupRestorePickerTags,
+    copy: BackupRestorePickerCopy,
+    archives: List<T>,
+    archiveKey: (T) -> String,
+    archiveName: (T) -> String,
+    formatMetadata: (T) -> String,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onContinueWithArchive: (T) -> Unit,
+    onRetry: () -> Unit,
+    onSecondaryAction: () -> Unit,
+    archiveTestTagKey: (T) -> String = archiveKey,
+    onDeleteArchive: ((T) -> Unit)? = null,
+    onViewArchive: ((T) -> Unit)? = null,
+) {
+    var selectedKey by remember(archives) {
+        mutableStateOf(archives.firstOrNull()?.let(archiveKey))
+    }
+    var pendingDeleteArchive by remember { mutableStateOf<T?>(null) }
+    val selectedArchive = archives.firstOrNull { archiveKey(it) == selectedKey } ?: archives.firstOrNull()
+
+    BackupRestorePickerSheetShell(
+        tags = tags,
+        copy = copy,
+        isLoading = isLoading,
+        errorMessage = errorMessage,
+        isEmpty = archives.isEmpty(),
+        canContinue = !isLoading && selectedArchive != null,
+        onDismiss = onDismiss,
+        onRetry = onRetry,
+        onContinue = {
+            if (selectedArchive != null) {
+                onContinueWithArchive(selectedArchive)
+            }
+        },
+        onSecondaryAction = onSecondaryAction,
+        onViewBackup =
+            onViewArchive?.let { callback ->
+                {
+                    if (selectedArchive != null) {
+                        callback(selectedArchive)
+                    }
+                }
+            },
+    ) {
+        archives.forEachIndexed { index, archive ->
+            val key = archiveKey(archive)
+            val name = archiveName(archive)
+            val tagKey = archiveTestTagKey(archive)
+            BackupRestoreArchiveRow(
+                archiveName = name,
+                metadata = formatMetadata(archive),
+                isLatest = index == 0,
+                selected = key == selectedArchive?.let(archiveKey),
+                rowTestTag = "${tags.archiveRowTagPrefix}$tagKey",
+                onClick = { selectedKey = key },
+                trailingContent =
+                    if (onDeleteArchive != null) {
+                        {
+                            IconButton(
+                                onClick = { pendingDeleteArchive = archive },
+                                modifier =
+                                    Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("${tags.archiveDeleteBtnTagPrefix}$tagKey"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(copy.deleteButtonContentDescriptionRes, name),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+            )
+        }
+    }
+
+    val archiveToDelete = pendingDeleteArchive
+    if (archiveToDelete != null && onDeleteArchive != null) {
+        DestructiveActionConfirmDialog(
+            title = copy.deleteDialogTitle,
+            impactSummary = stringResource(copy.deleteDialogBodyRes, archiveName(archiveToDelete)),
+            confirmLabel = stringResource(R.string.backup_delete),
+            cancelLabel = stringResource(R.string.backup_cancel),
+            onConfirm = {
+                pendingDeleteArchive = null
+                onDeleteArchive(archiveToDelete)
+            },
+            onDismiss = { pendingDeleteArchive = null },
+            dialogTestTag = tags.deleteConfirmDialogTag,
+            confirmTestTag = tags.deleteConfirmBtnTag,
+        )
+    }
+}
+
+@Composable
+private fun BackupRestorePickerSheetShell(
     tags: BackupRestorePickerTags,
     copy: BackupRestorePickerCopy,
     isLoading: Boolean,
@@ -145,7 +263,18 @@ internal fun BackupRestorePickerSheetShell(
                     .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            BackupRestorePickerHeader(title = copy.title, subtitle = copy.subtitle)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionHeader(
+                    title = copy.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = copy.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             when {
                 isLoading ->
@@ -196,25 +325,6 @@ internal fun BackupRestorePickerSheetShell(
                 onSecondaryAction = onSecondaryAction,
             )
         }
-    }
-}
-
-@Composable
-private fun BackupRestorePickerHeader(
-    title: String,
-    subtitle: String,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        SectionHeader(
-            title = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
