@@ -839,6 +839,7 @@ fun ConversationMoveRuleScreen(
     onThreadArchived: ((ToggleThreadArchiveResult.Archived) -> Unit)? = null,
     onAddToHomeScreen: (() -> Unit)? = null,
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
+    scheduleNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -2925,6 +2926,7 @@ fun ConversationMoveRuleScreen(
                 onSelectScheduleRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule,
                 onSelectScheduleRecurrenceEndEpochMillis = resolvedOnSelectScheduleRecurrenceEndEpochMillis,
                 onSelectScheduleRecurrenceMaxOccurrences = resolvedOnSelectScheduleRecurrenceMaxOccurrences,
+                nowEpochMillis = scheduleNowProvider(),
             )
         } else {
             ConversationModalSheetOverlay(
@@ -4451,6 +4453,7 @@ private fun ConversationScheduleSheetOverlay(
     onSelectScheduleRecurrenceRule: ((String?) -> Unit)?,
     onSelectScheduleRecurrenceEndEpochMillis: ((Long?) -> Unit)?,
     onSelectScheduleRecurrenceMaxOccurrences: ((Int?) -> Unit)?,
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     val activeScheduleDraft =
         replyDraftStateFlow
@@ -4498,7 +4501,10 @@ private fun ConversationScheduleSheetOverlay(
             } else {
                 val baseline =
                     state.customScheduledEpochMillis
-                        ?: ScheduleSendTimeCalculator.computePresetEpochMillis(ScheduleSendPreset.CUSTOM)
+                        ?: ScheduleSendTimeCalculator.computePresetEpochMillis(
+                            ScheduleSendPreset.CUSTOM,
+                            nowEpochMillis = nowEpochMillis,
+                        )
                 val minuteDelta = ((epochMillis - baseline) / 60_000L)
                 onAdjustCustomSchedule(0L, minuteDelta)
             }
@@ -4512,6 +4518,7 @@ private fun ConversationScheduleSheetOverlay(
         onSelectRecurrenceEndEpochMillis = onSelectScheduleRecurrenceEndEpochMillis ?: {},
         selectedRecurrenceMaxOccurrences = state.selectedScheduleRecurrenceMaxOccurrences,
         onSelectRecurrenceMaxOccurrences = onSelectScheduleRecurrenceMaxOccurrences ?: {},
+        nowEpochMillis = nowEpochMillis,
     )
 }
 
