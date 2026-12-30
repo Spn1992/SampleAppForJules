@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -130,6 +132,10 @@ class GroupMmsConversationTest {
         assertEquals(
             listOf("+14155550101", "+14155550102", "+14155550103"),
             state.groupParticipants.map { it.address },
+        )
+        assertEquals(
+            listOf("lookup-alex", "lookup-maya", null),
+            state.groupParticipants.map { it.contactLookupKey },
         )
         assertEquals("Alex, Maya +2", state.headerDisplayTitle)
         assertEquals("4 people · Group MMS · Tap for details", state.headerDisplaySubtitle)
@@ -516,7 +522,213 @@ class GroupMmsConversationTest {
         composeRule.onNodeWithTag("conversation_action_feedback_banner").assertIsDisplayed()
     }
 
-    private fun buildSampleGroupMessages() =
+    @Test
+    fun `Group participant row action menu supports Call View and Add Contact while self row stays non-clickable`() {
+        val sampleState = buildSampleGroupUiStateWithLookupKeys()
+        val calledNumbers = mutableListOf<String>()
+        val openedContacts = mutableListOf<Pair<String, String?>>()
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = sampleState,
+                        onCallSender = { calledNumbers += it },
+                        onOpenOrAddContact = { number, key -> openedContacts += number to key },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_3").assertHasNoClickAction()
+        composeRule.onNodeWithTag("group_participant_action_menu_3").assertDoesNotExist()
+
+        // Saved contact row shows Call and View contact
+        composeRule.onNodeWithTag("group_participant_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_action_menu_0").assertIsDisplayed()
+        composeRule.onNodeWithText("View contact").assertIsDisplayed()
+        composeRule.onNodeWithTag("group_participant_menu_call_0").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550101"), calledNumbers)
+        composeRule.onNodeWithTag("group_participants_bottom_sheet").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_contact_0").performClick()
+        composeRule.waitForIdle()
+
+        // Unsaved participant row shows Add to contacts
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Add to contacts").assertIsDisplayed()
+        composeRule.onNodeWithTag("group_participant_menu_contact_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550101" to "lookup-alex", "+14155550102" to null), openedContacts)
+    }
+
+    @Test
+    fun `Group participant action menu supports Copy number and Message while keeping trailing message button`() {
+        val sampleState = buildSampleGroupUiStateWithLookupKeys()
+        val messagedAddresses = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = sampleState,
+                        onMessageParticipant = { messagedAddresses += it.address },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Copy number copies to clipboard and displays feedback banner
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_copy_0").performClick()
+        composeRule.waitForIdle()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals(
+            "+14155550101",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        composeRule.onNodeWithText("Phone number copied").assertIsDisplayed()
+
+        // Message action from menu invokes onMessageParticipant
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_message_0").performClick()
+        composeRule.waitForIdle()
+
+        // Trailing 1:1 message shortcut button continues to work directly
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_message_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550101", "+14155550102"), messagedAddresses)
+    }
+
+    @Test
+    fun `Group participant call routes through safety dialog on spam thread and hides phone actions for non-phone address`() {
+        val baseState = buildSampleGroupUiStateWithLookupKeys()
+        val spamState =
+            baseState.copy(
+                isSpamThread = true,
+                groupParticipants =
+                    baseState.groupParticipants +
+                        GroupParticipantUiModel(address = "VK-BANK", displayName = "Bank Alert"),
+            )
+        val calledNumbers = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = spamState,
+                        onCallSender = { calledNumbers += it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Non-phone sender hides Call and View/Add Contact in menu
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_message_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("group_participant_menu_copy_3").assertIsDisplayed()
+        composeRule.onNodeWithTag("group_participant_menu_call_3").assertDoesNotExist()
+        composeRule.onNodeWithTag("group_participant_menu_contact_3").assertDoesNotExist()
+
+        // Dismiss menu by choosing Copy, then test Call on phone participant in spam thread
+        composeRule.onNodeWithTag("group_participant_menu_copy_3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_group_avatar_badge").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("group_participant_menu_call_0").performClick()
+        composeRule.waitForIdle()
+        assertTrue(calledNumbers.isEmpty())
+        composeRule.onNodeWithText("Check phone number before dialing").assertIsDisplayed()
+        composeRule.onNodeWithText("Open in dialer").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("+14155550101"), calledNumbers)
+    }
+
+    private fun buildSampleGroupUiStateWithLookupKeys(): ConversationMoveUiState =
+        GroupMmsTestFakes.buildSampleGroupUiStateWithLookupKeys(scopedInboxRepository)
+
+    private fun buildSampleGroupUiState(): ConversationMoveUiState = GroupMmsTestFakes.buildSampleGroupUiState(scopedInboxRepository)
+
+    private fun createGroupTestViewModel(
+        mmsCoordinator: RecordingGroupMmsCoordinator,
+        smsGateway: RecordingSmsGateway,
+        groupMmsEnabled: Boolean,
+    ): LiveConversationViewModel =
+        LiveConversationViewModel(
+            scopedInboxRepository = scopedInboxRepository,
+            offlinePassbookRepository = offlinePassbookRepository,
+            telephonyThreadRepository = GroupMmsTestFakes.createThreadRepository(),
+            outboundSmsCustodyHandler =
+                OutboundSmsCustodyHandler(
+                    context,
+                    smsGateway,
+                    GroupMmsTestFakes.createNoOpNotifications(),
+                    GroupMmsTestFakes.createNoOpSorter(),
+                ),
+            activeSimProvider = GroupMmsTestFakes.createSimProvider(),
+            contactsResolver = GroupMmsTestFakes.createContactsResolver(),
+            mmsTransportCoordinator = mmsCoordinator,
+            mmsAttachmentUriLoader = GroupMmsTestFakes.createAttachmentLoader(),
+            mmsCarrierConfigResolver = GroupMmsTestFakes.createCarrierResolver(groupMmsEnabled),
+            mmsAttachmentPreparer = MmsAttachmentPreparer(),
+            ioDispatcher = Dispatchers.Unconfined,
+        )
+}
+
+private object GroupMmsTestFakes {
+    fun buildSampleGroupUiStateWithLookupKeys(scopedInboxRepository: ScopedInboxRepository): ConversationMoveUiState =
+        buildSampleGroupUiState(scopedInboxRepository).copy(
+            groupParticipants =
+                listOf(
+                    GroupParticipantUiModel(
+                        address = "+14155550101",
+                        displayName = "Alex Morgan",
+                        contactLookupKey = "lookup-alex",
+                    ),
+                    GroupParticipantUiModel(
+                        address = "+14155550102",
+                        displayName = "Maya Patel",
+                        contactLookupKey = null,
+                    ),
+                    GroupParticipantUiModel(
+                        address = "+14155550103",
+                        displayName = "Sam Chen",
+                        contactLookupKey = null,
+                    ),
+                ),
+        )
+
+    private fun buildSampleGroupMessages(scopedInboxRepository: ScopedInboxRepository) =
         runBlocking {
             scopedInboxRepository.evaluateAndPersistBatch(
                 listOf(
@@ -545,11 +757,11 @@ class GroupMmsConversationTest {
             )
         }
 
-    private fun buildSampleGroupUiState(): ConversationMoveUiState =
+    fun buildSampleGroupUiState(scopedInboxRepository: ScopedInboxRepository): ConversationMoveUiState =
         ConversationMoveUiState(
             threadHeader = TraiHeaderParser.parse("+14155550101"),
             dateLabel = "Today",
-            messages = buildSampleGroupMessages(),
+            messages = buildSampleGroupMessages(scopedInboxRepository),
             selectedMessageId = "mms:1",
             activeSheetMode = ActiveSheetMode.NONE,
             outboundMetaByMessageId =
@@ -591,233 +803,229 @@ class GroupMmsConversationTest {
             hasReadPhoneStatePermission = true,
         )
 
-    private fun createGroupTestViewModel(
-        mmsCoordinator: RecordingGroupMmsCoordinator,
-        smsGateway: RecordingSmsGateway,
-        groupMmsEnabled: Boolean,
-    ): LiveConversationViewModel {
-        val fakeRepo =
-            object : TelephonyThreadRepository {
-                override suspend fun loadMessagesForThread(
-                    threadId: Long,
-                    fallbackAddress: String?,
-                ): List<ThreadSmsRecord> =
-                    listOf(
-                        ThreadSmsRecord(
-                            providerId = 1L,
-                            threadId = 55L,
-                            address = "+14155550101",
-                            body = "Dinner at 7?",
-                            timestampEpochMs = 1_730_000_100_000L,
-                            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                            subId = 1,
-                            isRead = true,
-                            isMms = true,
-                            mmsDownloadState = MmsDownloadState.DOWNLOADED,
-                            participantAddresses =
-                                listOf("+14155550101", "+14155550102", "+14155550103", "+14155550199"),
-                        ),
-                    )
+    fun createThreadRepository(): TelephonyThreadRepository =
+        object : TelephonyThreadRepository {
+            override suspend fun loadMessagesForThread(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): List<ThreadSmsRecord> =
+                listOf(
+                    ThreadSmsRecord(
+                        providerId = 1L,
+                        threadId = 55L,
+                        address = "+14155550101",
+                        body = "Dinner at 7?",
+                        timestampEpochMs = 1_730_000_100_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                        isMms = true,
+                        mmsDownloadState = MmsDownloadState.DOWNLOADED,
+                        participantAddresses =
+                            listOf("+14155550101", "+14155550102", "+14155550103", "+14155550199"),
+                    ),
+                )
 
-                override suspend fun loadThreadParticipants(threadId: Long): List<String> =
-                    listOf("+14155550101", "+14155550102", "+14155550103", "+14155550199")
+            override suspend fun loadThreadParticipants(threadId: Long): List<String> =
+                listOf("+14155550101", "+14155550102", "+14155550103", "+14155550199")
 
-                override suspend fun resolveThreadId(address: String): Long = 55L
+            override suspend fun resolveThreadId(address: String): Long = 55L
 
-                override suspend fun markThreadAsRead(
-                    threadId: Long,
-                    fallbackAddress: String?,
-                ): Int = 0
-            }
-        val fakeSimProvider =
-            object : ActiveSimProvider {
-                override fun hasReadPhoneStatePermission(): Boolean = true
-
-                override fun getActiveSims(): List<ActiveSimSlot> =
-                    listOf(
-                        ActiveSimSlot(
-                            subscriptionId = 1,
-                            simSlotIndex = 0,
-                            displayName = "SIM 1",
-                            carrierName = "Carrier",
-                            isDefaultSms = true,
-                            phoneNumber = "+14155550199",
-                        ),
-                    )
-
-                override fun getDefaultSmsSubscriptionId(): Int = 1
-            }
-        val fakeContacts =
-            object : ContactsResolver {
-                override fun hasReadContactsPermission(): Boolean = true
-
-                override fun lookupByPhoneNumber(address: String): ContactSummary? =
-                    when (ActiveSimProvider.normalizePhoneKey(address)) {
-                        "4155550101" -> ContactSummary(displayName = "Alex Morgan", phoneNumber = "+14155550101")
-                        "4155550102" -> ContactSummary(displayName = "Maya Patel", phoneNumber = "+14155550102")
-                        "4155550103" -> ContactSummary(displayName = "Sam Chen", phoneNumber = "+14155550103")
-                        else -> null
-                    }
-
-                override fun searchContacts(
-                    query: String,
-                    limit: Int,
-                ): List<ContactSummary> = emptyList()
-
-                override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
-            }
-        val fakeCarrierResolver =
-            object : MmsCarrierConfigResolver {
-                override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
-                    MmsCarrierConfig(
-                        subscriptionId = subscriptionId,
-                        groupMmsEnabled = groupMmsEnabled,
-                        maxMessageSizeBytes = 307_200,
-                    )
-            }
-        val fakeAttachmentLoader =
-            object : MmsAttachmentUriLoader {
-                override fun inspectUri(uri: Uri): DraftMmsAttachment =
-                    DraftMmsAttachment(
-                        uri = uri.toString(),
-                        contentType = "image/jpeg",
-                        displayName = "photo.jpg",
-                        sizeBytes = 12_000L,
-                    )
-
-                override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
-                    MmsAttachmentInput(
-                        contentType = "image/jpeg",
-                        bytes = ByteArray(1024) { 1 },
-                        filename = "photo.jpg",
-                    )
-            }
-        val noOpNotifications =
-            object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
-                override fun ensureChannelsRegistered() = Unit
-
-                override fun notifyIncomingSms(
-                    messageUri: Uri?,
-                    sender: String,
-                    body: String,
-                    subId: Int,
-                    threadId: Long?,
-                ) = Unit
-
-                override fun notifyIncomingMms(
-                    mmsUri: Uri?,
-                    sender: String?,
-                    subject: String?,
-                    retryableDownloadPending: Boolean,
-                    subId: Int,
-                    threadId: Long?,
-                ) = Unit
-
-                override fun notifyFailedMessage(
-                    messageUri: Uri?,
-                    recipient: String,
-                ) = Unit
-            }
-        val noOpSorter =
-            object : com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter {
-                override val sortingState: kotlinx.coroutines.flow.StateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState> =
-                    MutableStateFlow(
-                        com.mysmsapp.privatesms.core.model.InboxSortingState
-                            .UpToDate(0),
-                    )
-
-                override fun syncAuthorizationState() = Unit
-
-                override fun startInitialSortIfAuthorized() = Unit
-            }
-
-        return LiveConversationViewModel(
-            scopedInboxRepository = scopedInboxRepository,
-            offlinePassbookRepository = offlinePassbookRepository,
-            telephonyThreadRepository = fakeRepo,
-            outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, smsGateway, noOpNotifications, noOpSorter),
-            activeSimProvider = fakeSimProvider,
-            contactsResolver = fakeContacts,
-            mmsTransportCoordinator = mmsCoordinator,
-            mmsAttachmentUriLoader = fakeAttachmentLoader,
-            mmsCarrierConfigResolver = fakeCarrierResolver,
-            mmsAttachmentPreparer = MmsAttachmentPreparer(),
-            ioDispatcher = Dispatchers.Unconfined,
-        )
-    }
-
-    private class RecordingSmsGateway : SmsTransportGateway {
-        var sentSmsCount: Int = 0
-
-        override fun sendTextSms(
-            subId: Int,
-            destinationAddress: String,
-            body: String,
-            sentIntent: android.app.PendingIntent?,
-        ) {
-            sentSmsCount += 1
+            override suspend fun markThreadAsRead(
+                threadId: Long,
+                fallbackAddress: String?,
+            ): Int = 0
         }
 
-        override fun downloadMultimediaMessage(
-            subId: Int,
-            contentLocation: String,
-            destinationContentUri: Uri,
-            downloadedIntent: android.app.PendingIntent?,
-        ) = Unit
-    }
+    fun createSimProvider(): ActiveSimProvider =
+        object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
 
-    private class RecordingGroupMmsCoordinator(
-        private val forcedResult: MmsSubmissionResult? = null,
-    ) : MmsTransportCoordinator {
-        val sentRequests = mutableListOf<OutboundMmsRequest>()
-        override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+            override fun getActiveSims(): List<ActiveSimSlot> =
+                listOf(
+                    ActiveSimSlot(
+                        subscriptionId = 1,
+                        simSlotIndex = 0,
+                        displayName = "SIM 1",
+                        carrierName = "Carrier",
+                        isDefaultSms = true,
+                        phoneNumber = "+14155550199",
+                    ),
+                )
 
-        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
-            sentRequests += request
-            return forcedResult
-                ?: MmsSubmissionResult.InFlight(
-                    transferId = "tx-group-${sentRequests.size}",
-                    mmsId = 900L + sentRequests.size,
-                    stagedContentUri = Uri.parse("content://mms/staged/${sentRequests.size}"),
-                    slotId = "slot-${sentRequests.size}",
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+
+    fun createContactsResolver(): ContactsResolver =
+        object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = true
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary? =
+                when (ActiveSimProvider.normalizePhoneKey(address)) {
+                    "4155550101" ->
+                        ContactSummary(
+                            displayName = "Alex Morgan",
+                            phoneNumber = "+14155550101",
+                            lookupKey = "lookup-alex",
+                        )
+                    "4155550102" ->
+                        ContactSummary(
+                            displayName = "Maya Patel",
+                            phoneNumber = "+14155550102",
+                            lookupKey = "lookup-maya",
+                        )
+                    "4155550103" -> ContactSummary(displayName = "Sam Chen", phoneNumber = "+14155550103")
+                    else -> null
+                }
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> = emptyList()
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        }
+
+    fun createCarrierResolver(groupMmsEnabled: Boolean): MmsCarrierConfigResolver =
+        object : MmsCarrierConfigResolver {
+            override fun resolveForSubscription(subscriptionId: Int): MmsCarrierConfig =
+                MmsCarrierConfig(
+                    subscriptionId = subscriptionId,
+                    groupMmsEnabled = groupMmsEnabled,
+                    maxMessageSizeBytes = 307_200,
                 )
         }
 
-        override fun handleInboundWapPush(
-            rawPduBytes: ByteArray,
-            subscriptionId: Int,
-            autoDownload: Boolean,
-        ): InboundWapPushOutcome = error("Not used in test")
+    fun createAttachmentLoader(): MmsAttachmentUriLoader =
+        object : MmsAttachmentUriLoader {
+            override fun inspectUri(uri: Uri): DraftMmsAttachment =
+                DraftMmsAttachment(
+                    uri = uri.toString(),
+                    contentType = "image/jpeg",
+                    displayName = "photo.jpg",
+                    sizeBytes = 12_000L,
+                )
 
-        override fun retryDownloadNotification(
-            notificationMmsId: Long,
-            contentLocation: String,
-            transactionId: String,
-            subscriptionId: Int,
-        ): MmsSubmissionResult =
-            MmsSubmissionResult.InFlight(
-                transferId = "tx-dl-$notificationMmsId",
-                mmsId = notificationMmsId,
-                stagedContentUri = Uri.parse("content://mms/staged/dl"),
-                slotId = "slot-dl",
-            )
+            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+                MmsAttachmentInput(
+                    contentType = "image/jpeg",
+                    bytes = ByteArray(1024) { 1 },
+                    filename = "photo.jpg",
+                )
+        }
 
-        override fun retryFailedOutboundMms(
-            mmsId: Long,
-            subscriptionIdOverride: Int?,
-        ): MmsSubmissionResult =
-            MmsSubmissionResult.InFlight(
-                transferId = "tx-retry-$mmsId",
-                mmsId = mmsId,
-                stagedContentUri = Uri.parse("content://mms/staged/retry"),
-                slotId = "slot-retry",
-            )
+    fun createNoOpNotifications(): com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher =
+        object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
+            override fun ensureChannelsRegistered() = Unit
 
-        override fun onPendingIntentResult(
-            transferId: String,
-            resultCode: Int,
-            responseData: ByteArray?,
-            httpStatusCode: Int,
-        ) = Unit
+            override fun notifyIncomingSms(
+                messageUri: Uri?,
+                sender: String,
+                body: String,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
+
+            override fun notifyIncomingMms(
+                mmsUri: Uri?,
+                sender: String?,
+                subject: String?,
+                retryableDownloadPending: Boolean,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
+
+            override fun notifyFailedMessage(
+                messageUri: Uri?,
+                recipient: String,
+            ) = Unit
+        }
+
+    fun createNoOpSorter(): com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter =
+        object : com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter {
+            override val sortingState: kotlinx.coroutines.flow.StateFlow<com.mysmsapp.privatesms.core.model.InboxSortingState> =
+                MutableStateFlow(
+                    com.mysmsapp.privatesms.core.model.InboxSortingState
+                        .UpToDate(0),
+                )
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+        }
+}
+
+private class RecordingSmsGateway : SmsTransportGateway {
+    var sentSmsCount: Int = 0
+
+    override fun sendTextSms(
+        subId: Int,
+        destinationAddress: String,
+        body: String,
+        sentIntent: android.app.PendingIntent?,
+    ) {
+        sentSmsCount += 1
     }
+
+    override fun downloadMultimediaMessage(
+        subId: Int,
+        contentLocation: String,
+        destinationContentUri: Uri,
+        downloadedIntent: android.app.PendingIntent?,
+    ) = Unit
+}
+
+private class RecordingGroupMmsCoordinator(
+    private val forcedResult: MmsSubmissionResult? = null,
+) : MmsTransportCoordinator {
+    val sentRequests = mutableListOf<OutboundMmsRequest>()
+    override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
+
+    override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+        sentRequests += request
+        return forcedResult
+            ?: MmsSubmissionResult.InFlight(
+                transferId = "tx-group-${sentRequests.size}",
+                mmsId = 900L + sentRequests.size,
+                stagedContentUri = Uri.parse("content://mms/staged/${sentRequests.size}"),
+                slotId = "slot-${sentRequests.size}",
+            )
+    }
+
+    override fun handleInboundWapPush(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int,
+        autoDownload: Boolean,
+    ): InboundWapPushOutcome = error("Not used in test")
+
+    override fun retryDownloadNotification(
+        notificationMmsId: Long,
+        contentLocation: String,
+        transactionId: String,
+        subscriptionId: Int,
+    ): MmsSubmissionResult =
+        MmsSubmissionResult.InFlight(
+            transferId = "tx-dl-$notificationMmsId",
+            mmsId = notificationMmsId,
+            stagedContentUri = Uri.parse("content://mms/staged/dl"),
+            slotId = "slot-dl",
+        )
+
+    override fun retryFailedOutboundMms(
+        mmsId: Long,
+        subscriptionIdOverride: Int?,
+    ): MmsSubmissionResult =
+        MmsSubmissionResult.InFlight(
+            transferId = "tx-retry-$mmsId",
+            mmsId = mmsId,
+            stagedContentUri = Uri.parse("content://mms/staged/retry"),
+            slotId = "slot-retry",
+        )
+
+    override fun onPendingIntentResult(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+    ) = Unit
 }
