@@ -1267,7 +1267,14 @@ internal fun PassbookBudgetEditorDialog(
                 state = amountState,
                 label = stringResource(R.string.passbook_budget_dialog_amount_label),
                 placeholder = stringResource(R.string.passbook_budget_dialog_amount_placeholder),
-                privacyHint = stringResource(R.string.passbook_budget_privacy_preserved_hint),
+                privacyHint =
+                    stringResource(
+                        if (amountState.pendingMaskedPaise != null) {
+                            R.string.passbook_budget_privacy_autofill_hint
+                        } else {
+                            R.string.passbook_budget_privacy_preserved_hint
+                        },
+                    ),
                 revealContentDescription = stringResource(R.string.passbook_budget_privacy_reveal_cd),
                 hideContentDescription = stringResource(R.string.passbook_budget_privacy_hide_cd),
                 errorMessage =
@@ -1294,7 +1301,7 @@ internal fun PassbookBudgetEditorDialog(
                     hideBalances = hideBalances,
                     onApplyPaise = { paise ->
                         lockMerchantBaselineIfNeeded()
-                        amountState.onValueChange(PassbookBudgetCalculator.formatPaiseForInput(paise))
+                        amountState.applySuggestedPaise(paise)
                         showAmountError = false
                         autoFillStatusPaise = paise
                         autoFillAnnouncementNonce += 1
