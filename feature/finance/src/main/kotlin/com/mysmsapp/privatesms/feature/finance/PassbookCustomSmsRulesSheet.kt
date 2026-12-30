@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -51,10 +52,16 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.formatCustomSmsRuleValidationError
+import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionDirectionLabel
+import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionStateLabel
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
@@ -66,6 +73,7 @@ import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.intelligence.extractors.CustomSmsSenderMatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -109,6 +117,7 @@ internal fun PassbookCustomSmsRulesSheetHost(
         onDeleteRule = callbacks.onDeleteRule,
         onRefreshDiagnostics = callbacks.onRefreshDiagnostics,
         onDismiss = onDismiss,
+        isLoadingDiagnostics = state.isLoadingCustomSmsDiagnostics,
     )
 }
 
@@ -125,9 +134,12 @@ internal object PassbookCustomSmsRulesTestTags {
     const val DEBIT_KEYWORDS_INPUT = "custom_sms_rules_debit_keywords_input"
     const val CREDIT_KEYWORDS_INPUT = "custom_sms_rules_credit_keywords_input"
     const val CURRENCY_TOKENS_INPUT = "custom_sms_rules_currency_tokens_input"
+    const val SAMPLE_BODY_INPUT = "custom_sms_rules_sample_body_input"
     const val BUILDER_ERROR = "custom_sms_rules_builder_error"
     const val LIVE_PREVIEW_CARD = "custom_sms_rules_live_preview_card"
     const val SAVE_RULE_BUTTON = "custom_sms_rules_save_button"
+    const val SAVE_FEEDBACK = "custom_sms_rules_save_feedback"
+    const val DIAGNOSTICS_LOADING = "custom_sms_rules_diagnostics_loading"
     const val CANCEL_BUILDER_BUTTON = "custom_sms_rules_cancel_button"
     const val SAVED_EMPTY = "custom_sms_rules_saved_empty"
     const val TESTER_SENDER_INPUT = "custom_sms_rules_tester_sender_input"
@@ -157,6 +169,8 @@ internal object PassbookCustomSmsRulesTestTags {
     fun savedRuleDelete(ruleId: String): String = "custom_sms_rules_saved_delete_$ruleId"
 
     fun recentSmsChip(smsId: String): String = "custom_sms_rules_recent_sms_$smsId"
+
+    fun builderSampleSmsChip(smsId: String): String = "custom_sms_rules_builder_sample_$smsId"
 }
 
 internal enum class CustomSmsRulesSheetTab {
@@ -195,6 +209,8 @@ internal fun hasUnsavedCustomSmsRuleChanges(
     isBuilderOpen: Boolean,
     draft: CustomSmsRuleDraftState,
     existingRule: CustomSmsParserRule?,
+    initialSampleSender: String = existingRule?.senderPattern.orEmpty(),
+    initialSampleBody: String = "",
 ): Boolean {
     if (!isBuilderOpen) return false
     val baseline =
@@ -209,11 +225,58 @@ internal fun hasUnsavedCustomSmsRuleChanges(
                 currencyTokens = existingRule.customCurrencyTokens.joinToString(", "),
                 amountTokenIndex = existingRule.amountTokenIndex,
                 accountKind = existingRule.accountKind,
-                sampleSender = existingRule.senderPattern,
-                sampleBody = "",
+                sampleSender = initialSampleSender,
+                sampleBody = initialSampleBody,
             )
         }
     return draft.normalizedForComparison() != baseline.normalizedForComparison()
+}
+
+internal fun findMatchingSampleSmsCandidates(
+    senderPattern: String,
+    matchMode: CustomSmsSenderMatchMode,
+    recentLocalSms: List<PassbookSmsRecord>,
+    uncapturedSenders: List<UncapturedSenderGroup>,
+    limit: Int = 5,
+): List<PassbookSmsRecord> {
+    val cleanedPattern = senderPattern.trim()
+    if (cleanedPattern.isEmpty()) return emptyList()
+    val combined =
+        buildList {
+            addAll(recentLocalSms)
+            uncapturedSenders.forEach { add(it.sampleSms) }
+        }
+    val seenKeys = LinkedHashSet<String>()
+    val matches = mutableListOf<PassbookSmsRecord>()
+    for (sms in combined) {
+        if (sms.body.isBlank()) continue
+        val principalCode = extractTraiPrincipalCode(sms.senderAddress)
+        val senderMatches =
+            CustomSmsSenderMatcher.matches(
+                pattern = cleanedPattern,
+                mode = matchMode,
+                rawSender = sms.senderAddress,
+                principalCode = principalCode,
+            )
+        if (senderMatches && seenKeys.add("${sms.senderAddress}\u0000${sms.body.trim()}")) {
+            matches.add(sms)
+            if (matches.size >= limit) break
+        }
+    }
+    return matches
+}
+
+private fun extractTraiPrincipalCode(rawSender: String): String {
+    val cleaned = rawSender.trim().uppercase(Locale.ENGLISH)
+    val len = cleaned.length
+    val hasPrefix = len >= 6 && cleaned[0] in 'A'..'Z' && cleaned[1] in 'A'..'Z' && cleaned[2] == '-'
+    if (!hasPrefix) return cleaned
+    val last = cleaned[len - 1]
+    val hasSuffix = len >= 8 && cleaned[len - 2] == '-' && (last == 'P' || last == 'S' || last == 'T' || last == 'G')
+    val principalEnd = if (hasSuffix) len - 2 else len
+    if (principalEnd - 3 !in 3..10) return cleaned
+    val principal = cleaned.substring(3, principalEnd)
+    return if (principal.all { it in 'A'..'Z' || it in '0'..'9' }) principal else cleaned
 }
 
 private sealed interface CustomSmsRulePendingDiscardAction {
@@ -245,6 +308,7 @@ internal fun PassbookCustomSmsRulesSheet(
     onRefreshDiagnostics: () -> Unit,
     onDismiss: () -> Unit,
     initialTab: CustomSmsRulesSheetTab = CustomSmsRulesSheetTab.UNCAPTURED,
+    isLoadingDiagnostics: Boolean = false,
 ) {
     FlagSecureScreenEffect(enabled = true)
 
@@ -264,9 +328,13 @@ internal fun PassbookCustomSmsRulesSheet(
     var draftAccountKind by remember { mutableStateOf<AccountKind?>(null) }
     var draftSampleSender by remember { mutableStateOf("") }
     var draftSampleBody by remember { mutableStateOf("") }
+    var initialEditSampleSender by remember { mutableStateOf("") }
+    var initialEditSampleBody by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<CustomSmsParserRuleValidationError?>(null) }
+    var saveFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var pendingDeleteRule by remember { mutableStateOf<CustomSmsParserRule?>(null) }
     var pendingDiscardAction by remember { mutableStateOf<CustomSmsRulePendingDiscardAction?>(null) }
+    val savedFeedbackText = stringResource(R.string.passbook_custom_sms_rules_saved_feedback)
 
     var testerSender by remember { mutableStateOf("") }
     var testerBody by remember { mutableStateOf("") }
@@ -310,7 +378,19 @@ internal fun PassbookCustomSmsRulesSheet(
                     sampleBody = draftSampleBody,
                 ),
             existingRule = existingEditingRule,
+            initialSampleSender = initialEditSampleSender,
+            initialSampleBody = initialEditSampleBody,
         )
+
+    val matchingBuilderSampleSms =
+        remember(draftSenderPattern, draftMatchMode, recentLocalSms, uncapturedSenders) {
+            findMatchingSampleSmsCandidates(
+                senderPattern = draftSenderPattern,
+                matchMode = draftMatchMode,
+                recentLocalSms = recentLocalSms,
+                uncapturedSenders = uncapturedSenders,
+            )
+        }
 
     fun resetBuilderDraftToDefaults() {
         editingRuleId = null
@@ -323,6 +403,8 @@ internal fun PassbookCustomSmsRulesSheet(
         draftAccountKind = null
         draftSampleSender = ""
         draftSampleBody = ""
+        initialEditSampleSender = ""
+        initialEditSampleBody = ""
         validationError = null
     }
 
@@ -340,7 +422,10 @@ internal fun PassbookCustomSmsRulesSheet(
         draftAccountKind = null
         draftSampleSender = sender.trim()
         draftSampleBody = body.trim()
+        initialEditSampleSender = ""
+        initialEditSampleBody = ""
         validationError = null
+        saveFeedbackMessage = null
         isBuilderOpen = true
         activeTab = CustomSmsRulesSheetTab.RULES
     }
@@ -354,6 +439,17 @@ internal fun PassbookCustomSmsRulesSheet(
             }
             is CustomSmsRulePendingDiscardAction.EditRule -> {
                 val rule = action.rule
+                val matchedSample =
+                    findMatchingSampleSmsCandidates(
+                        senderPattern = rule.senderPattern,
+                        matchMode = rule.senderMatchMode,
+                        recentLocalSms = recentLocalSms,
+                        uncapturedSenders = uncapturedSenders,
+                        limit = 1,
+                    ).firstOrNull()
+                val prefilledSampleSender =
+                    matchedSample?.senderAddress?.trim()?.ifEmpty { rule.senderPattern } ?: rule.senderPattern
+                val prefilledSampleBody = matchedSample?.body?.trim().orEmpty()
                 editingRuleId = rule.ruleId
                 draftSenderPattern = rule.senderPattern
                 draftMatchMode = rule.senderMatchMode
@@ -362,9 +458,12 @@ internal fun PassbookCustomSmsRulesSheet(
                 draftCurrencyTokens = rule.customCurrencyTokens.joinToString(", ")
                 draftAmountTokenIndex = rule.amountTokenIndex
                 draftAccountKind = rule.accountKind
-                draftSampleSender = rule.senderPattern
-                draftSampleBody = ""
+                draftSampleSender = prefilledSampleSender
+                draftSampleBody = prefilledSampleBody
+                initialEditSampleSender = prefilledSampleSender
+                initialEditSampleBody = prefilledSampleBody
                 validationError = null
+                saveFeedbackMessage = null
                 isBuilderOpen = true
             }
             is CustomSmsRulePendingDiscardAction.OpenSample -> {
@@ -519,6 +618,26 @@ internal fun PassbookCustomSmsRulesSheet(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
 
+            if (isLoadingDiagnostics) {
+                item(key = "diagnostics_loading") {
+                    DiagnosticsLoadingStatusRow()
+                }
+            }
+
+            saveFeedbackMessage?.let { feedback ->
+                item(key = "save_feedback") {
+                    AccessibleInlineStatusText(
+                        text = feedback,
+                        tone = AccessibleInlineStatusTone.Neutral,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(PassbookCustomSmsRulesTestTags.SAVE_FEEDBACK),
+                    )
+                }
+            }
+
             when (activeTab) {
                 CustomSmsRulesSheetTab.UNCAPTURED -> {
                     item(key = "uncaptured_intro") {
@@ -579,6 +698,7 @@ internal fun PassbookCustomSmsRulesSheet(
                             Button(
                                 onClick = {
                                     resetBuilderDraftToDefaults()
+                                    saveFeedbackMessage = null
                                     isBuilderOpen = true
                                 },
                                 modifier =
@@ -601,6 +721,8 @@ internal fun PassbookCustomSmsRulesSheet(
                                 currencyTokens = draftCurrencyTokens,
                                 amountTokenIndex = draftAmountTokenIndex,
                                 accountKind = draftAccountKind,
+                                sampleBody = draftSampleBody,
+                                matchingSampleSms = matchingBuilderSampleSms,
                                 sampleCandidates = liveDraftPreview?.numericCandidates.orEmpty(),
                                 livePreview = liveDraftPreview,
                                 validationError = validationError,
@@ -624,6 +746,13 @@ internal fun PassbookCustomSmsRulesSheet(
                                     draftCurrencyTokens = it
                                     validationError = null
                                 },
+                                onSampleBodyChange = {
+                                    draftSampleBody = it
+                                },
+                                onSelectSampleSms = { sms ->
+                                    draftSampleSender = sms.senderAddress.trim()
+                                    draftSampleBody = sms.body.trim()
+                                },
                                 onAmountTokenIndexChange = {
                                     draftAmountTokenIndex = it
                                     validationError = null
@@ -637,6 +766,7 @@ internal fun PassbookCustomSmsRulesSheet(
                                                 resetBuilderDraftToDefaults()
                                                 isBuilderOpen = false
                                                 pendingDiscardAction = null
+                                                saveFeedbackMessage = savedFeedbackText
                                             }
                                             is CustomSmsParserRuleSaveResult.Invalid -> {
                                                 validationError = result.error
@@ -761,6 +891,36 @@ internal fun PassbookCustomSmsRulesSheet(
 }
 
 @Composable
+private fun DiagnosticsLoadingStatusRow() {
+    val loadingText = stringResource(R.string.passbook_custom_sms_rules_diagnostics_loading)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag(PassbookCustomSmsRulesTestTags.DIAGNOSTICS_LOADING),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AccessibleProgressIndicator(
+            contentDescription = loadingText,
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier =
+                Modifier
+                    .size(16.dp)
+                    .decorativeSemantics(),
+            strokeWidth = 2.dp,
+        )
+        Text(
+            text = loadingText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
 private fun UncapturedSenderCard(
     group: UncapturedSenderGroup,
     onAddRule: () -> Unit,
@@ -839,6 +999,8 @@ private fun GuidedCustomRuleBuilderCard(
     currencyTokens: String,
     amountTokenIndex: Int?,
     accountKind: AccountKind?,
+    sampleBody: String,
+    matchingSampleSms: List<PassbookSmsRecord>,
     sampleCandidates: List<DetectedNumericCandidate>,
     livePreview: SmsExtractionDiagnostic?,
     validationError: CustomSmsParserRuleValidationError?,
@@ -847,6 +1009,8 @@ private fun GuidedCustomRuleBuilderCard(
     onDebitKeywordsChange: (String) -> Unit,
     onCreditKeywordsChange: (String) -> Unit,
     onCurrencyTokensChange: (String) -> Unit,
+    onSampleBodyChange: (String) -> Unit,
+    onSelectSampleSms: (PassbookSmsRecord) -> Unit,
     onAmountTokenIndexChange: (Int?) -> Unit,
     onAccountKindChange: (AccountKind?) -> Unit,
     onSave: () -> Unit,
@@ -946,6 +1110,47 @@ private fun GuidedCustomRuleBuilderCard(
                     Modifier
                         .fillMaxWidth()
                         .testTag(PassbookCustomSmsRulesTestTags.CURRENCY_TOKENS_INPUT),
+            )
+
+            if (matchingSampleSms.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.passbook_custom_sms_rules_builder_sample_pick_recent),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    matchingSampleSms.forEach { sms ->
+                        PrivateSmsFilterChip(
+                            selected = sampleBody.trim() == sms.body.trim(),
+                            onClick = { onSelectSampleSms(sms) },
+                            label = {
+                                Text(
+                                    text = sms.senderAddress,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookCustomSmsRulesTestTags.builderSampleSmsChip(sms.smsId)),
+                        )
+                    }
+                }
+            }
+
+            PrivateSmsLabeledTextField(
+                value = sampleBody,
+                onValueChange = onSampleBodyChange,
+                label = stringResource(R.string.passbook_custom_sms_rules_builder_sample_label),
+                placeholder = stringResource(R.string.passbook_custom_sms_rules_builder_sample_placeholder),
+                singleLine = false,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookCustomSmsRulesTestTags.SAMPLE_BODY_INPUT),
             )
 
             Text(
@@ -1063,13 +1268,12 @@ private fun GuidedCustomRuleBuilderCard(
 
             validationError?.let { error ->
                 AccessibleInlineStatusText(
-                    text = formatValidationError(error),
+                    text = formatCustomSmsRuleValidationError(error),
                     tone = AccessibleInlineStatusTone.Error,
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(PassbookCustomSmsRulesTestTags.BUILDER_ERROR)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            .testTag(PassbookCustomSmsRulesTestTags.BUILDER_ERROR),
                 )
             }
 
@@ -1377,13 +1581,15 @@ private fun DiagnosticVerdictSummary(diagnostic: SmsExtractionDiagnostic) {
     if (txn != null) {
         val formattedAmount = InrCurrencyFormatter.formatAmount(txn.amountPaise, txn.currencyCode)
         val accountLabel = "${txn.institution} ••••${txn.last4}"
+        val directionLabel = formatTransactionDirectionLabel(txn.direction)
+        val stateLabel = formatTransactionStateLabel(txn.state)
         Text(
-            text = "${txn.direction.name} • $formattedAmount • $accountLabel",
+            text = "$directionLabel • $formattedAmount • $accountLabel",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
         )
         Text(
-            text = "Merchant: ${txn.merchantDisplayName} • State: ${txn.state.name}",
+            text = "Merchant: ${txn.merchantDisplayName} • State: $stateLabel",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1428,28 +1634,6 @@ private fun formatRejectionReason(reason: SmsExtractionRejectionReason?): String
             stringResource(R.string.passbook_custom_sms_rules_reason_scorer_excluded)
         SmsExtractionRejectionReason.EMPTY_BODY, null ->
             stringResource(R.string.passbook_custom_sms_rules_reason_empty)
-    }
-
-@Composable
-private fun formatValidationError(error: CustomSmsParserRuleValidationError): String =
-    when (error) {
-        CustomSmsParserRuleValidationError.EMPTY_SENDER_PATTERN ->
-            stringResource(R.string.passbook_custom_sms_rules_error_empty_sender)
-        CustomSmsParserRuleValidationError.SENDER_PATTERN_TOO_LONG ->
-            stringResource(R.string.passbook_custom_sms_rules_error_sender_too_long)
-        CustomSmsParserRuleValidationError.INVALID_SENDER_PATTERN_CONTROL_CHARS,
-        CustomSmsParserRuleValidationError.WILDCARD_ONLY_PATTERN,
-        ->
-            stringResource(R.string.passbook_custom_sms_rules_error_sender_too_short)
-        CustomSmsParserRuleValidationError.NO_DIRECTION_KEYWORDS,
-        CustomSmsParserRuleValidationError.TOO_MANY_KEYWORDS,
-        CustomSmsParserRuleValidationError.KEYWORD_TOO_LONG,
-        CustomSmsParserRuleValidationError.TOO_MANY_CURRENCY_TOKENS,
-        CustomSmsParserRuleValidationError.CURRENCY_TOKEN_TOO_LONG,
-        ->
-            stringResource(R.string.passbook_custom_sms_rules_error_no_keywords)
-        CustomSmsParserRuleValidationError.INVALID_AMOUNT_TOKEN_INDEX ->
-            stringResource(R.string.passbook_custom_sms_rules_error_invalid_amount_index)
     }
 
 private fun parseCommaSeparatedTokens(raw: String): List<String> =
