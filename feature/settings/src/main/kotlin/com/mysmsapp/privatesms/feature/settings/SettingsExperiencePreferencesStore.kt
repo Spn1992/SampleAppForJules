@@ -464,10 +464,6 @@ class SettingsExperiencePreferencesStore
                     KEY_NOTIFICATION_ACTION_SLOT_3,
                     KEY_NOTIFICATION_SHADE_MUTE_DURATION,
                 )
-            const val PRIVACY_MODE_SHOW_FULL_PREVIEWS = "SHOW_FULL_PREVIEWS"
-            const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
-            const val PRIVACY_MODE_SHOW_SENDER_ONLY = "SHOW_SENDER_ONLY"
-            const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
                 OutgoingSendModeContract.MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD
             const val MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD =
