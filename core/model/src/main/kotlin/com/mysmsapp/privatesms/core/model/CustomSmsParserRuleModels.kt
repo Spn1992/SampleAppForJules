@@ -179,10 +179,7 @@ data class SmsExtractionDiagnostic(
     val matchedCustomRuleId: String? = null,
     val numericCandidates: List<DetectedNumericCandidate> = emptyList(),
     val traiPrincipalCode: String = "",
-    val traiCategorySuffix: Char? = null,
     val isPhishingFlagged: Boolean = false,
-    val scorerCategory: SmsCategory? = null,
-    val scorerWinningRuleId: String? = null,
 ) {
     val isCaptured: Boolean get() = transaction != null
 }

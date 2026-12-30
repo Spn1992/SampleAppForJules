@@ -98,7 +98,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = NumericCandidateScanner.scan(trimmedBody, customCurrencyTokens),
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         if (trimmedBody.isEmpty()) {
@@ -107,7 +106,6 @@ class IndianFinancialSmsExtractor(
                 rejectionReason = SmsExtractionRejectionReason.EMPTY_BODY,
                 matchSource = ExtractionMatchSource.NONE,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         val numericCandidates = NumericCandidateScanner.scan(trimmedBody, customCurrencyTokens)
@@ -118,7 +116,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         if (isPureOtpMessage(trimmedBody, lowerBody)) {
@@ -128,7 +125,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         val hasDebitVerb = hasDebitVerb(lowerBody)
@@ -139,7 +135,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         val failedGuardVerdict = FailedTransactionGuardPolicy.evaluateLower(lowerBody, rulePack)
@@ -150,7 +145,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         val isCompletedRefundOrReversal =
@@ -200,7 +194,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
         val extracted =
@@ -217,7 +210,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.BUILT_IN,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         } else {
             SmsExtractionDiagnostic(
@@ -226,7 +218,6 @@ class IndianFinancialSmsExtractor(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = numericCandidates,
                 traiPrincipalCode = header.principalCode,
-                traiCategorySuffix = header.categorySuffix,
             )
         }
     }
