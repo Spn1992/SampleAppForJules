@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -150,6 +151,58 @@ private data class MerchantRulesAsyncPreviewState(
     val draftPreview: PassbookMerchantRuleMatchPreview,
 )
 
+internal data class MerchantRuleDraftState(
+    val pattern: String = "",
+    val matchMode: PassbookMerchantRuleMatchMode = PassbookMerchantRuleMatchMode.CONTAINS,
+    val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING),
+    val renameTo: String = "",
+    val tagsInput: String = "",
+    val excludeFromSpend: Boolean = false,
+)
+
+private fun MerchantRuleDraftState.normalizedForComparison(): MerchantRuleDraftState =
+    copy(
+        pattern = pattern.trim(),
+        renameTo = renameTo.trim(),
+        tagsInput = tagsInput.trim(),
+    )
+
+internal fun hasUnsavedMerchantRuleChanges(
+    isEditorOpen: Boolean,
+    draft: MerchantRuleDraftState,
+    editingOriginal: PassbookMerchantRuleEntry?,
+): Boolean {
+    if (!isEditorOpen) return false
+    val baseline =
+        if (editingOriginal == null) {
+            MerchantRuleDraftState()
+        } else {
+            MerchantRuleDraftState(
+                pattern = editingOriginal.displayLabel,
+                matchMode = editingOriginal.matchMode,
+                categoryKey = editingOriginal.categoryKey,
+                renameTo = editingOriginal.renameMerchantTo.orEmpty(),
+                tagsInput = formatTransactionTags(editingOriginal.tagsToAdd),
+                excludeFromSpend = editingOriginal.excludeFromSpend,
+            )
+        }
+    return draft.normalizedForComparison() != baseline.normalizedForComparison()
+}
+
+private sealed interface MerchantRulePendingDiscardAction {
+    data object DismissSheet : MerchantRulePendingDiscardAction
+
+    data object CancelEditor : MerchantRulePendingDiscardAction
+
+    data object OpenNewEditor : MerchantRulePendingDiscardAction
+
+    data class EditRule(
+        val entry: PassbookMerchantRuleEntry,
+    ) : MerchantRulePendingDiscardAction
+
+    data object OpenCustomSmsRules : MerchantRulePendingDiscardAction
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
@@ -219,7 +272,75 @@ internal fun PassbookMerchantRulesSheet(
     var validationError by remember { mutableStateOf<PassbookMerchantRuleValidationError?>(null) }
     var pendingDeleteRule by remember { mutableStateOf<PassbookMerchantRuleEntry?>(null) }
     var pendingRetroactiveApply by remember { mutableStateOf<PendingRetroactiveApply?>(null) }
+    var pendingDiscardAction by remember { mutableStateOf<MerchantRulePendingDiscardAction?>(null) }
     var appliedFeedbackCount by remember { mutableStateOf<Int?>(null) }
+
+    val hasUnsavedChanges =
+        hasUnsavedMerchantRuleChanges(
+            isEditorOpen = isEditorOpen,
+            draft =
+                MerchantRuleDraftState(
+                    pattern = draftPattern,
+                    matchMode = draftMode,
+                    categoryKey = draftCategoryKey,
+                    renameTo = draftRenameTo,
+                    tagsInput = draftTagsInput,
+                    excludeFromSpend = draftExcludeFromSpend,
+                ),
+            editingOriginal = editingOriginal,
+        )
+
+    fun resetEditorDraftToDefaults() {
+        editingOriginal = null
+        draftPattern = ""
+        draftMode = PassbookMerchantRuleMatchMode.CONTAINS
+        draftCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        draftRenameTo = ""
+        draftTagsInput = ""
+        draftExcludeFromSpend = false
+        validationError = null
+    }
+
+    fun executeDiscardAction(action: MerchantRulePendingDiscardAction) {
+        when (action) {
+            MerchantRulePendingDiscardAction.DismissSheet -> onDismiss()
+            MerchantRulePendingDiscardAction.CancelEditor -> {
+                resetEditorDraftToDefaults()
+                isEditorOpen = false
+            }
+            MerchantRulePendingDiscardAction.OpenNewEditor -> {
+                resetEditorDraftToDefaults()
+                isEditorOpen = true
+            }
+            is MerchantRulePendingDiscardAction.EditRule -> {
+                val entry = action.entry
+                editingOriginal = entry
+                draftPattern = entry.displayLabel
+                draftMode = entry.matchMode
+                draftCategoryKey = entry.categoryKey
+                draftRenameTo = entry.renameMerchantTo.orEmpty()
+                draftTagsInput = formatTransactionTags(entry.tagsToAdd)
+                draftExcludeFromSpend = entry.excludeFromSpend
+                validationError = null
+                isEditorOpen = true
+            }
+            MerchantRulePendingDiscardAction.OpenCustomSmsRules -> {
+                onOpenCustomSmsParserRules?.invoke()
+            }
+        }
+    }
+
+    fun requestGuardedAction(action: MerchantRulePendingDiscardAction) {
+        if (hasUnsavedChanges) {
+            pendingDiscardAction = action
+        } else {
+            executeDiscardAction(action)
+        }
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        requestGuardedAction(MerchantRulePendingDiscardAction.DismissSheet)
+    }
 
     val draftActions =
         remember(draftCategoryKey, draftRenameTo, draftTagsInput, draftExcludeFromSpend) {
@@ -284,7 +405,7 @@ internal fun PassbookMerchantRulesSheet(
         }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestGuardedAction(MerchantRulePendingDiscardAction.DismissSheet) },
         testTag = PassbookMerchantRulesTestTags.SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,
@@ -299,15 +420,7 @@ internal fun PassbookMerchantRulesSheet(
                     totalCount = allRows.size,
                     isEditorOpen = isEditorOpen,
                     onOpenNewEditor = {
-                        editingOriginal = null
-                        draftPattern = ""
-                        draftMode = PassbookMerchantRuleMatchMode.CONTAINS
-                        draftCategoryKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
-                        draftRenameTo = ""
-                        draftTagsInput = ""
-                        draftExcludeFromSpend = false
-                        validationError = null
-                        isEditorOpen = true
+                        requestGuardedAction(MerchantRulePendingDiscardAction.OpenNewEditor)
                     },
                 )
             }
@@ -315,7 +428,9 @@ internal fun PassbookMerchantRulesSheet(
             if (onOpenCustomSmsParserRules != null) {
                 item(key = "custom_sms_parser_rules_entry", contentType = "custom_sms_rules_entry") {
                     OutlinedButton(
-                        onClick = onOpenCustomSmsParserRules,
+                        onClick = {
+                            requestGuardedAction(MerchantRulePendingDiscardAction.OpenCustomSmsRules)
+                        },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -389,13 +504,9 @@ internal fun PassbookMerchantRulesSheet(
                         onSave = {
                             when (val result = dispatchSaveDraft()) {
                                 is PassbookMerchantRuleSaveResult.Saved -> {
-                                    validationError = null
-                                    editingOriginal = null
-                                    draftPattern = ""
-                                    draftRenameTo = ""
-                                    draftTagsInput = ""
-                                    draftExcludeFromSpend = false
+                                    resetEditorDraftToDefaults()
                                     isEditorOpen = false
+                                    pendingDiscardAction = null
                                 }
 
                                 is PassbookMerchantRuleSaveResult.Invalid -> {
@@ -407,13 +518,9 @@ internal fun PassbookMerchantRulesSheet(
                             val original = editingOriginal
                             when (val result = dispatchSaveDraft()) {
                                 is PassbookMerchantRuleSaveResult.Saved -> {
-                                    validationError = null
-                                    editingOriginal = null
-                                    draftPattern = ""
-                                    draftRenameTo = ""
-                                    draftTagsInput = ""
-                                    draftExcludeFromSpend = false
+                                    resetEditorDraftToDefaults()
                                     isEditorOpen = false
+                                    pendingDiscardAction = null
                                     val savedEntry = result.rule
                                     val conflictCount =
                                         computeSavedRuleConflictCount(
@@ -449,9 +556,7 @@ internal fun PassbookMerchantRulesSheet(
                             }
                         },
                         onCancel = {
-                            isEditorOpen = false
-                            editingOriginal = null
-                            validationError = null
+                            requestGuardedAction(MerchantRulePendingDiscardAction.CancelEditor)
                         },
                     )
                 }
@@ -483,15 +588,7 @@ internal fun PassbookMerchantRulesSheet(
                     MerchantRuleListItemCard(
                         row = row,
                         onEdit = {
-                            editingOriginal = row.entry
-                            draftPattern = row.entry.displayLabel
-                            draftMode = row.entry.matchMode
-                            draftCategoryKey = row.entry.categoryKey
-                            draftRenameTo = row.entry.renameMerchantTo.orEmpty()
-                            draftTagsInput = formatTransactionTags(row.entry.tagsToAdd)
-                            draftExcludeFromSpend = row.entry.excludeFromSpend
-                            validationError = null
-                            isEditorOpen = true
+                            requestGuardedAction(MerchantRulePendingDiscardAction.EditRule(row.entry))
                         },
                         onApplyRetroactively = {
                             pendingRetroactiveApply =
@@ -510,7 +607,7 @@ internal fun PassbookMerchantRulesSheet(
 
             item(key = "merchant_rules_done_button", contentType = "done_button") {
                 Button(
-                    onClick = onDismiss,
+                    onClick = { requestGuardedAction(MerchantRulePendingDiscardAction.DismissSheet) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -521,6 +618,16 @@ internal fun PassbookMerchantRulesSheet(
                 }
             }
         }
+    }
+
+    pendingDiscardAction?.let { action ->
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { pendingDiscardAction = null },
+            onDiscard = {
+                pendingDiscardAction = null
+                executeDiscardAction(action)
+            },
+        )
     }
 
     MerchantRulesConfirmDialogs(
@@ -1143,11 +1250,11 @@ private fun MerchantRuleEditorCard(
             ) {
                 val toggleLabel =
                     if (isExtraActionsExpanded) {
-                        "Hide rename, tags & spend exclusion"
+                        stringResource(R.string.passbook_merchant_rules_more_actions_hide)
                     } else if (extraActionsCount > 0) {
-                        "More actions ($extraActionsCount active): Rename, tags & exclude"
+                        stringResource(R.string.passbook_merchant_rules_more_actions_active, extraActionsCount)
                     } else {
-                        "More actions: Rename, tags & exclude from spend"
+                        stringResource(R.string.passbook_merchant_rules_more_actions_show)
                     }
                 Text(toggleLabel, style = MaterialTheme.typography.labelLarge)
             }
@@ -1155,8 +1262,8 @@ private fun MerchantRuleEditorCard(
                 PrivateSmsLabeledTextField(
                     value = draftRenameTo,
                     onValueChange = onRenameToChange,
-                    label = "Rename merchant (optional)",
-                    placeholder = "e.g. Uber",
+                    label = stringResource(R.string.passbook_merchant_rules_rename_label),
+                    placeholder = stringResource(R.string.passbook_merchant_rules_rename_placeholder),
                     singleLine = true,
                     modifier =
                         Modifier
@@ -1185,8 +1292,8 @@ private fun MerchantRuleEditorCard(
                 PrivateSmsLabeledTextField(
                     value = draftTagsInput,
                     onValueChange = onTagsInputChange,
-                    label = "Tags to add (optional)",
-                    placeholder = "e.g. Work, Travel",
+                    label = stringResource(R.string.passbook_merchant_rules_tags_label),
+                    placeholder = stringResource(R.string.passbook_merchant_rules_tags_placeholder),
                     singleLine = true,
                     modifier =
                         Modifier
@@ -1194,8 +1301,8 @@ private fun MerchantRuleEditorCard(
                             .testTag(PassbookMerchantRulesTestTags.TAGS_INPUT),
                 )
                 PrivateSmsToggleRow(
-                    title = "Exclude from spend",
-                    subtitle = "Omit matching transactions from spend totals and budgets",
+                    title = stringResource(R.string.passbook_merchant_rules_exclude_from_spend_title),
+                    subtitle = stringResource(R.string.passbook_merchant_rules_exclude_from_spend_subtitle),
                     checked = draftExcludeFromSpend,
                     onCheckedChange = onExcludeFromSpendChange,
                     modifier = Modifier.testTag(PassbookMerchantRulesTestTags.EXCLUDE_FROM_SPEND_SWITCH),

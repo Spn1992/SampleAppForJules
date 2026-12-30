@@ -1401,6 +1401,15 @@
     <string name="passbook_merchant_rules_empty_filtered">No saved rules match your current search or filters.</string>
     <string name="passbook_merchant_rules_count_header">Saved rules (%1$d)</string>
     <string name="passbook_merchant_rules_done_action">Done</string>
+    <string name="passbook_merchant_rules_more_actions_hide">Hide rename, tags &amp; spend exclusion</string>
+    <string name="passbook_merchant_rules_more_actions_active">More actions (%1$d active): Rename, tags &amp; exclude</string>
+    <string name="passbook_merchant_rules_more_actions_show">More actions: Rename, tags &amp; exclude from spend</string>
+    <string name="passbook_merchant_rules_rename_label">Rename merchant (optional)</string>
+    <string name="passbook_merchant_rules_rename_placeholder">e.g. Uber</string>
+    <string name="passbook_merchant_rules_tags_label">Tags to add (optional)</string>
+    <string name="passbook_merchant_rules_tags_placeholder">e.g. Work, Travel</string>
+    <string name="passbook_merchant_rules_exclude_from_spend_title">Exclude from spend</string>
+    <string name="passbook_merchant_rules_exclude_from_spend_subtitle">Omit matching transactions from spend totals and budgets</string>
 
     <!-- Wave N1054: Custom SMS Parser Rules, Uncaptured Senders & Offline Parser Tester -->
     <string name="passbook_custom_sms_rules_open_button">Custom SMS parser rules</string>

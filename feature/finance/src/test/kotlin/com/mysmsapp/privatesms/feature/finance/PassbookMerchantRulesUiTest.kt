@@ -378,6 +378,7 @@ class PassbookMerchantRulesUiTest {
             .onNodeWithTag(PassbookMerchantRulesTestTags.editButton(PassbookMerchantRuleMatchMode.CONTAINS, "uber"))
             .performScrollTo()
             .performClick()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
         composeRule
             .onNodeWithText("Edit merchant rule")
             .performScrollTo()
