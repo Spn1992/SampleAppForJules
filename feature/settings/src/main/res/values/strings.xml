@@ -383,6 +383,17 @@
     <!-- Wave AR6: Settings & blocking fixes -->
     <string name="settings_notifications_hide_previews_title">Hide message previews on lock screen</string>
     <string name="settings_notifications_hide_previews_subtitle">Show only sender or generic alert on the lock screen until unlocked.</string>
+    <string name="settings_notifications_preview_privacy_title">Notification previews</string>
+    <string name="settings_notifications_preview_privacy_subtitle">Choose how much message detail appears when your phone is unlocked. Lock-screen alerts stay private, and Whole-App Lock always hides sender and content.</string>
+    <string name="settings_notifications_preview_mode_full_title">Full previews</string>
+    <string name="settings_notifications_preview_mode_full_description">Show sender name, message text, verification codes, and photo thumbnails.</string>
+    <string name="settings_notifications_preview_mode_hide_otp_title">Hide verification codes</string>
+    <string name="settings_notifications_preview_mode_hide_otp_description">Show sender and message text, but mask one-time verification codes.</string>
+    <string name="settings_notifications_preview_mode_sender_only_title">Sender name only</string>
+    <string name="settings_notifications_preview_mode_sender_only_description">Show who messaged you, while hiding message text, photos, quick replies, and bubbles.</string>
+    <string name="settings_notifications_preview_mode_hide_all_title">Hide sender and content</string>
+    <string name="settings_notifications_preview_mode_hide_all_description">Show only a generic alert with no sender name, message text, or quick actions.</string>
+    <string name="settings_status_notification_preview_mode_set_format">Notification previews set to %1$s.</string>
     <string name="settings_notifications_per_sim_title">Separate notifications per SIM</string>
     <string name="settings_notifications_per_sim_subtitle">Create separate alert channels for each SIM slot so you can set distinct tones in Android settings. Per-chat overrides, OTPs, and Promotions stay unchanged.</string>
     <string name="settings_notifications_per_sim_section_label">Per-SIM alert channels</string>

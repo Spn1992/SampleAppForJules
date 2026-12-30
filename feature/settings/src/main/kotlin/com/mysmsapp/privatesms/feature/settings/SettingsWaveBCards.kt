@@ -58,6 +58,7 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -334,8 +335,8 @@ internal fun SettingsNotificationsCard(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
-    hideNotificationPreviews: Boolean = false,
-    onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    notificationPreviewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
+    onSelectNotificationPreviewPrivacyMode: (NotificationPreviewPrivacyMode) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -406,12 +407,9 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsToggleRow(
-                title = stringResource(R.string.settings_notifications_hide_previews_title),
-                subtitle = stringResource(R.string.settings_notifications_hide_previews_subtitle),
-                checked = hideNotificationPreviews,
-                onCheckedChange = onToggleHideNotificationPreviews,
-                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH),
+            SettingsNotificationPreviewPrivacySection(
+                selectedMode = notificationPreviewPrivacyMode,
+                onSelectMode = onSelectNotificationPreviewPrivacyMode,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

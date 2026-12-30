@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FinancePinKeyPolicy
 import com.mysmsapp.privatesms.core.security.FinancePinRecord
@@ -174,10 +175,26 @@ class WaveAr6SettingsFixesTest {
 
             val persisted = store.observePreferences().first()
             assertTrue(persisted.hideNotificationPreviews)
+            assertEquals(
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                persisted.notificationPreviewPrivacyMode,
+            )
             assertEquals(ChatFontSizeOption.LARGE, persisted.chatFontSize)
             assertTrue(persisted.simpleCharactersEnabled)
             assertEquals(SwipeActionUiOption.OFF, persisted.leftSwipeOverride)
             assertEquals(SwipeActionUiOption.PIN, persisted.rightSwipeOverride)
+
+            viewModel.onSelectNotificationPreviewPrivacyMode(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY)
+            advanceUntilIdle()
+            assertEquals(
+                NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY,
+                viewModel.uiState.value.notificationPreviewPrivacyMode,
+            )
+            assertFalse(viewModel.uiState.value.hideNotificationPreviews)
+            assertEquals(
+                NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY,
+                store.observePreferences().first().notificationPreviewPrivacyMode,
+            )
         }
 
     @Test
@@ -246,8 +263,11 @@ class WaveAr6SettingsFixesTest {
         composeRule.navigateBackSettingsSubScreen()
         composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
         composeRule
-            .scrollToSettingsTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH)
-            .performClick()
+            .scrollToSettingsTag(
+                SettingsTestTags.notificationPreviewPrivacyModeOption(
+                    NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                ),
+            ).performClick()
         assertEquals(true, hidePreviewsToggled)
     }
 

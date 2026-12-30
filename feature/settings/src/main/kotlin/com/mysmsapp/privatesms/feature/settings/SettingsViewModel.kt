@@ -59,6 +59,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
 import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursPreferencesStore
@@ -215,7 +216,9 @@ data class SettingsUiState(
     val isEraseAllAuthPending: Boolean = false,
     val hasConfiguredPinForErasure: Boolean = false,
     val eraseAllPinThrottledUntilMillis: Long = 0L,
-    val hideNotificationPreviews: Boolean = false,
+    val notificationPreviewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
+    val hideNotificationPreviews: Boolean =
+        notificationPreviewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
     val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
     val notificationActionSlots: NotificationActionSlotsConfig = NotificationActionSlotsConfig.DEFAULT,
@@ -960,6 +963,7 @@ class SettingsViewModel private constructor(
                                 current.simNotificationChannels
                             }
                         current.copy(
+                            notificationPreviewPrivacyMode = prefs.notificationPreviewPrivacyMode,
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
                             repeatUnreadIntervalMinutes = prefs.repeatUnreadIntervalMinutes,
                             repeatUnreadMaxCount = prefs.repeatUnreadMaxCount,
@@ -2115,9 +2119,35 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onToggleHideNotificationPreviews(enabled: Boolean) {
+    fun onSelectNotificationPreviewPrivacyMode(mode: NotificationPreviewPrivacyMode) {
         _uiState.update {
             it.copy(
+                notificationPreviewPrivacyMode = mode,
+                hideNotificationPreviews = mode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(
+                            R.string.settings_status_notification_preview_mode_set_format,
+                            context.getString(mode.labelRes()),
+                        ),
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setNotificationPreviewPrivacyMode(mode)
+        }
+    }
+
+    fun onToggleHideNotificationPreviews(enabled: Boolean) {
+        val mode =
+            if (enabled) {
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            } else {
+                NotificationPreviewPrivacyMode.HIDE_OTP_CODES
+            }
+        _uiState.update {
+            it.copy(
+                notificationPreviewPrivacyMode = mode,
                 hideNotificationPreviews = enabled,
                 snackbarEvent =
                     newSnackbarEvent(

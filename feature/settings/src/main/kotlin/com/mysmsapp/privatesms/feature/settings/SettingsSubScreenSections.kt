@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortMode
 import com.mysmsapp.privatesms.core.model.OemSkin
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 
 internal enum class SettingsListContentType {
     SECTION_HEADER,
@@ -408,7 +409,10 @@ internal fun LazyListScope.notificationsSubScreenItems(
     summaries: SettingsHubSummaryTexts,
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
-    onToggleHideNotificationPreviews: (Boolean) -> Unit,
+    onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    onSelectNotificationPreviewPrivacyMode: (NotificationPreviewPrivacyMode) -> Unit = { mode ->
+        onToggleHideNotificationPreviews(mode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+    },
     onOpenRepeatUnreadAlerts: () -> Unit,
     onOpenNotificationActionButtons: () -> Unit,
     onOpenQuietHours: () -> Unit,
@@ -427,8 +431,8 @@ internal fun LazyListScope.notificationsSubScreenItems(
             channels = uiState.notificationChannels,
             onOpenAppNotificationSettings = onOpenAppNotificationSettings,
             onOpenChannelSettings = onOpenChannelSettings,
-            hideNotificationPreviews = uiState.hideNotificationPreviews,
-            onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+            notificationPreviewPrivacyMode = uiState.notificationPreviewPrivacyMode,
+            onSelectNotificationPreviewPrivacyMode = onSelectNotificationPreviewPrivacyMode,
         )
     }
     notificationsAlertsDrilldownItems(

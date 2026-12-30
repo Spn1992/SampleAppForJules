@@ -25,6 +25,13 @@ enum class NotificationPreviewPrivacyMode {
     HIDE_OTP_CODES,
 
     /**
+     * Sender-only unlocked mode: show sender name or conversation title with a neutral redacted
+     * body, while suppressing MessagingStyle history, media thumbnails, inline reply/smart replies,
+     * OTP copy actions, and Bubbles.
+     */
+    SHOW_SENDER_ONLY,
+
+    /**
      * Strictest unlocked mode: hide sender identity, message content, MessagingStyle history,
      * inline reply/smart replies, and OTP quick actions, matching locked-device redaction.
      */
