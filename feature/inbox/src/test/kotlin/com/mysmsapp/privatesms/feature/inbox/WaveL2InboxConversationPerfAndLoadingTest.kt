@@ -482,7 +482,12 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                     now + 7_200_000L,
                 )
             val flow = MutableStateFlow(listOf(matchingFallback))
-            val spy = createSpyScheduledDao(flow = flow, expectedConversationId = 42L)
+            val spy =
+                createSpyScheduledDao(
+                    flow = flow,
+                    expectedConversationId = 42L,
+                    expectedNormalizedRecipient = "+919820144120",
+                )
             val vm =
                 LiveConversationViewModel(
                     scopedInboxRepository = scopedRepository,
@@ -510,6 +515,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
                 assertEquals(0, spy.withPartsCalls.get())
                 assertEquals(1, spy.conversationQueryCalls.get())
+                assertEquals(0, spy.recipientQueryCalls.get())
                 assertEquals(0, spy.stateQueryCalls.get())
                 assertEquals(
                     "sched-match-1",
@@ -623,7 +629,11 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             val otherRecipient =
                 sampleScheduledEntity("sched-other-2", -1L, "+919999999999", "Someone else", now + 7_200_000L)
             val flow = MutableStateFlow(listOf(matchingFallback, otherRecipient))
-            val spy = createSpyScheduledDao(flow = flow)
+            val spy =
+                createSpyScheduledDao(
+                    flow = flow,
+                    expectedNormalizedRecipient = "+919820144120",
+                )
             val unresolvedRepo =
                 object : TelephonyThreadRepository {
                     override suspend fun loadMessagesForThread(
@@ -654,28 +664,42 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
             assertEquals(0, spy.withPartsCalls.get())
             assertEquals(0, spy.conversationQueryCalls.get())
-            assertEquals(1, spy.stateQueryCalls.get())
+            assertEquals(1, spy.recipientQueryCalls.get())
+            assertEquals(0, spy.stateQueryCalls.get())
             assertEquals(
                 "sched-unresolved-1",
                 vm.uiState.value.pendingScheduledMessages
                     .single()
                     .scheduleUuid,
             )
+
+            // Unresolved thread with empty sender must return emptyList without querying the DAO
+            vm.bindConversation(senderAddress = "", threadId = -1L)
+            waitUntil {
+                vm.uiState.value.pendingScheduledMessages
+                    .isEmpty()
+            }
+            assertEquals(0, spy.conversationQueryCalls.get())
+            assertEquals(1, spy.recipientQueryCalls.get())
+            assertEquals(0, spy.stateQueryCalls.get())
         }
 
     private data class SpyScheduledDao(
         val dao: ScheduledMessageLedgerDao,
         val withPartsCalls: AtomicInteger,
         val conversationQueryCalls: AtomicInteger,
+        val recipientQueryCalls: AtomicInteger,
         val stateQueryCalls: AtomicInteger,
     )
 
     private fun createSpyScheduledDao(
         flow: Flow<List<ScheduledMessageEntity>>,
         expectedConversationId: Long? = null,
+        expectedNormalizedRecipient: String? = null,
     ): SpyScheduledDao {
         val withPartsCalls = AtomicInteger(0)
         val conversationQueryCalls = AtomicInteger(0)
+        val recipientQueryCalls = AtomicInteger(0)
         val stateQueryCalls = AtomicInteger(0)
         val dao =
             object : ScheduledMessageLedgerDao by db.scheduledMessageLedgerDao() {
@@ -687,10 +711,22 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                 override fun observeScheduledMessagesForConversation(
                     state: String,
                     conversationId: Long,
+                    normalizedRecipientAddress: String,
                 ): Flow<List<ScheduledMessageEntity>> {
                     conversationQueryCalls.incrementAndGet()
                     assertEquals(ScheduledMessageState.SCHEDULED.name, state)
                     expectedConversationId?.let { assertEquals(it, conversationId) }
+                    expectedNormalizedRecipient?.let { assertEquals(it, normalizedRecipientAddress) }
+                    return flow
+                }
+
+                override fun observeScheduledMessagesForRecipient(
+                    state: String,
+                    normalizedRecipientAddress: String,
+                ): Flow<List<ScheduledMessageEntity>> {
+                    recipientQueryCalls.incrementAndGet()
+                    assertEquals(ScheduledMessageState.SCHEDULED.name, state)
+                    expectedNormalizedRecipient?.let { assertEquals(it, normalizedRecipientAddress) }
                     return flow
                 }
 
@@ -700,7 +736,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                     return flow
                 }
             }
-        return SpyScheduledDao(dao, withPartsCalls, conversationQueryCalls, stateQueryCalls)
+        return SpyScheduledDao(dao, withPartsCalls, conversationQueryCalls, recipientQueryCalls, stateQueryCalls)
     }
 
     private fun sampleScheduledEntity(

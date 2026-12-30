@@ -35,6 +35,7 @@ private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
     indices = [
         Index(value = ["status", "event_epoch_millis"], name = "idx_rem_status_time"),
         Index(value = ["source_message_id"], name = "idx_rem_source_msg"),
+        Index(value = ["event_epoch_millis"], name = "idx_rem_event_time"),
     ],
 )
 data class ReminderEntity(
@@ -211,6 +212,7 @@ data class PendingActiveReminderSchedule(
             name = "idx_sched_state_conv_time",
         ),
         Index(value = ["provider_mms_id"], name = "idx_sched_provider_mms_id"),
+        Index(value = ["scheduled_for_epoch_millis"], name = "idx_sched_time"),
     ],
 )
 data class ScheduledMessageEntity(
@@ -1301,10 +1303,15 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
             WHERE state = :state
               AND conversation_id = :conversationId
             UNION ALL
-            SELECT * FROM scheduled_messages
-            WHERE state = :state
-              AND conversation_id <= 0
-              AND conversation_id != :conversationId
+            SELECT sm_unattached.*
+            FROM scheduled_message_recipients smr_match
+            CROSS JOIN scheduled_messages sm_unattached
+              ON sm_unattached.schedule_uuid = smr_match.schedule_uuid
+            WHERE :normalizedRecipientAddress != ''
+              AND smr_match.normalized_address_key = :normalizedRecipientAddress
+              AND sm_unattached.state = :state
+              AND sm_unattached.conversation_id <= 0
+              AND sm_unattached.conversation_id != :conversationId
         ) sm
         WHERE NOT EXISTS (
             SELECT 1 FROM vaulted_thread_rule vtr
@@ -1325,6 +1332,37 @@ interface ScheduledMessageLedgerDao : VaultedThreadLookupDao {
     fun observeScheduledMessagesForConversation(
         state: String,
         conversationId: Long,
+        normalizedRecipientAddress: String,
+    ): Flow<List<ScheduledMessageEntity>>
+
+    @Query(
+        """
+        SELECT sm.*
+        FROM scheduled_message_recipients smr_match
+        CROSS JOIN scheduled_messages sm
+          ON sm.schedule_uuid = smr_match.schedule_uuid
+        WHERE sm.state = :state
+          AND :normalizedRecipientAddress != ''
+          AND smr_match.normalized_address_key = :normalizedRecipientAddress
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE sm.conversation_id > 0
+              AND vtr.thread_id = sm.conversation_id
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM scheduled_message_recipients smr
+            INNER JOIN vaulted_thread_rule vtr
+              ON vtr.normalized_address_key = smr.normalized_address_key
+            WHERE smr.schedule_uuid = sm.schedule_uuid
+              AND vtr.normalized_address_key != ''
+          )
+        ORDER BY sm.scheduled_for_epoch_millis ASC
+        """,
+    )
+    fun observeScheduledMessagesForRecipient(
+        state: String,
+        normalizedRecipientAddress: String,
     ): Flow<List<ScheduledMessageEntity>>
 
     @Query(
