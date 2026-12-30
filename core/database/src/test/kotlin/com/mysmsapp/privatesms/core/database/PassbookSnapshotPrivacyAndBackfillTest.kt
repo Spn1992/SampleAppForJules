@@ -413,7 +413,10 @@ class PassbookSnapshotPrivacyAndBackfillTest {
                         """
                         SELECT m.*
                         FROM sms_message_meta AS m
+                        LEFT JOIN classification_audit_records AS a
+                            ON a.messageId = m.smsId
                         WHERE m.senderAddress IN ('VM-BANK1-S', 'VM-BANK2-S')
+                          AND COALESCE(a.phishingFlagged, 0) = 0
                           AND ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
                         ORDER BY m.timestampEpochMillis DESC
                         """.trimIndent(),
@@ -649,6 +652,78 @@ class PassbookSnapshotPrivacyAndBackfillTest {
             )
             assertFalse("Vaulted sender must never enter Passbook ledger", "sms:vault-custom" in persistedSourceIds)
             assertFalse("TRAI -P promotional SMS must never enter Passbook ledger", "sms:promo-custom" in persistedSourceIds)
+        }
+
+    @Test
+    fun `rebuildPassbookForCustomRules excludes phishing-flagged custom-rule SMS while preserving non-phishing and unaudited rows`() =
+        runTest {
+            val baseTime = 1_763_600_000_000L
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    smsEntity(
+                        smsId = "sms:custom-phish",
+                        sender = "VM-COOPBK-S",
+                        body = "A/c XX4321 settled INR 1250.00 at ScamShop",
+                        timestamp = baseTime + 1_000L,
+                    ),
+                    smsEntity(
+                        smsId = "sms:custom-clean",
+                        sender = "VM-COOPBK-S",
+                        body = "A/c XX4321 settled INR 650.00 at CleanShop",
+                        timestamp = baseTime + 2_000L,
+                    ),
+                    smsEntity(
+                        smsId = "sms:custom-unaudited",
+                        sender = "VM-COOPBK-S",
+                        body = "A/c XX4321 settled INR 350.00 at LegacyShop",
+                        timestamp = baseTime + 3_000L,
+                    ),
+                ),
+            )
+            database.classificationAuditDao().upsertAll(
+                listOf(
+                    eligibleAudit("sms:custom-phish", baseTime + 1_000L).copy(
+                        phishingFlagged = true,
+                        passbookEligible = false,
+                    ),
+                    eligibleAudit("sms:custom-clean", baseTime + 2_000L).copy(
+                        phishingFlagged = false,
+                        passbookEligible = false,
+                    ),
+                ),
+            )
+
+            val customRule =
+                CustomSmsParserRule(
+                    ruleId = "r-coop-phish-guard",
+                    senderPattern = "COOPBK",
+                    senderMatchMode = CustomSmsSenderMatchMode.PRINCIPAL_CODE,
+                    debitKeywords = listOf("settled"),
+                    customCurrencyTokens = listOf("INR"),
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    enabled = true,
+                )
+            val scopedRepo =
+                ScopedInboxRepository(
+                    database = database,
+                    passbookLedgerEngine = PassbookLedgerEngine(),
+                    passbookRepository = repository,
+                    vaultMembershipResolver = vaultResolver,
+                )
+
+            scopedRepo.rebuildPassbookForCustomRules(
+                nowEpochMs = baseTime + 10_000L,
+                preSyncedEnabledRules = listOf(customRule),
+            )
+
+            val persistedSourceIds =
+                database
+                    .passbookDao()
+                    .getTransactionsSnapshot()
+                    .map { it.sourceSmsId }
+                    .toSet()
+            assertEquals(setOf("sms:custom-clean", "sms:custom-unaudited"), persistedSourceIds)
+            assertFalse("Phishing-flagged custom-rule SMS must never enter Passbook ledger", "sms:custom-phish" in persistedSourceIds)
         }
 
     @Test

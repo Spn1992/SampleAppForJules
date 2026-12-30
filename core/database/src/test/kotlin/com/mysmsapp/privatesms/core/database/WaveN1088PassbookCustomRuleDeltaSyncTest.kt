@@ -178,6 +178,45 @@ class WaveN1088PassbookCustomRuleDeltaSyncTest {
             assertEquals(setOf("sms:401", "sms:402"), inputs.messages.map { it.smsId }.toSet())
         }
 
+    @Test
+    fun `loadPassbookRebuildInputs and getMessagesBySenders exclude phishing-flagged rows while keeping clean and unaudited`() =
+        runTest {
+            installCoopRule()
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    smsEntity("sms:501", "AX-HDFCBK-S", "INR 500.00 debited from HDFC Bank A/c XX4821", baseTime + 1_000L),
+                    smsEntity("sms:502", "VM-COOPBK-S", "A/c 4321 deducted COOP 750.00 at CleanShop", baseTime + 2_000L),
+                    smsEntity("sms:503", "VM-COOPBK-S", "A/c 4321 deducted COOP 300.00 at PhishShop", baseTime + 3_000L),
+                    smsEntity("sms:504", "VM-COOPBK-S", "A/c 4321 deducted COOP 450.00 at UnauditedShop", baseTime + 4_000L),
+                ),
+            )
+            database.classificationAuditDao().upsertAll(
+                listOf(
+                    auditEntity("sms:501", passbookEligible = true, phishingFlagged = false),
+                    auditEntity("sms:502", passbookEligible = false, phishingFlagged = false),
+                    auditEntity("sms:503", passbookEligible = false, phishingFlagged = true),
+                ),
+            )
+
+            val bySendersIds = repository.getMessagesBySenders(listOf("VM-COOPBK-S")).map { it.smsId }.toSet()
+            assertEquals(setOf("sms:502", "sms:504"), bySendersIds)
+            assertFalse("Phishing-flagged SMS must be excluded from getMessagesBySenders", "sms:503" in bySendersIds)
+
+            val inputs =
+                repository.loadPassbookRebuildInputs(
+                    hasActiveCustomSmsRules = ledgerEngine.hasActiveCustomSmsRules(),
+                    matchesCustomSmsRuleSender = ledgerEngine::matchesAnyCustomSmsRuleSender,
+                )
+
+            assertFalse(inputs.alreadyGated)
+            assertEquals(setOf("sms:501"), inputs.alreadyGatedSmsIds)
+            assertEquals(setOf("sms:501", "sms:502", "sms:504"), inputs.messages.map { it.smsId }.toSet())
+            assertFalse(
+                "Phishing-flagged SMS must be excluded from loadPassbookRebuildInputs",
+                inputs.messages.any { it.smsId == "sms:503" },
+            )
+        }
+
     private fun installCoopRule() {
         ledgerEngine.setCustomSmsRules(
             listOf(
