@@ -1021,6 +1021,13 @@
     <string name="passbook_iou_counterparty_entries_meta">%1$d open · %2$d settled</string>
     <string name="passbook_iou_counterparty_entries_meta_with_currency">%1$s · %2$d open · %3$d settled</string>
     <string name="passbook_iou_detail_sheet_title">IOUs with %1$s</string>
+    <string name="passbook_iou_settle_all_cta">Settle all</string>
+    <string name="passbook_iou_settle_all_confirm_title">Settle all open IOUs with %1$s?</string>
+    <string name="passbook_iou_settle_all_confirm_message">This records cash settlements for all %1$d open %2$s IOU entries with %3$s (net %4$s). Open IOUs in other currencies stay untouched.</string>
+    <string name="passbook_iou_settle_all_confirm_cta">Settle all</string>
+    <string name="passbook_iou_remind_sms_cta">Remind via SMS</string>
+    <string name="passbook_iou_share_summary_cta">Share summary</string>
+    <string name="passbook_detail_split_share_cta">Share split summary</string>
     <string name="passbook_iou_entry_remaining">Remaining %1$s of %2$s</string>
     <string name="passbook_iou_entry_due_date">Due %1$s</string>
     <string name="passbook_iou_entry_linked_tx">Linked to transaction</string>

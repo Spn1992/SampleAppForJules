@@ -97,6 +97,13 @@ interface PassbookIouStore {
         sourceTransactionId: String,
         allowDeleteSettledIouIds: Set<String> = emptySet(),
     ): PassbookSplitBatchSaveResult = PassbookSplitBatchSaveResult.Invalid
+
+    fun settleAllForCounterparty(
+        normalizedCounterpartyKey: String,
+        currencyCode: String = "INR",
+        note: String? = null,
+        settledAtEpochMillis: Long? = null,
+    ): List<PassbookIouSettlementLink> = emptyList()
 }
 
 class InMemoryPassbookIouStore(
@@ -277,6 +284,30 @@ class InMemoryPassbookIouStore(
             _settlementLinks.value = transition.settlementLinks
         }
         return transition.result
+    }
+
+    override fun settleAllForCounterparty(
+        normalizedCounterpartyKey: String,
+        currencyCode: String,
+        note: String?,
+        settledAtEpochMillis: Long?,
+    ): List<PassbookIouSettlementLink> {
+        val transition =
+            PassbookIouStateTransitions.settleAllForCounterparty(
+                entries = _entries.value,
+                settlementLinks = _settlementLinks.value,
+                clockMillis = clockMillis,
+                idGenerator = idGenerator,
+                normalizedCounterpartyKey = normalizedCounterpartyKey,
+                currencyCode = currencyCode,
+                note = note,
+                settledAtEpochMillis = settledAtEpochMillis,
+            )
+        if (transition.createdSettlementLinks.isNotEmpty()) {
+            _settlementLinks.value = transition.settlementLinks
+            _entries.value = transition.entries
+        }
+        return transition.createdSettlementLinks
     }
 
     fun clearAllInMemory() {
@@ -560,7 +591,51 @@ class RoomPassbookIouStore(
             transition.result
         }
     }
+
+    override fun settleAllForCounterparty(
+        normalizedCounterpartyKey: String,
+        currencyCode: String,
+        note: String?,
+        settledAtEpochMillis: Long?,
+    ): List<PassbookIouSettlementLink> {
+        if (PassbookIouCalculator.normalizeCounterpartyKey(normalizedCounterpartyKey).isEmpty()) {
+            return emptyList()
+        }
+        return coordinator.withLock {
+            val transition =
+                PassbookIouStateTransitions.settleAllForCounterparty(
+                    entries = _entries.value,
+                    settlementLinks = _settlementLinks.value,
+                    clockMillis = clockMillis,
+                    idGenerator = idGenerator,
+                    normalizedCounterpartyKey = normalizedCounterpartyKey,
+                    currencyCode = currencyCode,
+                    note = note,
+                    settledAtEpochMillis = settledAtEpochMillis,
+                )
+            if (transition.createdSettlementLinks.isNotEmpty()) {
+                _settlementLinks.value = transition.settlementLinks
+                _entries.value = transition.entries
+                val entryEntities = transition.entriesToUpsert.map { it.toEntity() }
+                val settlementEntities = transition.createdSettlementLinks.map { it.toEntity() }
+                coordinator.enqueuePersistLocked {
+                    dao.applySettlementBatch(
+                        entriesToUpsert = entryEntities,
+                        settlementLinksToUpsert = settlementEntities,
+                    )
+                }
+            }
+            transition.createdSettlementLinks
+        }
+    }
 }
+
+private data class IouSettlementBatchTransitionResult(
+    val entries: List<PassbookIouEntry>,
+    val settlementLinks: List<PassbookIouSettlementLink>,
+    val createdSettlementLinks: List<PassbookIouSettlementLink> = emptyList(),
+    val entriesToUpsert: List<PassbookIouEntry> = emptyList(),
+)
 
 private data class IouBatchTransitionResult(
     val entries: List<PassbookIouEntry>,
@@ -599,19 +674,6 @@ private object PassbookIouStateTransitions {
         val normalizedKey = PassbookIouCalculator.normalizeCounterpartyKey(sanitizedName)
         if (normalizedId.isEmpty() || sanitizedName.isEmpty() || principalAmountPaise <= 0L) return null
         return Triple(normalizedId, sanitizedName, normalizedKey)
-    }
-
-    private fun recomputeSettlementStatus(
-        settlementLinks: List<PassbookIouSettlementLink>,
-        iouId: String,
-        principalAmountPaise: Long,
-    ): PassbookIouStatus {
-        val totalSettledPaise = settlementLinks.filter { it.iouId == iouId }.sumOf { it.amountPaise }
-        return if (totalSettledPaise >= principalAmountPaise) {
-            PassbookIouStatus.SETTLED
-        } else {
-            PassbookIouStatus.OPEN
-        }
     }
 
     @Suppress("LongParameterList")
@@ -983,6 +1045,84 @@ private object PassbookIouStateTransitions {
             result = PassbookSplitBatchSaveResult.Cleared,
             entryIdsToDelete = deleteIds,
         )
+    }
+
+    @Suppress("LongParameterList")
+    fun settleAllForCounterparty(
+        entries: List<PassbookIouEntry>,
+        settlementLinks: List<PassbookIouSettlementLink>,
+        clockMillis: () -> Long,
+        idGenerator: () -> String,
+        normalizedCounterpartyKey: String,
+        currencyCode: String,
+        note: String?,
+        settledAtEpochMillis: Long?,
+    ): IouSettlementBatchTransitionResult {
+        val targetKey = PassbookIouCalculator.normalizeCounterpartyKey(normalizedCounterpartyKey)
+        if (targetKey.isEmpty()) {
+            return IouSettlementBatchTransitionResult(entries, settlementLinks)
+        }
+        val targetCurrency = PassbookIouCalculator.normalizeCurrencyCode(currencyCode)
+        val settlementsByIouId = settlementLinks.groupBy { it.iouId }
+        val openTargetSummaries =
+            entries
+                .asSequence()
+                .filter { entry ->
+                    entry.normalizedCounterpartyKey == targetKey &&
+                        PassbookIouCalculator.normalizeCurrencyCode(entry.currencyCode) == targetCurrency
+                }.map { entry ->
+                    PassbookIouCalculator.evaluateEntry(entry, settlementsByIouId[entry.iouId].orEmpty())
+                }.filter { summary ->
+                    summary.effectiveStatus == PassbookIouStatus.OPEN && summary.remainingPaise > 0L
+                }.toList()
+        if (openTargetSummaries.isEmpty()) {
+            return IouSettlementBatchTransitionResult(entries, settlementLinks)
+        }
+        val now = clockMillis()
+        val effectiveSettledAt = settledAtEpochMillis ?: now
+        val sanitizedNote = PassbookIouCalculator.sanitizeNote(note)
+        val createdLinks =
+            openTargetSummaries.map { summary ->
+                PassbookIouSettlementLink(
+                    settlementId = "iou_settle_${idGenerator()}",
+                    iouId = summary.entry.iouId,
+                    repaymentTransactionId = null,
+                    amountPaise = summary.remainingPaise,
+                    note = sanitizedNote,
+                    settledAtEpochMillis = effectiveSettledAt,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                )
+            }
+        val updatedEntries =
+            openTargetSummaries.map { summary ->
+                summary.entry.copy(
+                    settlementStatus = PassbookIouStatus.SETTLED,
+                    updatedAtEpochMillis = now,
+                )
+            }
+        val updatedIds = updatedEntries.mapTo(HashSet()) { it.iouId }
+        val nextEntries = (entries.filterNot { it.iouId in updatedIds } + updatedEntries).sortedIouEntries()
+        val nextLinks = (settlementLinks + createdLinks).sortedSettlementLinks()
+        return IouSettlementBatchTransitionResult(
+            entries = nextEntries,
+            settlementLinks = nextLinks,
+            createdSettlementLinks = createdLinks,
+            entriesToUpsert = updatedEntries,
+        )
+    }
+}
+
+private fun recomputeSettlementStatus(
+    settlementLinks: List<PassbookIouSettlementLink>,
+    iouId: String,
+    principalAmountPaise: Long,
+): PassbookIouStatus {
+    val totalSettledPaise = settlementLinks.filter { it.iouId == iouId }.sumOf { it.amountPaise }
+    return if (totalSettledPaise >= principalAmountPaise) {
+        PassbookIouStatus.SETTLED
+    } else {
+        PassbookIouStatus.OPEN
     }
 }
 

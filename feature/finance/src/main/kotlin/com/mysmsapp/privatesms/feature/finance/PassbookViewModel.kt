@@ -6710,6 +6710,24 @@ class PassbookViewModel(
         return deleted
     }
 
+    fun settleAllCounterpartyIous(
+        normalizedCounterpartyKey: String,
+        currencyCode: String = "INR",
+        note: String? = null,
+        settledAtEpochMillis: Long? = null,
+    ): List<PassbookIouSettlementLink> {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return emptyList()
+        val created =
+            iouStore.settleAllForCounterparty(
+                normalizedCounterpartyKey = normalizedCounterpartyKey,
+                currencyCode = currencyCode,
+                note = note,
+                settledAtEpochMillis = settledAtEpochMillis,
+            )
+        syncIouState()
+        return created
+    }
+
     @Suppress("LongParameterList")
     fun saveTransactionBillSplit(
         transactionId: String,

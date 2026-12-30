@@ -538,4 +538,31 @@ class PassbookNonInrIouAndSavingsGoalTest {
 
         assertEquals("EUR", updatedGoalCurrency)
     }
+
+    @Test
+    fun `settleAllForCounterparty scopes strictly to one currency and leaves other currencies open`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val roomStore = RoomPassbookIouStore(dao = db.passbookIouDao())
+                val inr1 = roomStore.createEntry("Rahul", PassbookIouDirection.LENT, 100_000L, currencyCode = "INR")!!
+                val inr2 = roomStore.createEntry("Rahul", PassbookIouDirection.BORROWED, 25_000L, currencyCode = "INR")!!
+                val usd = roomStore.createEntry("Rahul", PassbookIouDirection.LENT, 5_000L, currencyCode = "USD")!!
+
+                val settledLinks = roomStore.settleAllForCounterparty("rahul", currencyCode = "INR")
+                roomStore.awaitPendingWrites()
+
+                assertEquals(2, settledLinks.size)
+                val entriesById = roomStore.entries.value.associateBy { it.iouId }
+                assertEquals(PassbookIouStatus.SETTLED, entriesById[inr1.iouId]?.settlementStatus)
+                assertEquals(PassbookIouStatus.SETTLED, entriesById[inr2.iouId]?.settlementStatus)
+                assertEquals(PassbookIouStatus.OPEN, entriesById[usd.iouId]?.settlementStatus)
+
+                val persistedUsd = db.passbookIouDao().getAllEntriesSnapshot().first { it.iouId == usd.iouId }
+                assertEquals("OPEN", persistedUsd.settlementStatus)
+            } finally {
+                db.close()
+            }
+        }
 }

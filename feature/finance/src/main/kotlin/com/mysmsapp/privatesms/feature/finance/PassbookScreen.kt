@@ -295,6 +295,9 @@ fun PassbookScreen(
     onDeleteIouEntry: ((String) -> Unit)? = null,
     onRecordIouSettlement: ((String, Long, String?, String?) -> Unit)? = null,
     onDeleteIouSettlement: ((String) -> Unit)? = null,
+    onSettleAllCounterpartyIous: ((String, String, String?) -> Unit)? = null,
+    onDraftIouReminderSms: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> Unit)? = null,
     onSaveTransactionBillSplit: (
         (
             String,
@@ -962,6 +965,14 @@ fun PassbookScreen(
     val effectiveOnDeleteIouSettlement: (String) -> Unit =
         onDeleteIouSettlement ?: { settlementId ->
             PassbookIouStoreRegistry.getOrCreate(context).deleteSettlement(settlementId)
+        }
+    val effectiveOnSettleAllCounterpartyIous: (String, String, String?) -> Unit =
+        onSettleAllCounterpartyIous ?: { normalizedCounterpartyKey, currencyCode, note ->
+            PassbookIouStoreRegistry.getOrCreate(context).settleAllForCounterparty(
+                normalizedCounterpartyKey = normalizedCounterpartyKey,
+                currencyCode = currencyCode,
+                note = note,
+            )
         }
     val effectiveOnSaveTransactionBillSplit: (
         String,
@@ -2791,6 +2802,9 @@ fun PassbookScreen(
                 onDeleteIouEntry = effectiveOnDeleteIouEntry,
                 onRecordIouSettlement = effectiveOnRecordIouSettlement,
                 onDeleteIouSettlement = effectiveOnDeleteIouSettlement,
+                onSettleAllCounterpartyIous = effectiveOnSettleAllCounterpartyIous,
+                onDraftIouReminderSms = onDraftIouReminderSms,
+                onShareIouSummary = onShareIouSummary,
                 onSaveTransactionBillSplit = effectiveOnSaveTransactionBillSplit,
                 onClearTransactionBillSplit = effectiveOnClearTransactionBillSplit,
                 transactionAnnotations = effectiveState.transactionAnnotations,
@@ -3050,6 +3064,7 @@ fun PassbookScreen(
                     showIouEditor = true
                 },
                 onSplitBill = { txn -> splitBillSourceTransaction = txn },
+                onShareIouSummary = onShareIouSummary,
                 onSetCategoryKeyOverride = onSetCategoryKeyOverride,
                 onSetCategoryOverride = onSetCategoryOverride,
                 effectiveOnSaveManualCashExpense = effectiveOnSaveManualCashExpense,
@@ -3244,6 +3259,7 @@ private fun PassbookTransactionDetailHost(
     onUnlinkRefund: (String, String) -> Unit,
     onMarkOrEditIou: (PassbookIouEntry?, FinancialTransaction?) -> Unit,
     onSplitBill: (FinancialTransaction) -> Unit,
+    onShareIouSummary: ((String) -> Unit)? = null,
     onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)?,
     onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)?,
     effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit,
@@ -3313,6 +3329,21 @@ private fun PassbookTransactionDetailHost(
         onSplitBill =
             if (selectedTxn.direction == TransactionDirection.DEBIT) {
                 { onSplitBill(selectedTxn) }
+            } else {
+                null
+            },
+        onShareSplitSummary =
+            if (onShareIouSummary != null && linkedIouSummaries.isNotEmpty()) {
+                {
+                    onShareIouSummary(
+                        PassbookIouTextFormatter.formatBillSplitSummaryText(
+                            merchantName = selectedTxn.merchantDisplayName,
+                            totalAmountPaise = selectedTxn.amountPaise,
+                            currencyCode = selectedTxn.currencyCode,
+                            summaries = linkedIouSummaries,
+                        ),
+                    )
+                }
             } else {
                 null
             },
@@ -3505,6 +3536,9 @@ private fun PassbookIouAndSplitModalsHost(
     onDeleteIouEntry: (String) -> Unit,
     onRecordIouSettlement: (String, Long, String?, String?) -> Unit,
     onDeleteIouSettlement: (String) -> Unit,
+    onSettleAllCounterpartyIous: (String, String, String?) -> Unit,
+    onDraftIouReminderSms: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> Unit)? = null,
     onSaveTransactionBillSplit: (
         String,
         Long,
@@ -3544,6 +3578,11 @@ private fun PassbookIouAndSplitModalsHost(
                             ),
                         )
                     },
+                    onSettleAll = { counterpartyKey, currencyCode ->
+                        onSettleAllCounterpartyIous(counterpartyKey, currencyCode, null)
+                    },
+                    onRemindViaSms = onDraftIouReminderSms,
+                    onShareSummary = onShareIouSummary,
                 )
             }
         }
@@ -3777,6 +3816,7 @@ private fun PassbookIouAndSplitModalsHost(
                 }
                 result
             },
+            onShareSplitSummary = onShareIouSummary,
         )
     }
 }
@@ -5474,6 +5514,7 @@ private fun TransactionDetailOverlay(
     linkedIouSummaries: List<PassbookIouEntrySummary> = emptyList(),
     onMarkOrEditIou: (() -> Unit)? = null,
     onSplitBill: (() -> Unit)? = null,
+    onShareSplitSummary: (() -> Unit)? = null,
     onOpenPairedTransaction: (String) -> Unit = {},
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
     onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
@@ -6255,6 +6296,7 @@ private fun TransactionDetailOverlay(
                     linkedIouSummaries = linkedIouSummaries,
                     onMarkOrEditIou = onMarkOrEditIou,
                     onSplitBill = onSplitBill,
+                    onShareSplitSummary = onShareSplitSummary,
                     onOpenPairedTransaction = requestOpenPairedTransaction,
                     onSetSheetRevealed = { isSheetRevealed = it },
                     onRequestOpenSourceSms = requestOpenSourceSms,
@@ -6711,6 +6753,7 @@ private fun TransactionDetailMoreDetailsSection(
     linkedIouSummaries: List<PassbookIouEntrySummary> = emptyList(),
     onMarkOrEditIou: (() -> Unit)? = null,
     onSplitBill: (() -> Unit)? = null,
+    onShareSplitSummary: (() -> Unit)? = null,
     onOpenPairedTransaction: (String) -> Unit,
     onSetSheetRevealed: (Boolean) -> Unit,
     onRequestOpenSourceSms: () -> Unit,
@@ -6925,6 +6968,7 @@ private fun TransactionDetailMoreDetailsSection(
                         isEffectivelyMasked = isEffectivelyMasked,
                         onMarkOrEditIou = onMarkOrEditIou,
                         onSplitBill = onSplitBill,
+                        onShareSplitSummary = onShareSplitSummary,
                     )
                 }
             }

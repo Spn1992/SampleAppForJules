@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -2332,6 +2333,28 @@ class MainActivity : FragmentActivity() {
                                                 onOpenBillReminder = { reminderId ->
                                                     focusedBillReminderId = reminderId
                                                     selectHubSection(PrimarySectionTab.REMINDERS)
+                                                },
+                                                onDraftIouReminderSms = { draftBody ->
+                                                    navController.navigate(ComposeDestination(body = draftBody)) {
+                                                        launchSingleTop = true
+                                                    }
+                                                },
+                                                onShareIouSummary = { summaryText ->
+                                                    val sendIntent =
+                                                        Intent(Intent.ACTION_SEND).apply {
+                                                            type = "text/plain"
+                                                            putExtra(Intent.EXTRA_TEXT, summaryText)
+                                                        }
+                                                    val chooser =
+                                                        Intent.createChooser(
+                                                            sendIntent,
+                                                            getString(R.string.passbook_iou_share_chooser_title),
+                                                        )
+                                                    try {
+                                                        startActivity(chooser)
+                                                    } catch (_: ActivityNotFoundException) {
+                                                        // No share target available on this device.
+                                                    }
                                                 },
                                                 passbookReceiptViewModel = hiltViewModel(),
                                             )

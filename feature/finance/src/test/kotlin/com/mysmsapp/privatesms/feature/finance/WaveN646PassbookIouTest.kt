@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1488,6 +1489,123 @@ class WaveN646PassbookIouAccessibilityTest {
             "Section title must expose heading semantics",
             SemanticsProperties.Heading in headingNode.config,
         )
+    }
+
+    @Test
+    fun `settleAllForCounterparty settles all open entries atomically in memory and Room`() =
+        runTest {
+            val memStore = InMemoryPassbookIouStore()
+            val lent = memStore.createEntry("Rahul", PassbookIouDirection.LENT, 100_000L)!!
+            val borrowed = memStore.createEntry("Rahul", PassbookIouDirection.BORROWED, 40_000L)!!
+            val other = memStore.createEntry("Priya", PassbookIouDirection.LENT, 50_000L)!!
+            memStore.recordSettlement(iouId = lent.iouId, amountPaise = 25_000L)
+
+            val createdLinks = memStore.settleAllForCounterparty("rahul", "INR", note = "Settled up")
+            assertEquals(2, createdLinks.size)
+            assertEquals(setOf(75_000L, 40_000L), createdLinks.map { it.amountPaise }.toSet())
+            assertEquals(
+                PassbookIouStatus.SETTLED,
+                memStore.entries.value
+                    .first { it.iouId == lent.iouId }
+                    .settlementStatus,
+            )
+            assertEquals(
+                PassbookIouStatus.SETTLED,
+                memStore.entries.value
+                    .first { it.iouId == borrowed.iouId }
+                    .settlementStatus,
+            )
+            assertEquals(
+                PassbookIouStatus.OPEN,
+                memStore.entries.value
+                    .first { it.iouId == other.iouId }
+                    .settlementStatus,
+            )
+            assertTrue(memStore.settleAllForCounterparty("rahul", "INR").isEmpty())
+
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val roomStore = RoomPassbookIouStore(dao = db.passbookIouDao())
+                val r1 = roomStore.createEntry("Meera", PassbookIouDirection.LENT, 80_000L)!!
+                val r2 = roomStore.createEntry("Meera", PassbookIouDirection.BORROWED, 20_000L)!!
+                val roomLinks = roomStore.settleAllForCounterparty("meera", "INR")
+                roomStore.awaitPendingWrites()
+                assertEquals(2, roomLinks.size)
+                val persistedEntries = db.passbookIouDao().getAllEntriesSnapshot().associateBy { it.iouId }
+                assertEquals("SETTLED", persistedEntries[r1.iouId]?.settlementStatus)
+                assertEquals("SETTLED", persistedEntries[r2.iouId]?.settlementStatus)
+                assertEquals(2, db.passbookIouDao().getAllSettlementLinksSnapshot().size)
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun `PassbookViewModel settleAllCounterpartyIous rejects when finance lock is active and syncs when unlocked`() {
+        val iouStore = InMemoryPassbookIouStore()
+        val authManager =
+            FinanceAuthSessionManager().apply {
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            }
+        val vm =
+            PassbookViewModel(
+                initialReferenceTimeMillis = 1_796_000_000_000L,
+                iouStore = iouStore,
+                financeAuthSessionManager = authManager,
+            )
+        iouStore.createEntry("Karan", PassbookIouDirection.LENT, 60_000L)
+        iouStore.createEntry("Karan", PassbookIouDirection.LENT, 40_000L)
+
+        assertTrue(vm.settleAllCounterpartyIous("karan", "INR").isEmpty())
+        assertEquals(2, iouStore.entries.value.count { it.settlementStatus == PassbookIouStatus.OPEN })
+
+        authManager.setFinanceLockEnabled(enabled = false)
+        val settled = vm.settleAllCounterpartyIous("karan", "INR")
+        assertEquals(2, settled.size)
+        assertEquals(0, vm.uiState.value.iouLedgerSummary.openCounterpartyCount)
+        assertEquals(1, vm.uiState.value.iouLedgerSummary.settledCounterpartyCount)
+    }
+
+    @Test
+    fun `PassbookIouTextFormatter builds redacted SMS reminders and plain-text summaries`() {
+        val entries =
+            listOf(
+                PassbookIouEntry(
+                    iouId = "iou-fmt-1",
+                    counterpartyName = "Rahul Acct 123456789012",
+                    normalizedCounterpartyKey = "rahul",
+                    direction = PassbookIouDirection.LENT,
+                    principalAmountPaise = 150_000L,
+                    currencyCode = "INR",
+                    note = "Dinner split from 987654321098",
+                    splitMode = PassbookSplitMode.EQUAL,
+                ),
+            )
+        val summary = PassbookIouCalculator.evaluateLedger(entries, emptyList())
+        val counterparty = summary.counterparties.single()
+
+        val smsDraft = PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty)
+        assertTrue(smsDraft.contains("₹1,500"))
+        assertFalse(smsDraft.contains("123456789012"))
+
+        val counterpartyText = PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty)
+        assertTrue(counterpartyText.contains("₹1,500"))
+        assertFalse(counterpartyText.contains("123456789012"))
+        assertFalse(counterpartyText.contains("987654321098"))
+
+        val splitText =
+            PassbookIouTextFormatter.formatBillSplitSummaryText(
+                merchantName = "Cafe 112233445566",
+                totalAmountPaise = 300_000L,
+                currencyCode = "INR",
+                summaries = counterparty.entries,
+            )
+        assertTrue(splitText.contains("₹3,000"))
+        assertTrue(splitText.contains("₹1,500"))
+        assertFalse(splitText.contains("112233445566"))
+        assertFalse(splitText.contains("123456789012"))
+        assertFalse(splitText.contains("987654321098"))
     }
 
     private fun contentDescriptionOf(testTag: String): String =

@@ -7,6 +7,7 @@
     <string name="action_retry">Retry</string>
     <string name="action_set_default_sms">Set as default</string>
     <string name="action_copy">Copy</string>
+    <string name="passbook_iou_share_chooser_title">Share IOU summary</string>
     <string name="compose_shared_mms_attachments_label">Shared MMS attachments</string>
 
     <!-- Inbox top bar & FAB -->

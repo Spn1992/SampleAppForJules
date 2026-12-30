@@ -140,6 +140,19 @@ interface PassbookIouDao {
         }
     }
 
+    @Transaction
+    suspend fun applySettlementBatch(
+        entriesToUpsert: List<PassbookIouEntryEntity>,
+        settlementLinksToUpsert: List<PassbookIouSettlementLinkEntity>,
+    ) {
+        if (entriesToUpsert.isNotEmpty()) {
+            upsertEntries(entriesToUpsert)
+        }
+        if (settlementLinksToUpsert.isNotEmpty()) {
+            upsertSettlementLinks(settlementLinksToUpsert)
+        }
+    }
+
     @Query(
         "SELECT * FROM passbook_iou_settlement_links " +
             "ORDER BY settled_at_epoch_millis DESC, updated_at_epoch_millis DESC, settlement_id ASC",

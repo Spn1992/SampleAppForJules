@@ -280,6 +280,8 @@ internal fun FinancePassbookSection(
     onOpenSourceSms: (String) -> Unit,
     onOpenOffersClick: () -> Unit = {},
     onOpenBillReminder: (String) -> Unit = {},
+    onDraftIouReminderSms: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> Unit)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
     passbookReceiptViewModel: PassbookReceiptAttachmentViewModel? = null,
 ) {
@@ -567,6 +569,15 @@ internal fun FinancePassbookSection(
                 onDeleteIouSettlement = { settlementId ->
                     passbookViewModel.deleteIouSettlement(settlementId = settlementId)
                 },
+                onSettleAllCounterpartyIous = { counterpartyKey, currencyCode, note ->
+                    passbookViewModel.settleAllCounterpartyIous(
+                        normalizedCounterpartyKey = counterpartyKey,
+                        currencyCode = currencyCode,
+                        note = note,
+                    )
+                },
+                onDraftIouReminderSms = onDraftIouReminderSms,
+                onShareIouSummary = onShareIouSummary,
                 onSaveTransactionBillSplit = {
                     transactionId,
                     transactionAmountPaise,
