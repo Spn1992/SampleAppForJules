@@ -333,7 +333,10 @@ interface PassbookDao {
         """
         SELECT m.*
         FROM sms_message_meta AS m
+        LEFT JOIN classification_audit_records AS a
+            ON a.messageId = m.smsId
         WHERE m.senderAddress IN (:senders)
+          AND COALESCE(a.phishingFlagged, 0) = 0
           AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
         ORDER BY m.timestampEpochMillis DESC
         """,
