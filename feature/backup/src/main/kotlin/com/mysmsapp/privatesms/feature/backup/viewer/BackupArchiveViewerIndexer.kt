@@ -45,7 +45,6 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.io.PushbackInputStream
 import java.security.GeneralSecurityException
@@ -975,7 +974,7 @@ private object JsonArchiveViewerIndexer {
         store: EphemeralArchiveViewerStore,
         inputStream: InputStream,
     ): RestoreArchivePreview {
-        val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
+        val reader = JsonReader(inputStream.reader(Charsets.UTF_8))
         val state = JsonIndexingState()
         when (reader.peek()) {
             JsonToken.BEGIN_ARRAY -> indexFossifyArray(reader, state, store)

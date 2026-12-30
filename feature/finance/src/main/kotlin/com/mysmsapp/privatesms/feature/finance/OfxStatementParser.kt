@@ -8,9 +8,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
-import java.io.BufferedReader
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -38,7 +36,6 @@ internal data class OfxParseResult(
  */
 @Suppress("TooManyFunctions")
 internal object OfxStatementParser {
-    private const val DEFAULT_BUFFER_SIZE: Int = 8192
     private const val MAX_TAG_NAME_CHARS: Int = 64
     private const val MAX_FIELD_VALUE_CHARS: Int = 16_384
     private const val MAX_RAW_SUMMARY_CHARS: Int = 1_024
@@ -158,7 +155,7 @@ internal object OfxStatementParser {
             }
         }
 
-        BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), DEFAULT_BUFFER_SIZE).use { reader ->
+        bounded.bufferedReader(Charsets.UTF_8).use { reader ->
             var totalCharsRead = 0L
             var lineNumber = 1
 

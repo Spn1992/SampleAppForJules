@@ -1,9 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import java.io.BufferedReader
 import java.io.FilterInputStream
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.Reader
 
 class CsvInputLimitExceededException(
@@ -25,7 +23,6 @@ data class CsvStreamRecord(
  */
 object Rfc4180StreamingCsvReader {
     private const val UTF8_BOM: Char = '\uFEFF'
-    private const val DEFAULT_BUFFER_SIZE: Int = 8192
     const val MAX_ROWS: Int = 50_000
     const val MAX_COLUMNS_PER_RECORD: Int = 128
     const val MAX_TOTAL_INPUT_BYTES: Long = 16L * 1024L * 1024L
@@ -78,7 +75,7 @@ object Rfc4180StreamingCsvReader {
         onRecord: (CsvStreamRecord) -> Unit,
     ) {
         val bounded = boundedInputStream(inputStream = inputStream, maxBytes = maxBytes)
-        BufferedReader(InputStreamReader(bounded, Charsets.UTF_8), DEFAULT_BUFFER_SIZE).use { reader ->
+        bounded.bufferedReader(Charsets.UTF_8).use { reader ->
             streamRecords(
                 reader = reader,
                 maxRows = maxRows,
@@ -97,7 +94,7 @@ object Rfc4180StreamingCsvReader {
         maxTotalInputChars: Long = MAX_TOTAL_INPUT_CHARS,
         onRecord: (CsvStreamRecord) -> Unit,
     ) {
-        val buffered = if (reader is BufferedReader) reader else BufferedReader(reader, DEFAULT_BUFFER_SIZE)
+        val buffered = reader.buffered()
         var emittedCount = 0
         var totalCharsRead = 0L
         var physicalLine = 1

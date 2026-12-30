@@ -10,7 +10,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 
 /**
  * Pass 1 streaming preview scanner for JSON message backups.
@@ -22,7 +21,7 @@ import java.io.InputStreamReader
  */
 internal object JsonMessageBackupPreviewScanner {
     suspend fun scanPreview(inputStream: InputStream): RestoreArchivePreview {
-        val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
+        val reader = JsonReader(inputStream.reader(Charsets.UTF_8))
         val accumulator = RestoreConversationSummaryAccumulator()
         val counters = ScanCounters()
 

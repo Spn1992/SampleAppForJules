@@ -49,7 +49,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedWriter
 import java.io.OutputStream
-import java.io.OutputStreamWriter
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -181,7 +180,7 @@ internal fun streamVaultSelectionExportToOutputStream(
         )
     var redactedMessageCount = 0
 
-    BufferedWriter(OutputStreamWriter(outputStream, Charsets.UTF_8)).use { writer ->
+    outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
         redactedMessageCount =
             when (payload.format) {
                 VaultSelectionExportFormat.TXT ->

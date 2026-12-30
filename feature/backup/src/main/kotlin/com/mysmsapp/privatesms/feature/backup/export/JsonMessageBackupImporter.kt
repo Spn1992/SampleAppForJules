@@ -18,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 
 /**
  * Streaming pull-based (`android.util.JsonReader`) importer for JSON message backups.
@@ -57,7 +56,7 @@ class JsonMessageBackupImporter(
         if (!contentSelection.includeSms) {
             return XmlImportReport()
         }
-        val reader = JsonReader(InputStreamReader(inputStream, Charsets.UTF_8))
+        val reader = JsonReader(inputStream.reader(Charsets.UTF_8))
         val state =
             BackupImportSession.create(
                 fingerprinter = fingerprinter,
