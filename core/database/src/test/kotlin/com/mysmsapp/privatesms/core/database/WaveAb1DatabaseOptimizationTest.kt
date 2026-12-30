@@ -290,6 +290,103 @@ class WaveAb1DatabaseOptimizationTest {
             assertEquals(1, loadedReminder?.schedules?.size)
         }
 
+    @Test
+    fun `insertRestoredVaultTrashSmsBatch persists 200 items in order, clears FTS, and uses bulk DAO calls`() =
+        runBlocking {
+            val dao = db.vaultTrashDao()
+            val countingDao = CountingVaultTrashDao(dao)
+
+            assertEquals(emptyList<Long>(), countingDao.insertRestoredVaultTrashSmsBatch(emptyList()))
+            assertEquals(0, countingDao.totalWriteCalls())
+
+            val batchSize = 200
+            seedStaleFtsRows(dao, 1L..batchSize.toLong())
+            val items = buildRestoredSmsBatch(batchSize)
+
+            val insertedIds = countingDao.insertRestoredVaultTrashSmsBatch(items)
+            assertEquals(batchSize, insertedIds.size)
+            assertEquals(batchSize, insertedIds.distinct().size)
+
+            assertEquals(1, countingDao.insertMessageMetasCalls)
+            assertEquals(0, countingDao.insertMessageMetaCalls)
+            assertEquals(1, countingDao.upsertArchivedSmsBatchCalls)
+            assertEquals(0, countingDao.upsertArchivedSmsCalls)
+            assertEquals(1, countingDao.deleteFtsEntriesByIdsCalls)
+
+            val metasById = dao.getMessageMetasByIds(insertedIds).associateBy { it.messageMetaId }
+            val envelopesById = dao.getArchivedSmsByIds(insertedIds).associateBy { it.messageMetaId }
+            assertEquals(batchSize, metasById.size)
+            assertEquals(batchSize, envelopesById.size)
+
+            items.forEachIndexed { index, item ->
+                val metaId = insertedIds[index]
+                val meta = requireNotNull(metasById[metaId])
+                val envelope = requireNotNull(envelopesById[metaId])
+                assertNull(meta.providerMessageId)
+                assertEquals(item.meta.threadId, meta.threadId)
+                assertEquals(item.meta.storageState, meta.storageState)
+                assertEquals(metaId, envelope.messageMetaId)
+                assertEquals(item.smsEnvelope.originalProviderId, envelope.originalProviderId)
+                assertEquals(item.smsEnvelope.body, envelope.body)
+            }
+            assertTrue(dao.getFtsSearchableBodiesByIds(insertedIds).isEmpty())
+        }
+
+    @Test
+    fun `insertRestoredVaultTrashMmsBatch persists 50 mixed items in order, clears FTS, and uses bulk DAO calls`() =
+        runBlocking {
+            val dao = db.vaultTrashDao()
+            val countingDao = CountingVaultTrashDao(dao)
+
+            assertEquals(emptyList<Long>(), countingDao.insertRestoredVaultTrashMmsBatch(emptyList()))
+            assertEquals(0, countingDao.totalWriteCalls())
+
+            val batchSize = 50
+            seedStaleFtsRows(dao, 1L..batchSize.toLong())
+            val items = buildMixedRestoredMmsBatch(batchSize)
+
+            val insertedIds = countingDao.insertRestoredVaultTrashMmsBatch(items)
+            assertEquals(batchSize, insertedIds.size)
+            assertEquals(batchSize, insertedIds.distinct().size)
+
+            assertEquals(1, countingDao.insertMessageMetasCalls)
+            assertEquals(0, countingDao.insertMessageMetaCalls)
+            assertEquals(1, countingDao.upsertArchivedMmsPdusCalls)
+            assertEquals(0, countingDao.upsertArchivedMmsPduCalls)
+            assertEquals(1, countingDao.insertArchivedMmsAddrsCalls)
+            assertEquals(1, countingDao.insertArchivedMmsPartsCalls)
+            assertEquals(1, countingDao.deleteFtsEntriesByIdsCalls)
+
+            verifyRestoredMmsBatchPersistence(dao, items, insertedIds)
+            assertTrue(dao.getFtsSearchableBodiesByIds(insertedIds).isEmpty())
+        }
+
+    @Test
+    fun `insertRestoredVaultTrashMmsBatch skips empty child table writes when all items lack addrs and parts`() =
+        runBlocking {
+            val dao = db.vaultTrashDao()
+            val countingDao = CountingVaultTrashDao(dao)
+            val items =
+                (1..5).map { idx ->
+                    sampleRestoredMmsItem(
+                        threadId = 500L + idx,
+                        providerId = 9000L + idx,
+                        addrs = emptyList(),
+                        parts = emptyList(),
+                    )
+                }
+
+            val insertedIds = countingDao.insertRestoredVaultTrashMmsBatch(items)
+            assertEquals(5, insertedIds.size)
+            assertEquals(1, countingDao.insertMessageMetasCalls)
+            assertEquals(1, countingDao.upsertArchivedMmsPdusCalls)
+            assertEquals(0, countingDao.insertArchivedMmsAddrsCalls)
+            assertEquals(0, countingDao.insertArchivedMmsPartsCalls)
+            assertEquals(1, countingDao.deleteFtsEntriesByIdsCalls)
+            assertTrue(dao.getArchivedMmsAddrsByIds(insertedIds).isEmpty())
+            assertTrue(dao.getArchivedMmsPartsByIds(insertedIds).isEmpty())
+        }
+
     private fun sampleBlockRules(): List<BlockRuleEntity> =
         listOf(
             BlockRuleEntity("r-invalid", "UNKNOWN_TYPE", "ignored", "ignored", 100L, 100L),
@@ -338,154 +435,336 @@ class WaveAb1DatabaseOptimizationTest {
             createdAtEpochMillis = receivedAt,
             updatedAtEpochMillis = receivedAt,
         )
-
-    private fun sampleRestoredSmsItem(
-        threadId: Long,
-        providerId: Long,
-        state: MessageStorageState,
-        originBeforeTrash: MessageStorageState?,
-    ): RestoredVaultTrashSmsBatchItem =
-        RestoredVaultTrashSmsBatchItem(
-            meta =
-                MessageMetaEntity(
-                    threadId = threadId,
-                    address = "+919800000001",
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = providerId,
-                    storageState = state,
-                    originBeforeTrash = originBeforeTrash,
-                    timestampMillis = 2000L,
-                    isRead = true,
-                    displayTitle = "Sender",
-                    previewSummary = "Preview",
-                    trashedAtMillis = if (state == MessageStorageState.TRASH_OWNED) 2100L else null,
-                    purgeEligibleAtMillis = if (state == MessageStorageState.TRASH_OWNED) 3100L else null,
-                    createdAtMillis = 2000L,
-                    updatedAtMillis = 2000L,
-                ),
-            smsEnvelope =
-                ArchivedSmsEnvelopeEntity(
-                    messageMetaId = 0L,
-                    originalProviderId = providerId,
-                    originalThreadId = threadId,
-                    address = "+919800000001",
-                    body = "Body",
-                    dateMillis = 2000L,
-                    dateSentMillis = 2000L,
-                    smsType = 1,
-                    read = true,
-                    seen = true,
-                    status = -1,
-                    subject = null,
-                    serviceCenter = null,
-                    protocolId = null,
-                    replyPathPresent = false,
-                    locked = false,
-                    subId = 1,
-                    errorCode = 0,
-                    creator = null,
-                    person = null,
-                ),
-        )
-
-    private fun sampleRestoredMmsItem(
-        threadId: Long,
-        providerId: Long,
-    ): RestoredVaultTrashMmsBatchItem =
-        RestoredVaultTrashMmsBatchItem(
-            meta =
-                MessageMetaEntity(
-                    threadId = threadId,
-                    address = "+919800000002",
-                    protocol = MessageProtocol.MMS,
-                    providerMessageId = providerId,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    originBeforeTrash = null,
-                    timestampMillis = 2100L,
-                    isRead = true,
-                    displayTitle = "Vault MMS",
-                    previewSummary = "Photo",
-                    attachmentCount = 1,
-                    mmsPhotoCount = 1,
-                    createdAtMillis = 2100L,
-                    updatedAtMillis = 2100L,
-                ),
-            pdu = sampleArchivedMmsPdu(threadId = threadId, providerId = providerId),
-            addrs =
-                listOf(
-                    ArchivedMmsAddrEntity(
-                        messageMetaId = 0L,
-                        seqOrder = 0,
-                        address = "+919800000002",
-                        addrType = 137,
-                        charset = 106,
-                    ),
-                ),
-            parts = listOf(sampleArchivedMmsPart()),
-        )
-
-    private fun sampleArchivedMmsPdu(
-        threadId: Long,
-        providerId: Long,
-    ): ArchivedMmsPduEntity =
-        ArchivedMmsPduEntity(
-            messageMetaId = 0L,
-            originalPduId = providerId,
-            originalThreadId = threadId,
-            msgBox = 1,
-            dateSeconds = 2100L,
-            dateSentSeconds = 2100L,
-            read = true,
-            seen = true,
-            messageIdHeader = null,
-            subject = "Pic",
-            subjectCharset = null,
-            contentType = "application/vnd.wap.multipart.related",
-            contentLocation = null,
-            expiry = null,
-            messageClass = null,
-            pduMessageType = 132,
-            mmsVersion = 18,
-            messageSize = 1024L,
-            priority = 129,
-            readReport = null,
-            reportAllowed = null,
-            responseStatus = null,
-            status = null,
-            transactionId = null,
-            retrieveStatus = null,
-            retrieveText = null,
-            retrieveTextCharset = null,
-            readStatus = null,
-            contentClass = null,
-            deliveryReport = null,
-            deliveryTime = null,
-            responseText = null,
-            locked = false,
-            subId = 1,
-            creator = null,
-            textOnly = false,
-        )
-
-    private fun sampleArchivedMmsPart(): ArchivedMmsPartEntity =
-        ArchivedMmsPartEntity(
-            messageMetaId = 0L,
-            seqOrder = 0,
-            seq = 0,
-            contentType = "text/plain",
-            name = null,
-            charset = 106,
-            contentDisposition = null,
-            fileName = null,
-            contentId = null,
-            contentLocation = null,
-            contentTransferEncoding = null,
-            textContent = "Photo caption",
-            originalPartId = null,
-            encryptedFileRelativePath = null,
-            plaintextSha256 = null,
-            ciphertextSha256 = null,
-            plaintextByteSize = null,
-            associatedData = null,
-        )
 }
+
+private suspend fun seedStaleFtsRows(
+    dao: VaultTrashDao,
+    rowIds: LongRange,
+) {
+    dao.upsertFtsEntries(
+        rowIds.map { rowId ->
+            MessageSearchFtsEntity(
+                rowId = rowId,
+                senderAddress = "+919800000000",
+                displayTitle = "Stale $rowId",
+                searchableBody = "Stale searchable body $rowId",
+            )
+        },
+    )
+    assertEquals(rowIds.count(), dao.getFtsSearchableBodiesByIds(rowIds.toList()).size)
+}
+
+private fun buildRestoredSmsBatch(count: Int): List<RestoredVaultTrashSmsBatchItem> =
+    (0 until count).map { idx ->
+        val state = if (idx % 2 == 0) MessageStorageState.VAULT_OWNED else MessageStorageState.TRASH_OWNED
+        val origin = if (state == MessageStorageState.TRASH_OWNED) MessageStorageState.PROVIDER_BACKED else null
+        val base =
+            sampleRestoredSmsItem(threadId = 100L + (idx % 10), providerId = 10_000L + idx, state = state, originBeforeTrash = origin)
+        base.copy(
+            meta = base.meta.copy(messageMetaId = 99_000L + idx, timestampMillis = 2000L + idx),
+            smsEnvelope = base.smsEnvelope.copy(body = "Restored SMS body #$idx", dateMillis = 2000L + idx),
+        )
+    }
+
+private fun buildMixedRestoredMmsBatch(count: Int): List<RestoredVaultTrashMmsBatchItem> =
+    (0 until count).map { idx ->
+        val addrs =
+            when (idx % 4) {
+                1, 3 -> emptyList()
+                else ->
+                    listOf(
+                        ArchivedMmsAddrEntity(
+                            archivedAddrId = 500L + idx,
+                            messageMetaId = 88_000L + idx,
+                            seqOrder = 0,
+                            address = "+91980000${idx.toString().padStart(4, '0')}",
+                            addrType = 137,
+                            charset = 106,
+                        ),
+                    )
+            }
+        val parts =
+            when (idx % 4) {
+                2, 3 -> emptyList()
+                else ->
+                    listOf(
+                        sampleArchivedMmsPart().copy(
+                            archivedPartId = 700L + idx,
+                            messageMetaId = 88_000L + idx,
+                            textContent = "MMS caption #$idx",
+                        ),
+                    )
+            }
+        val base = sampleRestoredMmsItem(threadId = 200L + (idx % 5), providerId = 20_000L + idx, addrs = addrs, parts = parts)
+        base.copy(
+            meta = base.meta.copy(messageMetaId = 88_000L + idx, timestampMillis = 3000L + idx),
+            pdu = base.pdu.copy(subject = "Subject #$idx", dateSeconds = 3000L + idx),
+        )
+    }
+
+private suspend fun verifyRestoredMmsBatchPersistence(
+    dao: VaultTrashDao,
+    items: List<RestoredVaultTrashMmsBatchItem>,
+    insertedIds: List<Long>,
+) {
+    val metasById = dao.getMessageMetasByIds(insertedIds).associateBy { it.messageMetaId }
+    val pdusById = dao.getArchivedMmsPdusByIds(insertedIds).associateBy { it.messageMetaId }
+    val addrsById = dao.getArchivedMmsAddrsByIds(insertedIds).groupBy { it.messageMetaId }
+    val partsById = dao.getArchivedMmsPartsByIds(insertedIds).groupBy { it.messageMetaId }
+    assertEquals(items.size, metasById.size)
+    assertEquals(items.size, pdusById.size)
+
+    items.forEachIndexed { index, item ->
+        val metaId = insertedIds[index]
+        val meta = requireNotNull(metasById[metaId])
+        val pdu = requireNotNull(pdusById[metaId])
+        assertNull(meta.providerMessageId)
+        assertEquals(item.meta.threadId, meta.threadId)
+        assertEquals(metaId, pdu.messageMetaId)
+        assertEquals(item.pdu.originalPduId, pdu.originalPduId)
+        assertEquals(item.pdu.subject, pdu.subject)
+
+        val savedAddrs = addrsById[metaId].orEmpty()
+        assertEquals(item.addrs.size, savedAddrs.size)
+        savedAddrs.forEachIndexed { addrIdx, savedAddr ->
+            assertEquals(metaId, savedAddr.messageMetaId)
+            assertEquals(item.addrs[addrIdx].address, savedAddr.address)
+        }
+
+        val savedParts = partsById[metaId].orEmpty()
+        assertEquals(item.parts.size, savedParts.size)
+        savedParts.forEachIndexed { partIdx, savedPart ->
+            assertEquals(metaId, savedPart.messageMetaId)
+            assertEquals(item.parts[partIdx].textContent, savedPart.textContent)
+        }
+    }
+}
+
+@Suppress("TooManyFunctions")
+private class CountingVaultTrashDao(
+    private val delegate: VaultTrashDao,
+) : VaultTrashDao by delegate {
+    var insertMessageMetaCalls = 0
+    var insertMessageMetasCalls = 0
+    var upsertArchivedSmsCalls = 0
+    var upsertArchivedSmsBatchCalls = 0
+    var upsertArchivedMmsPduCalls = 0
+    var upsertArchivedMmsPdusCalls = 0
+    var insertArchivedMmsAddrsCalls = 0
+    var insertArchivedMmsPartsCalls = 0
+    var deleteFtsEntriesByIdsCalls = 0
+
+    fun totalWriteCalls(): Int =
+        insertMessageMetaCalls +
+            insertMessageMetasCalls +
+            upsertArchivedSmsCalls +
+            upsertArchivedSmsBatchCalls +
+            upsertArchivedMmsPduCalls +
+            upsertArchivedMmsPdusCalls +
+            insertArchivedMmsAddrsCalls +
+            insertArchivedMmsPartsCalls +
+            deleteFtsEntriesByIdsCalls
+
+    override suspend fun insertRestoredVaultTrashSmsBatch(items: List<RestoredVaultTrashSmsBatchItem>): List<Long> =
+        super.insertRestoredVaultTrashSmsBatch(items)
+
+    override suspend fun insertRestoredVaultTrashMmsBatch(items: List<RestoredVaultTrashMmsBatchItem>): List<Long> =
+        super.insertRestoredVaultTrashMmsBatch(items)
+
+    override suspend fun insertMessageMeta(entity: MessageMetaEntity): Long {
+        insertMessageMetaCalls += 1
+        return delegate.insertMessageMeta(entity)
+    }
+
+    override suspend fun insertMessageMetas(entities: List<MessageMetaEntity>): List<Long> {
+        insertMessageMetasCalls += 1
+        return delegate.insertMessageMetas(entities)
+    }
+
+    override suspend fun upsertArchivedSms(entity: ArchivedSmsEnvelopeEntity) {
+        upsertArchivedSmsCalls += 1
+        delegate.upsertArchivedSms(entity)
+    }
+
+    override suspend fun upsertArchivedSmsBatch(entities: List<ArchivedSmsEnvelopeEntity>) {
+        upsertArchivedSmsBatchCalls += 1
+        delegate.upsertArchivedSmsBatch(entities)
+    }
+
+    override suspend fun upsertArchivedMmsPdu(entity: ArchivedMmsPduEntity) {
+        upsertArchivedMmsPduCalls += 1
+        delegate.upsertArchivedMmsPdu(entity)
+    }
+
+    override suspend fun upsertArchivedMmsPdus(entities: List<ArchivedMmsPduEntity>) {
+        upsertArchivedMmsPdusCalls += 1
+        delegate.upsertArchivedMmsPdus(entities)
+    }
+
+    override suspend fun insertArchivedMmsAddrs(entities: List<ArchivedMmsAddrEntity>) {
+        insertArchivedMmsAddrsCalls += 1
+        delegate.insertArchivedMmsAddrs(entities)
+    }
+
+    override suspend fun insertArchivedMmsParts(entities: List<ArchivedMmsPartEntity>) {
+        insertArchivedMmsPartsCalls += 1
+        delegate.insertArchivedMmsParts(entities)
+    }
+
+    override suspend fun deleteFtsEntriesByIds(messageMetaIds: List<Long>) {
+        deleteFtsEntriesByIdsCalls += 1
+        delegate.deleteFtsEntriesByIds(messageMetaIds)
+    }
+}
+
+private fun sampleRestoredSmsItem(
+    threadId: Long,
+    providerId: Long,
+    state: MessageStorageState,
+    originBeforeTrash: MessageStorageState?,
+): RestoredVaultTrashSmsBatchItem =
+    RestoredVaultTrashSmsBatchItem(
+        meta =
+            MessageMetaEntity(
+                threadId = threadId,
+                address = "+919800000001",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = providerId,
+                storageState = state,
+                originBeforeTrash = originBeforeTrash,
+                timestampMillis = 2000L,
+                isRead = true,
+                displayTitle = "Sender",
+                previewSummary = "Preview",
+                trashedAtMillis = if (state == MessageStorageState.TRASH_OWNED) 2100L else null,
+                purgeEligibleAtMillis = if (state == MessageStorageState.TRASH_OWNED) 3100L else null,
+                createdAtMillis = 2000L,
+                updatedAtMillis = 2000L,
+            ),
+        smsEnvelope =
+            ArchivedSmsEnvelopeEntity(
+                messageMetaId = 0L,
+                originalProviderId = providerId,
+                originalThreadId = threadId,
+                address = "+919800000001",
+                body = "Body",
+                dateMillis = 2000L,
+                dateSentMillis = 2000L,
+                smsType = 1,
+                read = true,
+                seen = true,
+                status = -1,
+                subject = null,
+                serviceCenter = null,
+                protocolId = null,
+                replyPathPresent = false,
+                locked = false,
+                subId = 1,
+                errorCode = 0,
+                creator = null,
+                person = null,
+            ),
+    )
+
+private fun sampleRestoredMmsItem(
+    threadId: Long,
+    providerId: Long,
+    addrs: List<ArchivedMmsAddrEntity> =
+        listOf(
+            ArchivedMmsAddrEntity(
+                messageMetaId = 0L,
+                seqOrder = 0,
+                address = "+919800000002",
+                addrType = 137,
+                charset = 106,
+            ),
+        ),
+    parts: List<ArchivedMmsPartEntity> = listOf(sampleArchivedMmsPart()),
+): RestoredVaultTrashMmsBatchItem =
+    RestoredVaultTrashMmsBatchItem(
+        meta =
+            MessageMetaEntity(
+                threadId = threadId,
+                address = "+919800000002",
+                protocol = MessageProtocol.MMS,
+                providerMessageId = providerId,
+                storageState = MessageStorageState.VAULT_OWNED,
+                originBeforeTrash = null,
+                timestampMillis = 2100L,
+                isRead = true,
+                displayTitle = "Vault MMS",
+                previewSummary = "Photo",
+                attachmentCount = 1,
+                mmsPhotoCount = 1,
+                createdAtMillis = 2100L,
+                updatedAtMillis = 2100L,
+            ),
+        pdu = sampleArchivedMmsPdu(threadId = threadId, providerId = providerId),
+        addrs = addrs,
+        parts = parts,
+    )
+
+private fun sampleArchivedMmsPdu(
+    threadId: Long,
+    providerId: Long,
+): ArchivedMmsPduEntity =
+    ArchivedMmsPduEntity(
+        messageMetaId = 0L,
+        originalPduId = providerId,
+        originalThreadId = threadId,
+        msgBox = 1,
+        dateSeconds = 2100L,
+        dateSentSeconds = 2100L,
+        read = true,
+        seen = true,
+        messageIdHeader = null,
+        subject = "Pic",
+        subjectCharset = null,
+        contentType = "application/vnd.wap.multipart.related",
+        contentLocation = null,
+        expiry = null,
+        messageClass = null,
+        pduMessageType = 132,
+        mmsVersion = 18,
+        messageSize = 1024L,
+        priority = 129,
+        readReport = null,
+        reportAllowed = null,
+        responseStatus = null,
+        status = null,
+        transactionId = null,
+        retrieveStatus = null,
+        retrieveText = null,
+        retrieveTextCharset = null,
+        readStatus = null,
+        contentClass = null,
+        deliveryReport = null,
+        deliveryTime = null,
+        responseText = null,
+        locked = false,
+        subId = 1,
+        creator = null,
+        textOnly = false,
+    )
+
+private fun sampleArchivedMmsPart(): ArchivedMmsPartEntity =
+    ArchivedMmsPartEntity(
+        messageMetaId = 0L,
+        seqOrder = 0,
+        seq = 0,
+        contentType = "text/plain",
+        name = null,
+        charset = 106,
+        contentDisposition = null,
+        fileName = null,
+        contentId = null,
+        contentLocation = null,
+        contentTransferEncoding = null,
+        textContent = "Photo caption",
+        originalPartId = null,
+        encryptedFileRelativePath = null,
+        plaintextSha256 = null,
+        ciphertextSha256 = null,
+        plaintextByteSize = null,
+        associatedData = null,
+    )
