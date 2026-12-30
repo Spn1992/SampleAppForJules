@@ -21,6 +21,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,6 +159,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -5077,9 +5079,17 @@ private fun GroupParticipantRow(
             .heightIn(min = 56.dp)
             .let { base ->
                 if (hasActionMenu) {
-                    base.clickable(onClickLabel = rowClickLabel) {
-                        menuExpanded = true
-                    }
+                    base
+                        .pointerInput(participant.address, index) {
+                            detectTapGestures(
+                                onTap = { menuExpanded = true },
+                            )
+                        }.semantics(mergeDescendants = false) {
+                            onClick(label = rowClickLabel) {
+                                menuExpanded = true
+                                true
+                            }
+                        }
                 } else {
                     base
                 }
