@@ -30,7 +30,7 @@ import kotlinx.coroutines.flow.Flow
 @Entity(
     tableName = "imported_statement_batches",
     indices = [
-        Index(value = ["imported_at_epoch_millis"]),
+        Index(value = ["imported_at_epoch_millis", "batch_id"]),
     ],
 )
 data class ImportedStatementBatchEntity(
@@ -72,8 +72,8 @@ data class ImportedStatementBatchEntity(
         ),
     ],
     indices = [
-        Index(value = ["batch_id"]),
-        Index(value = ["occurred_at_epoch_millis"]),
+        Index(value = ["batch_id", "row_number"]),
+        Index(value = ["occurred_at_epoch_millis", "id"]),
         Index(value = ["account_id", "occurred_at_epoch_millis"]),
         Index(value = ["last4", "merchant_normalized", "amount_paise", "occurred_at_epoch_millis"]),
         Index(value = ["rrn"]),
