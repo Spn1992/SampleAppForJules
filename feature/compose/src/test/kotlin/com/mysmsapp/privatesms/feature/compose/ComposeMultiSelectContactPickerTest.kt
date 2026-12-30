@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.provider.ContactsContract
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -55,8 +56,10 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,7 +68,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -139,6 +144,7 @@ class ComposeMultiSelectContactPickerTest {
                     onPickContactClick = viewModel::onOpenContactPickerSheet,
                     onOpenSystemContactsClick = viewModel::onOpenContactPickerSheet,
                     onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
+                    onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
                     onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
                 )
             }
@@ -180,11 +186,10 @@ class ComposeMultiSelectContactPickerTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET).assertDoesNotExist()
-        assertEquals(
-            listOf("+91 98201 10001", "+91 98201 10003"),
+        val selectedNumbers =
             viewModel.uiState.value.selectedRecipients
-                .map { it.phoneNumber },
-        )
+                .map { it.phoneNumber }
+        assertEquals(listOf("+91 98201 10001", "+91 98201 10003"), selectedNumbers)
     }
 
     @Test
@@ -209,6 +214,7 @@ class ComposeMultiSelectContactPickerTest {
                     onBackClick = {},
                     onPickContactClick = viewModel::onOpenContactPickerSheet,
                     onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
+                    onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
                     onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
                 )
             }
@@ -505,11 +511,217 @@ class ComposeMultiSelectContactPickerTest {
         assertEquals(ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE, launchedIntent?.type)
     }
 
+    @Test
+    fun reopenContactPicker_withoutContactsChange_skipsReload_andReloadsOnContactsChange() {
+        var backingContacts =
+            listOf(
+                ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav"),
+                ContactSummary("Bhavna Rao", "+91 98201 10002", phoneTypeLabel = "Mobile", lookupKey = "k-bhavna"),
+            )
+        val contactsChangeFlow = MutableStateFlow(0L)
+        var listAllContactsCalls = 0
+        val viewModel =
+            createViewModel(
+                granted = true,
+                contacts = backingContacts,
+                contactsProvider = { backingContacts },
+                contactsChangeFlow = contactsChangeFlow.asStateFlow(),
+                onListAllContacts = { listAllContactsCalls++ },
+            )
+
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+        assertEquals(1, listAllContactsCalls)
+        assertFalse(viewModel.uiState.value.isLoadingAllContacts)
+        assertEquals(2, viewModel.uiState.value.filteredContactPickerGroups.size)
+
+        viewModel.onDismissContactPickerSheet()
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+
+        assertEquals(1, listAllContactsCalls)
+        assertFalse(viewModel.uiState.value.isLoadingAllContacts)
+        assertEquals(2, viewModel.uiState.value.filteredContactPickerGroups.size)
+
+        viewModel.onDismissContactPickerSheet()
+        backingContacts =
+            backingContacts +
+            ContactSummary("Chirag Patel", "+91 98201 10003", phoneTypeLabel = "Work", lookupKey = "k-chirag")
+        contactsChangeFlow.value = 1L
+        composeRule.waitForIdle()
+
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+        assertEquals(2, listAllContactsCalls)
+        assertEquals(3, viewModel.uiState.value.filteredContactPickerGroups.size)
+    }
+
+    @Test
+    fun contactPickerSearch_debouncesBackgroundFilteringAndRestoresAllGroupsOnClear() {
+        val contacts =
+            listOf(
+                ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav"),
+                ContactSummary("Bhavna Rao", "+91 98201 10002", phoneTypeLabel = "Mobile", lookupKey = "k-bhavna"),
+                ContactSummary("Chirag Patel", "+91 98201 10003", phoneTypeLabel = "Work", lookupKey = "k-chirag"),
+            )
+        val viewModel =
+            createViewModel(
+                granted = true,
+                contacts = contacts,
+                contactPickerSearchDebounceMs = 120L,
+            )
+
+        viewModel.onOpenContactPickerSheet()
+        composeRule.waitForIdle()
+        assertEquals(3, viewModel.uiState.value.filteredContactPickerGroups.size)
+
+        viewModel.onContactPickerSearchQueryChanged("Bhavna")
+        viewModel.onContactPickerSearchQueryChanged("Chirag")
+        assertEquals("Chirag", viewModel.uiState.value.contactPickerSearchQuery)
+        assertEquals(3, viewModel.uiState.value.filteredContactPickerGroups.size)
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(150L))
+        composeRule.waitForIdle()
+
+        assertEquals(
+            listOf("Chirag Patel"),
+            viewModel.uiState.value.filteredContactPickerGroups
+                .map { it.displayName },
+        )
+
+        viewModel.onContactPickerSearchQueryChanged("")
+        assertEquals(3, viewModel.uiState.value.filteredContactPickerGroups.size)
+    }
+
+    @Test
+    fun benchmark_5000Contacts_preIndexedFilteringMatchesBaselineAndRepeatOpenSkipsReload() {
+        val largeContacts = buildLargeContactsFixture(count = 5_000)
+        var listAllCalls = 0
+        val viewModel =
+            createViewModel(
+                granted = true,
+                contacts = largeContacts,
+                onListAllContacts = { listAllCalls++ },
+                contactPickerSearchDebounceMs = 0L,
+            )
+
+        val firstOpenNs =
+            measureDurationNs {
+                viewModel.onOpenContactPickerSheet()
+                composeRule.waitForIdle()
+            }
+        assertEquals(1, listAllCalls)
+        assertEquals(2_500, viewModel.uiState.value.filteredContactPickerGroups.size)
+
+        viewModel.onDismissContactPickerSheet()
+        val repeatOpenNs =
+            measureDurationNs {
+                viewModel.onOpenContactPickerSheet()
+                composeRule.waitForIdle()
+            }
+        assertEquals(1, listAllCalls)
+        assertTrue(
+            "Expected repeat open ($repeatOpenNs ns) to avoid reload overhead compared to first open ($firstOpenNs ns)",
+            repeatOpenNs <= firstOpenNs,
+        )
+
+        val groups = viewModel.uiState.value.filteredContactPickerGroups
+        assertFilterParityWithBaseline(groups, listOf("Contact 2499", "9821004999", "004998", "9821000"))
+
+        repeat(5) {
+            MultiSelectContactPickerHelpers.filterContactGroups(groups, "9821004999")
+            filterContactGroupsBaseline(groups, "9821004999")
+        }
+        val baselineNs = measureDurationNs { repeat(30) { filterContactGroupsBaseline(groups, "9821004999") } }
+        val indexedNs =
+            measureDurationNs {
+                repeat(30) { MultiSelectContactPickerHelpers.filterContactGroups(groups, "9821004999") }
+            }
+        assertTrue(
+            "Expected pre-indexed filtering ($indexedNs ns) to be faster than baseline ($baselineNs ns)",
+            indexedNs < baselineNs,
+        )
+    }
+
+    private fun buildLargeContactsFixture(count: Int): List<ContactSummary> =
+        List(count) { index ->
+            val groupIndex = index / 2
+            val suffix = (1_000_000 + index).toString().takeLast(7)
+            ContactSummary(
+                displayName = "Contact $groupIndex",
+                phoneNumber = "+91 982$suffix",
+                phoneTypeLabel = if (index % 2 == 0) "Mobile" else "Work",
+                lookupKey = "k-$groupIndex",
+            )
+        }
+
+    private inline fun measureDurationNs(block: () -> Unit): Long {
+        val start = System.nanoTime()
+        block()
+        return System.nanoTime() - start
+    }
+
+    private fun assertFilterParityWithBaseline(
+        groups: List<MultiSelectContactGroup>,
+        queries: List<String>,
+    ) {
+        for (query in queries) {
+            val preIndexed = MultiSelectContactPickerHelpers.filterContactGroups(groups, query)
+            val baseline = filterContactGroupsBaseline(groups, query)
+            assertEquals(baseline.map { it.id }, preIndexed.map { it.id })
+            assertEquals(
+                baseline.map { g -> g.phoneEntries.map { it.phoneNumber } },
+                preIndexed.map { g -> g.phoneEntries.map { it.phoneNumber } },
+            )
+        }
+    }
+
+    private fun filterContactGroupsBaseline(
+        groups: List<MultiSelectContactGroup>,
+        query: String,
+    ): List<MultiSelectContactGroup> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return groups
+        val queryDigits = trimmed.filter { it.isDigit() }
+        val normalizedQueryKey =
+            if (queryDigits.length >= 7) ComposeRecipientChipHelpers.normalizeKey(queryDigits) else ""
+        val filtered = ArrayList<MultiSelectContactGroup>(groups.size)
+        for (group in groups) {
+            if (group.displayName.contains(trimmed, ignoreCase = true)) {
+                filtered += group
+                continue
+            }
+            val matching =
+                group.phoneEntries.filter { entry ->
+                    entry.phoneNumber.contains(trimmed, ignoreCase = true) ||
+                        (
+                            queryDigits.isNotEmpty() &&
+                                (
+                                    entry.phoneNumber.filter { it.isDigit() }.contains(queryDigits) ||
+                                        (
+                                            normalizedQueryKey.isNotEmpty() &&
+                                                ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) == normalizedQueryKey
+                                        )
+                                )
+                        )
+                }
+            if (matching.isNotEmpty()) {
+                filtered += group.copy(phoneEntries = matching)
+            }
+        }
+        return filtered
+    }
+
+    @Suppress("LongParameterList")
     private fun createViewModel(
         granted: Boolean,
         contacts: List<ContactSummary>,
         hasReadContactsPermissionProvider: () -> Boolean = { granted },
         pickedUriResolver: (Uri) -> List<ContactSummary> = { emptyList() },
+        contactsProvider: () -> List<ContactSummary> = { contacts },
+        contactsChangeFlow: Flow<Long> = MutableStateFlow(0L).asStateFlow(),
+        onListAllContacts: () -> Unit = {},
+        contactPickerSearchDebounceMs: Long = 0L,
     ): ComposeViewModel {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val custody =
@@ -571,6 +783,8 @@ class ComposeMultiSelectContactPickerTest {
             )
         val resolver =
             object : ContactsResolver {
+                override val contactsChangeFlow: Flow<Long> = contactsChangeFlow
+
                 override fun hasReadContactsPermission(): Boolean = hasReadContactsPermissionProvider()
 
                 override fun lookupByPhoneNumber(address: String): ContactSummary? = null
@@ -578,12 +792,14 @@ class ComposeMultiSelectContactPickerTest {
                 override fun searchContacts(
                     query: String,
                     limit: Int,
-                ): List<ContactSummary> = if (hasReadContactsPermission()) contacts.take(limit) else emptyList()
+                ): List<ContactSummary> = if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
 
                 override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = pickedUriResolver(contactUri)
 
-                override fun listAllContacts(limit: Int): List<ContactSummary> =
-                    if (hasReadContactsPermission()) contacts.take(limit) else emptyList()
+                override fun listAllContacts(limit: Int): List<ContactSummary> {
+                    onListAllContacts()
+                    return if (hasReadContactsPermission()) contactsProvider().take(limit) else emptyList()
+                }
             }
         return ComposeViewModel(
             savedStateHandle = SavedStateHandle(),
@@ -605,6 +821,7 @@ class ComposeMultiSelectContactPickerTest {
             outboundSmsCustodyHandler = custody,
             contactsResolver = resolver,
             ioDispatcher = Dispatchers.Unconfined,
+            contactPickerSearchDebounceMs = contactPickerSearchDebounceMs,
         )
     }
 }
@@ -628,7 +845,9 @@ class ComposeMultiSelectContactPickerReflowTest {
         composeRule.setContent {
             MySmsTheme {
                 ComposeMultiSelectContactPickerSheet(
-                    contacts = contacts,
+                    contactGroups = MultiSelectContactPickerHelpers.groupContacts(contacts),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
                     isLoading = false,
                     existingRecipients = existing,
                     onConfirmSelection = {},
@@ -727,7 +946,9 @@ class ComposeMultiSelectContactPickerReflowTest {
         composeRule.setContent {
             MySmsTheme {
                 ComposeMultiSelectContactPickerSheet(
-                    contacts = emptyList(),
+                    contactGroups = emptyList(),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
                     isLoading = isLoading,
                     existingRecipients = emptyList(),
                     onConfirmSelection = {},
