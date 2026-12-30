@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,7 +27,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -63,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -75,11 +80,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentMediaLabel
 import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -87,6 +98,7 @@ import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 
 private const val GALLERY_GRID_COLUMNS = 3
+private const val GALLERY_GRID_REFLOW_COLUMNS = 2
 private const val SHOW_IN_CHAT_BADGE_ALPHA = 0.62f
 
 /**
@@ -389,43 +401,66 @@ private fun VaultGalleryTabRow(
     linksCount: Int,
     onSelectTab: (PrivateVaultGalleryTab) -> Unit,
 ) {
-    PrimaryTabRow(
-        selectedTabIndex = selectedTab.ordinal,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        VaultGalleryTabItem(
-            selected = selectedTab == PrivateVaultGalleryTab.MEDIA,
-            label =
-                if (mediaCount > 0) {
-                    stringResource(R.string.private_vault_gallery_tab_media_count, mediaCount)
-                } else {
-                    stringResource(R.string.private_vault_gallery_tab_media)
-                },
-            testTag = "vault_gallery_tab_media",
-            onClick = { onSelectTab(PrivateVaultGalleryTab.MEDIA) },
-        )
-        VaultGalleryTabItem(
-            selected = selectedTab == PrivateVaultGalleryTab.FILES,
-            label =
-                if (filesCount > 0) {
-                    stringResource(R.string.private_vault_gallery_tab_files_count, filesCount)
-                } else {
-                    stringResource(R.string.private_vault_gallery_tab_files)
-                },
-            testTag = "vault_gallery_tab_files",
-            onClick = { onSelectTab(PrivateVaultGalleryTab.FILES) },
-        )
-        VaultGalleryTabItem(
-            selected = selectedTab == PrivateVaultGalleryTab.LINKS,
-            label =
-                if (linksCount > 0) {
-                    stringResource(R.string.private_vault_gallery_tab_links_count, linksCount)
-                } else {
-                    stringResource(R.string.private_vault_gallery_tab_links)
-                },
-            testTag = "vault_gallery_tab_links",
-            onClick = { onSelectTab(PrivateVaultGalleryTab.LINKS) },
-        )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val availableWidth = maxWidth
+        val useScrollableTabs =
+            shouldReflowAdaptiveLayout(
+                maxWidth = availableWidth,
+                fontScale = fontScale,
+            )
+        val tabs: @Composable () -> Unit = {
+            VaultGalleryTabItem(
+                selected = selectedTab == PrivateVaultGalleryTab.MEDIA,
+                label =
+                    if (mediaCount > 0) {
+                        stringResource(R.string.private_vault_gallery_tab_media_count, mediaCount)
+                    } else {
+                        stringResource(R.string.private_vault_gallery_tab_media)
+                    },
+                testTag = "vault_gallery_tab_media",
+                availableWidth = availableWidth,
+                onClick = { onSelectTab(PrivateVaultGalleryTab.MEDIA) },
+            )
+            VaultGalleryTabItem(
+                selected = selectedTab == PrivateVaultGalleryTab.FILES,
+                label =
+                    if (filesCount > 0) {
+                        stringResource(R.string.private_vault_gallery_tab_files_count, filesCount)
+                    } else {
+                        stringResource(R.string.private_vault_gallery_tab_files)
+                    },
+                testTag = "vault_gallery_tab_files",
+                availableWidth = availableWidth,
+                onClick = { onSelectTab(PrivateVaultGalleryTab.FILES) },
+            )
+            VaultGalleryTabItem(
+                selected = selectedTab == PrivateVaultGalleryTab.LINKS,
+                label =
+                    if (linksCount > 0) {
+                        stringResource(R.string.private_vault_gallery_tab_links_count, linksCount)
+                    } else {
+                        stringResource(R.string.private_vault_gallery_tab_links)
+                    },
+                testTag = "vault_gallery_tab_links",
+                availableWidth = availableWidth,
+                onClick = { onSelectTab(PrivateVaultGalleryTab.LINKS) },
+            )
+        }
+        if (useScrollableTabs) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedTab.ordinal,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                edgePadding = 8.dp,
+                tabs = tabs,
+            )
+        } else {
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab.ordinal,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                tabs = tabs,
+            )
+        }
     }
 }
 
@@ -477,6 +512,7 @@ private fun VaultGalleryTabItem(
     selected: Boolean,
     label: String,
     testTag: String,
+    availableWidth: Dp,
     onClick: () -> Unit,
 ) {
     Tab(
@@ -485,8 +521,8 @@ private fun VaultGalleryTabItem(
         text = {
             Text(
                 text = label,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 2, availableWidth = availableWidth),
+                overflow = adaptiveTextOverflow(availableWidth = availableWidth),
             )
         },
         modifier =
@@ -563,8 +599,8 @@ private fun VaultGalleryTopBar(
                                     text = threadTitle,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    maxLines = adaptiveMaxLines(standardMaxLines = 1),
+                                    overflow = adaptiveTextOverflow(),
                                 )
                             }
                         }
@@ -636,28 +672,37 @@ private fun VaultGalleryMediaTab(
         }
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(GALLERY_GRID_COLUMNS),
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .testTag("vault_gallery_media_grid"),
-    ) {
-        itemsIndexed(
-            items = items,
-            key = { _, item -> item.stableKey },
-        ) { index, item ->
-            VaultGalleryMediaTile(
-                item = item,
-                index = index,
-                canOpenPhoto = canOpenPhoto && item.attachment.isPreviewableImage,
-                onLoadThumbnail = onLoadThumbnail,
-                onOpenPhoto = { onMediaClick(item) },
-                onShowInChat = { onShowInChat(item.messageMetaId) },
-            )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns =
+            if (shouldReflowAdaptiveLayout(maxWidth = maxWidth, fontScale = fontScale)) {
+                GALLERY_GRID_REFLOW_COLUMNS
+            } else {
+                GALLERY_GRID_COLUMNS
+            }
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .testTag("vault_gallery_media_grid"),
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { _, item -> item.stableKey },
+            ) { index, item ->
+                VaultGalleryMediaTile(
+                    item = item,
+                    index = index,
+                    canOpenPhoto = canOpenPhoto && item.attachment.isPreviewableImage,
+                    onLoadThumbnail = onLoadThumbnail,
+                    onOpenPhoto = { onMediaClick(item) },
+                    onShowInChat = { onShowInChat(item.messageMetaId) },
+                )
+            }
         }
     }
 }
@@ -780,7 +825,7 @@ private fun BoxScope.VaultGalleryMediaTileBody(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(8.dp)
+                        .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 52.dp)
                         .testTag("vault_gallery_media_fallback_$index"),
             ) {
                 Icon(
@@ -793,8 +838,8 @@ private fun BoxScope.VaultGalleryMediaTileBody(
                     text = displayName,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = adaptiveMaxLines(standardMaxLines = 1, reflowMaxLines = 2),
+                    overflow = adaptiveTextOverflow(),
                     textAlign = TextAlign.Center,
                 )
             }
@@ -914,12 +959,22 @@ private fun VaultGalleryFilesTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
+                        val showInChatCd =
+                            item.displayName.takeIf { it.isNotBlank() }?.let {
+                                stringResource(R.string.private_vault_gallery_show_in_chat_item_cd, it)
+                            }
                         TextButton(
                             onClick = { onShowInChat(item.messageMetaId) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("vault_gallery_file_show_in_chat_$index"),
+                                    .then(
+                                        if (showInChatCd != null) {
+                                            Modifier.semantics { contentDescription = showInChatCd }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).testTag("vault_gallery_file_show_in_chat_$index"),
                         ) {
                             Text(text = stringResource(R.string.private_vault_gallery_show_in_chat))
                         }
@@ -1021,12 +1076,22 @@ private fun VaultGalleryLinksTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
+                        val showInChatCd =
+                            item.displayUrl.takeIf { it.isNotBlank() }?.let {
+                                stringResource(R.string.private_vault_gallery_show_in_chat_item_cd, it)
+                            }
                         TextButton(
                             onClick = { onShowInChat(item.messageMetaId) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("vault_gallery_link_show_in_chat_$index"),
+                                    .then(
+                                        if (showInChatCd != null) {
+                                            Modifier.semantics { contentDescription = showInChatCd }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).testTag("vault_gallery_link_show_in_chat_$index"),
                         ) {
                             Text(text = stringResource(R.string.private_vault_gallery_show_in_chat))
                         }
@@ -1044,84 +1109,82 @@ private fun VaultGalleryEmptyState(
     message: String,
     testTag: String,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Column(
+    AccessibleStatePlaceholder(
+        kind = AccessibleStatePlaceholderKind.Empty,
+        title = title,
+        message = message,
+        icon = icon,
+        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(24.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.onSurface,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
+    )
 }
 
 @Composable
 private fun VaultGalleryFilteredEmptyState(onClearSearch: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(24.dp)
                 .testTag("vault_gallery_filtered_empty"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(40.dp),
-        )
-        Text(
-            text = stringResource(R.string.private_vault_gallery_filtered_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = colors.onSurface,
-            textAlign = TextAlign.Center,
+        val scrollModifier =
+            if (constraints.hasBoundedHeight) {
+                Modifier.verticalScroll(rememberScrollState())
+            } else {
+                Modifier
+            }
+        Column(
             modifier =
                 Modifier
-                    .padding(top = 12.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        Text(
-            text = stringResource(R.string.private_vault_gallery_filtered_empty_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
-        )
-        OutlinedButton(
-            onClick = onClearSearch,
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("vault_gallery_clear_search_btn"),
+                    .fillMaxWidth()
+                    .then(scrollModifier)
+                    .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Text(text = stringResource(R.string.private_vault_clear_search_cta))
+            Column(
+                modifier =
+                    Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp),
+                )
+                Text(
+                    text = stringResource(R.string.private_vault_gallery_filtered_empty_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Text(
+                    text = stringResource(R.string.private_vault_gallery_filtered_empty_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
+                )
+            }
+            OutlinedButton(
+                onClick = onClearSearch,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vault_gallery_clear_search_btn"),
+            ) {
+                Text(text = stringResource(R.string.private_vault_clear_search_cta))
+            }
         }
     }
 }

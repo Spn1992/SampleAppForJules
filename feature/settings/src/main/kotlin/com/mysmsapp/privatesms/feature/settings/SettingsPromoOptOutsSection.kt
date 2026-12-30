@@ -124,7 +124,10 @@ private fun PromoOptOutSenderRow(
         remember(record.optedOutAtEpochMillis, zoneId) {
             formatPromoOptOutDate(record.optedOutAtEpochMillis, zoneId)
         }
-    val reenableCd = stringResource(R.string.settings_promo_opt_outs_reenable_cd, displaySender)
+    val reenableCd =
+        displaySender.takeIf { it.isNotBlank() }?.let {
+            stringResource(R.string.settings_promo_opt_outs_reenable_cd, it)
+        }
 
     Column(
         modifier =
@@ -164,7 +167,13 @@ private fun PromoOptOutSenderRow(
                 Modifier
                     .heightIn(min = 48.dp)
                     .testTag(SettingsPromoOptOutsTestTags.reenableButton(record.normalizedSenderKey))
-                    .semantics { contentDescription = reenableCd },
+                    .then(
+                        if (reenableCd != null) {
+                            Modifier.semantics { contentDescription = reenableCd }
+                        } else {
+                            Modifier
+                        },
+                    ),
         ) {
             Text(text = stringResource(R.string.settings_promo_opt_outs_reenable_cta))
         }

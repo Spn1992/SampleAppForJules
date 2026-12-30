@@ -3,6 +3,10 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -15,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
+import com.mysmsapp.privatesms.core.designsystem.component.assertSubtreeVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -82,29 +87,30 @@ class WaveN1076SettingsPromoOptOutsTest {
         )
     }
 
+    private fun samplePromoOptOutRecords(): List<PromoOptOutRecord> =
+        listOf(
+            PromoOptOutRecord(
+                normalizedSenderKey = "56161",
+                rawSender = "56161",
+                mode = PromoOptOutMode.STOP_SMS_SENT,
+                optedOutAtEpochMillis = 1_766_100_000_000L,
+            ),
+            PromoOptOutRecord(
+                normalizedSenderKey = "SWIGGY",
+                rawSender = "VM-SWIGGY-P",
+                mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                optedOutAtEpochMillis = 1_766_000_000_000L,
+            ),
+        )
+
     @Test
     fun notificationsDrilldown_opensPromoOptOutsSubScreen_rendersRecordsAndReenableAction() {
         val reenabledSenders = mutableListOf<String>()
-        val records =
-            listOf(
-                PromoOptOutRecord(
-                    normalizedSenderKey = "56161",
-                    rawSender = "56161",
-                    mode = PromoOptOutMode.STOP_SMS_SENT,
-                    optedOutAtEpochMillis = 1_766_100_000_000L,
-                ),
-                PromoOptOutRecord(
-                    normalizedSenderKey = "SWIGGY",
-                    rawSender = "VM-SWIGGY-P",
-                    mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
-                    optedOutAtEpochMillis = 1_766_000_000_000L,
-                ),
-            )
 
         composeRule.setContent {
             MySmsTheme {
                 SettingsScreen(
-                    uiState = baseUiState(records = records),
+                    uiState = baseUiState(records = samplePromoOptOutRecords()),
                     onBackClick = {},
                     onRestoreDefaultSmsClick = {},
                     onOpenAppInfoClick = {},
@@ -124,7 +130,8 @@ class WaveN1076SettingsPromoOptOutsTest {
             .performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag(SettingsPromoOptOutsTestTags.SECTION).assertIsDisplayed()
+        val sectionNode = composeRule.onNodeWithTag(SettingsPromoOptOutsTestTags.SECTION).assertIsDisplayed()
+        sectionNode.fetchSemanticsNode().assertSubtreeVoiceLabelAndToggleSemantics()
         composeRule
             .onNodeWithTag(SettingsPromoOptOutsTestTags.EXPLANATION)
             .assertTextContains("arrive silently", substring = true)
@@ -136,13 +143,50 @@ class WaveN1076SettingsPromoOptOutsTest {
         composeRule
             .onNodeWithTag(SettingsPromoOptOutsTestTags.modeBadge("SWIGGY"))
             .assertTextContains("Muted locally", substring = true)
-
+        composeRule
+            .onNodeWithTag(SettingsPromoOptOutsTestTags.reenableButton("SWIGGY"))
+            .assertContentDescriptionEquals("Re-enable alerts for VM-SWIGGY-P")
         composeRule
             .onNodeWithTag(SettingsPromoOptOutsTestTags.reenableButton("56161"))
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Re-enable alerts for 56161")
             .performClick()
         assertEquals(listOf("56161"), reenabledSenders)
+    }
+
+    @Test
+    fun promoOptOutsSection_blankSender_omitsContentDescriptionOverrideForVoiceLabel() {
+        val records =
+            listOf(
+                PromoOptOutRecord(
+                    normalizedSenderKey = "",
+                    rawSender = "",
+                    mode = PromoOptOutMode.LOCAL_PROMO_MUTE,
+                    optedOutAtEpochMillis = 1_766_000_000_000L,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsPromoOptOutsSection(
+                    records = records,
+                    errorMessage = null,
+                    onReenableSender = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(SettingsPromoOptOutsTestTags.SECTION)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+        composeRule
+            .onNodeWithTag(SettingsPromoOptOutsTestTags.reenableButton(""))
+            .assertIsDisplayed()
+            .assertTextContains("Re-enable alerts")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
     }
 
     @Test
