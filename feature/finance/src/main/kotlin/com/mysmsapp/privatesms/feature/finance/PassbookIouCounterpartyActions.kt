@@ -37,6 +37,7 @@ private val COUNTERPARTY_ENTRY_DATE_FORMATTER: DateTimeFormatter = DateTimeForma
 @Composable
 internal fun PassbookIouCounterpartyActionRow(
     counterparty: PassbookIouCounterpartyBalance,
+    hideBalances: Boolean,
     onRequestSettleAll: (() -> Unit)?,
     onRemindViaSms: ((String) -> Unit)?,
     onShareSummary: ((String) -> Unit)?,
@@ -58,11 +59,14 @@ internal fun PassbookIouCounterpartyActionRow(
                 Text(stringResource(R.string.passbook_iou_settle_all_cta))
             }
         }
-        if (onRemindViaSms != null) {
+        if (onRemindViaSms != null && !hideBalances) {
             PrivateSmsOutlinedButton(
                 onClick = {
-                    onRemindViaSms(PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty))
+                    if (!hideBalances) {
+                        onRemindViaSms(PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty))
+                    }
                 },
+                enabled = !hideBalances,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -72,11 +76,14 @@ internal fun PassbookIouCounterpartyActionRow(
                 Text(stringResource(R.string.passbook_iou_remind_sms_cta))
             }
         }
-        if (onShareSummary != null) {
+        if (onShareSummary != null && !hideBalances) {
             PrivateSmsOutlinedButton(
                 onClick = {
-                    onShareSummary(PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty))
+                    if (!hideBalances) {
+                        onShareSummary(PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty))
+                    }
                 },
+                enabled = !hideBalances,
                 modifier =
                     Modifier
                         .fillMaxWidth()

@@ -2335,6 +2335,7 @@ class MainActivity : FragmentActivity() {
                                                     selectHubSection(PrimarySectionTab.REMINDERS)
                                                 },
                                                 onDraftIouReminderSms = { draftBody ->
+                                                    financeAuthSessionManager.get().lockSession()
                                                     navController.navigate(ComposeDestination(body = draftBody)) {
                                                         launchSingleTop = true
                                                     }
