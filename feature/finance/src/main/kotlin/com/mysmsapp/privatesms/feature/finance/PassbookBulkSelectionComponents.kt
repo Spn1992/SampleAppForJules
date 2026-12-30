@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -47,6 +48,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookActivityBulkSelectionBar(
     selectedCount: Int,
@@ -58,6 +60,8 @@ internal fun PassbookActivityBulkSelectionBar(
     onToggleExcludeSpendClick: () -> Unit,
     modifier: Modifier = Modifier,
     excludeSpendEnabled: Boolean = selectedCount > 0,
+    mergeEnabled: Boolean = false,
+    onMergeClick: (() -> Unit)? = null,
 ) {
     val actionsEnabled = selectedCount > 0
     PrivateSmsBulkSelectionBar(
@@ -143,6 +147,27 @@ internal fun PassbookActivityBulkSelectionBar(
                     },
                 modifier = Modifier.padding(start = 6.dp),
             )
+        }
+        if (onMergeClick != null) {
+            OutlinedButton(
+                onClick = onMergeClick,
+                enabled = actionsEnabled && mergeEnabled,
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookBulkSelectionTestTags.MERGE_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.MergeType,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = stringResource(R.string.passbook_bulk_action_merge),
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
         }
     }
 }
@@ -383,4 +408,6 @@ internal fun formatBulkActionSnackbarMessage(
                 kind.affectedCount,
                 kind.affectedCount,
             )
+        is PassbookBulkActionKind.Merged ->
+            resources.getString(R.string.passbook_bulk_snackbar_merged)
     }

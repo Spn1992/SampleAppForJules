@@ -276,6 +276,8 @@ fun PassbookScreen(
     onBulkSetExcludedFromSpend: ((Set<String>, Boolean) -> Unit)? = null,
     onUndoBulkAction: ((PassbookBulkUndoAction) -> Unit)? = null,
     onDismissBulkActionFeedback: ((Long) -> Unit)? = null,
+    onMergeDuplicateTransactions: ((String, String) -> Unit)? = null,
+    onDismissDuplicatePair: ((String, String) -> Unit)? = null,
     onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)? = null,
     onSelectActivityViewMode: ((PassbookActivityViewMode) -> Unit)? = null,
     onToggleCalendarDate: ((LocalDate) -> Unit)? = null,
@@ -367,6 +369,10 @@ fun PassbookScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showBulkCategorySheet by rememberSaveable { mutableStateOf(false) }
     var showBulkTagSheet by rememberSaveable { mutableStateOf(false) }
+    var showDuplicateReviewSheet by rememberSaveable { mutableStateOf(false) }
+    var bulkMergePreviewPair by remember { mutableStateOf<PassbookDuplicateCandidatePair?>(null) }
+    var dismissedDuplicateBannerPairKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var detailMergeTargetTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var localSelectedTransactionIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var localSelectionModeActive by rememberSaveable { mutableStateOf(false) }
     var localBulkFeedback by remember { mutableStateOf<PassbookBulkActionFeedback?>(null) }
@@ -1308,11 +1314,47 @@ fun PassbookScreen(
     val effectiveOnClearTransactionSelection: () -> Unit = {
         showBulkCategorySheet = false
         showBulkTagSheet = false
+        bulkMergePreviewPair = null
         if (onClearTransactionSelection != null) {
             onClearTransactionSelection()
         } else {
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
+        }
+    }
+    val effectiveOnMergeDuplicateTransactions: (String, String) -> Unit = { firstId, secondId ->
+        if (!state.isFinanceLocked) {
+            if (onMergeDuplicateTransactions != null) {
+                onMergeDuplicateTransactions(firstId, secondId)
+            } else {
+                val feedback =
+                    executeLocalDuplicateMerge(
+                        firstId = firstId,
+                        secondId = secondId,
+                        allTransactions = effectiveState.summary.allTransactions,
+                        manualCashExpenses = effectiveState.manualCashExpenses,
+                        store = PassbookLocalMetadataStoreRegistry.getOrCreate(context),
+                        overrideStore = PassbookCategoryOverrideStoreRegistry.getOrCreate(context),
+                        onDeleteManualCashExpense = effectiveOnDeleteManualCashExpense,
+                        feedbackId = localBulkFeedbackSeq + 1L,
+                    )
+                if (feedback != null) {
+                    localSelectedTransactionIds = emptySet()
+                    localSelectionModeActive = false
+                    localBulkFeedbackSeq = feedback.id
+                    localBulkFeedback = feedback
+                }
+            }
+        }
+    }
+    val effectiveOnDismissDuplicatePair: (String, String) -> Unit = { firstId, secondId ->
+        if (!state.isFinanceLocked) {
+            if (onDismissDuplicatePair != null) {
+                onDismissDuplicatePair(firstId, secondId)
+            } else {
+                val pairKey = PassbookDuplicateMatcher.canonicalDuplicatePairKey(firstId, secondId)
+                PassbookLocalMetadataStoreRegistry.getOrCreate(context).dismissDuplicatePair(pairKey)
+            }
         }
     }
     val effectiveBulkFeedback = effectiveState.pendingBulkActionFeedback ?: localBulkFeedback
@@ -1330,7 +1372,7 @@ fun PassbookScreen(
         if (result == SnackbarResult.ActionPerformed) {
             if (onUndoBulkAction != null) {
                 onUndoBulkAction(feedback.undoAction)
-            } else {
+            } else if (!state.isFinanceLocked) {
                 when (val undo = feedback.undoAction) {
                     is PassbookBulkUndoAction.CategoryOverrides ->
                         PassbookCategoryOverrideStoreRegistry
@@ -1340,6 +1382,13 @@ fun PassbookScreen(
                         PassbookLocalMetadataStoreRegistry
                             .getOrCreate(context)
                             .restoreAnnotations(undo.priorAnnotations)
+                    is PassbookBulkUndoAction.Merged ->
+                        executeLocalDuplicateMergeUndo(
+                            undo = undo,
+                            store = PassbookLocalMetadataStoreRegistry.getOrCreate(context),
+                            overrideStore = PassbookCategoryOverrideStoreRegistry.getOrCreate(context),
+                            onSaveManualCashExpense = effectiveOnSaveManualCashExpense,
+                        )
                 }
             }
         }
@@ -1360,6 +1409,9 @@ fun PassbookScreen(
         if (state.isFinanceLocked) {
             showBulkCategorySheet = false
             showBulkTagSheet = false
+            showDuplicateReviewSheet = false
+            bulkMergePreviewPair = null
+            detailMergeTargetTransaction = null
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
             activeIouSheet = null
@@ -1653,14 +1705,28 @@ fun PassbookScreen(
                             eligibleExcludeIds.all { txnId ->
                                 effectiveState.transactionAnnotations[txnId]?.excludedFromSpend == true
                             }
+                    val selectedPairForMerge =
+                        remember(effectiveSelectedTransactionIds, summary.allTransactions, state.isFinanceLocked) {
+                            resolveBulkMergePreviewPair(
+                                selectedTransactionIds = effectiveSelectedTransactionIds,
+                                allTransactions = summary.allTransactions,
+                                isFinanceLocked = state.isFinanceLocked,
+                            )
+                        }
                     PassbookActivityBulkSelectionBar(
                         selectedCount = effectiveSelectedTransactionIds.size,
                         allSelectedExcludedFromSpend = allSelectedExcludedFromSpend,
                         excludeSpendEnabled = eligibleExcludeIds.isNotEmpty(),
+                        mergeEnabled = selectedPairForMerge != null,
                         onSelectAllVisible = effectiveOnSelectAllVisible,
                         onClearSelection = effectiveOnClearTransactionSelection,
                         onRecategorizeClick = { showBulkCategorySheet = true },
                         onAddTagClick = { showBulkTagSheet = true },
+                        onMergeClick = {
+                            selectedPairForMerge?.let { pair ->
+                                bulkMergePreviewPair = pair
+                            }
+                        },
                         onToggleExcludeSpendClick = {
                             val eligibleIds =
                                 selectedTransactionIdsState.value.filterTo(LinkedHashSet()) {
@@ -2116,12 +2182,29 @@ fun PassbookScreen(
                         }
 
                         PassbookTab.ACTIVITY -> {
+                            val visibleDuplicateBannerCount =
+                                if (!state.isFinanceLocked &&
+                                    effectiveState.duplicateCandidatePairs.any {
+                                        it.pairKey !in dismissedDuplicateBannerPairKeys
+                                    }
+                                ) {
+                                    effectiveState.duplicateCandidatePairs.size
+                                } else {
+                                    0
+                                }
                             settledActivityItems(
                                 combined = combinedSettledActivity,
                                 selectedAccount = selectedAccount,
                                 selectedAccountDisplayName = selectedAccountDisplayName,
                                 hideBalances = hideBalances,
                                 topPadding = 4.dp,
+                                duplicateCandidateCount = visibleDuplicateBannerCount,
+                                onReviewDuplicatesClick = { showDuplicateReviewSheet = true },
+                                onDismissDuplicateBannerClick = {
+                                    dismissedDuplicateBannerPairKeys =
+                                        dismissedDuplicateBannerPairKeys +
+                                        effectiveState.duplicateCandidatePairs.map { it.pairKey }
+                                },
                                 searchQuery = state.searchQuery,
                                 directionFilter = state.directionFilter,
                                 activitySortOrder = effectiveState.activitySortOrder,
@@ -2525,64 +2608,18 @@ fun PassbookScreen(
             }
         }
 
-        val recurringTarget = managingRecurringCommitment
-        if (recurringTarget != null && !state.isFinanceLocked) {
-            val activeOverride = effectiveState.recurringCommitmentOverrides[recurringTarget.merchantKey]
-            val hasRecurringOverride =
-                recurringTarget.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
-                    recurringTarget.remainingInstallments != null ||
-                    activeOverride?.let {
-                        it.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
-                            it.remainingInstallments != null ||
-                            it.cadenceOverride != null ||
-                            it.commitmentKindOverride != null
-                    } == true
-            PassbookRecurringCommitmentSheet(
-                item = recurringTarget,
-                hideBalances = hideBalances,
-                initialCadenceOverride = activeOverride?.cadenceOverride,
-                hasOverride = hasRecurringOverride,
-                onDismiss = { managingRecurringCommitment = null },
-                onSave = { lifecycleState, remainingInstallments ->
-                    effectiveOnUpdateRecurringCommitmentOverride(
-                        recurringTarget.merchantKey,
-                        lifecycleState,
-                        remainingInstallments,
-                        activeOverride?.cadenceOverride,
-                    )
-                },
-                onSaveAll = { lifecycleState, remainingInstallments, cadenceOverride ->
-                    effectiveOnUpdateRecurringCommitmentOverride(
-                        recurringTarget.merchantKey,
-                        lifecycleState,
-                        remainingInstallments,
-                        cadenceOverride,
-                    )
-                },
-                onReset = {
-                    effectiveOnClearRecurringOverride(recurringTarget.merchantKey)
-                },
-            )
-        }
-
-        if (showFinancialMonthStartDayDialog && !state.isFinanceLocked) {
-            val previewYearMonth =
-                effectiveState.selectedYearMonth
-                    ?: effectiveState.availableYearMonths.lastOrNull()
-                    ?: SmsDateFormatter.financialCycleYearMonthOf(
-                        effectiveState.referenceTimeMillis,
-                        effectiveState.financialMonthStartDay,
-                    )
-            PassbookFinancialMonthStartDayDialog(
-                initialStartDay = effectiveState.financialMonthStartDay,
-                previewYearMonth = previewYearMonth,
-                onDismiss = { showFinancialMonthStartDayDialog = false },
-                onApply = { selectedDay ->
-                    showFinancialMonthStartDayDialog = false
-                    effectiveOnSetFinancialMonthStartDay(selectedDay)
-                },
-            )
-        }
+        PassbookRecurringAndMonthStartModalsHost(
+            isFinanceLocked = state.isFinanceLocked,
+            effectiveState = effectiveState,
+            hideBalances = hideBalances,
+            managingRecurringCommitment = managingRecurringCommitment,
+            onDismissRecurringCommitment = { managingRecurringCommitment = null },
+            onUpdateRecurringCommitmentOverride = effectiveOnUpdateRecurringCommitmentOverride,
+            onClearRecurringOverride = effectiveOnClearRecurringOverride,
+            showFinancialMonthStartDayDialog = showFinancialMonthStartDayDialog,
+            onDismissFinancialMonthStartDayDialog = { showFinancialMonthStartDayDialog = false },
+            onSetFinancialMonthStartDay = effectiveOnSetFinancialMonthStartDay,
+        )
 
         if (showBudgetEditor && !state.isFinanceLocked) {
             val rolloverHistory =
@@ -2956,282 +2993,122 @@ fun PassbookScreen(
         }
 
         if (selectedTxn != null && !state.isFinanceLocked) {
-            val selectedManualExpense =
-                remember(state.manualCashExpenses, selectedTxn.id) {
-                    state.manualCashExpenses.firstOrNull { it.id == selectedTxn.id }
-                }
-            val currentCategoryKeyOverride =
-                if (selectedManualExpense != null) {
-                    state.effectiveCategoryKeyOverrides[selectedTxn.id]
-                        ?: selectedManualExpense.category?.let(PassbookCategoryKey::of)
-                } else {
-                    state.effectiveCategoryKeyOverrides[selectedTxn.id]
-                }
-            val merchantRuleKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(selectedTxn)
-            val legacyMerchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
-            val linkedIouSummaries = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id].orEmpty()
-            val primaryLinkedIou = linkedIouSummaries.firstOrNull()
-            TransactionDetailOverlay(
-                transaction = selectedTxn,
-                sourceSms = state.selectedSourceSms,
-                hideBalances = hideBalances,
-                currentCategoryKeyOverride = currentCategoryKeyOverride,
-                customCategories = state.customCategories,
-                activeMerchantRuleKey =
-                    state.merchantCategoryRules[merchantRuleKey]
-                        ?: state.merchantCategoryRules[legacyMerchantRuleKey],
-                merchantPatternRules = effectiveState.merchantPatternRules,
-                onOpenMerchantRules =
-                    if (!state.isFinanceLocked) {
-                        { initialPattern ->
-                            onSelectTransaction(null)
-                            merchantRulesInitialPattern = initialPattern
-                            showMerchantRulesSheet = true
-                        }
-                    } else {
-                        null
-                    },
-                annotation = state.transactionAnnotations[selectedTxn.id],
-                manualCashExpense = selectedManualExpense,
+            PassbookTransactionDetailHost(
+                selectedTxn = selectedTxn,
+                state = state,
+                effectiveState = effectiveState,
                 allTransactions = summary.allTransactions,
-                refundLinks = state.refundLinks,
+                hideBalances = hideBalances,
+                onSelectTransaction = onSelectTransaction,
+                onOpenMerchantRules = { initialPattern ->
+                    onSelectTransaction(null)
+                    merchantRulesInitialPattern = initialPattern
+                    showMerchantRulesSheet = true
+                },
                 onLinkRefund = effectiveOnLinkRefund,
                 onUnlinkRefund = effectiveOnUnlinkRefund,
-                linkedIouSummaries = linkedIouSummaries,
-                onMarkOrEditIou = {
-                    val existingIou = primaryLinkedIou?.entry
+                onMarkOrEditIou = { existingIou, sourceTxn ->
                     editingIouEntry = existingIou
-                    iouEditorSourceTransaction = if (existingIou == null) selectedTxn else null
+                    iouEditorSourceTransaction = sourceTxn
                     showIouEditor = true
                 },
-                onSplitBill =
-                    if (selectedTxn.direction == TransactionDirection.DEBIT) {
-                        { splitBillSourceTransaction = selectedTxn }
-                    } else {
-                        null
-                    },
-                onOpenPairedTransaction = { pairedId -> onSelectTransaction(pairedId) },
-                onSelectCategoryKeyOverride = { categoryKey ->
-                    if (selectedManualExpense != null) {
-                        if (onSetCategoryKeyOverride != null) {
-                            onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                        } else if (categoryKey != null && categoryKey.isCustom) {
-                            effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = null))
-                            effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                        } else if (onSetCategoryOverride != null) {
-                            onSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
-                        } else {
-                            effectiveOnSaveManualCashExpense(
-                                selectedManualExpense.copy(category = categoryKey?.builtInOrNull),
-                            )
-                            PassbookCategoryOverrideStoreRegistry
-                                .getOrCreate(context)
-                                .setCategoryKeyOverride(selectedTxn.id, null)
-                        }
-                    } else if (onSetCategoryKeyOverride != null) {
-                        onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                    } else if (categoryKey == null || categoryKey.builtInOrNull != null) {
-                        effectiveOnSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
-                    } else {
-                        effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                    }
-                },
-                onSetMerchantCategoryRule = { merchantKey, categoryKey ->
-                    effectiveOnSetMerchantCategoryRule(merchantKey, categoryKey)
-                },
-                onAddCustomCategory = effectiveOnAddCustomCategory,
-                onDeleteCustomCategory = effectiveOnDeleteCustomCategory,
-                onSaveAnnotation = { note, tags ->
-                    effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
-                },
-                onSaveSpendAnnotation = { note, tags, excludedFromSpend, personalSharePaise ->
-                    effectiveOnSaveTransactionSpendAnnotation(
-                        selectedTxn.id,
-                        note,
-                        tags,
-                        excludedFromSpend,
-                        personalSharePaise,
-                    )
-                },
-                onSaveCategorySplitsAnnotation = { note, tags, excludedFromSpend, personalSharePaise, categorySplits ->
-                    effectiveOnSaveTransactionCategorySplitsAnnotation(
-                        selectedTxn.id,
-                        note,
-                        tags,
-                        excludedFromSpend,
-                        personalSharePaise,
-                        categorySplits,
-                    )
-                },
-                offlineFxRates = effectiveState.offlineFxRates,
-                onSaveBilledInrOverride = { billedInrOverridePaise ->
-                    effectiveOnSaveTransactionBilledInrOverride(selectedTxn.id, billedInrOverridePaise)
-                },
+                onSplitBill = { txn -> splitBillSourceTransaction = txn },
+                onSetCategoryKeyOverride = onSetCategoryKeyOverride,
+                onSetCategoryOverride = onSetCategoryOverride,
+                effectiveOnSaveManualCashExpense = effectiveOnSaveManualCashExpense,
+                effectiveOnSetCategoryKeyOverride = effectiveOnSetCategoryKeyOverride,
+                effectiveOnSetCategoryOverride = effectiveOnSetCategoryOverride,
+                effectiveOnSetMerchantCategoryRule = effectiveOnSetMerchantCategoryRule,
+                effectiveOnAddCustomCategory = effectiveOnAddCustomCategory,
+                effectiveOnDeleteCustomCategory = effectiveOnDeleteCustomCategory,
+                effectiveOnSaveTransactionAnnotation = effectiveOnSaveTransactionAnnotation,
+                effectiveOnSaveTransactionSpendAnnotation = effectiveOnSaveTransactionSpendAnnotation,
+                effectiveOnSaveTransactionCategorySplitsAnnotation = effectiveOnSaveTransactionCategorySplitsAnnotation,
+                effectiveOnSaveTransactionBilledInrOverride = effectiveOnSaveTransactionBilledInrOverride,
                 onOpenOfflineFxRates = { currencyCode ->
                     offlineFxInitialCurrencyCode = currencyCode
                     showOfflineFxRatesSheet = true
                 },
-                onEditManualCash =
-                    selectedManualExpense?.let { _ ->
-                        { expenseToEdit ->
-                            onSelectTransaction(null)
-                            editingManualCashExpense = expenseToEdit
-                            showManualCashEditor = true
-                        }
-                    },
-                onDeleteManualCash =
-                    selectedManualExpense?.let { expense ->
-                        {
-                            pendingDeleteManualCashExpense = expense
-                        }
-                    },
-                onDismiss = { onSelectTransaction(null) },
-                onSaveOverride = { newState, newMerchant ->
-                    onApplyOverride(selectedTxn.id, newState, newMerchant)
+                onEditManualCash = { expenseToEdit ->
+                    onSelectTransaction(null)
+                    editingManualCashExpense = expenseToEdit
+                    showManualCashEditor = true
                 },
-                onSaveOverrideWithAmount =
-                    if (onApplyOverrideWithAmount != null) {
-                        { newState, newMerchant, newAmountPaise ->
-                            onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
-                        }
-                    } else {
-                        null
-                    },
-                onOpenSourceSms = { smsId ->
-                    onOpenSourceSms(smsId)
+                onDeleteManualCash = { expense -> pendingDeleteManualCashExpense = expense },
+                onMergeManualCash = { txn ->
+                    onSelectTransaction(null)
+                    detailMergeTargetTransaction = txn
                 },
+                onApplyOverride = onApplyOverride,
+                onApplyOverrideWithAmount = onApplyOverrideWithAmount,
+                onOpenSourceSms = onOpenSourceSms,
                 receiptPickerLaunchers = receiptPickerLaunchers,
             )
         }
 
-        if (showAmountFilterDialog && !state.isFinanceLocked) {
-            PassbookAmountFilterDialog(
-                initialMinPaise = effectiveState.minAmountPaise,
-                initialMaxPaise = effectiveState.maxAmountPaise,
-                hideBalances = effectiveState.hideBalances,
-                selectedCurrencyCode = effectiveState.selectedCurrencyCode,
-                availableCurrencyCodes = effectiveState.availableCurrencyCodes,
-                onDismiss = { showAmountFilterDialog = false },
-                onApply = { minPaise, maxPaise ->
-                    effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
-                },
-                onApplyWithCurrency = { minPaise, maxPaise, targetCurrencyCode ->
-                    if (targetCurrencyCode != null &&
-                        !effectiveState.selectedCurrencyCode.equals(targetCurrencyCode, ignoreCase = true)
-                    ) {
-                        effectiveOnToggleCurrencyFilter(targetCurrencyCode)
-                    }
-                    effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
-                },
-            )
-        }
+        PassbookSecondaryDialogsHost(
+            isFinanceLocked = state.isFinanceLocked,
+            effectiveState = effectiveState,
+            hideBalances = hideBalances,
+            showAmountFilterDialog = showAmountFilterDialog,
+            onDismissAmountFilterDialog = { showAmountFilterDialog = false },
+            onSetAmountRangeFilter = effectiveOnSetAmountRangeFilter,
+            onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
+            showCustomRangeDialog = showCustomRangeDialog,
+            onDismissCustomRangeDialog = { showCustomRangeDialog = false },
+            onSelectPeriodScope = effectiveOnSelectPeriodScope,
+            showIntrusionLogSheet = showIntrusionLogSheet,
+            canShowFinanceIntrusionAudit = canShowFinanceIntrusionAudit,
+            intrusionAuditEntries = intrusionAuditEntries,
+            onClearIntrusionHistory = onClearIntrusionHistory,
+            onDismissIntrusionLogSheet = { showIntrusionLogSheet = false },
+            formatIntrusionTimestamp = formatIntrusionTimestamp,
+            pendingDeleteManualCashExpense = pendingDeleteManualCashExpense,
+            onDismissDeleteManualCash = { pendingDeleteManualCashExpense = null },
+            onConfirmDeleteManualCash = { expenseId ->
+                effectiveOnDeleteManualCashExpense(expenseId)
+                pendingDeleteManualCashExpense = null
+                if (state.selectedTransactionId == expenseId) {
+                    onSelectTransaction(null)
+                }
+            },
+        )
 
-        if (showCustomRangeDialog && !state.isFinanceLocked) {
-            val anchorYm =
-                effectiveState.selectedYearMonth
-                    ?: effectiveState.availableYearMonths.lastOrNull()
-                    ?: SmsDateFormatter.yearMonthOf(effectiveState.referenceTimeMillis)
-            val existingCustom = effectiveState.periodScope as? PassbookPeriodScope.CustomRange
-            PassbookCustomDateRangeDialog(
-                initialStartDate = existingCustom?.startDate ?: anchorYm.atDay(1),
-                initialEndDate = existingCustom?.endDate ?: anchorYm.atEndOfMonth(),
-                onDismiss = { showCustomRangeDialog = false },
-                onApply = { startDate, endDate ->
-                    val (normStart, normEnd) =
-                        if (startDate.isAfter(endDate)) endDate to startDate else startDate to endDate
-                    effectiveOnSelectPeriodScope(PassbookPeriodScope.CustomRange(normStart, normEnd))
-                    showCustomRangeDialog = false
-                },
-            )
-        }
-
-        if (showIntrusionLogSheet && canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
-            FinanceIntrusionHistorySheet(
-                entries = intrusionAuditEntries,
-                onClearHistory = onClearIntrusionHistory,
-                onDismiss = { showIntrusionLogSheet = false },
-                formatTimestamp = formatIntrusionTimestamp,
-            )
-        }
-
-        if (showBulkCategorySheet && !state.isFinanceLocked && effectiveSelectedTransactionIds.isNotEmpty()) {
-            PassbookBulkCategorySheet(
-                selectedCount = effectiveSelectedTransactionIds.size,
-                customCategories = state.customCategories,
-                onSelectCategory = { categoryKey, categoryLabel ->
-                    val targetIds = effectiveSelectedTransactionIds
-                    showBulkCategorySheet = false
-                    if (onBulkSetCategoryKeyOverride != null) {
-                        onBulkSetCategoryKeyOverride(targetIds, categoryKey, categoryLabel)
-                    } else {
-                        val store = PassbookCategoryOverrideStoreRegistry.getOrCreate(context)
-                        val prior = targetIds.associateWith { store.keyOverrides.value[it] }
-                        store.setCategoryKeyOverrides(targetIds, categoryKey)
-                        localSelectedTransactionIds = emptySet()
-                        localSelectionModeActive = false
-                        localBulkFeedbackSeq += 1L
-                        localBulkFeedback =
-                            PassbookBulkActionFeedback(
-                                id = localBulkFeedbackSeq,
-                                kind = PassbookBulkActionKind.Recategorized(targetIds.size, categoryLabel),
-                                undoAction = PassbookBulkUndoAction.CategoryOverrides(prior),
-                            )
-                    }
-                },
-                onDismiss = { showBulkCategorySheet = false },
-            )
-        }
-
-        if (showBulkTagSheet && !state.isFinanceLocked && effectiveSelectedTransactionIds.isNotEmpty()) {
-            PassbookBulkTagSheet(
-                selectedCount = effectiveSelectedTransactionIds.size,
-                availableTags = effectiveState.availableTags,
-                onApplyTags = { parsedTags ->
-                    val targetIds = effectiveSelectedTransactionIds
-                    showBulkTagSheet = false
-                    if (onBulkAddTags != null) {
-                        onBulkAddTags(targetIds, parsedTags)
-                    } else {
-                        val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
-                        val prior = targetIds.associateWith { store.annotations.value[it] }
-                        store.batchUpdateAnnotations(
-                            transactionIds = targetIds,
-                            tagsToAppend = parsedTags,
-                        )
-                        localSelectedTransactionIds = emptySet()
-                        localSelectionModeActive = false
-                        localBulkFeedbackSeq += 1L
-                        localBulkFeedback =
-                            PassbookBulkActionFeedback(
-                                id = localBulkFeedbackSeq,
-                                kind =
-                                    PassbookBulkActionKind.Tagged(
-                                        affectedCount = targetIds.size,
-                                        tagSummary = formatTransactionTags(parsedTags),
-                                    ),
-                                undoAction = PassbookBulkUndoAction.Annotations(prior),
-                            )
-                    }
-                },
-                onDismiss = { showBulkTagSheet = false },
-            )
-        }
-
-        val expensePendingDelete = pendingDeleteManualCashExpense
-        if (expensePendingDelete != null && !state.isFinanceLocked) {
-            ManualCashDeleteConfirmDialog(
-                expense = expensePendingDelete,
-                hideBalances = hideBalances,
-                onDismiss = { pendingDeleteManualCashExpense = null },
-                onConfirmDelete = {
-                    effectiveOnDeleteManualCashExpense(expensePendingDelete.id)
-                    pendingDeleteManualCashExpense = null
-                    if (state.selectedTransactionId == expensePendingDelete.id) {
-                        onSelectTransaction(null)
-                    }
-                },
-            )
-        }
+        PassbookBulkAndDuplicateModalsHost(
+            isFinanceLocked = state.isFinanceLocked,
+            selectedTransactionIds = effectiveSelectedTransactionIds,
+            showBulkCategorySheet = showBulkCategorySheet,
+            onDismissBulkCategorySheet = { showBulkCategorySheet = false },
+            showBulkTagSheet = showBulkTagSheet,
+            onDismissBulkTagSheet = { showBulkTagSheet = false },
+            customCategories = state.customCategories,
+            availableTags = effectiveState.availableTags,
+            onBulkSetCategoryKeyOverride = onBulkSetCategoryKeyOverride,
+            onBulkAddTags = onBulkAddTags,
+            onApplyLocalBulkResult = { kind, undoAction ->
+                localSelectedTransactionIds = emptySet()
+                localSelectionModeActive = false
+                localBulkFeedbackSeq += 1L
+                localBulkFeedback =
+                    PassbookBulkActionFeedback(
+                        id = localBulkFeedbackSeq,
+                        kind = kind,
+                        undoAction = undoAction,
+                    )
+            },
+            showDuplicateReviewSheet = showDuplicateReviewSheet,
+            onDismissDuplicateReviewSheet = { showDuplicateReviewSheet = false },
+            duplicateCandidatePairs = effectiveState.duplicateCandidatePairs,
+            bulkMergePreviewPair = bulkMergePreviewPair,
+            onDismissBulkMergePreview = { bulkMergePreviewPair = null },
+            detailMergeTargetTransaction = detailMergeTargetTransaction,
+            onDismissDetailMergeTarget = { detailMergeTargetTransaction = null },
+            allTransactions = summary.allTransactions,
+            annotations = effectiveState.transactionAnnotations,
+            hideBalances = hideBalances,
+            onMergeDuplicateTransactions = effectiveOnMergeDuplicateTransactions,
+            onDismissDuplicatePair = effectiveOnDismissDuplicatePair,
+        )
 
         SnackbarHost(
             hostState = snackbarHostState,
@@ -3240,6 +3117,332 @@ fun PassbookScreen(
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag(PassbookBulkSelectionTestTags.SNACKBAR_HOST),
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun PassbookRecurringAndMonthStartModalsHost(
+    isFinanceLocked: Boolean,
+    effectiveState: PassbookUiState,
+    hideBalances: Boolean,
+    managingRecurringCommitment: PassbookRecurringBillItem?,
+    onDismissRecurringCommitment: () -> Unit,
+    onUpdateRecurringCommitmentOverride: (String, PassbookCommitmentLifecycleState, Int?, PassbookRecurringCadence?) -> Unit,
+    onClearRecurringOverride: (String) -> Unit,
+    showFinancialMonthStartDayDialog: Boolean,
+    onDismissFinancialMonthStartDayDialog: () -> Unit,
+    onSetFinancialMonthStartDay: (Int) -> Unit,
+) {
+    if (isFinanceLocked) return
+    if (managingRecurringCommitment != null) {
+        val activeOverride = effectiveState.recurringCommitmentOverrides[managingRecurringCommitment.merchantKey]
+        val hasRecurringOverride =
+            managingRecurringCommitment.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+                managingRecurringCommitment.remainingInstallments != null ||
+                activeOverride?.let {
+                    it.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+                        it.remainingInstallments != null ||
+                        it.cadenceOverride != null ||
+                        it.commitmentKindOverride != null
+                } == true
+        PassbookRecurringCommitmentSheet(
+            item = managingRecurringCommitment,
+            hideBalances = hideBalances,
+            initialCadenceOverride = activeOverride?.cadenceOverride,
+            hasOverride = hasRecurringOverride,
+            onDismiss = onDismissRecurringCommitment,
+            onSave = { lifecycleState, remainingInstallments ->
+                onUpdateRecurringCommitmentOverride(
+                    managingRecurringCommitment.merchantKey,
+                    lifecycleState,
+                    remainingInstallments,
+                    activeOverride?.cadenceOverride,
+                )
+            },
+            onSaveAll = { lifecycleState, remainingInstallments, cadenceOverride ->
+                onUpdateRecurringCommitmentOverride(
+                    managingRecurringCommitment.merchantKey,
+                    lifecycleState,
+                    remainingInstallments,
+                    cadenceOverride,
+                )
+            },
+            onReset = { onClearRecurringOverride(managingRecurringCommitment.merchantKey) },
+        )
+    }
+
+    if (showFinancialMonthStartDayDialog) {
+        val previewYearMonth =
+            effectiveState.selectedYearMonth
+                ?: effectiveState.availableYearMonths.lastOrNull()
+                ?: SmsDateFormatter.financialCycleYearMonthOf(
+                    effectiveState.referenceTimeMillis,
+                    effectiveState.financialMonthStartDay,
+                )
+        PassbookFinancialMonthStartDayDialog(
+            initialStartDay = effectiveState.financialMonthStartDay,
+            previewYearMonth = previewYearMonth,
+            onDismiss = onDismissFinancialMonthStartDayDialog,
+            onApply = { selectedDay ->
+                onDismissFinancialMonthStartDayDialog()
+                onSetFinancialMonthStartDay(selectedDay)
+            },
+        )
+    }
+}
+
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
+@Composable
+private fun PassbookTransactionDetailHost(
+    selectedTxn: FinancialTransaction,
+    state: PassbookUiState,
+    effectiveState: PassbookUiState,
+    allTransactions: List<FinancialTransaction>,
+    hideBalances: Boolean,
+    onSelectTransaction: (String?) -> Unit,
+    onOpenMerchantRules: (String) -> Unit,
+    onLinkRefund: (String, String, Long) -> Unit,
+    onUnlinkRefund: (String, String) -> Unit,
+    onMarkOrEditIou: (PassbookIouEntry?, FinancialTransaction?) -> Unit,
+    onSplitBill: (FinancialTransaction) -> Unit,
+    onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)?,
+    onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)?,
+    effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit,
+    effectiveOnSetCategoryKeyOverride: (String, PassbookCategoryKey?) -> Unit,
+    effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit,
+    effectiveOnSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit,
+    effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult,
+    effectiveOnDeleteCustomCategory: (String) -> Unit,
+    effectiveOnSaveTransactionAnnotation: (String, String, List<String>) -> Unit,
+    effectiveOnSaveTransactionSpendAnnotation: (String, String, List<String>, Boolean, Long?) -> Unit,
+    effectiveOnSaveTransactionCategorySplitsAnnotation: (
+        String,
+        String,
+        List<String>,
+        Boolean,
+        Long?,
+        List<TransactionCategorySplit>,
+    ) -> Unit,
+    effectiveOnSaveTransactionBilledInrOverride: (String, Long?) -> Unit,
+    onOpenOfflineFxRates: (String) -> Unit,
+    onEditManualCash: (ManualCashExpense) -> Unit,
+    onDeleteManualCash: (ManualCashExpense) -> Unit,
+    onMergeManualCash: (FinancialTransaction) -> Unit,
+    onApplyOverride: (String, FinancialTransactionState, String?) -> Unit,
+    onApplyOverrideWithAmount: ((String, FinancialTransactionState, String?, Long?) -> Unit)?,
+    onOpenSourceSms: (String) -> Unit,
+    receiptPickerLaunchers: PassbookReceiptPickerLaunchers,
+) {
+    val context = LocalContext.current
+    val selectedManualExpense =
+        remember(state.manualCashExpenses, selectedTxn.id) {
+            state.manualCashExpenses.firstOrNull { it.id == selectedTxn.id }
+        }
+    val currentCategoryKeyOverride =
+        if (selectedManualExpense != null) {
+            state.effectiveCategoryKeyOverrides[selectedTxn.id]
+                ?: selectedManualExpense.category?.let(PassbookCategoryKey::of)
+        } else {
+            state.effectiveCategoryKeyOverrides[selectedTxn.id]
+        }
+    val merchantRuleKey = PassbookExpenseCategorizer.resolveMerchantRuleLookupKey(selectedTxn)
+    val legacyMerchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
+    val linkedIouSummaries = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id].orEmpty()
+    val primaryLinkedIou = linkedIouSummaries.firstOrNull()
+    TransactionDetailOverlay(
+        transaction = selectedTxn,
+        sourceSms = state.selectedSourceSms,
+        hideBalances = hideBalances,
+        currentCategoryKeyOverride = currentCategoryKeyOverride,
+        customCategories = state.customCategories,
+        activeMerchantRuleKey =
+            state.merchantCategoryRules[merchantRuleKey]
+                ?: state.merchantCategoryRules[legacyMerchantRuleKey],
+        merchantPatternRules = effectiveState.merchantPatternRules,
+        onOpenMerchantRules = onOpenMerchantRules,
+        annotation = state.transactionAnnotations[selectedTxn.id],
+        manualCashExpense = selectedManualExpense,
+        allTransactions = allTransactions,
+        refundLinks = state.refundLinks,
+        onLinkRefund = onLinkRefund,
+        onUnlinkRefund = onUnlinkRefund,
+        linkedIouSummaries = linkedIouSummaries,
+        onMarkOrEditIou = {
+            val existingIou = primaryLinkedIou?.entry
+            onMarkOrEditIou(existingIou, if (existingIou == null) selectedTxn else null)
+        },
+        onSplitBill =
+            if (selectedTxn.direction == TransactionDirection.DEBIT) {
+                { onSplitBill(selectedTxn) }
+            } else {
+                null
+            },
+        onOpenPairedTransaction = { pairedId -> onSelectTransaction(pairedId) },
+        onSelectCategoryKeyOverride = { categoryKey ->
+            if (selectedManualExpense != null) {
+                if (onSetCategoryKeyOverride != null) {
+                    onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                } else if (categoryKey != null && categoryKey.isCustom) {
+                    effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = null))
+                    effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                } else if (onSetCategoryOverride != null) {
+                    onSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
+                } else {
+                    effectiveOnSaveManualCashExpense(
+                        selectedManualExpense.copy(category = categoryKey?.builtInOrNull),
+                    )
+                    PassbookCategoryOverrideStoreRegistry
+                        .getOrCreate(context)
+                        .setCategoryKeyOverride(selectedTxn.id, null)
+                }
+            } else if (onSetCategoryKeyOverride != null) {
+                onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+            } else if (categoryKey == null || categoryKey.builtInOrNull != null) {
+                effectiveOnSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
+            } else {
+                effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+            }
+        },
+        onSetMerchantCategoryRule = effectiveOnSetMerchantCategoryRule,
+        onAddCustomCategory = effectiveOnAddCustomCategory,
+        onDeleteCustomCategory = effectiveOnDeleteCustomCategory,
+        onSaveAnnotation = { note, tags ->
+            effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
+        },
+        onSaveSpendAnnotation = { note, tags, excludedFromSpend, personalSharePaise ->
+            effectiveOnSaveTransactionSpendAnnotation(
+                selectedTxn.id,
+                note,
+                tags,
+                excludedFromSpend,
+                personalSharePaise,
+            )
+        },
+        onSaveCategorySplitsAnnotation = { note, tags, excludedFromSpend, personalSharePaise, categorySplits ->
+            effectiveOnSaveTransactionCategorySplitsAnnotation(
+                selectedTxn.id,
+                note,
+                tags,
+                excludedFromSpend,
+                personalSharePaise,
+                categorySplits,
+            )
+        },
+        offlineFxRates = effectiveState.offlineFxRates,
+        onSaveBilledInrOverride = { billedInrOverridePaise ->
+            effectiveOnSaveTransactionBilledInrOverride(selectedTxn.id, billedInrOverridePaise)
+        },
+        onOpenOfflineFxRates = onOpenOfflineFxRates,
+        onEditManualCash =
+            selectedManualExpense?.let {
+                { expenseToEdit -> onEditManualCash(expenseToEdit) }
+            },
+        onDeleteManualCash =
+            selectedManualExpense?.let { expense ->
+                { onDeleteManualCash(expense) }
+            },
+        onMergeManualCash =
+            selectedManualExpense?.let {
+                { onMergeManualCash(selectedTxn) }
+            },
+        onDismiss = { onSelectTransaction(null) },
+        onSaveOverride = { newState, newMerchant ->
+            onApplyOverride(selectedTxn.id, newState, newMerchant)
+        },
+        onSaveOverrideWithAmount =
+            if (onApplyOverrideWithAmount != null) {
+                { newState, newMerchant, newAmountPaise ->
+                    onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
+                }
+            } else {
+                null
+            },
+        onOpenSourceSms = onOpenSourceSms,
+        receiptPickerLaunchers = receiptPickerLaunchers,
+    )
+}
+
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
+@Composable
+private fun PassbookSecondaryDialogsHost(
+    isFinanceLocked: Boolean,
+    effectiveState: PassbookUiState,
+    hideBalances: Boolean,
+    showAmountFilterDialog: Boolean,
+    onDismissAmountFilterDialog: () -> Unit,
+    onSetAmountRangeFilter: (Long?, Long?) -> Unit,
+    onToggleCurrencyFilter: (String) -> Unit,
+    showCustomRangeDialog: Boolean,
+    onDismissCustomRangeDialog: () -> Unit,
+    onSelectPeriodScope: (PassbookPeriodScope) -> Unit,
+    showIntrusionLogSheet: Boolean,
+    canShowFinanceIntrusionAudit: Boolean,
+    intrusionAuditEntries: List<PinIntrusionAuditEntry>,
+    onClearIntrusionHistory: () -> Unit,
+    onDismissIntrusionLogSheet: () -> Unit,
+    formatIntrusionTimestamp: ((Long) -> String)?,
+    pendingDeleteManualCashExpense: ManualCashExpense?,
+    onDismissDeleteManualCash: () -> Unit,
+    onConfirmDeleteManualCash: (String) -> Unit,
+) {
+    if (showAmountFilterDialog && !isFinanceLocked) {
+        PassbookAmountFilterDialog(
+            initialMinPaise = effectiveState.minAmountPaise,
+            initialMaxPaise = effectiveState.maxAmountPaise,
+            hideBalances = effectiveState.hideBalances,
+            selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+            availableCurrencyCodes = effectiveState.availableCurrencyCodes,
+            onDismiss = onDismissAmountFilterDialog,
+            onApply = { minPaise, maxPaise ->
+                onSetAmountRangeFilter(minPaise, maxPaise)
+            },
+            onApplyWithCurrency = { minPaise, maxPaise, targetCurrencyCode ->
+                if (targetCurrencyCode != null &&
+                    !effectiveState.selectedCurrencyCode.equals(targetCurrencyCode, ignoreCase = true)
+                ) {
+                    onToggleCurrencyFilter(targetCurrencyCode)
+                }
+                onSetAmountRangeFilter(minPaise, maxPaise)
+            },
+        )
+    }
+
+    if (showCustomRangeDialog && !isFinanceLocked) {
+        val anchorYm =
+            effectiveState.selectedYearMonth
+                ?: effectiveState.availableYearMonths.lastOrNull()
+                ?: SmsDateFormatter.yearMonthOf(effectiveState.referenceTimeMillis)
+        val existingCustom = effectiveState.periodScope as? PassbookPeriodScope.CustomRange
+        PassbookCustomDateRangeDialog(
+            initialStartDate = existingCustom?.startDate ?: anchorYm.atDay(1),
+            initialEndDate = existingCustom?.endDate ?: anchorYm.atEndOfMonth(),
+            onDismiss = onDismissCustomRangeDialog,
+            onApply = { startDate, endDate ->
+                val (normStart, normEnd) =
+                    if (startDate.isAfter(endDate)) endDate to startDate else startDate to endDate
+                onSelectPeriodScope(PassbookPeriodScope.CustomRange(normStart, normEnd))
+                onDismissCustomRangeDialog()
+            },
+        )
+    }
+
+    if (showIntrusionLogSheet && canShowFinanceIntrusionAudit && intrusionAuditEntries.isNotEmpty()) {
+        FinanceIntrusionHistorySheet(
+            entries = intrusionAuditEntries,
+            onClearHistory = onClearIntrusionHistory,
+            onDismiss = onDismissIntrusionLogSheet,
+            formatTimestamp = formatIntrusionTimestamp,
+        )
+    }
+
+    if (pendingDeleteManualCashExpense != null && !isFinanceLocked) {
+        ManualCashDeleteConfirmDialog(
+            expense = pendingDeleteManualCashExpense,
+            hideBalances = hideBalances,
+            onDismiss = onDismissDeleteManualCash,
+            onConfirmDelete = { onConfirmDeleteManualCash(pendingDeleteManualCashExpense.id) },
         )
     }
 }
@@ -5251,6 +5454,7 @@ private fun TransactionDetailOverlay(
     onOpenOfflineFxRates: ((String) -> Unit)? = null,
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
+    onMergeManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
     onSaveOverrideWithAmount: ((FinancialTransactionState, String?, Long?) -> Unit)? = null,
@@ -5765,6 +5969,7 @@ private fun TransactionDetailOverlay(
                         direction = manualCashExpense.direction,
                         requestEditManualCash = requestEditManualCash,
                         onDeleteManualCash = onDeleteManualCash,
+                        onMergeManualCash = onMergeManualCash,
                     )
                 }
 
@@ -6357,6 +6562,7 @@ private fun TransactionDetailManualCashCard(
     direction: TransactionDirection,
     requestEditManualCash: (() -> Unit)?,
     onDeleteManualCash: (() -> Unit)?,
+    onMergeManualCash: (() -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -6385,12 +6591,23 @@ private fun TransactionDetailManualCashCard(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(end = 8.dp),
             )
-            if (requestEditManualCash != null || onDeleteManualCash != null) {
+            if (requestEditManualCash != null || onDeleteManualCash != null || onMergeManualCash != null) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (onMergeManualCash != null) {
+                        TextButton(
+                            onClick = onMergeManualCash,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag(PassbookBulkSelectionTestTags.DETAIL_MERGE_BUTTON),
+                        ) {
+                            Text(stringResource(R.string.passbook_detail_merge_cash_button))
+                        }
+                    }
                     if (requestEditManualCash != null) {
                         TextButton(
                             onClick = requestEditManualCash,

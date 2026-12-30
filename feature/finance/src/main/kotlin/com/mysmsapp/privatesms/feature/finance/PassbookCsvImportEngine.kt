@@ -36,9 +36,8 @@ import kotlin.math.abs
 @Suppress("TooManyFunctions")
 object PassbookCsvImportEngine {
     const val ERROR_REPORT_HEADER: String = "line_number,error_reason,raw_row"
-    private const val UNKNOWN_LAST4: String = "0000"
+    private const val UNKNOWN_LAST4: String = PassbookDuplicateMatcher.UNKNOWN_LAST4
     internal const val DEFAULT_IMPORTED_INSTITUTION: String = "Imported Statement"
-    private const val DUPLICATE_TIME_WINDOW_MILLIS: Long = 24L * 60L * 60L * 1000L
     private const val SAMPLE_PREVIEW_ROW_LIMIT: Int = 5
     private const val FORMAT_SNIFF_BUFFER_BYTES: Int = 4096
     private const val UTF8_BOM_CHAR: Char = '\uFEFF'
@@ -1247,195 +1246,30 @@ object PassbookCsvImportEngine {
         return hasDebit && hasCredit
     }
 
-    private data class CurrencyRrnKey(
-        val currencyCode: String,
-        val rrn: String,
-    )
+    internal typealias DuplicateFingerprint = PassbookDuplicateMatcher.DuplicateFingerprint
 
-    private data class CurrencyAmountKey(
-        val currencyCode: String,
-        val amountPaise: Long,
-        val direction: TransactionDirection,
-    )
-
-    private data class ExactMerchantKey(
-        val currencyCode: String,
-        val amountPaise: Long,
-        val direction: TransactionDirection,
-        val localDate: LocalDate,
-        val merchantNormalized: String,
-    )
-
-    internal data class DuplicateFingerprint(
-        val id: String,
-        val isImported: Boolean,
-        val occurredAtEpochMillis: Long,
-        val localDate: LocalDate,
-        val amountPaise: Long,
-        val currencyCode: String,
-        val direction: TransactionDirection,
-        val last4: String,
-        val merchantNormalized: String,
-        val rrn: String?,
+    class DuplicateLookupIndex internal constructor(
+        private val delegate: PassbookDuplicateMatcher.DuplicateLookupIndex =
+            PassbookDuplicateMatcher.DuplicateLookupIndex(),
     ) {
-        companion object {
-            fun fromTransaction(
-                txn: FinancialTransaction,
-                zoneId: ZoneId,
-            ): DuplicateFingerprint =
-                DuplicateFingerprint(
-                    id = txn.id,
-                    isImported = isImportedCsvTransaction(txn),
-                    occurredAtEpochMillis = txn.occurredAtEpochMillis,
-                    localDate = Instant.ofEpochMilli(txn.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
-                    amountPaise = txn.amountPaise,
-                    currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode),
-                    direction = txn.direction,
-                    last4 = txn.last4,
-                    merchantNormalized = txn.merchantNormalized.lowercase(Locale.US),
-                    rrn = txn.rrn?.trim()?.takeIf { it.isNotEmpty() },
-                )
-
-            fun fromCandidate(
-                candidate: CsvParsedRowCandidate,
-                zoneId: ZoneId,
-            ): DuplicateFingerprint =
-                DuplicateFingerprint(
-                    id = "line:${candidate.lineNumber}",
-                    isImported = true,
-                    occurredAtEpochMillis = candidate.occurredAtEpochMillis,
-                    localDate = Instant.ofEpochMilli(candidate.occurredAtEpochMillis).atZone(zoneId).toLocalDate(),
-                    amountPaise = candidate.amountPaise,
-                    currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(candidate.currencyCode),
-                    direction = candidate.direction,
-                    last4 = candidate.last4,
-                    merchantNormalized = candidate.merchantNormalized.lowercase(Locale.US),
-                    rrn = candidate.rrn?.trim()?.takeIf { it.isNotEmpty() },
-                )
-        }
-    }
-
-    class DuplicateLookupIndex internal constructor() {
-        private val byRrn = HashMap<CurrencyRrnKey, MutableList<DuplicateFingerprint>>()
-        private val byExactMerchant = HashMap<ExactMerchantKey, MutableList<DuplicateFingerprint>>()
-        private val byAmount = HashMap<CurrencyAmountKey, HashMap<LocalDate, MutableList<DuplicateFingerprint>>>()
-
         internal fun add(fingerprint: DuplicateFingerprint) {
-            val rrn = fingerprint.rrn
-            if (rrn != null) {
-                byRrn
-                    .getOrPut(CurrencyRrnKey(fingerprint.currencyCode, rrn)) { ArrayList(2) }
-                    .add(fingerprint)
-            }
-            if (fingerprint.merchantNormalized.isNotEmpty()) {
-                val exactKey =
-                    ExactMerchantKey(
-                        currencyCode = fingerprint.currencyCode,
-                        amountPaise = fingerprint.amountPaise,
-                        direction = fingerprint.direction,
-                        localDate = fingerprint.localDate,
-                        merchantNormalized = fingerprint.merchantNormalized,
-                    )
-                byExactMerchant.getOrPut(exactKey) { ArrayList(2) }.add(fingerprint)
-            }
-            val dateBuckets =
-                byAmount.getOrPut(
-                    CurrencyAmountKey(fingerprint.currencyCode, fingerprint.amountPaise, fingerprint.direction),
-                ) { HashMap(2) }
-            dateBuckets.getOrPut(fingerprint.localDate) { ArrayList(2) }.add(fingerprint)
+            delegate.add(fingerprint)
         }
 
-        internal fun matchExisting(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
-            findRrnMatch(candidate)?.let { rrnMatch ->
-                return CsvDuplicateMatchReason.RRN_MATCH to rrnMatch.id
-            }
-            findFuzzyMatch(candidate)?.let { existing ->
-                val reason =
-                    if (existing.isImported) {
-                        CsvDuplicateMatchReason.PREVIOUS_IMPORT_OVERLAP
-                    } else {
-                        CsvDuplicateMatchReason.SMS_OVERLAP
-                    }
-                return reason to existing.id
-            }
-            return null
-        }
+        internal fun matchExisting(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? =
+            delegate.matchExisting(candidate)
 
-        internal fun matchIntraFile(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? {
-            findRrnMatch(candidate)?.let { rrnMatch ->
-                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to rrnMatch.id
-            }
-            findFuzzyMatch(candidate)?.let { earlier ->
-                return CsvDuplicateMatchReason.INTRA_FILE_DUPLICATE to earlier.id
-            }
-            return null
-        }
-
-        private fun findRrnMatch(candidate: DuplicateFingerprint): DuplicateFingerprint? {
-            val rrn = candidate.rrn ?: return null
-            val bucket = byRrn[CurrencyRrnKey(candidate.currencyCode, rrn)] ?: return null
-            return bucket.firstOrNull { existing ->
-                existing.amountPaise == candidate.amountPaise && existing.currencyCode == candidate.currencyCode
-            }
-        }
-
-        private fun findExactMerchantMatch(candidate: DuplicateFingerprint): DuplicateFingerprint? {
-            if (candidate.merchantNormalized.isEmpty()) return null
-            for (dayOffset in FUZZY_DATE_OFFSETS) {
-                val key =
-                    ExactMerchantKey(
-                        currencyCode = candidate.currencyCode,
-                        amountPaise = candidate.amountPaise,
-                        direction = candidate.direction,
-                        localDate = candidate.localDate.plusDays(dayOffset),
-                        merchantNormalized = candidate.merchantNormalized,
-                    )
-                val bucket = byExactMerchant[key] ?: continue
-                var checked = 0
-                for (existing in bucket) {
-                    if (isFuzzyMatch(candidate, existing)) {
-                        return existing
-                    }
-                    checked++
-                    if (checked >= MAX_FUZZY_SCAN_PER_BUCKET) break
-                }
-            }
-            return null
-        }
-
-        private fun findFuzzyMatch(candidate: DuplicateFingerprint): DuplicateFingerprint? {
-            findExactMerchantMatch(candidate)?.let { return it }
-            val dateBuckets =
-                byAmount[CurrencyAmountKey(candidate.currencyCode, candidate.amountPaise, candidate.direction)]
-                    ?: return null
-            for (dayOffset in FUZZY_DATE_OFFSETS) {
-                val bucket = dateBuckets[candidate.localDate.plusDays(dayOffset)] ?: continue
-                var checked = 0
-                for (existing in bucket) {
-                    if (isFuzzyMatch(candidate, existing)) {
-                        return existing
-                    }
-                    checked++
-                    if (checked >= MAX_FUZZY_SCAN_PER_BUCKET) break
-                }
-            }
-            return null
-        }
+        internal fun matchIntraFile(candidate: DuplicateFingerprint): Pair<CsvDuplicateMatchReason, String>? =
+            delegate.matchIntraFile(candidate)
 
         companion object {
-            private const val MAX_FUZZY_SCAN_PER_BUCKET: Int = 64
-            private val FUZZY_DATE_OFFSETS = longArrayOf(0L, -1L, 1L)
-
             fun fromTransactions(
                 transactions: List<FinancialTransaction>,
                 zoneId: ZoneId = ZoneId.systemDefault(),
-            ): DuplicateLookupIndex {
-                val index = DuplicateLookupIndex()
-                for (txn in transactions) {
-                    index.add(DuplicateFingerprint.fromTransaction(txn, zoneId))
-                }
-                return index
-            }
+            ): DuplicateLookupIndex =
+                DuplicateLookupIndex(
+                    PassbookDuplicateMatcher.DuplicateLookupIndex.fromTransactions(transactions, zoneId),
+                )
         }
     }
 
@@ -1444,32 +1278,4 @@ object PassbookCsvImportEngine {
         existingIndex: DuplicateLookupIndex,
         intraFileIndex: DuplicateLookupIndex,
     ): Pair<CsvDuplicateMatchReason, String>? = existingIndex.matchExisting(candidateFp) ?: intraFileIndex.matchIntraFile(candidateFp)
-
-    private fun isFuzzyMatch(
-        a: DuplicateFingerprint,
-        b: DuplicateFingerprint,
-    ): Boolean {
-        if (a.currencyCode != b.currencyCode || a.amountPaise != b.amountPaise || a.direction != b.direction) {
-            return false
-        }
-        val sameDateOrWithin24h =
-            a.localDate == b.localDate ||
-                abs(a.occurredAtEpochMillis - b.occurredAtEpochMillis) <= DUPLICATE_TIME_WINDOW_MILLIS
-        if (!sameDateOrWithin24h) return false
-        val compatibleLast4 =
-            a.last4 == b.last4 || a.last4 == UNKNOWN_LAST4 || b.last4 == UNKNOWN_LAST4
-        if (!compatibleLast4) return false
-        return merchantsMatch(a.merchantNormalized, b.merchantNormalized)
-    }
-
-    private fun merchantsMatch(
-        a: String,
-        b: String,
-    ): Boolean {
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a == b) return true
-        val shorter = if (a.length <= b.length) a else b
-        val longer = if (a.length <= b.length) b else a
-        return shorter.length >= 3 && longer.contains(shorter)
-    }
 }

@@ -10,6 +10,9 @@ import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 internal enum class PassbookMetadataDomain {
     MANUAL_EXPENSES,
@@ -20,6 +23,8 @@ internal enum class PassbookMetadataDomain {
     FINANCIAL_MONTH_START_DAY,
     CASH_WALLET_OPENING_BALANCE,
     OFFLINE_FX_RATES,
+    MERGED_DUPLICATE_LINKS,
+    DISMISSED_DUPLICATE_PAIRS,
 }
 
 internal data class PersistedPassbookLocalMetadata(
@@ -31,6 +36,8 @@ internal data class PersistedPassbookLocalMetadata(
     val financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
     val cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    val mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
+    val dismissedDuplicatePairKeys: Set<String> = emptySet(),
 ) {
     companion object {
         val EMPTY: PersistedPassbookLocalMetadata =
@@ -43,6 +50,8 @@ internal data class PersistedPassbookLocalMetadata(
                 financialMonthStartDay = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
                 cashWalletOpeningBalance = null,
                 offlineFxRates = emptyMap(),
+                mergedDuplicateLinks = emptyList(),
+                dismissedDuplicatePairKeys = emptySet(),
             )
     }
 }
@@ -92,6 +101,8 @@ internal object PassbookLocalMetadataCodec {
                 financialMonthStartDay = existing.financialMonthStartDay,
                 cashWalletOpeningBalance = existing.cashWalletOpeningBalance,
                 offlineFxRates = existing.offlineFxRates,
+                mergedDuplicateLinks = existing.mergedDuplicateLinks,
+                dismissedDuplicatePairKeys = existing.dismissedDuplicatePairKeys,
                 nowMillis = nowMillis,
             )
         }
@@ -143,6 +154,14 @@ internal object PassbookLocalMetadataCodec {
             offlineFxRates =
                 decodeOfflineFxRates(
                     valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
+                ),
+            mergedDuplicateLinks =
+                decodeMergedDuplicateLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS],
+                ),
+            dismissedDuplicatePairKeys =
+                decodeDismissedDuplicatePairKeys(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS],
                 ),
         )
 
@@ -197,6 +216,14 @@ internal object PassbookLocalMetadataCodec {
                 decodeOfflineFxRates(
                     valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
                 ),
+            mergedDuplicateLinks =
+                decodeMergedDuplicateLinks(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS],
+                ),
+            dismissedDuplicatePairKeys =
+                decodeDismissedDuplicatePairKeys(
+                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS],
+                ),
         )
     }
 
@@ -211,6 +238,8 @@ internal object PassbookLocalMetadataCodec {
         financialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
         cashWalletOpeningBalance: CashWalletOpeningBalance? = null,
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
+        dismissedDuplicatePairKeys: Set<String> = emptySet(),
         nowMillis: Long,
     ) {
         writeDomains(
@@ -225,6 +254,8 @@ internal object PassbookLocalMetadataCodec {
                     financialMonthStartDay = financialMonthStartDay,
                     cashWalletOpeningBalance = cashWalletOpeningBalance,
                     offlineFxRates = offlineFxRates,
+                    mergedDuplicateLinks = mergedDuplicateLinks,
+                    dismissedDuplicatePairKeys = dismissedDuplicatePairKeys,
                 ),
             domains = PassbookMetadataDomain.entries.toSet(),
             nowMillis = nowMillis,
@@ -275,6 +306,8 @@ internal object PassbookLocalMetadataCodec {
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
     }
 
     private fun encodeDomain(
@@ -303,6 +336,12 @@ internal object PassbookLocalMetadataCodec {
             PassbookMetadataDomain.OFFLINE_FX_RATES ->
                 RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES to
                     encodeOfflineFxRates(snapshot.offlineFxRates)
+            PassbookMetadataDomain.MERGED_DUPLICATE_LINKS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS to
+                    encodeMergedDuplicateLinks(snapshot.mergedDuplicateLinks)
+            PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS to
+                    encodeDismissedDuplicatePairKeys(snapshot.dismissedDuplicatePairKeys)
         }
 
     fun encodeOfflineFxRates(rates: Map<String, OfflineFxRate>): String =
@@ -492,4 +531,68 @@ internal object PassbookLocalMetadataCodec {
                 updatedAtEpochMillis = wire.updatedAtEpochMillis,
             )
         }
+
+    fun encodeMergedDuplicateLinks(links: List<PassbookDuplicateMergeLink>): String {
+        val array = JSONArray()
+        normalizeMergedDuplicateLinks(links).forEach { link ->
+            array.put(
+                JSONObject()
+                    .put("keptId", link.keptTransactionId)
+                    .put("droppedId", link.droppedTransactionId)
+                    .put("mergedAt", link.mergedAtEpochMillis),
+            )
+        }
+        return array.toString()
+    }
+
+    fun decodeMergedDuplicateLinks(rawJson: String?): List<PassbookDuplicateMergeLink> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val array = JSONArray(rawJson)
+            val parsed = ArrayList<PassbookDuplicateMergeLink>(array.length())
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                val keptId = obj.optString("keptId", "").trim()
+                val droppedId = obj.optString("droppedId", "").trim()
+                val mergedAt = obj.optLong("mergedAt", 0L).coerceAtLeast(0L)
+                if (keptId.isNotEmpty() && droppedId.isNotEmpty() && keptId != droppedId) {
+                    parsed.add(
+                        PassbookDuplicateMergeLink(
+                            keptTransactionId = keptId,
+                            droppedTransactionId = droppedId,
+                            mergedAtEpochMillis = mergedAt,
+                        ),
+                    )
+                }
+            }
+            normalizeMergedDuplicateLinks(parsed)
+        } catch (_: JSONException) {
+            emptyList()
+        }
+    }
+
+    fun encodeDismissedDuplicatePairKeys(pairKeys: Set<String>): String {
+        val array = JSONArray()
+        normalizeDismissedDuplicatePairKeys(pairKeys).sorted().forEach { key ->
+            array.put(key)
+        }
+        return array.toString()
+    }
+
+    fun decodeDismissedDuplicatePairKeys(rawJson: String?): Set<String> {
+        if (rawJson.isNullOrBlank()) return emptySet()
+        return try {
+            val array = JSONArray(rawJson)
+            val parsed = LinkedHashSet<String>(array.length())
+            for (index in 0 until array.length()) {
+                val key = array.optString(index, "").trim()
+                if (key.isNotEmpty()) {
+                    parsed.add(key)
+                }
+            }
+            normalizeDismissedDuplicatePairKeys(parsed)
+        } catch (_: JSONException) {
+            emptySet()
+        }
+    }
 }

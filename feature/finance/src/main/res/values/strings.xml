@@ -819,6 +819,33 @@
         <item quantity="one">Included %1$d transaction in spend</item>
         <item quantity="other">Included %1$d transactions in spend</item>
     </plurals>
+    <string name="passbook_bulk_action_merge">Merge</string>
+    <string name="passbook_bulk_snackbar_merged">Transactions merged</string>
+    <plurals name="passbook_duplicate_banner_title">
+        <item quantity="one">%1$d possible duplicate found</item>
+        <item quantity="other">%1$d possible duplicates found</item>
+    </plurals>
+    <string name="passbook_duplicate_banner_subtitle">Review and merge to avoid double-counting spend.</string>
+    <string name="passbook_duplicate_banner_review_cta">Review</string>
+    <string name="passbook_duplicate_banner_dismiss_cd">Dismiss duplicate banner</string>
+    <string name="passbook_duplicate_review_sheet_title">Review possible duplicates</string>
+    <string name="passbook_duplicate_review_sheet_subtitle">Merge keeps the primary entry and preserves notes, tags, category overrides, and splits offline.</string>
+    <string name="passbook_duplicate_review_empty">No possible duplicates remaining.</string>
+    <string name="passbook_duplicate_keep_badge">Keep</string>
+    <string name="passbook_duplicate_remove_manual_badge">Merge &amp; remove</string>
+    <string name="passbook_duplicate_hide_secondary_badge">Merge &amp; hide</string>
+    <string name="passbook_duplicate_golden_safety_note">Original SMS messages stay untouched in All Messages.</string>
+    <string name="passbook_duplicate_merge_cta">Merge</string>
+    <string name="passbook_duplicate_not_duplicate_cta">Not a duplicate</string>
+    <string name="passbook_duplicate_source_sms">Bank SMS</string>
+    <string name="passbook_duplicate_source_manual">Manual entry</string>
+    <string name="passbook_duplicate_source_imported">Imported statement</string>
+    <string name="passbook_duplicate_has_annotations_badge">Has notes or tags</string>
+    <string name="passbook_detail_merge_cash_button">Merge</string>
+    <string name="passbook_detail_merge_sheet_title">Merge with transaction</string>
+    <string name="passbook_detail_merge_sheet_subtitle">Choose a matching transaction to merge this manual entry into. Notes, tags, and category will be preserved.</string>
+    <string name="passbook_detail_merge_no_candidates">No compatible transactions found to merge with.</string>
+    <string name="passbook_detail_merge_fuzzy_match_badge">Likely match</string>
     <string name="passbook_cash_direction_label">Entry type</string>
     <string name="passbook_cash_direction_expense">Expense</string>
     <string name="passbook_cash_direction_income">Income</string>
