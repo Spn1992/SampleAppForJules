@@ -155,7 +155,7 @@ class WaveN653FinanceBannerLiveRegionSemanticsTest {
         composeRule
             .onNodeWithText("PDF statement export failed")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
         composeRule
             .onNodeWithTag("passbook_csv_export_feedback_dismiss")
             .assertIsDisplayed()

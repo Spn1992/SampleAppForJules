@@ -130,6 +130,20 @@ class PassbookPdfExportViewModelTest {
                 financeAuthSessionManager = unlockedAuthManager(),
                 ioDispatcher = Dispatchers.Unconfined,
             )
+        runBlocking {
+            viewModel.ingestMessages(
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "sms-open-err",
+                        senderAddress = "AX-HDFCBK",
+                        body = "Rs. 250.00 debited from A/c XX4321 to LOCAL STORE on 10-03-2026. UPI Ref 412345678902.",
+                        timestampEpochMillis = 1_773_100_800_000L,
+                    ),
+                ),
+            )
+        }
+        ShadowLooper.idleMainLooper()
+
         viewModel.exportPdfToStream(PassbookCsvExportScope.ACTIVE_FILTERED) { null }
         ShadowLooper.idleMainLooper()
 
@@ -145,6 +159,20 @@ class PassbookPdfExportViewModelTest {
                 financeAuthSessionManager = unlockedAuthManager(),
                 ioDispatcher = Dispatchers.Unconfined,
             )
+        runBlocking {
+            viewModel.ingestMessages(
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "sms-io-err",
+                        senderAddress = "AX-HDFCBK",
+                        body = "Rs. 250.00 debited from A/c XX4321 to LOCAL STORE on 10-03-2026. UPI Ref 412345678903.",
+                        timestampEpochMillis = 1_773_100_800_000L,
+                    ),
+                ),
+            )
+        }
+        ShadowLooper.idleMainLooper()
+
         viewModel.exportPdfToStream(PassbookCsvExportScope.FULL_SETTLED) {
             throw IOException("EACCES /data/private/secret.db")
         }

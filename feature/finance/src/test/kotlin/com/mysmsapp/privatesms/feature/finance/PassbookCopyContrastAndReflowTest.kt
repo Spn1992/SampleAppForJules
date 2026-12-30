@@ -71,6 +71,20 @@ class PassbookCopyContrastAndReflowTest {
                 financeAuthSessionManager = authManager,
                 ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
             )
+        kotlinx.coroutines.runBlocking {
+            viewModel.ingestMessages(
+                listOf(
+                    com.mysmsapp.privatesms.core.model.PassbookSmsRecord(
+                        smsId = "sms-csv-err",
+                        senderAddress = "AX-HDFCBK",
+                        body = "Rs. 250.00 debited from A/c XX4321 to LOCAL STORE on 10-03-2026. UPI Ref 412345678904.",
+                        timestampEpochMillis = 1_773_100_800_000L,
+                    ),
+                ),
+            )
+        }
+        org.robolectric.shadows.ShadowLooper
+            .idleMainLooper()
         viewModel.exportCsvToStream(PassbookCsvExportScope.FULL_SETTLED) {
             throw IOException("SQLITE_CANTOPEN: /data/user/0/internal.db")
         }

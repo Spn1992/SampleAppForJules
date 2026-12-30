@@ -136,7 +136,11 @@ class PassbookPdfExportUiTest {
     fun exportDialogConfirm_invokesOnConfirmExportToStream_andNullCallbackIsNoOp() {
         var capturedScope: PassbookCsvExportScope? = null
         var capturedFormat: PassbookExportFormat? = null
-        val state = PassbookUiState.empty().copy(showExportCsvDialog = true)
+        val state =
+            PassbookUiState.empty().copy(
+                showExportCsvDialog = true,
+                fullSettledExportCount = 1,
+            )
         composeRule.setContent {
             MySmsTheme {
                 PassbookScreen(
@@ -182,7 +186,11 @@ class PassbookPdfExportUiTest {
 
     @Test
     fun exportDialogConfirm_whenCallbackOmitted_isSafeNoOpWithoutLocalFallback() {
-        val state = PassbookUiState.empty().copy(showExportCsvDialog = true)
+        val state =
+            PassbookUiState.empty().copy(
+                showExportCsvDialog = true,
+                fullSettledExportCount = 1,
+            )
         composeRule.setContent {
             MySmsTheme {
                 PassbookScreen(
@@ -312,6 +320,6 @@ class PassbookPdfExportUiTest {
         composeRule
             .onNodeWithText("PDF statement export failed")
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Assertive))
     }
 }
