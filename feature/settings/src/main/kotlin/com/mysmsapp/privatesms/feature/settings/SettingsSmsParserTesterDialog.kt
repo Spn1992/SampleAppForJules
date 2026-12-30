@@ -5,14 +5,11 @@ package com.mysmsapp.privatesms.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,28 +30,28 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
-import com.mysmsapp.privatesms.core.designsystem.component.formatCustomSmsRuleValidationError
-import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionDirectionLabel
-import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionStateLabel
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.RecentSmsSelectorStrip
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.SmsParserDiagnosticSummary
+import com.mysmsapp.privatesms.core.designsystem.component.SmsParserRuleValidationField
+import com.mysmsapp.privatesms.core.designsystem.component.isNonOverridableSmsRejection
+import com.mysmsapp.privatesms.core.designsystem.component.mapSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
-import com.mysmsapp.privatesms.core.model.ExtractionMatchSource
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
-import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -103,6 +100,21 @@ internal fun SettingsSmsParserTesterSheet(
     var diagnosisRequestId by remember { mutableStateOf(0L) }
     val coroutineScope = rememberCoroutineScope()
     val currentOnDiagnoseSms by rememberUpdatedState(onDiagnoseSms)
+    val mappedRuleError = mapSmsParserRuleValidationError(ruleError)
+    val senderErrorMessage =
+        mappedRuleError?.takeIf { it.field == SmsParserRuleValidationField.SENDER }?.message
+    val keywordErrorMessage =
+        mappedRuleError?.takeIf { it.field == SmsParserRuleValidationField.KEYWORDS }?.message
+    val creditKeywordErrorMessage =
+        mappedRuleError
+            ?.takeIf { it.error == CustomSmsParserRuleValidationError.NO_DIRECTION_KEYWORDS }
+            ?.message
+    val fallbackErrorMessage =
+        mappedRuleError
+            ?.takeIf {
+                it.field != SmsParserRuleValidationField.SENDER &&
+                    it.field != SmsParserRuleValidationField.KEYWORDS
+            }?.message
 
     fun runDiagnosis(
         targetSender: String,
@@ -165,21 +177,13 @@ internal fun SettingsSmsParserTesterSheet(
 
             if (isFinanceLocked) {
                 item(key = "locked_notice") {
-                    Surface(
+                    AccessibleStatusBanner(
+                        message = stringResource(R.string.settings_sms_parser_tester_locked_message),
+                        severity = AccessibleStatusBannerSeverity.Warning,
+                        liveRegionMode = LiveRegionMode.Polite,
                         shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(SettingsSmsParserTesterTestTags.LOCKED_NOTICE),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_sms_parser_tester_locked_message),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp),
-                        )
-                    }
+                        modifier = Modifier.testTag(SettingsSmsParserTesterTestTags.LOCKED_NOTICE),
+                    )
                 }
             } else {
                 if (recentLocalSms.isNotEmpty()) {
@@ -188,36 +192,21 @@ internal fun SettingsSmsParserTesterSheet(
                             Text(
                                 text = stringResource(R.string.settings_sms_parser_tester_pick_recent),
                                 style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.semantics { heading() },
                             )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(
-                                    items = recentLocalSms.take(15),
-                                    key = { sms -> sms.smsId },
-                                ) { sms ->
-                                    PrivateSmsFilterChip(
-                                        selected = sender == sms.senderAddress && body == sms.body,
-                                        onClick = {
-                                            sender = sms.senderAddress
-                                            body = sms.body
-                                            showInlineRuleForm = false
-                                            ruleSaved = false
-                                            ruleError = null
-                                            runDiagnosis(sms.senderAddress, sms.body)
-                                        },
-                                        label = {
-                                            Text(
-                                                text = sms.senderAddress,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag(SettingsSmsParserTesterTestTags.recentSmsChip(sms.smsId)),
-                                    )
-                                }
-                            }
+                            RecentSmsSelectorStrip(
+                                messages = recentLocalSms,
+                                isSelected = { sms -> sender == sms.senderAddress && body == sms.body },
+                                onSelect = { sms ->
+                                    sender = sms.senderAddress
+                                    body = sms.body
+                                    showInlineRuleForm = false
+                                    ruleSaved = false
+                                    ruleError = null
+                                    runDiagnosis(sms.senderAddress, sms.body)
+                                },
+                                chipTestTag = { sms -> SettingsSmsParserTesterTestTags.recentSmsChip(sms.smsId) },
+                            )
                         }
                     }
                 }
@@ -229,15 +218,29 @@ internal fun SettingsSmsParserTesterSheet(
                             onValueChange = {
                                 sender = it
                                 ruleSaved = false
+                                ruleError = null
                             },
                             label = stringResource(R.string.settings_sms_parser_tester_sender_label),
                             placeholder = stringResource(R.string.settings_sms_parser_tester_sender_placeholder),
                             singleLine = true,
+                            isError = senderErrorMessage != null,
+                            errorSpokenMessage = senderErrorMessage,
+                            errorContent = senderErrorMessage?.let { {} },
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .testTag(SettingsSmsParserTesterTestTags.SENDER_INPUT),
                         )
+                        senderErrorMessage?.let { errorText ->
+                            AccessibleInlineStatusText(
+                                text = errorText,
+                                tone = AccessibleInlineStatusTone.Error,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .testTag(SettingsSmsParserTesterTestTags.RULE_ERROR),
+                            )
+                        }
                         PrivateSmsLabeledTextField(
                             value = body,
                             onValueChange = {
@@ -285,86 +288,38 @@ internal fun SettingsSmsParserTesterSheet(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                val txn = result.transaction
-                                val verdictLabel =
-                                    when (result.matchSource) {
-                                        ExtractionMatchSource.BUILT_IN ->
-                                            stringResource(R.string.settings_sms_parser_tester_verdict_built_in)
-                                        ExtractionMatchSource.CUSTOM_RULE ->
-                                            stringResource(R.string.settings_sms_parser_tester_verdict_custom)
-                                        ExtractionMatchSource.NONE ->
-                                            stringResource(R.string.settings_sms_parser_tester_verdict_rejected)
-                                    }
-                                Text(
-                                    text = verdictLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color =
-                                        if (txn != null) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.error
-                                        },
-                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                )
-                                if (txn != null) {
-                                    val formattedAmount =
-                                        InrCurrencyFormatter.formatAmount(txn.amountPaise, txn.currencyCode)
-                                    val directionLabel = formatTransactionDirectionLabel(txn.direction)
-                                    val stateLabel = formatTransactionStateLabel(txn.state)
-                                    Text(
-                                        text = "$directionLabel • $formattedAmount • ${txn.institution} ••••${txn.last4}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        text = "Merchant: ${txn.merchantDisplayName} • State: $stateLabel",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Text(
-                                        text = formatSettingsRejectionReason(result.rejectionReason),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                SmsParserDiagnosticSummary(diagnostic = result)
 
                                 if (result.numericCandidates.isNotEmpty()) {
                                     Text(
                                         text = stringResource(R.string.settings_sms_parser_tester_candidates_label),
                                         style = MaterialTheme.typography.labelMedium,
+                                        modifier = Modifier.semantics { heading() },
                                     )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    PrivateSmsSingleSelectChipGroup(
+                                        layout = SingleSelectChipLayout.FlowWrap,
+                                        horizontalSpacing = 6.dp,
+                                        verticalSpacing = 6.dp,
                                     ) {
                                         result.numericCandidates.take(6).forEach { candidate ->
-                                            PrivateSmsFilterChip(
+                                            RadioChip(
                                                 selected = selectedAmountIndex == candidate.index,
                                                 onClick = {
                                                     selectedAmountIndex =
                                                         if (selectedAmountIndex == candidate.index) null else candidate.index
+                                                    ruleError = null
                                                 },
                                                 label = { Text("#${candidate.index + 1}: ${candidate.rawText}") },
-                                                modifier = Modifier.heightIn(min = 48.dp),
                                             )
                                         }
                                     }
                                 }
 
-                                val nonOverridable =
-                                    result.rejectionReason == SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX ||
-                                        result.rejectionReason == SmsExtractionRejectionReason.PHISHING_FLAGGED ||
-                                        result.rejectionReason == SmsExtractionRejectionReason.OTP_CHALLENGE
+                                val nonOverridable = isNonOverridableSmsRejection(result.rejectionReason)
 
-                                if (nonOverridable) {
-                                    Text(
-                                        text = stringResource(R.string.settings_sms_parser_tester_guard_note),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                } else if (!result.isCaptured && sender.isNotBlank() && body.isNotBlank()) {
+                                val hasSmsInput = sender.isNotBlank() && body.isNotBlank()
+                                val canCreateInlineRule = !nonOverridable && !result.isCaptured && hasSmsInput
+                                if (canCreateInlineRule) {
                                     if (!showInlineRuleForm) {
                                         OutlinedButton(
                                             onClick = { showInlineRuleForm = true },
@@ -379,21 +334,43 @@ internal fun SettingsSmsParserTesterSheet(
                                     } else {
                                         PrivateSmsLabeledTextField(
                                             value = debitKeywords,
-                                            onValueChange = { debitKeywords = it },
+                                            onValueChange = {
+                                                debitKeywords = it
+                                                ruleError = null
+                                            },
                                             label = stringResource(R.string.settings_sms_parser_tester_debit_keywords_label),
                                             singleLine = true,
+                                            isError = keywordErrorMessage != null,
+                                            errorSpokenMessage = keywordErrorMessage,
+                                            errorContent = keywordErrorMessage?.let { {} },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
+                                        keywordErrorMessage?.let { errorText ->
+                                            AccessibleInlineStatusText(
+                                                text = errorText,
+                                                tone = AccessibleInlineStatusTone.Error,
+                                                modifier =
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag(SettingsSmsParserTesterTestTags.RULE_ERROR),
+                                            )
+                                        }
                                         PrivateSmsLabeledTextField(
                                             value = creditKeywords,
-                                            onValueChange = { creditKeywords = it },
+                                            onValueChange = {
+                                                creditKeywords = it
+                                                ruleError = null
+                                            },
                                             label = stringResource(R.string.settings_sms_parser_tester_credit_keywords_label),
                                             singleLine = true,
+                                            isError = creditKeywordErrorMessage != null,
+                                            errorSpokenMessage = creditKeywordErrorMessage,
+                                            errorContent = creditKeywordErrorMessage?.let { {} },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
-                                        ruleError?.let { err ->
+                                        fallbackErrorMessage?.let { errorText ->
                                             AccessibleInlineStatusText(
-                                                text = formatCustomSmsRuleValidationError(err),
+                                                text = errorText,
                                                 tone = AccessibleInlineStatusTone.Error,
                                                 modifier = Modifier.testTag(SettingsSmsParserTesterTestTags.RULE_ERROR),
                                             )
@@ -475,28 +452,3 @@ internal fun SettingsSmsParserTesterSheet(
         }
     }
 }
-
-@Composable
-private fun formatSettingsRejectionReason(reason: SmsExtractionRejectionReason?): String =
-    when (reason) {
-        SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX ->
-            stringResource(R.string.settings_sms_parser_tester_reason_trai_promo)
-        SmsExtractionRejectionReason.PHISHING_FLAGGED ->
-            stringResource(R.string.settings_sms_parser_tester_reason_phishing)
-        SmsExtractionRejectionReason.OTP_CHALLENGE ->
-            stringResource(R.string.settings_sms_parser_tester_reason_otp)
-        SmsExtractionRejectionReason.PROMOTIONAL_COPY ->
-            stringResource(R.string.settings_sms_parser_tester_reason_promo_copy)
-        SmsExtractionRejectionReason.FAILED_TRANSACTION_GUARD ->
-            stringResource(R.string.settings_sms_parser_tester_reason_failed)
-        SmsExtractionRejectionReason.MISSING_CURRENCY_TOKEN ->
-            stringResource(R.string.settings_sms_parser_tester_reason_missing_currency)
-        SmsExtractionRejectionReason.MISSING_DEBIT_OR_CREDIT_VERB ->
-            stringResource(R.string.settings_sms_parser_tester_reason_missing_verb)
-        SmsExtractionRejectionReason.MISSING_PRIMARY_AMOUNT ->
-            stringResource(R.string.settings_sms_parser_tester_reason_missing_amount)
-        SmsExtractionRejectionReason.SCORER_EXCLUDED_PROMO_OR_SPAM ->
-            stringResource(R.string.settings_sms_parser_tester_reason_scorer_excluded)
-        SmsExtractionRejectionReason.EMPTY_BODY, null ->
-            stringResource(R.string.settings_sms_parser_tester_reason_empty)
-    }

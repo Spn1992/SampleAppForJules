@@ -431,4 +431,23 @@
     <string name="custom_sms_rule_state_mandate_registration">Mandate Cap</string>
     <string name="custom_sms_rule_state_credit_card_upi_spend">RuPay Credit UPI</string>
     <string name="custom_sms_rule_state_internal_transfer">Internal Transfer</string>
+
+    <!-- SmsParserDiagnosticSummary -->
+    <string name="sms_parser_diagnostic_verdict_built_in">Captured by built-in parser</string>
+    <string name="sms_parser_diagnostic_verdict_custom">Captured by custom rule</string>
+    <string name="sms_parser_diagnostic_verdict_rejected">Not captured</string>
+    <string name="sms_parser_diagnostic_account_spoken_format">%1$s ending in %2$s</string>
+    <string name="sms_parser_diagnostic_merchant_state_format">Merchant: %1$s • State: %2$s</string>
+    <string name="sms_parser_diagnostic_merchant_state_spoken_format">Merchant: %1$s, State: %2$s</string>
+    <string name="sms_parser_diagnostic_guard_note">Safety guard active: promotional (-P), OTP, and phishing messages cannot be overridden by custom rules.</string>
+    <string name="sms_parser_diagnostic_reason_trai_promo">Blocked: TRAI -P promotional header</string>
+    <string name="sms_parser_diagnostic_reason_phishing">Blocked: Flagged as phishing or scam</string>
+    <string name="sms_parser_diagnostic_reason_otp">Ignored: OTP or verification code</string>
+    <string name="sms_parser_diagnostic_reason_promo_copy">Ignored: Promotional or marketing copy</string>
+    <string name="sms_parser_diagnostic_reason_failed">Ignored: Failed or declined transaction</string>
+    <string name="sms_parser_diagnostic_reason_missing_currency">Missing recognized currency token</string>
+    <string name="sms_parser_diagnostic_reason_missing_verb">Missing debit or credit keyword</string>
+    <string name="sms_parser_diagnostic_reason_missing_amount">No valid transaction amount detected</string>
+    <string name="sms_parser_diagnostic_reason_scorer_excluded">Excluded as promotional or spam</string>
+    <string name="sms_parser_diagnostic_reason_empty">Empty SMS body</string>
 </resources>
