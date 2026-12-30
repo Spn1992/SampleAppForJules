@@ -183,16 +183,13 @@ class WaveN982ManualEntryReconciliationAndHiddenAccountsTest {
         lockedVm.upsertManualCashExpense(lockedCredit)
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
-        assertFalse(
-            localStore.manualCashExpenses.value
-                .first { it.id == lockedCredit.id }
-                .adjustsManualNetWorthBalance,
-        )
+        assertFalse(localStore.manualCashExpenses.value.any { it.id == lockedCredit.id })
 
-        // Deleting previously adjusted entry while locked does not modify balance
+        // Deleting previously adjusted entry while locked is blocked and does not modify balance
         lockedVm.deleteManualCashExpense(largeDebit.id)
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
+        assertTrue(localStore.manualCashExpenses.value.any { it.id == largeDebit.id })
     }
 
     @Test
