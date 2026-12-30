@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.inbox.ConversationForwardCallbacks
 import com.mysmsapp.privatesms.feature.inbox.ConversationForwardSheetOverlay
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
+import com.mysmsapp.privatesms.feature.inbox.ForwardRecentChatItem
 import com.mysmsapp.privatesms.feature.inbox.GroupParticipantUiModel
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import com.mysmsapp.privatesms.feature.inbox.PendingForwardPayload
@@ -65,6 +66,8 @@ internal data class ConversationHostCallbacks(
     val onSetupVaultPinForConversation: () -> Unit,
     val onForwardMessage: (body: String, attachmentUris: List<String>) -> Unit,
     val onForwardToRecipients: ((recipients: String, body: String, attachmentUris: List<String>) -> Unit)? = null,
+    val onForwardToChats: ((chats: List<ForwardRecentChatItem>, body: String, attachmentUris: List<String>) -> Unit)? = null,
+    val onAddToHomeScreen: (() -> Unit)? = null,
     val onOpenBlocking: (
         sender: String,
         reportBody: String?,
@@ -685,25 +688,43 @@ internal fun ConversationHostContent(
                     onClose = callbacks.onClose,
                 )
             },
+            onAddToHomeScreen = callbacks.onAddToHomeScreen,
             modifier = Modifier.fillMaxSize(),
         )
         ConversationForwardSheetOverlay(
             payload = pendingForwardPayload,
-            callbacks =
-                callbacks.onForwardToRecipients?.let { onForwardToRecipients ->
-                    remember(conversationViewModel, callbacks.isPrivateVaultLocked, onForwardToRecipients) {
-                        ConversationForwardCallbacks(
-                            onLoadRecentChats = {
-                                conversationViewModel.loadForwardRecentChats(
-                                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
-                                )
-                            },
-                            onSearchContacts = conversationViewModel::searchForwardContacts,
-                            onForwardToRecipients = onForwardToRecipients,
-                        )
-                    }
-                },
+            callbacks = rememberConversationForwardCallbacks(callbacks, conversationViewModel),
             onDismiss = { pendingForwardPayload = null },
+        )
+    }
+}
+
+@Composable
+private fun rememberConversationForwardCallbacks(
+    callbacks: ConversationHostCallbacks,
+    conversationViewModel: LiveConversationViewModel,
+): ConversationForwardCallbacks? {
+    val onForwardToRecipients = callbacks.onForwardToRecipients ?: return null
+    val onForwardToChats =
+        callbacks.onForwardToChats ?: { chats, body, attachmentUris ->
+            conversationViewModel.forwardPayloadToChats(
+                targets = chats,
+                body = body,
+                attachmentUris = attachmentUris,
+                isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                onCompleted = { callbacks.onRefreshInbox() },
+            )
+        }
+    return remember(conversationViewModel, callbacks.isPrivateVaultLocked, onForwardToRecipients, onForwardToChats) {
+        ConversationForwardCallbacks(
+            onLoadRecentChats = {
+                conversationViewModel.loadForwardRecentChats(
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                )
+            },
+            onSearchContacts = conversationViewModel::searchForwardContacts,
+            onForwardToRecipients = onForwardToRecipients,
+            onForwardToChats = onForwardToChats,
         )
     }
 }

@@ -10,10 +10,15 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,7 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
-@Suppress("LongMethod")
+@Suppress("LongMethod", "LargeClass")
 class PassbookSnapshotPrivacyAndBackfillTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var vaultResolver: VaultMembershipResolver
@@ -102,6 +107,32 @@ class PassbookSnapshotPrivacyAndBackfillTest {
                     .getMessagesBySenders(listOf("AD-HDFCBK-T", "AD-VAULTB-T", "AD-TRASHB-T", "AD-VAULTM-T"))
                     .map { it.smsId },
             )
+            assertEquals(listOf("sms:101"), dao.observeAllMessages().first().map { it.smsId })
+            assertEquals(listOf("sms:101"), dao.observeRecentMessages(10).first().map { it.smsId })
+            assertEquals("sms:101", dao.getSmsById("sms:101")?.smsId)
+            assertNull(dao.getSmsById("sms:102"))
+            assertNull(dao.getSmsById("sms:103"))
+            assertNull(dao.getSmsById("mms:204"))
+            assertEquals(
+                listOf("sms:101"),
+                dao.getSmsByIds(listOf("sms:101", "sms:102", "sms:103", "mms:204")).map { it.smsId },
+            )
+            assertEquals("sms:101", dao.observeSmsById("sms:101").first()?.smsId)
+            assertNull(dao.observeSmsById("sms:102").first())
+            assertNull(dao.observeSmsById("sms:103").first())
+            assertNull(dao.observeSmsById("mms:204").first())
+            // Verify searchMessages filters tombstones across all three OR predicates (body, sender, smsId).
+            assertEquals(listOf("sms:101"), dao.searchMessages("debited", 10).first().map { it.smsId })
+            assertTrue(dao.searchMessages("Vault secret", 10).first().isEmpty())
+            assertTrue(dao.searchMessages("AD-VAULTB-T", 10).first().isEmpty())
+            assertTrue(dao.searchMessages("AD-TRASHB-T", 10).first().isEmpty())
+            assertTrue(dao.searchMessages("sms:102", 10).first().isEmpty())
+            assertTrue(dao.searchMessages("sms:103", 10).first().isEmpty())
+            assertTrue(dao.searchMessages("mms:204", 10).first().isEmpty())
+            assertEquals(listOf("sms:101"), dao.observeMessagesBySender("AD-HDFCBK-T").first().map { it.smsId })
+            assertTrue(dao.observeMessagesBySender("AD-VAULTB-T").first().isEmpty())
+            assertTrue(dao.observeMessagesBySender("AD-TRASHB-T").first().isEmpty())
+            assertTrue(dao.observeMessagesBySender("AD-VAULTM-T").first().isEmpty())
         }
 
     @Test
@@ -155,6 +186,129 @@ class PassbookSnapshotPrivacyAndBackfillTest {
                     .getMessagesBySenders(listOf("AD-HDFCBK-T", "+91 98765 43210", "+91 91234 56789"))
                     .map { it.smsId },
             )
+            assertEquals(listOf("sms:201"), repository.observeAllMessages().first().map { it.smsId })
+            assertEquals("sms:201", repository.getSmsById("sms:201")?.smsId)
+            assertNull(repository.getSmsById("sms:202"))
+            assertNull(repository.getSmsById("sms:203"))
+            assertEquals(
+                listOf("sms:201"),
+                repository.getSmsByIds(listOf("sms:201", "sms:202", "sms:203")).map { it.smsId },
+            )
+            assertEquals("sms:201", repository.observeSmsById("sms:201").first()?.smsId)
+            assertNull(repository.observeSmsById("sms:202").first())
+            assertNull(repository.observeSmsById("sms:203").first())
+            assertEquals(listOf("sms:201"), repository.searchMessages("").first().map { it.smsId })
+            assertEquals(listOf("sms:201"), repository.searchMessages("sms:").first().map { it.smsId })
+            assertTrue(repository.searchMessages("Vaulted").first().isEmpty())
+            assertTrue(repository.searchMessages("Pre-registered").first().isEmpty())
+            assertEquals(listOf("sms:201"), repository.observeMessagesBySender("AD-HDFCBK-T").first().map { it.smsId })
+            assertTrue(repository.observeMessagesBySender("+91 98765 43210").first().isEmpty())
+            assertTrue(repository.observeMessagesBySender("+91 91234 56789").first().isEmpty())
+        }
+
+    @Test
+    fun `OfflinePassbookRepository reactive flows react to Vault rule and pre-registered contact updates`() =
+        runTest {
+            val baseTime = 1_763_150_000_000L
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    smsEntity("sms:251", "AD-HDFCBK-T", "Rs. 500 debited public", baseTime + 1_000L),
+                    smsEntity("sms:252", "+91 98765 00001", "Rs. 600 debited dynamic thread", baseTime + 2_000L),
+                    smsEntity("sms:253", "+91 98765 00002", "Rs. 700 debited dynamic prereg", baseTime + 3_000L),
+                ),
+            )
+
+            val allChannel = Channel<List<String>>(Channel.UNLIMITED)
+            val byIdChannel = Channel<String?>(Channel.UNLIMITED)
+            val searchChannel = Channel<List<String>>(Channel.UNLIMITED)
+            val recentSearchChannel = Channel<List<String>>(Channel.UNLIMITED)
+            val bySenderChannel = Channel<List<String>>(Channel.UNLIMITED)
+
+            val jobs =
+                listOf(
+                    backgroundScope.launch {
+                        repository.observeAllMessages().collect { list -> allChannel.trySend(list.map { it.smsId }) }
+                    },
+                    backgroundScope.launch {
+                        repository.observeSmsById("sms:252").collect { rec -> byIdChannel.trySend(rec?.smsId) }
+                    },
+                    backgroundScope.launch {
+                        repository.searchMessages("debited").collect { list -> searchChannel.trySend(list.map { it.smsId }) }
+                    },
+                    backgroundScope.launch {
+                        repository.searchMessages("").collect { list -> recentSearchChannel.trySend(list.map { it.smsId }) }
+                    },
+                    backgroundScope.launch {
+                        repository
+                            .observeMessagesBySender("+91 98765 00002")
+                            .collect { list -> bySenderChannel.trySend(list.map { it.smsId }) }
+                    },
+                )
+
+            assertEquals(listOf("sms:253", "sms:252", "sms:251"), awaitMatching(allChannel) { it.size == 3 })
+            assertEquals("sms:252", awaitMatching(byIdChannel) { it == "sms:252" })
+            assertEquals(listOf("sms:253", "sms:252", "sms:251"), awaitMatching(searchChannel) { it.size == 3 })
+            assertEquals(listOf("sms:253", "sms:252", "sms:251"), awaitMatching(recentSearchChannel) { it.size == 3 })
+            assertEquals(listOf("sms:253"), awaitMatching(bySenderChannel) { it == listOf("sms:253") })
+
+            // Vault thread rule dynamically hides sms:252.
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 88L,
+                    normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize("+91 98765 00001"),
+                    lockedAtMillis = baseTime,
+                ),
+            )
+            assertEquals(listOf("sms:253", "sms:251"), awaitMatching(allChannel) { it == listOf("sms:253", "sms:251") })
+            assertNull(awaitMatching(byIdChannel) { it == null })
+            assertEquals(listOf("sms:253", "sms:251"), awaitMatching(searchChannel) { it == listOf("sms:253", "sms:251") })
+            assertEquals(listOf("sms:253", "sms:251"), awaitMatching(recentSearchChannel) { it == listOf("sms:253", "sms:251") })
+
+            // Pre-registered Vault contact dynamically hides sms:253.
+            val preRegStore = VaultPreRegisteredContactsStore(database.appMetadataDao())
+            assertTrue(
+                preRegStore
+                    .registerContact(
+                        rawAddress = "+91 98765 00002",
+                        displayName = "Dynamic Secret",
+                        nowMillis = baseTime,
+                    ).isSuccess,
+            )
+            assertEquals(listOf("sms:251"), awaitMatching(allChannel) { it == listOf("sms:251") })
+            assertEquals(listOf("sms:251"), awaitMatching(searchChannel) { it == listOf("sms:251") })
+            assertEquals(listOf("sms:251"), awaitMatching(recentSearchChannel) { it == listOf("sms:251") })
+            assertTrue(awaitMatching(bySenderChannel) { it.isEmpty() }.isEmpty())
+
+            jobs.forEach { it.cancel() }
+        }
+
+    @Test
+    fun `OfflinePassbookRepository with null VaultMembershipResolver preserves legacy non-vaulted reads while excluding tombstones`() =
+        runTest {
+            val baseTime = 1_763_175_000_000L
+            database.passbookDao().upsertSmsMessages(
+                listOf(
+                    smsEntity("sms:261", "AD-HDFCBK-T", "Rs. 100 debited public", baseTime + 1_000L),
+                    smsEntity("sms:262", "AD-VAULTB-T", "Rs. 200 debited vaulted", baseTime + 2_000L),
+                ),
+            )
+            insertTombstone(
+                providerId = 262L,
+                protocol = MessageProtocol.SMS,
+                sender = "AD-VAULTB-T",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                timestamp = baseTime,
+            )
+
+            val legacyRepo = OfflinePassbookRepository(dao = database.passbookDao())
+            assertEquals(listOf("sms:261"), legacyRepo.observeAllMessages().first().map { it.smsId })
+            assertNotNull(legacyRepo.getSmsById("sms:261"))
+            assertNull(legacyRepo.getSmsById("sms:262"))
+            assertEquals(listOf("sms:261"), legacyRepo.getSmsByIds(listOf("sms:261", "sms:262")).map { it.smsId })
+            assertEquals("sms:261", legacyRepo.observeSmsById("sms:261").first()?.smsId)
+            assertNull(legacyRepo.observeSmsById("sms:262").first())
+            assertEquals(listOf("sms:261"), legacyRepo.searchMessages("debited").first().map { it.smsId })
+            assertEquals(listOf("sms:261"), legacyRepo.observeMessagesBySender("AD-HDFCBK-T").first().map { it.smsId })
         }
 
     @Test
@@ -182,6 +336,13 @@ class PassbookSnapshotPrivacyAndBackfillTest {
             assertTrue(repository.getFinancialEligibleMessagesByIds(listOf("sms:301")).isEmpty())
             assertTrue(repository.getDistinctSenderAddresses().isEmpty())
             assertTrue(repository.getMessagesBySenders(listOf("AD-HDFCBK-T")).isEmpty())
+            assertTrue(repository.observeAllMessages().first().isEmpty())
+            assertNull(repository.getSmsById("sms:301"))
+            assertTrue(repository.getSmsByIds(listOf("sms:301")).isEmpty())
+            assertNull(repository.observeSmsById("sms:301").first())
+            assertTrue(repository.searchMessages("").first().isEmpty())
+            assertTrue(repository.searchMessages("HDFC").first().isEmpty())
+            assertTrue(repository.observeMessagesBySender("AD-HDFCBK-T").first().isEmpty())
 
             val scopedRepo =
                 ScopedInboxRepository(
@@ -627,6 +788,16 @@ class PassbookSnapshotPrivacyAndBackfillTest {
                 createdAtMillis = timestamp,
             ),
         )
+    }
+
+    private suspend fun <T> awaitMatching(
+        channel: Channel<T>,
+        predicate: (T) -> Boolean,
+    ): T {
+        while (true) {
+            val value = channel.receive()
+            if (predicate(value)) return value
+        }
     }
 
     private fun smsEntity(

@@ -833,6 +833,7 @@ fun ConversationMoveRuleScreen(
     onRequestNotificationPermission: (((Boolean) -> Unit) -> Unit)? = null,
     onThreadMarkedUnread: ((MarkThreadUnreadResult.MarkedUnread) -> Unit)? = null,
     onThreadArchived: ((ToggleThreadArchiveResult.Archived) -> Unit)? = null,
+    onAddToHomeScreen: (() -> Unit)? = null,
     remindMeNowProvider: () -> Long = System::currentTimeMillis,
     modifier: Modifier = Modifier,
 ) {
@@ -2537,6 +2538,12 @@ fun ConversationMoveRuleScreen(
                                     state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
                                 onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
                                 onOpenJumpToDate = { showJumpToDatePicker = true },
+                                onAddToHomeScreen =
+                                    if (!state.isVaultOwnedThread) {
+                                        onAddToHomeScreen
+                                    } else {
+                                        null
+                                    },
                                 autoDeleteWindow = effectiveAutoDeleteWindow,
                                 onOpenAutoDeleteTimerSheet =
                                     if (!state.isVaultOwnedThread) {
@@ -5758,6 +5765,7 @@ internal data class ConversationTopBarTriageActions(
     val isSubjectFieldVisible: Boolean = false,
     val onToggleSubjectField: (() -> Unit)? = null,
     val onOpenJumpToDate: (() -> Unit)? = null,
+    val onAddToHomeScreen: (() -> Unit)? = null,
     val autoDeleteWindow: ThreadAutoDeleteWindow = ThreadAutoDeleteWindow.OFF,
     val onOpenAutoDeleteTimerSheet: (() -> Unit)? = null,
     val conversationSignatureOverride: ConversationSignatureOverride = ConversationSignatureOverride.Inherit,
