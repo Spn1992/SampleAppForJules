@@ -158,6 +158,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
@@ -876,6 +877,7 @@ fun PassbookScreen(
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var showManageAccountsSheet by remember { mutableStateOf(false) }
+    var reconcileAccountId by rememberSaveable { mutableStateOf<String?>(null) }
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
     var openManageAccountsInitialSide by remember { mutableStateOf(PassbookManualAccountSide.ASSET) }
@@ -1446,6 +1448,10 @@ fun PassbookScreen(
                             overrideStore = PassbookCategoryOverrideStoreRegistry.getOrCreate(context),
                             onSaveManualCashExpense = effectiveOnSaveManualCashExpense,
                         )
+                    is PassbookBulkUndoAction.ReconciliationStatus ->
+                        PassbookLocalMetadataStoreRegistry
+                            .getOrCreate(context)
+                            .restoreAnnotations(undo.priorAnnotations)
                 }
             }
         }
@@ -1472,6 +1478,7 @@ fun PassbookScreen(
             localSelectedTransactionIds = emptySet()
             localSelectionModeActive = false
             activeIouSheet = null
+            reconcileAccountId = null
         }
     }
 
@@ -1802,15 +1809,53 @@ fun PassbookScreen(
                                 isFinanceLocked = state.isFinanceLocked,
                             )
                         }
+                    val unlockedSelectedIds =
+                        effectiveSelectedTransactionIds.filterTo(LinkedHashSet()) { txnId ->
+                            (
+                                effectiveState.transactionAnnotations[txnId]?.reconciliationStatus
+                                    ?: TransactionReconciliationStatus.UNCLEARED
+                            ) != TransactionReconciliationStatus.RECONCILED
+                        }
+                    val bulkReconciliationCallback =
+                        LocalPassbookReconciliationCallbacks.current.onBulkSetReconciliationStatus
                     PassbookActivityBulkSelectionBar(
                         selectedCount = effectiveSelectedTransactionIds.size,
                         allSelectedExcludedFromSpend = allSelectedExcludedFromSpend,
                         excludeSpendEnabled = eligibleExcludeIds.isNotEmpty(),
+                        reconciliationActionsEnabled = unlockedSelectedIds.isNotEmpty(),
                         mergeEnabled = selectedPairForMerge != null,
                         onSelectAllVisible = effectiveOnSelectAllVisible,
                         onClearSelection = effectiveOnClearTransactionSelection,
                         onRecategorizeClick = { showBulkCategorySheet = true },
                         onAddTagClick = { showBulkTagSheet = true },
+                        onMarkClearedClick = {
+                            executeBulkReconciliationAction(
+                                context = context,
+                                selectedIds = selectedTransactionIdsState.value,
+                                targetStatus = TransactionReconciliationStatus.CLEARED,
+                                onBulkSetReconciliationStatus = bulkReconciliationCallback,
+                                onLocalFeedback = { kind, undoAction ->
+                                    localBulkFeedbackSeq += 1L
+                                    localSelectedTransactionIds = emptySet()
+                                    localSelectionModeActive = false
+                                    localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
+                                },
+                            )
+                        },
+                        onMarkUnclearedClick = {
+                            executeBulkReconciliationAction(
+                                context = context,
+                                selectedIds = selectedTransactionIdsState.value,
+                                targetStatus = TransactionReconciliationStatus.UNCLEARED,
+                                onBulkSetReconciliationStatus = bulkReconciliationCallback,
+                                onLocalFeedback = { kind, undoAction ->
+                                    localBulkFeedbackSeq += 1L
+                                    localSelectedTransactionIds = emptySet()
+                                    localSelectionModeActive = false
+                                    localBulkFeedback = PassbookBulkActionFeedback(localBulkFeedbackSeq, kind, undoAction)
+                                },
+                            )
+                        },
                         onMergeClick = {
                             selectedPairForMerge?.let { pair ->
                                 bulkMergePreviewPair = pair
@@ -1868,6 +1913,7 @@ fun PassbookScreen(
                             exactRuleActions = effectiveState.exactMerchantRuleActions,
                         )
                     }
+                val activityReconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
                 LazyColumn(
                     state = listState,
                     modifier =
@@ -2282,6 +2328,7 @@ fun PassbookScreen(
                                 },
                                 searchQuery = state.searchQuery,
                                 directionFilter = state.directionFilter,
+                                reconciliationFilter = effectiveState.reconciliationFilter,
                                 activitySortOrder = effectiveState.activitySortOrder,
                                 showMultiCurrencySortNote = showMultiCurrencySortNote,
                                 availableCurrencyCodes = effectiveState.availableCurrencyCodes,
@@ -2311,7 +2358,11 @@ fun PassbookScreen(
                                 hasNonCalendarFilters = effectiveState.hasNonCalendarActivityFilters,
                                 onSearchQueryChange = onSearchQueryChange,
                                 onSelectDirectionFilter = onSelectDirectionFilter,
+                                onSelectReconciliationFilter =
+                                    activityReconciliationCallbacks.onSelectReconciliationFilter,
                                 onSelectActivitySortOrder = onSelectActivitySortOrder,
+                                onToggleTransactionCleared =
+                                    activityReconciliationCallbacks.onToggleTransactionCleared,
                                 onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
                                 onClearCurrencyFilter = {
                                     effectiveState.selectedCurrencyCode?.let(effectiveOnToggleCurrencyFilter)
@@ -3037,7 +3088,8 @@ fun PassbookScreen(
             )
         }
 
-        if ((showManageAccountsSheet || showOfflineFxRatesSheet) && !state.isFinanceLocked) {
+        val showAccountsOrFxModal = showManageAccountsSheet || showOfflineFxRatesSheet || reconcileAccountId != null
+        if (showAccountsOrFxModal && !state.isFinanceLocked) {
             PassbookManageAccountsAndFxModalsHost(
                 state = effectiveState,
                 visibleAccounts = summary.accounts,
@@ -3049,6 +3101,14 @@ fun PassbookScreen(
                 editManualAccountId = openManageAccountsEditManualAccountId,
                 showOfflineFxRatesSheet = showOfflineFxRatesSheet,
                 offlineFxInitialCurrencyCode = offlineFxInitialCurrencyCode,
+                reconcileAccountId = reconcileAccountId,
+                snackbarHostState = snackbarHostState,
+                onReconcileAccountIdChange = { accountId ->
+                    if (accountId != null) {
+                        showManageAccountsSheet = false
+                    }
+                    reconcileAccountId = accountId
+                },
                 onDismissManageAccounts = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
@@ -3374,6 +3434,20 @@ private fun PassbookTransactionDetailHost(
     val legacyMerchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
     val linkedIouSummaries = effectiveState.iouLedgerSummary.entriesBySourceTransactionId[selectedTxn.id].orEmpty()
     val primaryLinkedIou = linkedIouSummaries.firstOrNull()
+    val isReconciled =
+        (
+            effectiveState.transactionAnnotations[selectedTxn.id]?.reconciliationStatus
+                ?: TransactionReconciliationStatus.UNCLEARED
+        ) == TransactionReconciliationStatus.RECONCILED
+    var pendingReconciledAction by remember(selectedTxn.id) { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun guardReconciledEdit(action: () -> Unit) {
+        if (isReconciled) {
+            pendingReconciledAction = action
+        } else {
+            action()
+        }
+    }
     TransactionDetailOverlay(
         transaction = selectedTxn,
         sourceSms = state.selectedSourceSms,
@@ -3419,28 +3493,30 @@ private fun PassbookTransactionDetailHost(
             },
         onOpenPairedTransaction = { pairedId -> onSelectTransaction(pairedId) },
         onSelectCategoryKeyOverride = { categoryKey ->
-            if (selectedManualExpense != null) {
-                if (onSetCategoryKeyOverride != null) {
+            guardReconciledEdit {
+                if (selectedManualExpense != null) {
+                    if (onSetCategoryKeyOverride != null) {
+                        onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                    } else if (categoryKey != null && categoryKey.isCustom) {
+                        effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = null))
+                        effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                    } else if (onSetCategoryOverride != null) {
+                        onSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
+                    } else {
+                        effectiveOnSaveManualCashExpense(
+                            selectedManualExpense.copy(category = categoryKey?.builtInOrNull),
+                        )
+                        PassbookCategoryOverrideStoreRegistry
+                            .getOrCreate(context)
+                            .setCategoryKeyOverride(selectedTxn.id, null)
+                    }
+                } else if (onSetCategoryKeyOverride != null) {
                     onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                } else if (categoryKey != null && categoryKey.isCustom) {
-                    effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = null))
-                    effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-                } else if (onSetCategoryOverride != null) {
-                    onSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
+                } else if (categoryKey == null || categoryKey.builtInOrNull != null) {
+                    effectiveOnSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
                 } else {
-                    effectiveOnSaveManualCashExpense(
-                        selectedManualExpense.copy(category = categoryKey?.builtInOrNull),
-                    )
-                    PassbookCategoryOverrideStoreRegistry
-                        .getOrCreate(context)
-                        .setCategoryKeyOverride(selectedTxn.id, null)
+                    effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
                 }
-            } else if (onSetCategoryKeyOverride != null) {
-                onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
-            } else if (categoryKey == null || categoryKey.builtInOrNull != null) {
-                effectiveOnSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
-            } else {
-                effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
             }
         },
         onSetMerchantCategoryRule = effectiveOnSetMerchantCategoryRule,
@@ -3452,39 +3528,47 @@ private fun PassbookTransactionDetailHost(
         onRenameCategoryGroup = effectiveOnRenameCategoryGroup,
         onDeleteCategoryGroup = effectiveOnDeleteCategoryGroup,
         onSaveAnnotation = { note, tags ->
-            effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
+            guardReconciledEdit {
+                effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
+            }
         },
         onSaveSpendAnnotation = { note, tags, excludedFromSpend, personalSharePaise ->
-            effectiveOnSaveTransactionSpendAnnotation(
-                selectedTxn.id,
-                note,
-                tags,
-                excludedFromSpend,
-                personalSharePaise,
-            )
+            guardReconciledEdit {
+                effectiveOnSaveTransactionSpendAnnotation(
+                    selectedTxn.id,
+                    note,
+                    tags,
+                    excludedFromSpend,
+                    personalSharePaise,
+                )
+            }
         },
         onSaveCategorySplitsAnnotation = { note, tags, excludedFromSpend, personalSharePaise, categorySplits ->
-            effectiveOnSaveTransactionCategorySplitsAnnotation(
-                selectedTxn.id,
-                note,
-                tags,
-                excludedFromSpend,
-                personalSharePaise,
-                categorySplits,
-            )
+            guardReconciledEdit {
+                effectiveOnSaveTransactionCategorySplitsAnnotation(
+                    selectedTxn.id,
+                    note,
+                    tags,
+                    excludedFromSpend,
+                    personalSharePaise,
+                    categorySplits,
+                )
+            }
         },
         offlineFxRates = effectiveState.offlineFxRates,
         onSaveBilledInrOverride = { billedInrOverridePaise ->
-            effectiveOnSaveTransactionBilledInrOverride(selectedTxn.id, billedInrOverridePaise)
+            guardReconciledEdit {
+                effectiveOnSaveTransactionBilledInrOverride(selectedTxn.id, billedInrOverridePaise)
+            }
         },
         onOpenOfflineFxRates = onOpenOfflineFxRates,
         onEditManualCash =
             selectedManualExpense?.let {
-                { expenseToEdit -> onEditManualCash(expenseToEdit) }
+                { expenseToEdit -> guardReconciledEdit { onEditManualCash(expenseToEdit) } }
             },
         onDeleteManualCash =
             selectedManualExpense?.let { expense ->
-                { onDeleteManualCash(expense) }
+                { guardReconciledEdit { onDeleteManualCash(expense) } }
             },
         onMergeManualCash =
             selectedManualExpense?.let {
@@ -3492,12 +3576,16 @@ private fun PassbookTransactionDetailHost(
             },
         onDismiss = { onSelectTransaction(null) },
         onSaveOverride = { newState, newMerchant ->
-            onApplyOverride(selectedTxn.id, newState, newMerchant)
+            guardReconciledEdit {
+                onApplyOverride(selectedTxn.id, newState, newMerchant)
+            }
         },
         onSaveOverrideWithAmount =
             if (onApplyOverrideWithAmount != null) {
                 { newState, newMerchant, newAmountPaise ->
-                    onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
+                    guardReconciledEdit {
+                        onApplyOverrideWithAmount(selectedTxn.id, newState, newMerchant, newAmountPaise)
+                    }
                 }
             } else {
                 null
@@ -3505,6 +3593,16 @@ private fun PassbookTransactionDetailHost(
         onOpenSourceSms = onOpenSourceSms,
         receiptPickerLaunchers = receiptPickerLaunchers,
     )
+    if (pendingReconciledAction != null) {
+        ReconciledTransactionEditConfirmDialog(
+            onConfirm = {
+                val action = pendingReconciledAction
+                pendingReconciledAction = null
+                action?.invoke()
+            },
+            onDismiss = { pendingReconciledAction = null },
+        )
+    }
 }
 
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
@@ -5137,6 +5235,7 @@ internal fun ActivityTransactionRow(
     selectedCategoryKey: PassbookCategoryKey? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
+    onToggleCleared: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val subtitleDisplay = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = hideBalances)
@@ -5432,6 +5531,13 @@ internal fun ActivityTransactionRow(
                             },
                 )
             }
+        }
+        if (!isSelectionMode) {
+            ActivityReconciliationStatusControl(
+                sourceSmsId = txn.sourceSmsId,
+                status = annotation?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                onToggleCleared = onToggleCleared,
+            )
         }
     }
 }
@@ -8936,6 +9042,9 @@ private fun PassbookManageAccountsAndFxModalsHost(
     editManualAccountId: String?,
     showOfflineFxRatesSheet: Boolean,
     offlineFxInitialCurrencyCode: String?,
+    reconcileAccountId: String? = null,
+    snackbarHostState: SnackbarHostState? = null,
+    onReconcileAccountIdChange: (String?) -> Unit = {},
     onDismissManageAccounts: () -> Unit,
     onOpenOfflineFxRates: () -> Unit,
     onDismissOfflineFxRates: () -> Unit,
@@ -8955,6 +9064,8 @@ private fun PassbookManageAccountsAndFxModalsHost(
     onRemoveOfflineFxRate: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
     if (showManageAccountsSheet) {
         PassbookManageAccountsSheet(
             visibleAccounts = visibleAccounts,
@@ -9035,7 +9146,73 @@ private fun PassbookManageAccountsAndFxModalsHost(
             },
             offlineFxRateCount = state.offlineFxRates.size,
             onOpenOfflineFxRates = onOpenOfflineFxRates,
+            reconciliationCheckpoints = state.reconciliationCheckpoints,
+            onReconcileAccount = { account -> onReconcileAccountIdChange(account.accountId) },
         )
+    }
+
+    if (reconcileAccountId != null) {
+        val targetAccount =
+            (visibleAccounts + state.hiddenAccounts).firstOrNull { it.accountId == reconcileAccountId }
+        if (targetAccount != null) {
+            val summary =
+                PassbookReconciliationCalculator.computeSummary(
+                    account = targetAccount,
+                    allTransactions = state.summary.allTransactions,
+                    annotations = state.transactionAnnotations,
+                    checkpoint = state.reconciliationCheckpoints[targetAccount.accountId],
+                    cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                )
+            PassbookAccountReconciliationSheet(
+                summary = summary,
+                accountDisplayName = resolveAccountDisplayName(targetAccount, state.accountNicknames),
+                hideBalances = hideBalances,
+                onToggleTransactionCleared = { txnId ->
+                    executeToggleTransactionClearedFallback(
+                        context = context,
+                        transactionId = txnId,
+                        callback = reconciliationCallbacks.onToggleTransactionCleared,
+                    )
+                },
+                onLockReconciled = { statementBalancePaise ->
+                    executeCompleteAccountReconciliationFallback(
+                        context = context,
+                        state = state,
+                        accountId = targetAccount.accountId,
+                        statementBalancePaise = statementBalancePaise,
+                        callback = reconciliationCallbacks.onCompleteAccountReconciliation,
+                    )
+                    onReconcileAccountIdChange(null)
+                    snackbarHostState?.let { host ->
+                        coroutineScope.launch {
+                            host.showSnackbar(
+                                message = context.resources.getString(R.string.passbook_reconcile_snackbar_locked),
+                            )
+                        }
+                    }
+                },
+                onCreateAdjustment = { differencePaise ->
+                    executeCreateReconciliationAdjustmentFallback(
+                        context = context,
+                        state = state,
+                        accountId = targetAccount.accountId,
+                        differencePaise = differencePaise,
+                        callback = reconciliationCallbacks.onCreateReconciliationAdjustment,
+                    )
+                    snackbarHostState?.let { host ->
+                        coroutineScope.launch {
+                            host.showSnackbar(
+                                message =
+                                    context.resources.getString(
+                                        R.string.passbook_reconcile_snackbar_adjustment_created,
+                                    ),
+                            )
+                        }
+                    }
+                },
+                onDismiss = { onReconcileAccountIdChange(null) },
+            )
+        }
     }
 
     if (showOfflineFxRatesSheet) {

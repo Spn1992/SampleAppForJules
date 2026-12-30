@@ -1,0 +1,530 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.model.AccountMaskValidator
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
+
+@Composable
+internal fun ReconciledTransactionEditConfirmDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.passbook_reconciled_edit_guard_title),
+        modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILED_EDIT_CONFIRM_DIALOG),
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILED_EDIT_CONFIRM_PROCEED),
+            ) {
+                Text(stringResource(R.string.passbook_reconciled_edit_guard_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILED_EDIT_CONFIRM_CANCEL),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_reconciled_edit_guard_body),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList")
+@Composable
+internal fun PassbookAccountReconciliationSheet(
+    summary: AccountReconciliationSummary,
+    accountDisplayName: String,
+    hideBalances: Boolean,
+    onToggleTransactionCleared: (String) -> Unit,
+    onLockReconciled: (statementBalancePaise: Long) -> Unit,
+    onCreateAdjustment: (differencePaise: Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var statementInput by rememberSaveable(summary.account.accountId) { mutableStateOf("") }
+    val parsedStatementPaise = PassbookReconciliationCalculator.parseStatementBalancePaise(statementInput)
+    val isInputInvalid = statementInput.isNotBlank() && parsedStatementPaise == null
+    val differencePaise =
+        PassbookReconciliationCalculator.computeDifferencePaise(
+            statementBalancePaise = parsedStatementPaise,
+            clearedBalancePaise = summary.clearedBalancePaise,
+        )
+
+    MySmsModalBottomSheet(
+        onDismissRequest = onDismiss,
+        allowScrimDismiss = true,
+        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.modalWindowInsets) },
+        testTag = PassbookReconciliationTestTags.RECONCILE_SHEET,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        scrollable = false,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ReconciliationSheetHeader(
+                account = summary.account,
+                accountDisplayName = accountDisplayName,
+                checkpoint = summary.checkpoint,
+                hideBalances = hideBalances,
+            )
+            ReconciliationBalanceCard(
+                clearedBalancePaise = summary.clearedBalancePaise,
+                differencePaise = differencePaise,
+                hideBalances = hideBalances,
+            )
+            PrivateSmsLabeledTextField(
+                value = statementInput,
+                onValueChange = { statementInput = it },
+                label = stringResource(R.string.passbook_reconcile_statement_input_label),
+                placeholder = stringResource(R.string.passbook_reconcile_statement_input_placeholder),
+                singleLine = true,
+                isError = isInputInvalid,
+                supportingText =
+                    if (isInputInvalid) {
+                        stringResource(R.string.passbook_reconcile_statement_input_invalid)
+                    } else {
+                        null
+                    },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT),
+            )
+            ReconciliationSheetActions(
+                parsedStatementPaise = parsedStatementPaise,
+                differencePaise = differencePaise,
+                onLockReconciled = onLockReconciled,
+                onCreateAdjustment = onCreateAdjustment,
+                onDismiss = onDismiss,
+            )
+            ReconciliationUnlockedSection(
+                summary = summary,
+                hideBalances = hideBalances,
+                onToggleTransactionCleared = onToggleTransactionCleared,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReconciliationSheetHeader(
+    account: FinancialAccountRef,
+    accountDisplayName: String,
+    checkpoint: AccountReconciliationCheckpoint?,
+    hideBalances: Boolean,
+) {
+    val maskedLabel = formatMaskedAccountHeader(accountDisplayName, account.last4)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_reconcile_sheet_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = maskedLabel,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = stringResource(R.string.passbook_reconcile_sheet_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (checkpoint != null) {
+            val dateText = PassbookDateFormatters.formatCashDate(checkpoint.lastReconciledAtEpochMillis)
+            val balanceDisplay =
+                passbookMaskedAmountDisplay(
+                    paise = checkpoint.lastReconciledBalancePaise,
+                    hideBalances = hideBalances,
+                    showNegativeSign = true,
+                )
+            val checkpointText =
+                if (hideBalances) {
+                    stringResource(R.string.passbook_reconcile_last_checkpoint_masked, dateText)
+                } else {
+                    stringResource(
+                        R.string.passbook_reconcile_last_checkpoint,
+                        dateText,
+                        balanceDisplay.visualText,
+                    )
+                }
+            Text(
+                text = checkpointText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_LAST_CHECKPOINT),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReconciliationBalanceCard(
+    clearedBalancePaise: Long,
+    differencePaise: Long?,
+    hideBalances: Boolean,
+) {
+    val clearedDisplay =
+        passbookMaskedAmountDisplay(
+            paise = clearedBalancePaise,
+            hideBalances = hideBalances,
+            showNegativeSign = true,
+        )
+    val diffDisplay =
+        differencePaise?.let {
+            passbookMaskedAmountDisplay(
+                paise = it,
+                hideBalances = hideBalances,
+                showNegativeSign = true,
+            )
+        }
+    val differenceVisual =
+        when {
+            differencePaise == null -> stringResource(R.string.passbook_reconcile_difference_pending)
+            differencePaise == 0L && hideBalances ->
+                stringResource(R.string.passbook_reconcile_difference_matched_masked)
+            differencePaise == 0L -> stringResource(R.string.passbook_reconcile_difference_matched)
+            else -> diffDisplay?.visualText.orEmpty()
+        }
+    val differenceSpoken =
+        when {
+            differencePaise == null -> differenceVisual
+            differencePaise == 0L -> stringResource(R.string.passbook_reconcile_difference_matched_masked)
+            else -> diffDisplay?.spokenText.orEmpty()
+        }
+    val clearedLabel = stringResource(R.string.passbook_reconcile_cleared_balance_label)
+    val diffLabel = stringResource(R.string.passbook_reconcile_difference_label)
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "$clearedLabel, ${clearedDisplay.spokenText}"
+                        }.testTag(PassbookReconciliationTestTags.RECONCILE_CLEARED_BALANCE),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = clearedLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = clearedDisplay.visualText,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "$diffLabel, $differenceSpoken"
+                        }.testTag(PassbookReconciliationTestTags.RECONCILE_DIFFERENCE),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = diffLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = differenceVisual,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        when {
+                            differencePaise == 0L -> MaterialTheme.colorScheme.primary
+                            differencePaise != null -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReconciliationSheetActions(
+    parsedStatementPaise: Long?,
+    differencePaise: Long?,
+    onLockReconciled: (Long) -> Unit,
+    onCreateAdjustment: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val canLock = parsedStatementPaise != null && differencePaise == 0L
+    val canCreateAdjustment = differencePaise != null && differencePaise != 0L
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (canCreateAdjustment) {
+            OutlinedButton(
+                onClick = { onCreateAdjustment(differencePaise) },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_reconcile_adjustment_cta))
+            }
+            Text(
+                text = stringResource(R.string.passbook_reconcile_adjustment_helper),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AdaptiveActionRow(
+            primaryAction = { actionModifier ->
+                Button(
+                    onClick = { parsedStatementPaise?.let(onLockReconciled) },
+                    enabled = canLock,
+                    shape = CircleShape,
+                    modifier =
+                        actionModifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookReconciliationTestTags.RECONCILE_LOCK_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_reconcile_lock_cta),
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+            },
+            secondaryAction = { actionModifier ->
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = actionModifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.passbook_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ReconciliationUnlockedSection(
+    summary: AccountReconciliationSummary,
+    hideBalances: Boolean,
+    onToggleTransactionCleared: (String) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookReconciliationTestTags.RECONCILE_TRANSACTION_LIST),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SectionHeader(
+            title =
+                stringResource(
+                    R.string.passbook_reconcile_unlocked_heading,
+                    summary.clearedCount,
+                    summary.unclearedCount,
+                ),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (summary.unlockedTransactions.isEmpty()) {
+            Text(
+                text = stringResource(R.string.passbook_reconcile_unlocked_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            summary.unlockedTransactions.forEach { candidate ->
+                ReconciliationCandidateRow(
+                    candidate = candidate,
+                    hideBalances = hideBalances,
+                    onToggle = { onToggleTransactionCleared(candidate.transaction.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReconciliationCandidateRow(
+    candidate: AccountReconciliationCandidate,
+    hideBalances: Boolean,
+    onToggle: () -> Unit,
+) {
+    val isCleared = candidate.status == TransactionReconciliationStatus.CLEARED
+    val merchant =
+        candidate.transaction.merchantDisplayName.ifBlank {
+            stringResource(R.string.passbook_unknown_merchant)
+        }
+    val dateLabel = PassbookDateFormatters.formatCashDate(candidate.transaction.occurredAtEpochMillis)
+    val amountDisplay =
+        passbookMaskedAmountDisplay(
+            paise = candidate.signedDeltaPaise,
+            hideBalances = hideBalances,
+            showNegativeSign = true,
+        )
+    val statusLabel =
+        stringResource(
+            if (isCleared) {
+                R.string.passbook_reconciliation_status_cleared
+            } else {
+                R.string.passbook_reconciliation_status_uncleared
+            },
+        )
+    val rowCd = stringResource(R.string.passbook_reconcile_row_toggle_cd, merchant, statusLabel)
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Checkbox, onClick = onToggle)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Checkbox
+                    contentDescription = rowCd
+                }.testTag(PassbookReconciliationTestTags.reconcileRowToggleTag(candidate.transaction.id)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector =
+                    if (isCleared) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                contentDescription = null,
+                tint =
+                    if (isCleared) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = merchant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = amountDisplay.visualText,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+private fun formatMaskedAccountHeader(
+    displayName: String,
+    last4: String,
+): String {
+    val sanitizedName = AccountMaskValidator.redactAccountRuns(displayName.trim())
+    val safeLast4 = AccountMaskValidator.requireMaskedLast4(last4)
+    if (sanitizedName.contains(safeLast4)) return sanitizedName
+    return "$sanitizedName ••$safeLast4"
+}

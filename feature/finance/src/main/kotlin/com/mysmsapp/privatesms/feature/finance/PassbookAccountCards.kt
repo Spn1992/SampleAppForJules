@@ -110,6 +110,10 @@ object PassbookAccountCardsTestTags {
 
     fun accountBalanceHistoryButton(accountId: String): String = "passbook_account_history_$accountId"
 
+    fun accountReconcileButton(accountId: String): String = "passbook_account_reconcile_$accountId"
+
+    fun accountReconciledSummary(accountId: String): String = "passbook_account_reconciled_summary_$accountId"
+
     fun cardUtilization(accountId: String): String = "card_utilization_$accountId"
 
     fun cardTotalLimit(accountId: String): String = "card_total_limit_$accountId"
@@ -1357,6 +1361,8 @@ internal fun PassbookManageAccountsSheet(
     )? = null,
     offlineFxRateCount: Int = 0,
     onOpenOfflineFxRates: (() -> Unit)? = null,
+    reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
+    onReconcileAccount: ((FinancialAccountRef) -> Unit)? = null,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
@@ -1602,6 +1608,8 @@ internal fun PassbookManageAccountsSheet(
                     hasCustomNickname = currentNickname.isNotBlank(),
                     hideBalances = hideBalances,
                     isHidden = isHidden,
+                    reconciliationCheckpoint = reconciliationCheckpoints[account.accountId],
+                    onReconcileAccount = onReconcileAccount?.let { callback -> { callback(account) } },
                     isEditing = isEditing,
                     nicknameDraft = if (isEditing) nicknameDraft else "",
                     isEditingCardConfig = isEditingCardConfig,
@@ -2045,6 +2053,8 @@ private fun ManageAccountRow(
     hasCustomNickname: Boolean,
     hideBalances: Boolean,
     isHidden: Boolean,
+    reconciliationCheckpoint: AccountReconciliationCheckpoint? = null,
+    onReconcileAccount: (() -> Unit)? = null,
     isEditing: Boolean,
     nicknameDraft: String,
     isEditingCardConfig: Boolean,
@@ -2147,6 +2157,19 @@ private fun ManageAccountRow(
                         hideBalances = hideBalances,
                     )
                 }
+                if (reconciliationCheckpoint != null) {
+                    val reconciledDate =
+                        PassbookDateFormatters.formatCashDate(reconciliationCheckpoint.lastReconciledAtEpochMillis)
+                    Text(
+                        text = stringResource(R.string.passbook_account_reconciled_last_caption, reconciledDate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier =
+                            Modifier.testTag(
+                                PassbookAccountCardsTestTags.accountReconciledSummary(account.accountId),
+                            ),
+                    )
+                }
                 Text(
                     text =
                         stringResource(
@@ -2170,6 +2193,20 @@ private fun ManageAccountRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onReconcileAccount != null) {
+                    val reconcileCd = stringResource(R.string.passbook_account_reconcile_action_cd, displayLabel)
+                    TextButton(
+                        onClick = onReconcileAccount,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = reconcileCd
+                                }.testTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId)),
+                    ) {
+                        Text(stringResource(R.string.passbook_account_reconcile_action))
+                    }
+                }
                 if (isManualCash) {
                     val openingBalanceCd =
                         stringResource(R.string.passbook_accounts_cash_opening_balance_action_cd, displayLabel)

@@ -394,6 +394,20 @@ internal fun FinancePassbookSection(
             LocalPassbookReceiptHostCallbacks provides receiptHostCallbacks,
             LocalPassbookReceiptPickerGraceCallbacks provides receiptPickerGraceCallbacks,
             com.mysmsapp.privatesms.feature.finance.LocalPassbookCustomSmsRulesCallbacks provides customSmsRulesCallbacks,
+            com.mysmsapp.privatesms.feature.finance.LocalPassbookReconciliationCallbacks provides
+                com.mysmsapp.privatesms.feature.finance.PassbookReconciliationCallbacks(
+                    onSelectReconciliationFilter = passbookViewModel::setReconciliationFilter,
+                    onToggleTransactionCleared = { txnId ->
+                        passbookViewModel.toggleTransactionClearedStatus(txnId)
+                    },
+                    onBulkSetReconciliationStatus = passbookViewModel::bulkSetReconciliationStatus,
+                    onCompleteAccountReconciliation = { accountId, statementBalancePaise ->
+                        passbookViewModel.completeAccountReconciliation(accountId, statementBalancePaise)
+                    },
+                    onCreateReconciliationAdjustment = { accountId, differencePaise ->
+                        passbookViewModel.createReconciliationAdjustment(accountId, differencePaise)
+                    },
+                ),
         ) {
             PassbookScreen(
                 state = passbookState,

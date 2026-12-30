@@ -570,6 +570,7 @@ object PassbookDuplicateMatcher {
         val mergedBilledInr =
             keptAnnotation?.billedInrOverridePaise?.takeIf { it > 0L }
                 ?: droppedAnnotation?.billedInrOverridePaise?.takeIf { it > 0L }
+        val (mergedStatus, mergedReconciledAt) = mergeReconciliationStatus(keptAnnotation, droppedAnnotation)
 
         val candidate =
             TransactionAnnotation(
@@ -582,7 +583,38 @@ object PassbookDuplicateMatcher {
                 categorySplits = normalizeCategorySplits(mergedSplits),
                 billedInrOverridePaise = mergedBilledInr,
                 excludeFromSpendOverride = keptAnnotation?.excludeFromSpendOverride,
+                reconciliationStatus = mergedStatus,
+                reconciledAtEpochMillis = mergedReconciledAt,
             )
         return if (candidate.isEmpty) null else candidate
+    }
+
+    private fun mergeReconciliationStatus(
+        keptAnnotation: TransactionAnnotation?,
+        droppedAnnotation: TransactionAnnotation?,
+    ): Pair<com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus, Long?> {
+        val keptStatus =
+            keptAnnotation?.reconciliationStatus
+                ?: com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.UNCLEARED
+        val droppedStatus =
+            droppedAnnotation?.reconciliationStatus
+                ?: com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.UNCLEARED
+        val mergedStatus =
+            when {
+                keptStatus == com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.RECONCILED ||
+                    droppedStatus == com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.RECONCILED ->
+                    com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.RECONCILED
+                keptStatus == com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.CLEARED ||
+                    droppedStatus == com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.CLEARED ->
+                    com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.CLEARED
+                else -> com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.UNCLEARED
+            }
+        val mergedReconciledAt =
+            if (mergedStatus == com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus.RECONCILED) {
+                keptAnnotation?.reconciledAtEpochMillis ?: droppedAnnotation?.reconciledAtEpochMillis
+            } else {
+                null
+            }
+        return mergedStatus to mergedReconciledAt
     }
 }

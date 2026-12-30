@@ -48,6 +48,12 @@ object AccountMaskValidator {
         }
 }
 
+enum class TransactionReconciliationStatus {
+    UNCLEARED,
+    CLEARED,
+    RECONCILED,
+}
+
 data class PassbookSmsRecord(
     val smsId: String,
     val senderAddress: String,

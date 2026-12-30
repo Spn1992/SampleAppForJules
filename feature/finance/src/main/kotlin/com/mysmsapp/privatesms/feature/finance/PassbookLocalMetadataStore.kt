@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -181,8 +182,17 @@ data class TransactionCategorySplit(
 )
 
 /**
- * Personal note, tags, spend exclusion, split personal share, and multi-category splits attached
- * locally to any Passbook transaction (SMS-derived or manual cash).
+ * Per-account reconciliation checkpoint persisted in encrypted `app_metadata`.
+ */
+data class AccountReconciliationCheckpoint(
+    val accountId: String,
+    val lastReconciledAtEpochMillis: Long,
+    val lastReconciledBalancePaise: Long,
+)
+
+/**
+ * Personal note, tags, spend exclusion, split personal share, multi-category splits, and
+ * reconciliation status attached locally to any Passbook transaction (SMS-derived or manual cash).
  */
 data class TransactionAnnotation(
     val transactionId: String,
@@ -194,6 +204,8 @@ data class TransactionAnnotation(
     val categorySplits: List<TransactionCategorySplit> = emptyList(),
     val billedInrOverridePaise: Long? = null,
     val excludeFromSpendOverride: Boolean? = null,
+    val reconciliationStatus: TransactionReconciliationStatus = TransactionReconciliationStatus.UNCLEARED,
+    val reconciledAtEpochMillis: Long? = null,
 ) {
     val isEmpty: Boolean
         get() =
@@ -203,7 +215,8 @@ data class TransactionAnnotation(
                 personalSharePaise == null &&
                 categorySplits.isEmpty() &&
                 billedInrOverridePaise == null &&
-                excludeFromSpendOverride == null
+                excludeFromSpendOverride == null &&
+                reconciliationStatus == TransactionReconciliationStatus.UNCLEARED
 }
 
 fun isManualCashTransaction(txn: FinancialTransaction): Boolean = txn.id.startsWith(MANUAL_CASH_ID_PREFIX)
@@ -254,6 +267,9 @@ private val EMPTY_MERGED_DUPLICATE_LINKS_FLOW: StateFlow<List<PassbookDuplicateM
 private val EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW: StateFlow<Set<String>> =
     MutableStateFlow(emptySet<String>()).asStateFlow()
 
+private val EMPTY_RECONCILIATION_CHECKPOINTS_FLOW: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
+    MutableStateFlow(emptyMap<String, AccountReconciliationCheckpoint>()).asStateFlow()
+
 /**
  * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
  * hidden account IDs, custom bank account nicknames, and offline FX exchange rates.
@@ -272,6 +288,8 @@ interface PassbookLocalMetadataStore {
         get() = EMPTY_MERGED_DUPLICATE_LINKS_FLOW
     val dismissedDuplicatePairKeys: StateFlow<Set<String>>
         get() = EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW
+    val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>>
+        get() = EMPTY_RECONCILIATION_CHECKPOINTS_FLOW
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -345,6 +363,32 @@ interface PassbookLocalMetadataStore {
         excludedFromSpend: Boolean? = null,
     )
 
+    fun setReconciliationStatus(
+        transactionId: String,
+        status: TransactionReconciliationStatus,
+        reconciledAtEpochMillis: Long? = null,
+    ) {
+        batchSetReconciliationStatus(
+            transactionIds = setOf(transactionId),
+            status = status,
+            reconciledAtEpochMillis = reconciledAtEpochMillis,
+        )
+    }
+
+    fun batchSetReconciliationStatus(
+        transactionIds: Set<String>,
+        status: TransactionReconciliationStatus,
+        reconciledAtEpochMillis: Long? = null,
+    ) = Unit
+
+    fun setAccountReconciliationCheckpoint(
+        accountId: String,
+        reconciledAtEpochMillis: Long,
+        reconciledBalancePaise: Long,
+    ) = Unit
+
+    fun clearAccountReconciliationCheckpoint(accountId: String) = Unit
+
     fun restoreAnnotations(priorAnnotations: Map<String, TransactionAnnotation?>)
 
     fun setAccountHidden(
@@ -412,6 +456,7 @@ class InMemoryPassbookLocalMetadataStore(
     initialOfflineFxRates: Map<String, OfflineFxRate> = emptyMap(),
     initialMergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
     initialDismissedDuplicatePairKeys: Set<String> = emptySet(),
+    initialReconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -454,6 +499,11 @@ class InMemoryPassbookLocalMetadataStore(
         MutableStateFlow(normalizeDismissedDuplicatePairKeys(initialDismissedDuplicatePairKeys))
     override val dismissedDuplicatePairKeys: StateFlow<Set<String>> =
         _dismissedDuplicatePairKeys.asStateFlow()
+
+    private val _reconciliationCheckpoints: MutableStateFlow<Map<String, AccountReconciliationCheckpoint>> =
+        MutableStateFlow(normalizeReconciliationCheckpointsMap(initialReconciliationCheckpoints))
+    override val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
+        _reconciliationCheckpoints.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -508,6 +558,10 @@ class InMemoryPassbookLocalMetadataStore(
                 categorySplits = categorySplits,
                 billedInrOverridePaise = currentAnnotations[transactionId]?.billedInrOverridePaise,
                 excludeFromSpendOverride = currentAnnotations[transactionId]?.excludeFromSpendOverride,
+                reconciliationStatus =
+                    currentAnnotations[transactionId]?.reconciliationStatus
+                        ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = currentAnnotations[transactionId]?.reconciledAtEpochMillis,
                 updatedAtEpochMillis = clockMillis(),
             )
         _annotations.value = nextAnnotations
@@ -534,6 +588,8 @@ class InMemoryPassbookLocalMetadataStore(
                     categorySplits = existing?.categorySplits.orEmpty(),
                     billedInrOverridePaise = normalizedOverride,
                     excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                    reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                    reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 )
             if (candidate.isEmpty) {
                 current - transactionId
@@ -562,6 +618,8 @@ class InMemoryPassbookLocalMetadataStore(
                     categorySplits = existing?.categorySplits.orEmpty(),
                     billedInrOverridePaise = existing?.billedInrOverridePaise,
                     excludeFromSpendOverride = excludeFromSpendOverride,
+                    reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                    reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 )
             if (candidate.isEmpty) {
                 current - transactionId
@@ -651,6 +709,57 @@ class InMemoryPassbookLocalMetadataStore(
             )
         _annotations.value = nextAnnotations
         _manualCashExpenses.value = nextExpenses
+    }
+
+    override fun batchSetReconciliationStatus(
+        transactionIds: Set<String>,
+        status: TransactionReconciliationStatus,
+        reconciledAtEpochMillis: Long?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (sanitizedIds.isEmpty()) return
+        val now = clockMillis()
+        val effectiveReconciledAt =
+            if (status == TransactionReconciliationStatus.RECONCILED) {
+                (reconciledAtEpochMillis ?: now).coerceAtLeast(0L)
+            } else {
+                null
+            }
+        _annotations.update { current ->
+            computeSetReconciliationStatus(
+                currentAnnotations = current,
+                transactionIds = sanitizedIds,
+                status = status,
+                reconciledAtEpochMillis = effectiveReconciledAt,
+                updatedAtEpochMillis = now,
+            )
+        }
+    }
+
+    override fun setAccountReconciliationCheckpoint(
+        accountId: String,
+        reconciledAtEpochMillis: Long,
+        reconciledBalancePaise: Long,
+    ) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        val checkpoint =
+            AccountReconciliationCheckpoint(
+                accountId = trimmedId,
+                lastReconciledAtEpochMillis = reconciledAtEpochMillis.coerceAtLeast(0L),
+                lastReconciledBalancePaise = reconciledBalancePaise,
+            )
+        _reconciliationCheckpoints.update { current ->
+            current + (trimmedId to checkpoint)
+        }
+    }
+
+    override fun clearAccountReconciliationCheckpoint(accountId: String) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        _reconciliationCheckpoints.update { current ->
+            current - trimmedId
+        }
     }
 
     override fun setAccountHidden(
@@ -786,6 +895,7 @@ class InMemoryPassbookLocalMetadataStore(
         _offlineFxRates.value = emptyMap()
         _mergedDuplicateLinks.value = emptyList()
         _dismissedDuplicatePairKeys.value = emptySet()
+        _reconciliationCheckpoints.value = emptyMap()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -854,6 +964,11 @@ class RoomPassbookLocalMetadataStore(
     private val _dismissedDuplicatePairKeys = MutableStateFlow<Set<String>>(emptySet())
     override val dismissedDuplicatePairKeys: StateFlow<Set<String>> =
         _dismissedDuplicatePairKeys.asStateFlow()
+
+    private val _reconciliationCheckpoints =
+        MutableStateFlow<Map<String, AccountReconciliationCheckpoint>>(emptyMap())
+    override val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
+        _reconciliationCheckpoints.asStateFlow()
 
     private val coordinator =
         PassbookRoomStoreCoordinator(
@@ -935,6 +1050,8 @@ class RoomPassbookLocalMetadataStore(
                 categorySplits = categorySplits,
                 billedInrOverridePaise = existing?.billedInrOverridePaise,
                 excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -957,6 +1074,8 @@ class RoomPassbookLocalMetadataStore(
                 categorySplits = existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = normalizedOverride,
                 excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -978,6 +1097,8 @@ class RoomPassbookLocalMetadataStore(
                 categorySplits = existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = existing?.billedInrOverridePaise,
                 excludeFromSpendOverride = excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
                 updatedAtEpochMillis = clockMillis(),
             ),
         )
@@ -1049,6 +1170,55 @@ class RoomPassbookLocalMetadataStore(
                 restoredAtEpochMillis = clockMillis(),
             ),
         )
+    }
+
+    override fun batchSetReconciliationStatus(
+        transactionIds: Set<String>,
+        status: TransactionReconciliationStatus,
+        reconciledAtEpochMillis: Long?,
+    ) {
+        val sanitizedIds = transactionIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        if (sanitizedIds.isEmpty()) return
+        val now = clockMillis()
+        val effectiveReconciledAt =
+            if (status == TransactionReconciliationStatus.RECONCILED) {
+                (reconciledAtEpochMillis ?: now).coerceAtLeast(0L)
+            } else {
+                null
+            }
+        dispatchMutation(
+            MutationCommand.BatchSetReconciliationStatus(
+                transactionIds = sanitizedIds,
+                status = status,
+                reconciledAtEpochMillis = effectiveReconciledAt,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+
+    override fun setAccountReconciliationCheckpoint(
+        accountId: String,
+        reconciledAtEpochMillis: Long,
+        reconciledBalancePaise: Long,
+    ) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        dispatchMutation(
+            MutationCommand.SetAccountReconciliationCheckpoint(
+                checkpoint =
+                    AccountReconciliationCheckpoint(
+                        accountId = trimmedId,
+                        lastReconciledAtEpochMillis = reconciledAtEpochMillis.coerceAtLeast(0L),
+                        lastReconciledBalancePaise = reconciledBalancePaise,
+                    ),
+            ),
+        )
+    }
+
+    override fun clearAccountReconciliationCheckpoint(accountId: String) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        dispatchMutation(MutationCommand.ClearAccountReconciliationCheckpoint(trimmedId))
     }
 
     override fun setAccountHidden(
@@ -1280,6 +1450,7 @@ class RoomPassbookLocalMetadataStore(
             offlineFxRates = _offlineFxRates.value,
             mergedDuplicateLinks = _mergedDuplicateLinks.value,
             dismissedDuplicatePairKeys = _dismissedDuplicatePairKeys.value,
+            reconciliationCheckpoints = _reconciliationCheckpoints.value,
         )
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
@@ -1293,6 +1464,7 @@ class RoomPassbookLocalMetadataStore(
         _offlineFxRates.value = snapshot.offlineFxRates
         _mergedDuplicateLinks.value = snapshot.mergedDuplicateLinks
         _dismissedDuplicatePairKeys.value = snapshot.dismissedDuplicatePairKeys
+        _reconciliationCheckpoints.value = snapshot.reconciliationCheckpoints
     }
 
     private fun publishDirtyDomainsLocked(
@@ -1329,6 +1501,9 @@ class RoomPassbookLocalMetadataStore(
         if (PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS in domains) {
             _dismissedDuplicatePairKeys.value = snapshot.dismissedDuplicatePairKeys
         }
+        if (PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS in domains) {
+            _reconciliationCheckpoints.value = snapshot.reconciliationCheckpoints
+        }
     }
 
     private data class AppliedMutation(
@@ -1364,7 +1539,24 @@ class RoomPassbookLocalMetadataStore(
             val categorySplits: List<TransactionCategorySplit>,
             val billedInrOverridePaise: Long?,
             val excludeFromSpendOverride: Boolean?,
+            val reconciliationStatus: TransactionReconciliationStatus = TransactionReconciliationStatus.UNCLEARED,
+            val reconciledAtEpochMillis: Long? = null,
             val updatedAtEpochMillis: Long,
+        ) : MutationCommand
+
+        data class BatchSetReconciliationStatus(
+            val transactionIds: Set<String>,
+            val status: TransactionReconciliationStatus,
+            val reconciledAtEpochMillis: Long?,
+            val updatedAtEpochMillis: Long,
+        ) : MutationCommand
+
+        data class SetAccountReconciliationCheckpoint(
+            val checkpoint: AccountReconciliationCheckpoint,
+        ) : MutationCommand
+
+        data class ClearAccountReconciliationCheckpoint(
+            val accountId: String,
         ) : MutationCommand
 
         data class SetAnnotations(
@@ -1461,6 +1653,11 @@ class RoomPassbookLocalMetadataStore(
             is MutationCommand.UpsertManualCashExpenses -> applyUpsertManualCashExpenses(state, command.expenses)
             is MutationCommand.DeleteManualCashExpense -> applyDeleteManualCashExpense(state, command.expenseId)
             is MutationCommand.SetAnnotation -> applySetAnnotation(state, command)
+            is MutationCommand.BatchSetReconciliationStatus -> applyBatchSetReconciliationStatus(state, command)
+            is MutationCommand.SetAccountReconciliationCheckpoint ->
+                applySetAccountReconciliationCheckpoint(state, command.checkpoint)
+            is MutationCommand.ClearAccountReconciliationCheckpoint ->
+                applyClearAccountReconciliationCheckpoint(state, command.accountId)
             is MutationCommand.SetAnnotations -> applySetAnnotations(state, command)
             is MutationCommand.SetExcludeFromSpendOverrides -> applySetExcludeFromSpendOverrides(state, command)
             is MutationCommand.ClearAnnotations -> applyClearAnnotations(state, command)
@@ -1555,9 +1752,64 @@ class RoomPassbookLocalMetadataStore(
                 categorySplits = command.categorySplits,
                 billedInrOverridePaise = command.billedInrOverridePaise,
                 excludeFromSpendOverride = command.excludeFromSpendOverride,
+                reconciliationStatus = command.reconciliationStatus,
+                reconciledAtEpochMillis = command.reconciledAtEpochMillis,
                 updatedAtEpochMillis = command.updatedAtEpochMillis,
             )
         return buildAnnotationMutationResult(state, nextAnnotations, nextExpenses)
+    }
+
+    private fun applyBatchSetReconciliationStatus(
+        state: PersistedPassbookLocalMetadata,
+        command: MutationCommand.BatchSetReconciliationStatus,
+    ): AppliedMutation {
+        val nextAnnotations =
+            computeSetReconciliationStatus(
+                currentAnnotations = state.annotations,
+                transactionIds = command.transactionIds,
+                status = command.status,
+                reconciledAtEpochMillis = command.reconciledAtEpochMillis,
+                updatedAtEpochMillis = command.updatedAtEpochMillis,
+            )
+        val dirty =
+            if (nextAnnotations != state.annotations) {
+                setOf(PassbookMetadataDomain.ANNOTATIONS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(
+            state = state.copy(annotations = nextAnnotations),
+            dirtyDomains = dirty,
+        )
+    }
+
+    private fun applySetAccountReconciliationCheckpoint(
+        state: PersistedPassbookLocalMetadata,
+        checkpoint: AccountReconciliationCheckpoint,
+    ): AppliedMutation {
+        val nextCheckpoints =
+            normalizeReconciliationCheckpointsMap(state.reconciliationCheckpoints + (checkpoint.accountId to checkpoint))
+        val dirty =
+            if (nextCheckpoints != state.reconciliationCheckpoints) {
+                setOf(PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(reconciliationCheckpoints = nextCheckpoints), dirty)
+    }
+
+    private fun applyClearAccountReconciliationCheckpoint(
+        state: PersistedPassbookLocalMetadata,
+        accountId: String,
+    ): AppliedMutation {
+        val nextCheckpoints = state.reconciliationCheckpoints - accountId
+        val dirty =
+            if (nextCheckpoints != state.reconciliationCheckpoints) {
+                setOf(PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(reconciliationCheckpoints = nextCheckpoints), dirty)
     }
 
     private fun applySetAnnotations(
@@ -1869,6 +2121,8 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
         internal const val METADATA_KEY_MERGED_DUPLICATE_LINKS: String = "passbook_local_merged_duplicate_links_json"
         internal const val METADATA_KEY_DISMISSED_DUPLICATE_PAIRS: String = "passbook_local_dismissed_duplicate_pairs_json"
+        internal const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_RECONCILIATION_CHECKPOINTS
 
         internal val OBSERVED_METADATA_KEYS: List<String> =
             listOf(
@@ -1882,6 +2136,7 @@ class RoomPassbookLocalMetadataStore(
                 METADATA_KEY_OFFLINE_FX_RATES,
                 METADATA_KEY_MERGED_DUPLICATE_LINKS,
                 METADATA_KEY_DISMISSED_DUPLICATE_PAIRS,
+                METADATA_KEY_RECONCILIATION_CHECKPOINTS,
             )
     }
 }
@@ -1898,12 +2153,20 @@ private fun computeSetAnnotation(
     categorySplits: List<TransactionCategorySplit>,
     billedInrOverridePaise: Long?,
     excludeFromSpendOverride: Boolean?,
+    reconciliationStatus: TransactionReconciliationStatus = TransactionReconciliationStatus.UNCLEARED,
+    reconciledAtEpochMillis: Long? = null,
     updatedAtEpochMillis: Long,
 ): Pair<Map<String, TransactionAnnotation>, List<ManualCashExpense>> {
     val normalizedNote = note.trim()
     val normalizedTags = normalizeTagList(tags)
     val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
     val normalizedSplits = if (excludedFromSpend) emptyList() else normalizeCategorySplits(categorySplits)
+    val normalizedReconciledAt =
+        if (reconciliationStatus == TransactionReconciliationStatus.RECONCILED) {
+            reconciledAtEpochMillis?.takeIf { it > 0L }
+        } else {
+            null
+        }
     val candidate =
         TransactionAnnotation(
             transactionId = transactionId,
@@ -1915,6 +2178,8 @@ private fun computeSetAnnotation(
             categorySplits = normalizedSplits,
             billedInrOverridePaise = billedInrOverridePaise,
             excludeFromSpendOverride = excludeFromSpendOverride,
+            reconciliationStatus = reconciliationStatus,
+            reconciledAtEpochMillis = normalizedReconciledAt,
         )
     val nextAnnotations =
         if (candidate.isEmpty) {
@@ -1960,6 +2225,8 @@ private fun computeAnnotationsSyncedFromExpenses(
                 categorySplits = existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = existing?.billedInrOverridePaise,
                 excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
             )
         if (candidate.isEmpty) {
             nextAnnotations.remove(expense.id)
@@ -2001,6 +2268,8 @@ private fun computeBatchUpdatedAnnotations(
                 categorySplits = if (nextExcluded) emptyList() else existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = existing?.billedInrOverridePaise?.takeIf { it > 0L },
                 excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
             )
         if (candidate.isEmpty) {
             nextAnnotations.remove(txnId)
@@ -2046,6 +2315,12 @@ private fun normalizeAnnotationBatch(
         val normalizedSplits =
             if (raw.excludedFromSpend) emptyList() else normalizeCategorySplits(raw.categorySplits)
         val normalizedBilledInrOverride = raw.billedInrOverridePaise?.takeIf { it > 0L }
+        val normalizedReconciledAt =
+            if (raw.reconciliationStatus == TransactionReconciliationStatus.RECONCILED) {
+                raw.reconciledAtEpochMillis?.takeIf { it > 0L }
+            } else {
+                null
+            }
         val candidate =
             TransactionAnnotation(
                 transactionId = txnId,
@@ -2057,6 +2332,8 @@ private fun normalizeAnnotationBatch(
                 categorySplits = normalizedSplits,
                 billedInrOverridePaise = normalizedBilledInrOverride,
                 excludeFromSpendOverride = raw.excludeFromSpendOverride,
+                reconciliationStatus = raw.reconciliationStatus,
+                reconciledAtEpochMillis = normalizedReconciledAt,
             )
         normalized[txnId] = if (candidate.isEmpty) null else candidate
     }
@@ -2105,6 +2382,8 @@ private fun computeSetExcludeFromSpendOverrides(
                 categorySplits = existing?.categorySplits.orEmpty(),
                 billedInrOverridePaise = existing?.billedInrOverridePaise,
                 excludeFromSpendOverride = excludeFromSpendOverride,
+                reconciliationStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED,
+                reconciledAtEpochMillis = existing?.reconciledAtEpochMillis,
             )
         if (candidate.isEmpty) {
             mutable.remove(txnId)
@@ -2113,6 +2392,83 @@ private fun computeSetExcludeFromSpendOverrides(
         }
     }
     return nextAnnotations ?: currentAnnotations
+}
+
+private fun computeSetReconciliationStatus(
+    currentAnnotations: Map<String, TransactionAnnotation>,
+    transactionIds: Set<String>,
+    status: TransactionReconciliationStatus,
+    reconciledAtEpochMillis: Long?,
+    updatedAtEpochMillis: Long,
+): Map<String, TransactionAnnotation> {
+    if (transactionIds.isEmpty()) return currentAnnotations
+    val normalizedReconciledAt =
+        if (status == TransactionReconciliationStatus.RECONCILED) {
+            reconciledAtEpochMillis?.takeIf { it > 0L } ?: updatedAtEpochMillis
+        } else {
+            null
+        }
+    var nextAnnotations: LinkedHashMap<String, TransactionAnnotation>? = null
+    transactionIds.forEach { txnId ->
+        if (txnId.isBlank()) return@forEach
+        val existing = (nextAnnotations ?: currentAnnotations)[txnId]
+        val existingStatus = existing?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED
+        if (existingStatus == status && existing?.reconciledAtEpochMillis == normalizedReconciledAt) {
+            return@forEach
+        }
+        val mutable = nextAnnotations ?: LinkedHashMap(currentAnnotations).also { nextAnnotations = it }
+        val candidate =
+            TransactionAnnotation(
+                transactionId = txnId,
+                note = existing?.note.orEmpty(),
+                tags = existing?.tags.orEmpty(),
+                updatedAtEpochMillis = updatedAtEpochMillis,
+                excludedFromSpend = existing?.excludedFromSpend == true,
+                personalSharePaise = existing?.personalSharePaise,
+                categorySplits = existing?.categorySplits.orEmpty(),
+                billedInrOverridePaise = existing?.billedInrOverridePaise,
+                excludeFromSpendOverride = existing?.excludeFromSpendOverride,
+                reconciliationStatus = status,
+                reconciledAtEpochMillis = normalizedReconciledAt,
+            )
+        if (candidate.isEmpty) {
+            mutable.remove(txnId)
+        } else {
+            mutable[txnId] = candidate
+        }
+    }
+    return nextAnnotations ?: currentAnnotations
+}
+
+private fun sanitizeReconciliationCheckpoint(
+    accountId: String,
+    reconciledAtEpochMillis: Long,
+    reconciledBalancePaise: Long,
+): AccountReconciliationCheckpoint? {
+    val trimmed = accountId.trim()
+    if (trimmed.isEmpty() || reconciledAtEpochMillis <= 0L) return null
+    return AccountReconciliationCheckpoint(
+        accountId = trimmed,
+        lastReconciledAtEpochMillis = reconciledAtEpochMillis,
+        lastReconciledBalancePaise = reconciledBalancePaise,
+    )
+}
+
+internal fun normalizeReconciliationCheckpointsMap(
+    checkpoints: Map<String, AccountReconciliationCheckpoint>,
+): Map<String, AccountReconciliationCheckpoint> {
+    if (checkpoints.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, AccountReconciliationCheckpoint>(checkpoints.size)
+    checkpoints.values
+        .mapNotNull { cp ->
+            sanitizeReconciliationCheckpoint(
+                accountId = cp.accountId,
+                reconciledAtEpochMillis = cp.lastReconciledAtEpochMillis,
+                reconciledBalancePaise = cp.lastReconciledBalancePaise,
+            )
+        }.sortedBy { it.accountId }
+        .forEach { cp -> result[cp.accountId] = cp }
+    return result
 }
 
 private fun computeClearedAnnotations(
