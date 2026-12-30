@@ -265,7 +265,6 @@ open class PassbookLedgerEngine(
                 rejectionReason = SmsExtractionRejectionReason.EMPTY_BODY,
                 matchSource = ExtractionMatchSource.NONE,
                 traiPrincipalCode = senderHeader.principalCode,
-                traiCategorySuffix = senderHeader.categorySuffix,
             )
         }
 
@@ -289,10 +288,7 @@ open class PassbookLedgerEngine(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
                 traiPrincipalCode = senderHeader.principalCode,
-                traiCategorySuffix = senderHeader.categorySuffix,
                 isPhishingFlagged = true,
-                scorerCategory = decision.category,
-                scorerWinningRuleId = decision.winningRuleId,
             )
         }
         if (isTraiPromo) {
@@ -302,9 +298,6 @@ open class PassbookLedgerEngine(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
                 traiPrincipalCode = senderHeader.principalCode,
-                traiCategorySuffix = senderHeader.categorySuffix,
-                scorerCategory = decision.category,
-                scorerWinningRuleId = decision.winningRuleId,
             )
         }
         if (decision.category == SmsCategory.PROMOTIONS || decision.category == SmsCategory.SPAM) {
@@ -314,9 +307,6 @@ open class PassbookLedgerEngine(
                 matchSource = ExtractionMatchSource.NONE,
                 numericCandidates = NumericCandidateScanner.scan(trimmedBody, matchingRuleTokens),
                 traiPrincipalCode = senderHeader.principalCode,
-                traiCategorySuffix = senderHeader.categorySuffix,
-                scorerCategory = decision.category,
-                scorerWinningRuleId = decision.winningRuleId,
             )
         }
 
@@ -331,8 +321,6 @@ open class PassbookLedgerEngine(
         if (builtInDiagnostic.transaction != null) {
             return builtInDiagnostic.copy(
                 transaction = BankSelfTransferRules.annotateRefundCreditIfNeeded(builtInDiagnostic.transaction!!, lowerBody),
-                scorerCategory = decision.category,
-                scorerWinningRuleId = decision.winningRuleId,
             )
         }
 
@@ -353,16 +341,11 @@ open class PassbookLedgerEngine(
                     rejectionReason = null,
                     matchSource = ExtractionMatchSource.CUSTOM_RULE,
                     matchedCustomRuleId = customOutcome.ruleId,
-                    scorerCategory = decision.category,
-                    scorerWinningRuleId = decision.winningRuleId,
                 )
             }
         }
 
-        return builtInDiagnostic.copy(
-            scorerCategory = decision.category,
-            scorerWinningRuleId = decision.winningRuleId,
-        )
+        return builtInDiagnostic
     }
 
     /**
