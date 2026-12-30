@@ -1675,12 +1675,9 @@
     <string name="passbook_reconciliation_filter_chip_cd">Reconciliation status filter</string>
     <string name="passbook_reconciliation_status_uncleared">Uncleared</string>
     <string name="passbook_reconciliation_status_cleared">Cleared</string>
-    <string name="passbook_reconciliation_status_reconciled">Reconciled</string>
     <string name="passbook_reconciliation_toggle_to_cleared_cd">Uncleared. Tap to mark cleared</string>
     <string name="passbook_reconciliation_toggle_to_uncleared_cd">Cleared. Tap to mark uncleared</string>
     <string name="passbook_reconciliation_locked_cd">Reconciled and locked</string>
-    <string name="passbook_reconciliation_detail_status_label">Reconciliation status</string>
-    <string name="passbook_reconciliation_detail_reconciled_on">Reconciled on %1$s</string>
     <string name="passbook_reconciled_edit_guard_title">Edit reconciled transaction?</string>
     <string name="passbook_reconciled_edit_guard_body">This transaction was locked during account reconciliation. Changing it may cause your reconciled balance to drift from your bank statement.</string>
     <string name="passbook_reconciled_edit_guard_confirm">Edit anyway</string>
