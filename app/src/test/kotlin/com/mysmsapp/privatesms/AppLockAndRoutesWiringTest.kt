@@ -10,6 +10,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -17,16 +19,23 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import com.mysmsapp.privatesms.core.security.InMemoryVaultPinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -41,6 +50,9 @@ import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.settings.SettingsScreen
 import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import com.mysmsapp.privatesms.feature.settings.SettingsUiState
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -330,6 +342,112 @@ class AppLockAndRoutesWiringTest {
             allowRead.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun inboxLockNowButton_hiddenWhenAppLockDisabledNullCallbackOrSelectionMode() {
+        var isAppLockEnabled by mutableStateOf(false)
+        var onLockAppNow by mutableStateOf<(() -> Unit)?>(null)
+        val sampleThread =
+            InboxThreadSummary(
+                threadKey = "thread-1",
+                threadId = 1L,
+                senderAddress = "+15550001111",
+                displayTitle = "Alex",
+                avatarInitials = "A",
+                snippet = "Hello there",
+                isMms = false,
+                timestampEpochMs = 1_730_000_000_000L,
+                formattedTimestamp = "10:00 AM",
+                unreadCount = 0,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMSApp",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(categorizedMessages = 1),
+                    threads = listOf(sampleThread),
+                    onOpenSettingsClick = {},
+                    isAppLockEnabled = isAppLockEnabled,
+                    onLockAppNow = onLockAppNow,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag(InboxTestTags.LOCK_APP_NOW_BUTTON).fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { isAppLockEnabled = true }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag(InboxTestTags.LOCK_APP_NOW_BUTTON).fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { onLockAppNow = {} }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.LOCK_APP_NOW_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Lock app now").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("inbox_thread_thread-1").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag(InboxTestTags.LOCK_APP_NOW_BUTTON).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun inboxLockNowButton_invokesBackgroundLockShowsAppLockGateAndCancelsNotifications() {
+        val authSession =
+            VaultAuthSessionManager(
+                pinStore = InMemoryVaultPinStore(),
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                configureVaultPin("1357".toCharArray())
+                setAppLockEnabled(true)
+                unlockAppWithPin("1357".toCharArray())
+            }
+        val notificationDispatcher = mockk<SmsNotificationDispatcher>(relaxed = true)
+        val securityPrefs = InMemoryAppSecurityPreferencesStore()
+        var pendingCancelJob: kotlinx.coroutines.Job? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockSecurityGateHost(
+                    authSessionManager = authSession,
+                    securityPreferencesStore = securityPrefs,
+                    biometricAuthenticator = noOpAvailableBiometricAuthenticator(),
+                    appName = "MySMSApp",
+                    presentation = AppLockGatePresentation.OVERLAY,
+                ) { securityState ->
+                    MainWorkspaceShell(
+                        appName = "MySMSApp",
+                        isSmsRoleHeld = true,
+                        sortingState = InboxSortingState.UpToDate(categorizedMessages = 0),
+                        activeSection = PrimarySectionTab.MESSAGES,
+                        onSelectSection = {},
+                        onOpenSettingsClick = {},
+                        isAppLockEnabled = securityState.isAppLockRequired,
+                        onLockAppNow = {
+                            pendingCancelJob =
+                                lockAppSessionsOnBackground(
+                                    vaultAuthSessionManager = authSession,
+                                    financeAuthSessionManager = null,
+                                    smsNotificationDispatcherProvider = { notificationDispatcher },
+                                    notificationCancelDispatcher = Dispatchers.Unconfined,
+                                )
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(authSession.isAppUnlocked.value)
+        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(InboxTestTags.LOCK_APP_NOW_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        runBlocking { pendingCancelJob?.join() }
+
+        assertFalse(authSession.isAppUnlocked.value)
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+        verify(exactly = 1) { notificationDispatcher.cancelAllActiveNotifications() }
     }
 }
 

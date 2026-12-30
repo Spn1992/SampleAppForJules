@@ -1090,6 +1090,7 @@ private fun VaultDestinationContent(
                 vaultMessages = vaultMessages,
                 isLoading = observedData.isVaultEntitiesLoading,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },
+                onLockVaultNow = { authSessionManager.lockVaultSession() },
                 onRequestBiometricUnlock = onLaunchBiometric,
                 onUnvaultMessageToInbox = { id ->
                     authSessionManager.onVaultUserInteraction()

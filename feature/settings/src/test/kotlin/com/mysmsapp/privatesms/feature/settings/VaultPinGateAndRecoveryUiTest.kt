@@ -1,14 +1,19 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,6 +26,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -32,6 +38,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultPinKeyPolicy
 import com.mysmsapp.privatesms.core.security.VaultPinRecord
 import com.mysmsapp.privatesms.core.security.VaultPinStore
+import com.mysmsapp.privatesms.core.security.VaultSessionMode
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
@@ -246,6 +253,159 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("unlocked_setup_vault_pin_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(pinSheetOpened)
+    }
+
+    @Test
+    fun manualLockVaultButton_visibilityMatchesLockedRealDecoyAndPinSheetStates() {
+        var isUnlocked by mutableStateOf(false)
+        var isDecoyMode by mutableStateOf(false)
+        var showPinSheet by mutableStateOf(false)
+        var showDecoyPinSheet by mutableStateOf(false)
+        var lockClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultManagementScreen(
+                    isUnlocked = isUnlocked,
+                    isDecoyMode = isDecoyMode,
+                    showPinSheet = showPinSheet,
+                    showDecoyPinSheet = showDecoyPinSheet,
+                    vaultMessages = listOf(sampleVaultRecord(1L, "Alex", "Secret", 1_730_000_000_000L)),
+                    onNavigateBack = {},
+                    onRequestBiometricUnlock = {},
+                    onUnvaultMessageToInbox = {},
+                    onMoveVaultMessageToTrash = {},
+                    onLockVaultNow = { lockClicks += 1 },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("private_vault_lock_now_btn").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle { isUnlocked = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Lock Private Vault").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_select_btn").assertIsDisplayed()
+
+        composeRule.runOnIdle { showPinSheet = true }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("private_vault_lock_now_btn").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle {
+            showPinSheet = false
+            showDecoyPinSheet = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("private_vault_lock_now_btn").fetchSemanticsNodes().size)
+
+        composeRule.runOnIdle {
+            isUnlocked = false
+            isDecoyMode = true
+            showDecoyPinSheet = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, lockClicks)
+    }
+
+    @Test
+    fun manualLockVaultButton_locksRealAndDecoySessionsClearsStateAndEvictsThumbnails() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("1234".toCharArray())
+                unlockVaultWithPin("1234".toCharArray())
+                configureDecoyVaultPin("9999".toCharArray())
+                lockVaultSession()
+            }
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Succeeded)
+        setUpLockedVaultRoute(
+            folderName = "manual_lock_route_files",
+            sender = "+919800011122",
+            body = "Manual lock test message",
+            authSession = authSession,
+            fakeBiometric = fakeBiometric,
+        )
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isUnlocked.value)
+
+        val thumbMeta =
+            EncryptedAttachmentMetadata(
+                relativeFilePath = "vault/manual_lock_thumb.tink",
+                plaintextSha256 = "sha-manual-lock",
+                ciphertextSha256 = "cipher-manual-lock",
+                plaintextByteSize = 1024L,
+                associatedData = "aad",
+            )
+        runBlocking {
+            VaultPhotoThumbnailCache.getOrLoad(metadata = thumbMeta) { _, _ ->
+                DecodedVaultBitmap(Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888))
+            }
+        }
+        assertTrue(VaultPhotoThumbnailCache.sizeKiB > 0)
+
+        composeRule.onNodeWithTag("private_vault_select_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(authSession.isUnlocked.value)
+        assertEquals(0, VaultPhotoThumbnailCache.sizeKiB)
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
+
+        assertEquals(
+            VaultSessionMode.UNLOCKED_DECOY,
+            authSession.unlockVaultWithPinForMode("9999".toCharArray()),
+        )
+        composeRule.waitForIdle()
+        assertEquals(VaultSessionMode.UNLOCKED_DECOY, authSession.vaultSessionMode.value)
+        composeRule.onNodeWithTag("private_vault_lock_now_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(VaultSessionMode.LOCKED, authSession.vaultSessionMode.value)
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun manualLockVaultButton_locksFromOpenVaultConversationScreen() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("4567".toCharArray())
+                lockVaultSession()
+            }
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Succeeded)
+        setUpLockedVaultRoute(
+            folderName = "manual_lock_thread_files",
+            sender = "+919811122233",
+            body = "Open thread manual lock message",
+            authSession = authSession,
+            fakeBiometric = fakeBiometric,
+        )
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("+919811122233").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodesWithTag("vault_thread_gallery_btn")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_thread_gallery_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_select_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_thread_lock_now_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(authSession.isUnlocked.value)
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").assertIsDisplayed()
     }
 
     private fun sampleVaultRecord(
