@@ -50,6 +50,9 @@ internal data class PrivateVaultGalleryMediaItem(
 ) {
     val stableKey: String
         get() = "media_${messageMetaId}_${attachmentIndex}_${attachment.encryptedAttachment?.relativeFilePath.orEmpty()}"
+
+    val isVideo: Boolean
+        get() = attachment.isVideoAttachment
 }
 
 @Immutable
@@ -114,22 +117,34 @@ internal object PrivateVaultThreadGalleryExtractor {
     private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', ']', '}', '\'', '"')
     private val SHORT_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
+    private data class FallbackAttachmentNames(
+        val photo: String,
+        val video: String,
+        val file: String,
+    )
+
     fun extract(
         messages: List<PrivateVaultConversationItem>,
         fallbackPhotoName: String = "Encrypted photo",
         fallbackFileName: String = "Encrypted file",
+        fallbackVideoName: String = "Encrypted video",
     ): PrivateVaultThreadGalleryContent {
         if (messages.isEmpty()) return PrivateVaultThreadGalleryContent()
         val ordered = orderMessagesNewestFirst(messages)
         val media = ArrayList<PrivateVaultGalleryMediaItem>()
         val files = ArrayList<PrivateVaultGalleryFileItem>()
         val links = ArrayList<PrivateVaultGalleryLinkItem>()
+        val fallbackNames =
+            FallbackAttachmentNames(
+                photo = fallbackPhotoName,
+                video = fallbackVideoName,
+                file = fallbackFileName,
+            )
 
         for (item in ordered) {
             extractAttachmentsForMessage(
                 item = item,
-                fallbackPhotoName = fallbackPhotoName,
-                fallbackFileName = fallbackFileName,
+                fallbackNames = fallbackNames,
                 mediaOut = media,
                 filesOut = files,
             )
@@ -148,8 +163,7 @@ internal object PrivateVaultThreadGalleryExtractor {
 
     private fun extractAttachmentsForMessage(
         item: PrivateVaultConversationItem,
-        fallbackPhotoName: String,
-        fallbackFileName: String,
+        fallbackNames: FallbackAttachmentNames,
         mediaOut: MutableList<PrivateVaultGalleryMediaItem>,
         filesOut: MutableList<PrivateVaultGalleryFileItem>,
     ) {
@@ -164,8 +178,10 @@ internal object PrivateVaultThreadGalleryExtractor {
                     .trim()
                     .lowercase(Locale.ROOT)
             when {
-                attachment.isImageAttachment -> {
-                    val name = attachment.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackPhotoName
+                attachment.isImageAttachment || attachment.isVideoAttachment -> {
+                    val defaultName =
+                        if (attachment.isVideoAttachment) fallbackNames.video else fallbackNames.photo
+                    val name = attachment.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: defaultName
                     mediaOut +=
                         PrivateVaultGalleryMediaItem(
                             messageMetaId = messageMetaId,
@@ -178,7 +194,7 @@ internal object PrivateVaultThreadGalleryExtractor {
                 }
 
                 normalizedMime.isNotBlank() && normalizedMime !in ignoredFileMimeTypes -> {
-                    val name = attachment.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackFileName
+                    val name = attachment.displayName?.trim()?.takeIf { it.isNotEmpty() } ?: fallbackNames.file
                     filesOut +=
                         PrivateVaultGalleryFileItem(
                             messageMetaId = messageMetaId,
@@ -370,7 +386,8 @@ internal object PrivateVaultThreadGalleryFilterHelpers {
         return items.filter { item ->
             item.displayUrl.contains(normalized, ignoreCase = true) ||
                 item.rawUrl.contains(normalized, ignoreCase = true) ||
-                item.normalizedUrl.contains(normalized, ignoreCase = true)
+                item.normalizedUrl.contains(normalized, ignoreCase = true) ||
+                item.messageSnippet?.contains(normalized, ignoreCase = true) == true
         }
     }
 }
@@ -450,6 +467,20 @@ internal class PrivateVaultGalleryThumbnailCache(
                 entry
             }
         }
+
+    /**
+     * Evicts the cached entry (including negative-cached failures) for [metadata] and
+     * [maxDimensionPx] under [cacheLock] so a subsequent [getOrLoad] call retries decryption.
+     */
+    fun evict(
+        metadata: EncryptedAttachmentMetadata,
+        maxDimensionPx: Int = VAULT_GALLERY_THUMBNAIL_MAX_DIMENSION_PX,
+    ): Boolean {
+        val key = VaultPhotoThumbnailMemoryCache.buildCacheKey(metadata, maxDimensionPx)
+        return synchronized(cacheLock) {
+            cache.remove(key) != null
+        }
+    }
 
     suspend fun getOrLoad(
         metadata: EncryptedAttachmentMetadata,

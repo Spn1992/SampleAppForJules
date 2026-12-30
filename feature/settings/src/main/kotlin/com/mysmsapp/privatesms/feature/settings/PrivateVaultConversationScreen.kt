@@ -4,6 +4,8 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -122,6 +124,9 @@ import kotlinx.coroutines.withContext
 private const val NEAR_BOTTOM_INDEX_THRESHOLD = 1
 
 internal var onPrivateVaultConversationBubbleComposedForTest: ((Long) -> Unit)? = null
+
+private const val VAULT_JUMP_HIGHLIGHT_DURATION_MS = 1_500L
+private const val VAULT_JUMP_HIGHLIGHT_ANIMATION_MS = 250
 
 private enum class PrivateVaultConversationItemType {
     INBOUND,
@@ -249,6 +254,8 @@ fun PrivateVaultConversationScreen(
         mutableStateOf<List<VaultAttachmentMetadata>>(emptyList())
     }
     var internalLightboxInitialIndex by remember(thread.threadKey) { mutableIntStateOf(0) }
+    var highlightedMessageMetaId by remember(thread.threadKey) { mutableStateOf<Long?>(null) }
+    var highlightPulseNonce by remember(thread.threadKey) { mutableIntStateOf(0) }
 
     val clearSearchState = {
         isSearchOpen = false
@@ -287,7 +294,14 @@ fun PrivateVaultConversationScreen(
             isGalleryOpen = false
             internalLightboxPhotos = emptyList()
             internalLightboxInitialIndex = 0
+            highlightedMessageMetaId = null
             copyFeedback = null
+        }
+    }
+    LaunchedEffect(highlightedMessageMetaId, highlightPulseNonce) {
+        if (highlightedMessageMetaId != null) {
+            delay(VAULT_JUMP_HIGHLIGHT_DURATION_MS)
+            highlightedMessageMetaId = null
         }
     }
     LaunchedEffect(selectionClearNonce) {
@@ -856,6 +870,7 @@ fun PrivateVaultConversationScreen(
                                         isDefaultSmsApp = isDefaultSmsApp,
                                         isRetrying = messageMetaId in retryingMessageIds,
                                         isActiveSearchMatch = messageMetaId == resolvedActiveMatchMessageId,
+                                        isJumpHighlighted = messageMetaId == highlightedMessageMetaId,
                                         searchHighlightQuery = activeHighlightQuery,
                                         isMultiSelectMode = isMultiSelectMode,
                                         isSelected = messageMetaId in selectedMessageIds,
@@ -929,6 +944,8 @@ fun PrivateVaultConversationScreen(
             onDismiss = { isGalleryOpen = false },
             onShowInChat = { messageMetaId ->
                 isGalleryOpen = false
+                highlightedMessageMetaId = messageMetaId
+                highlightPulseNonce += 1
                 val targetIndex = latestTimelineIndexByMessageId[messageMetaId] ?: -1
                 if (targetIndex >= 0) {
                     coroutineScope.launch {
@@ -1048,6 +1065,7 @@ private fun PrivateVaultConversationBubble(
     isDefaultSmsApp: Boolean,
     isRetrying: Boolean,
     isActiveSearchMatch: Boolean = false,
+    isJumpHighlighted: Boolean = false,
     searchHighlightQuery: String = "",
     isMultiSelectMode: Boolean = false,
     isSelected: Boolean = false,
@@ -1072,6 +1090,12 @@ private fun PrivateVaultConversationBubble(
         } else {
             null
         }
+    val jumpHighlightedStateLabel =
+        if (isJumpHighlighted) {
+            stringResource(R.string.private_vault_gallery_jumped_message_state)
+        } else {
+            null
+        }
     val selectionStateLabel =
         if (isMultiSelectMode) {
             if (isSelected) {
@@ -1084,19 +1108,26 @@ private fun PrivateVaultConversationBubble(
         }
     val toggleActionLabel = stringResource(R.string.private_vault_multiselect_toggle_action_label)
     val longPressActionLabel = stringResource(R.string.private_vault_multiselect_long_press_label)
-    val bubbleContainerColor =
+    val targetBubbleContainerColor =
         when {
             isSelected -> MaterialTheme.colorScheme.secondaryContainer
             isFailed -> MaterialTheme.colorScheme.errorContainer
+            isJumpHighlighted -> MaterialTheme.colorScheme.tertiaryContainer
             isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.tertiaryContainer
             isActiveSearchMatch -> MaterialTheme.colorScheme.secondaryContainer
             isOutbound -> MaterialTheme.colorScheme.primaryContainer
             else -> extended.surfaceLowest
         }
+    val bubbleContainerColor by animateColorAsState(
+        targetValue = targetBubbleContainerColor,
+        animationSpec = tween(durationMillis = VAULT_JUMP_HIGHLIGHT_ANIMATION_MS),
+        label = "vault_bubble_highlight_color",
+    )
     val bubbleContentColor =
         when {
             isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
             isFailed -> MaterialTheme.colorScheme.onErrorContainer
+            isJumpHighlighted -> MaterialTheme.colorScheme.onTertiaryContainer
             isActiveSearchMatch && isOutbound -> MaterialTheme.colorScheme.onTertiaryContainer
             isActiveSearchMatch -> MaterialTheme.colorScheme.onSecondaryContainer
             isOutbound -> MaterialTheme.colorScheme.onPrimaryContainer
@@ -1105,6 +1136,7 @@ private fun PrivateVaultConversationBubble(
     val bubbleBorder =
         when {
             isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            isJumpHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.tertiary)
             isActiveSearchMatch -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             !isOutbound && !isFailed -> BorderStroke(1.dp, extended.cardBorder)
             else -> null
@@ -1163,7 +1195,7 @@ private fun PrivateVaultConversationBubble(
             shape = bubbleShape,
             color = bubbleContainerColor,
             border = bubbleBorder,
-            shadowElevation = if (isActiveSearchMatch || isSelected) 2.dp else 0.dp,
+            shadowElevation = if (isActiveSearchMatch || isSelected || isJumpHighlighted) 2.dp else 0.dp,
             modifier = Modifier.widthIn(max = 312.dp),
         ) {
             Column(
@@ -1212,8 +1244,10 @@ private fun PrivateVaultConversationBubble(
                             Modifier
                                 .weight(1f)
                                 .semantics(mergeDescendants = true) {
-                                    if (activeMatchStateLabel != null) {
-                                        stateDescription = activeMatchStateLabel
+                                    val effectiveStateDescription =
+                                        activeMatchStateLabel ?: jumpHighlightedStateLabel
+                                    if (effectiveStateDescription != null) {
+                                        stateDescription = effectiveStateDescription
                                     }
                                 }
                         }

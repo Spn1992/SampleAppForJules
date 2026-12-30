@@ -33,12 +33,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -140,6 +143,7 @@ internal fun PrivateVaultThreadGalleryDialog(
     FlagSecureScreenEffect(enabled = true)
     val colors = MaterialTheme.colorScheme
     val fallbackPhotoName = stringResource(R.string.private_vault_photo_lightbox_default_title)
+    val fallbackVideoName = stringResource(R.string.private_vault_gallery_video_badge_cd)
     val fallbackFileName = stringResource(R.string.private_vault_gallery_unnamed_file)
     val latestIsVaultUnlocked by rememberUpdatedState(isVaultUnlocked)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
@@ -189,6 +193,7 @@ internal fun PrivateVaultThreadGalleryDialog(
                 },
             messages,
             fallbackPhotoName,
+            fallbackVideoName,
             fallbackFileName,
             extractionDispatcher,
         ) {
@@ -205,6 +210,7 @@ internal fun PrivateVaultThreadGalleryDialog(
                             messages = messages,
                             fallbackPhotoName = fallbackPhotoName,
                             fallbackFileName = fallbackFileName,
+                            fallbackVideoName = fallbackVideoName,
                         )
                     }
                 value =
@@ -217,18 +223,18 @@ internal fun PrivateVaultThreadGalleryDialog(
     val content = extractionState.content
     val isInitialExtractionLoading =
         messages.isNotEmpty() && !extractionState.hasCompletedInitialExtraction
-    val allPreviewableMedia =
-        remember(content.media) {
-            content.media.filter { it.attachment.isPreviewableImage }
-        }
-    val allThreadPhotos =
-        remember(allPreviewableMedia) {
-            allPreviewableMedia.map { it.attachment }
-        }
 
     val filteredMedia =
         remember(content.media, searchQuery) {
             PrivateVaultThreadGalleryFilterHelpers.filterMedia(content.media, searchQuery)
+        }
+    val filteredPreviewableMedia =
+        remember(filteredMedia) {
+            filteredMedia.filter { it.attachment.isPreviewableImage }
+        }
+    val filteredPreviewablePhotos =
+        remember(filteredPreviewableMedia) {
+            filteredPreviewableMedia.map { it.attachment }
         }
     val filteredFiles =
         remember(content.files, searchQuery) {
@@ -275,14 +281,22 @@ internal fun PrivateVaultThreadGalleryDialog(
             onLoadVaultThumbnail = onLoadVaultThumbnail,
         )
 
+    val handleRetryThumbnail: (EncryptedAttachmentMetadata, Int) -> Unit =
+        remember(effectiveCache) {
+            { metadata, maxDim ->
+                latestOnUserInteraction()
+                effectiveCache.evict(metadata, maxDim)
+            }
+        }
+
     val handleMediaClick: (PrivateVaultGalleryMediaItem) -> Unit =
-        remember(allPreviewableMedia, allThreadPhotos, onOpenPhoto) {
+        remember(filteredPreviewableMedia, filteredPreviewablePhotos, onOpenPhoto) {
             { item ->
                 latestOnUserInteraction()
                 openPreviewableGalleryPhoto(
                     item = item,
-                    allPreviewableMedia = allPreviewableMedia,
-                    allThreadPhotos = allThreadPhotos,
+                    previewableMedia = filteredPreviewableMedia,
+                    previewablePhotos = filteredPreviewablePhotos,
                     onOpenPhoto = onOpenPhoto,
                 )
             }
@@ -376,6 +390,7 @@ internal fun PrivateVaultThreadGalleryDialog(
                         hasSearchQuery = hasSearchQuery,
                         canOpenPhoto = onOpenPhoto != null,
                         onLoadThumbnail = loadGalleryThumbnail,
+                        onRetryThumbnail = handleRetryThumbnail,
                         onMediaClick = handleMediaClick,
                         onShowInChat = { messageMetaId ->
                             latestOnUserInteraction()
@@ -430,18 +445,18 @@ private fun rememberVaultGalleryThumbnailLoader(
 
 private fun openPreviewableGalleryPhoto(
     item: PrivateVaultGalleryMediaItem,
-    allPreviewableMedia: List<PrivateVaultGalleryMediaItem>,
-    allThreadPhotos: List<VaultAttachmentMetadata>,
+    previewableMedia: List<PrivateVaultGalleryMediaItem>,
+    previewablePhotos: List<VaultAttachmentMetadata>,
     onOpenPhoto: ((List<VaultAttachmentMetadata>, Int) -> Unit)?,
 ) {
-    if (!item.attachment.isPreviewableImage || onOpenPhoto == null || allThreadPhotos.isEmpty()) return
+    if (!item.attachment.isPreviewableImage || onOpenPhoto == null || previewablePhotos.isEmpty()) return
     val idx =
-        allPreviewableMedia
+        previewableMedia
             .indexOfFirst {
                 it.messageMetaId == item.messageMetaId &&
                     it.attachmentIndex == item.attachmentIndex
             }.coerceAtLeast(0)
-    onOpenPhoto(allThreadPhotos, idx)
+    onOpenPhoto(previewablePhotos, idx)
 }
 
 @Composable
@@ -524,6 +539,7 @@ private fun VaultGalleryTabContent(
     hasSearchQuery: Boolean,
     canOpenPhoto: Boolean,
     onLoadThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
+    onRetryThumbnail: (EncryptedAttachmentMetadata, Int) -> Unit,
     onMediaClick: (PrivateVaultGalleryMediaItem) -> Unit,
     onShowInChat: (Long) -> Unit,
     onClearSearch: () -> Unit,
@@ -535,6 +551,7 @@ private fun VaultGalleryTabContent(
                 hasActiveFilter = hasSearchQuery,
                 canOpenPhoto = canOpenPhoto,
                 onLoadThumbnail = onLoadThumbnail,
+                onRetryThumbnail = onRetryThumbnail,
                 onMediaClick = onMediaClick,
                 onShowInChat = onShowInChat,
                 onClearSearch = onClearSearch,
@@ -706,6 +723,7 @@ private fun VaultGalleryMediaTab(
     hasActiveFilter: Boolean,
     canOpenPhoto: Boolean,
     onLoadThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
+    onRetryThumbnail: (EncryptedAttachmentMetadata, Int) -> Unit,
     onMediaClick: (PrivateVaultGalleryMediaItem) -> Unit,
     onShowInChat: (Long) -> Unit,
     onClearSearch: () -> Unit,
@@ -750,6 +768,7 @@ private fun VaultGalleryMediaTab(
                     index = index,
                     canOpenPhoto = canOpenPhoto && item.attachment.isPreviewableImage,
                     onLoadThumbnail = onLoadThumbnail,
+                    onRetryThumbnail = onRetryThumbnail,
                     onOpenPhoto = { onMediaClick(item) },
                     onShowInChat = { onShowInChat(item.messageMetaId) },
                 )
@@ -759,28 +778,22 @@ private fun VaultGalleryMediaTab(
 }
 
 @Composable
-private fun VaultGalleryMediaTile(
-    item: PrivateVaultGalleryMediaItem,
-    index: Int,
-    canOpenPhoto: Boolean,
+private fun rememberVaultGalleryThumbnailState(
+    isVideo: Boolean,
+    metadata: EncryptedAttachmentMetadata?,
     onLoadThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
-    onOpenPhoto: () -> Unit,
-    onShowInChat: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val metadata = item.attachment.encryptedAttachment
-    val thumbnailState by produceState<VaultThumbnailLoadState>(
-        initialValue =
-            if (metadata == null || onLoadThumbnail == null) {
-                VaultThumbnailLoadState.Failed
-            } else {
-                VaultThumbnailLoadState.Loading
-            },
-        key1 = metadata?.relativeFilePath,
-        key2 = metadata?.ciphertextSha256,
-        key3 = onLoadThumbnail,
+    retryNonce: Int,
+): VaultThumbnailLoadState {
+    val canLoad = !isVideo && metadata != null && onLoadThumbnail != null
+    val state by produceState<VaultThumbnailLoadState>(
+        initialValue = if (canLoad) VaultThumbnailLoadState.Loading else VaultThumbnailLoadState.Failed,
+        isVideo,
+        metadata?.relativeFilePath,
+        metadata?.ciphertextSha256,
+        onLoadThumbnail,
+        retryNonce,
     ) {
-        if (metadata == null || onLoadThumbnail == null) {
+        if (isVideo || metadata == null || onLoadThumbnail == null) {
             value = VaultThumbnailLoadState.Failed
             return@produceState
         }
@@ -793,8 +806,66 @@ private fun VaultGalleryMediaTile(
                 VaultThumbnailLoadState.Failed
             }
     }
+    return state
+}
+
+@Composable
+private fun VaultGalleryMediaTile(
+    item: PrivateVaultGalleryMediaItem,
+    index: Int,
+    canOpenPhoto: Boolean,
+    onLoadThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)?,
+    onRetryThumbnail: (EncryptedAttachmentMetadata, Int) -> Unit,
+    onOpenPhoto: () -> Unit,
+    onShowInChat: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isVideo = item.isVideo
+    val metadata = item.attachment.encryptedAttachment
+    var retryNonce by remember(metadata?.relativeFilePath, metadata?.ciphertextSha256) {
+        mutableIntStateOf(0)
+    }
+    val thumbnailState =
+        rememberVaultGalleryThumbnailState(
+            isVideo = isVideo,
+            metadata = metadata,
+            onLoadThumbnail = onLoadThumbnail,
+            retryNonce = retryNonce,
+        )
+
+    val canRetryThumbnail =
+        !isVideo && metadata != null && onLoadThumbnail != null && thumbnailState is VaultThumbnailLoadState.Failed
+    val handleRetry: (() -> Unit)? =
+        if (canRetryThumbnail) {
+            {
+                onRetryThumbnail(metadata, VAULT_GALLERY_THUMBNAIL_MAX_DIMENSION_PX)
+                retryNonce += 1
+            }
+        } else {
+            null
+        }
 
     val openPhotoLabel = stringResource(R.string.private_vault_gallery_open_photo_action, item.displayName)
+    val showInChatActionLabel = stringResource(R.string.private_vault_gallery_show_in_chat_cd, item.displayName)
+    val tileClickModifier =
+        when {
+            isVideo ->
+                Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = showInChatActionLabel,
+                    onClick = onShowInChat,
+                )
+
+            canRetryThumbnail -> Modifier
+            canOpenPhoto ->
+                Modifier.clickable(
+                    role = Role.Button,
+                    onClickLabel = openPhotoLabel,
+                    onClick = onOpenPhoto,
+                )
+
+            else -> Modifier
+        }
     val tileModifier =
         Modifier
             .fillMaxWidth()
@@ -802,17 +873,8 @@ private fun VaultGalleryMediaTile(
             .clip(MaterialTheme.shapes.medium)
             .semantics {
                 contentDescription = item.displayName
-            }.then(
-                if (canOpenPhoto) {
-                    Modifier.clickable(
-                        role = Role.Button,
-                        onClickLabel = openPhotoLabel,
-                        onClick = onOpenPhoto,
-                    )
-                } else {
-                    Modifier
-                },
-            ).testTag("vault_gallery_media_item_$index")
+            }.then(tileClickModifier)
+            .testTag("vault_gallery_media_item_$index")
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -825,6 +887,8 @@ private fun VaultGalleryMediaTile(
                 thumbnailState = thumbnailState,
                 displayName = item.displayName,
                 index = index,
+                isVideo = isVideo,
+                onRetryThumbnail = handleRetry,
                 onShowInChat = onShowInChat,
             )
         }
@@ -836,89 +900,219 @@ private fun BoxScope.VaultGalleryMediaTileBody(
     thumbnailState: VaultThumbnailLoadState,
     displayName: String,
     index: Int,
+    isVideo: Boolean,
+    onRetryThumbnail: (() -> Unit)?,
     onShowInChat: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    when (thumbnailState) {
-        is VaultThumbnailLoadState.Loaded -> {
-            Image(
-                bitmap = thumbnailState.imageBitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("vault_gallery_media_image_$index"),
-            )
-        }
-
-        VaultThumbnailLoadState.Loading -> {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("vault_gallery_media_loading_$index"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
+    if (isVideo) {
+        VaultGalleryVideoTilePlaceholder(
+            displayName = displayName,
+            index = index,
+        )
+    } else {
+        when (thumbnailState) {
+            is VaultThumbnailLoadState.Loaded -> {
+                Image(
+                    bitmap = thumbnailState.imageBitmap,
                     contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("vault_gallery_media_image_$index"),
                 )
             }
-        }
 
-        VaultThumbnailLoadState.Failed -> {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 52.dp)
-                        .testTag("vault_gallery_media_fallback_$index"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.BrokenImage,
-                    contentDescription = stringResource(R.string.private_vault_gallery_photo_unavailable_cd),
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(28.dp),
-                )
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = adaptiveMaxLines(standardMaxLines = 1, reflowMaxLines = 2),
-                    overflow = adaptiveTextOverflow(),
-                    textAlign = TextAlign.Center,
+            VaultThumbnailLoadState.Loading -> {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .testTag("vault_gallery_media_loading_$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
+            VaultThumbnailLoadState.Failed -> {
+                VaultGalleryFailedTileFallback(
+                    displayName = displayName,
+                    index = index,
+                    onRetryThumbnail = onRetryThumbnail,
                 )
             }
         }
     }
 
+    if (isVideo) {
+        VaultGalleryVideoIndicatorBadge(index = index)
+    }
+
+    VaultGalleryShowInChatOverlay(
+        displayName = displayName,
+        index = index,
+        onShowInChat = onShowInChat,
+    )
+}
+
+@Composable
+private fun VaultGalleryVideoTilePlaceholder(
+    displayName: String,
+    index: Int,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(start = 8.dp, top = 36.dp, end = 8.dp, bottom = 34.dp)
+                .testTag("vault_gallery_media_video_placeholder_$index"),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Videocam,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(28.dp),
+        )
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = adaptiveMaxLines(standardMaxLines = 1, reflowMaxLines = 2),
+            overflow = adaptiveTextOverflow(),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun VaultGalleryFailedTileFallback(
+    displayName: String,
+    index: Int,
+    onRetryThumbnail: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val retryCd = stringResource(R.string.private_vault_gallery_retry_thumbnail_cd, displayName)
+    val retryModifier =
+        if (onRetryThumbnail != null) {
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = retryCd,
+                    onClick = onRetryThumbnail,
+                )
+        } else {
+            Modifier
+        }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .then(retryModifier)
+                .padding(start = 8.dp, top = 36.dp, end = 8.dp, bottom = 8.dp)
+                .testTag("vault_gallery_media_fallback_$index"),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.BrokenImage,
+            contentDescription = stringResource(R.string.private_vault_gallery_photo_unavailable_cd),
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            maxLines = adaptiveMaxLines(standardMaxLines = 1, reflowMaxLines = 2),
+            overflow = adaptiveTextOverflow(),
+            textAlign = TextAlign.Center,
+        )
+        if (onRetryThumbnail != null) {
+            Text(
+                text = stringResource(R.string.private_vault_gallery_retry_thumbnail_cta),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag("vault_gallery_media_retry_$index"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.VaultGalleryVideoIndicatorBadge(index: Int) {
     Surface(
         color = Color.Black.copy(alpha = SHOW_IN_CHAT_BADGE_ALPHA),
         shape = CircleShape,
         modifier =
             Modifier
-                .align(Alignment.BottomEnd)
-                .padding(4.dp)
-                .size(48.dp),
+                .align(Alignment.BottomStart)
+                .padding(6.dp)
+                .size(26.dp)
+                .testTag("vault_gallery_media_video_badge_$index"),
     ) {
-        IconButton(
-            onClick = onShowInChat,
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = stringResource(R.string.private_vault_gallery_video_badge_cd),
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.VaultGalleryShowInChatOverlay(
+    displayName: String,
+    index: Int,
+    onShowInChat: () -> Unit,
+) {
+    val showInChatCd = stringResource(R.string.private_vault_gallery_show_in_chat_cd, displayName)
+    Box(
+        contentAlignment = Alignment.TopEnd,
+        modifier =
+            Modifier
+                .align(Alignment.TopEnd)
+                .size(48.dp)
+                .semantics {
+                    contentDescription = showInChatCd
+                }.clickable(
+                    role = Role.Button,
+                    onClick = onShowInChat,
+                ).testTag("vault_gallery_media_show_in_chat_$index"),
+    ) {
+        Surface(
+            color = Color.Black.copy(alpha = SHOW_IN_CHAT_BADGE_ALPHA),
+            shape = CircleShape,
             modifier =
                 Modifier
-                    .size(48.dp)
-                    .testTag("vault_gallery_media_show_in_chat_$index"),
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(28.dp)
+                    .testTag("vault_gallery_media_show_in_chat_badge_$index"),
         ) {
-            Icon(
-                imageVector = Icons.Outlined.ChatBubbleOutline,
-                contentDescription = stringResource(R.string.private_vault_gallery_show_in_chat_cd, displayName),
-                tint = Color.White,
-                modifier = Modifier.size(18.dp),
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
