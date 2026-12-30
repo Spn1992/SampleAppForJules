@@ -111,6 +111,7 @@ internal enum class PassbookListContentType {
     NET_WORTH_SUMMARY_CARD,
     NET_WORTH_TREND_CARD,
     SETTLED_ACTIVITY_HEADER,
+    DUPLICATE_REVIEW_BANNER,
     SETTLED_ACTIVITY_ACTIVE_FILTERS,
     SETTLED_ACTIVITY_FILTERS,
     SETTLED_ACTIVITY_CALENDAR_GRID,
@@ -210,6 +211,9 @@ internal fun LazyListScope.settledActivityItems(
     onNavigateCalendarMonth: ((Int) -> Unit)? = null,
     onReturnToMonthScope: (() -> Unit)? = null,
     onCalendarBillClick: ((PassbookCalendarBillItem) -> Unit)? = null,
+    duplicateCandidateCount: Int = 0,
+    onReviewDuplicatesClick: (() -> Unit)? = null,
+    onDismissDuplicateBannerClick: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -236,6 +240,19 @@ internal fun LazyListScope.settledActivityItems(
             onImportCsvClick = onImportCsvClick,
             onExportCsvClick = onExportCsvClick,
         )
+    }
+
+    if (duplicateCandidateCount > 0 && onReviewDuplicatesClick != null && onDismissDuplicateBannerClick != null) {
+        item(
+            key = "settled_activity_duplicate_review_banner",
+            contentType = PassbookListContentType.DUPLICATE_REVIEW_BANNER,
+        ) {
+            PassbookDuplicateReviewBanner(
+                candidateCount = duplicateCandidateCount,
+                onReviewClick = onReviewDuplicatesClick,
+                onDismissClick = onDismissDuplicateBannerClick,
+            )
+        }
     }
 
     if (hasActiveFilters) {

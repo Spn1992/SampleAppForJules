@@ -248,6 +248,12 @@ internal fun normalizeAccountNickname(raw: String): String = raw.trim().take(MAX
 private val EMPTY_OFFLINE_FX_RATES_FLOW: StateFlow<Map<String, OfflineFxRate>> =
     MutableStateFlow(emptyMap<String, OfflineFxRate>()).asStateFlow()
 
+private val EMPTY_MERGED_DUPLICATE_LINKS_FLOW: StateFlow<List<PassbookDuplicateMergeLink>> =
+    MutableStateFlow(emptyList<PassbookDuplicateMergeLink>()).asStateFlow()
+
+private val EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW: StateFlow<Set<String>> =
+    MutableStateFlow(emptySet<String>()).asStateFlow()
+
 /**
  * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
  * hidden account IDs, custom bank account nicknames, and offline FX exchange rates.
@@ -262,6 +268,10 @@ interface PassbookLocalMetadataStore {
     val cashWalletOpeningBalance: StateFlow<CashWalletOpeningBalance?>
     val offlineFxRates: StateFlow<Map<String, OfflineFxRate>>
         get() = EMPTY_OFFLINE_FX_RATES_FLOW
+    val mergedDuplicateLinks: StateFlow<List<PassbookDuplicateMergeLink>>
+        get() = EMPTY_MERGED_DUPLICATE_LINKS_FLOW
+    val dismissedDuplicatePairKeys: StateFlow<Set<String>>
+        get() = EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -367,6 +377,17 @@ interface PassbookLocalMetadataStore {
 
     fun removeOfflineFxRate(currencyCode: String) = Unit
 
+    fun recordMergedDuplicateLink(
+        keptTransactionId: String,
+        droppedTransactionId: String,
+    ) = Unit
+
+    fun removeMergedDuplicateLink(droppedTransactionId: String) = Unit
+
+    fun dismissDuplicatePair(pairKey: String) = Unit
+
+    fun restoreDismissedDuplicatePair(pairKey: String) = Unit
+
     fun clearAll()
 }
 
@@ -380,6 +401,8 @@ class InMemoryPassbookLocalMetadataStore(
     initialFinancialMonthStartDay: Int = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY,
     initialCashWalletOpeningBalance: CashWalletOpeningBalance? = null,
     initialOfflineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+    initialMergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
+    initialDismissedDuplicatePairKeys: Set<String> = emptySet(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -412,6 +435,16 @@ class InMemoryPassbookLocalMetadataStore(
     private val _offlineFxRates: MutableStateFlow<Map<String, OfflineFxRate>> =
         MutableStateFlow(normalizeOfflineFxRatesMap(initialOfflineFxRates))
     override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
+
+    private val _mergedDuplicateLinks: MutableStateFlow<List<PassbookDuplicateMergeLink>> =
+        MutableStateFlow(normalizeMergedDuplicateLinks(initialMergedDuplicateLinks))
+    override val mergedDuplicateLinks: StateFlow<List<PassbookDuplicateMergeLink>> =
+        _mergedDuplicateLinks.asStateFlow()
+
+    private val _dismissedDuplicatePairKeys: MutableStateFlow<Set<String>> =
+        MutableStateFlow(normalizeDismissedDuplicatePairKeys(initialDismissedDuplicatePairKeys))
+    override val dismissedDuplicatePairKeys: StateFlow<Set<String>> =
+        _dismissedDuplicatePairKeys.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -684,6 +717,38 @@ class InMemoryPassbookLocalMetadataStore(
         _offlineFxRates.update { current -> current - code }
     }
 
+    override fun recordMergedDuplicateLink(
+        keptTransactionId: String,
+        droppedTransactionId: String,
+    ) {
+        val sanitized = sanitizeMergedDuplicateLink(keptTransactionId, droppedTransactionId, clockMillis()) ?: return
+        _mergedDuplicateLinks.update { current ->
+            normalizeMergedDuplicateLinks(
+                current.filterNot { it.droppedTransactionId == sanitized.droppedTransactionId } + sanitized,
+            )
+        }
+    }
+
+    override fun removeMergedDuplicateLink(droppedTransactionId: String) {
+        val trimmed = droppedTransactionId.trim()
+        if (trimmed.isEmpty()) return
+        _mergedDuplicateLinks.update { current ->
+            current.filterNot { it.droppedTransactionId == trimmed }
+        }
+    }
+
+    override fun dismissDuplicatePair(pairKey: String) {
+        val trimmed = pairKey.trim()
+        if (trimmed.isEmpty()) return
+        _dismissedDuplicatePairKeys.update { current -> current + trimmed }
+    }
+
+    override fun restoreDismissedDuplicatePair(pairKey: String) {
+        val trimmed = pairKey.trim()
+        if (trimmed.isEmpty()) return
+        _dismissedDuplicatePairKeys.update { current -> current - trimmed }
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
@@ -693,6 +758,8 @@ class InMemoryPassbookLocalMetadataStore(
         _financialMonthStartDay.value = PassbookLocalMetadataJsonCodec.DEFAULT_FINANCIAL_MONTH_START_DAY
         _cashWalletOpeningBalance.value = null
         _offlineFxRates.value = emptyMap()
+        _mergedDuplicateLinks.value = emptyList()
+        _dismissedDuplicatePairKeys.value = emptySet()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -753,6 +820,14 @@ class RoomPassbookLocalMetadataStore(
 
     private val _offlineFxRates = MutableStateFlow<Map<String, OfflineFxRate>>(emptyMap())
     override val offlineFxRates: StateFlow<Map<String, OfflineFxRate>> = _offlineFxRates.asStateFlow()
+
+    private val _mergedDuplicateLinks = MutableStateFlow<List<PassbookDuplicateMergeLink>>(emptyList())
+    override val mergedDuplicateLinks: StateFlow<List<PassbookDuplicateMergeLink>> =
+        _mergedDuplicateLinks.asStateFlow()
+
+    private val _dismissedDuplicatePairKeys = MutableStateFlow<Set<String>>(emptySet())
+    override val dismissedDuplicatePairKeys: StateFlow<Set<String>> =
+        _dismissedDuplicatePairKeys.asStateFlow()
 
     private val coordinator =
         PassbookRoomStoreCoordinator(
@@ -1012,6 +1087,32 @@ class RoomPassbookLocalMetadataStore(
         dispatchMutation(MutationCommand.RemoveOfflineFxRate(code))
     }
 
+    override fun recordMergedDuplicateLink(
+        keptTransactionId: String,
+        droppedTransactionId: String,
+    ) {
+        val sanitized = sanitizeMergedDuplicateLink(keptTransactionId, droppedTransactionId, clockMillis()) ?: return
+        dispatchMutation(MutationCommand.RecordMergedDuplicateLink(sanitized))
+    }
+
+    override fun removeMergedDuplicateLink(droppedTransactionId: String) {
+        val trimmed = droppedTransactionId.trim()
+        if (trimmed.isEmpty()) return
+        dispatchMutation(MutationCommand.RemoveMergedDuplicateLink(trimmed))
+    }
+
+    override fun dismissDuplicatePair(pairKey: String) {
+        val trimmed = pairKey.trim()
+        if (trimmed.isEmpty()) return
+        dispatchMutation(MutationCommand.DismissDuplicatePair(trimmed))
+    }
+
+    override fun restoreDismissedDuplicatePair(pairKey: String) {
+        val trimmed = pairKey.trim()
+        if (trimmed.isEmpty()) return
+        dispatchMutation(MutationCommand.RestoreDismissedDuplicatePair(trimmed))
+    }
+
     override fun clearAll() {
         coordinator.withLock {
             clearAllLocked()
@@ -1136,6 +1237,8 @@ class RoomPassbookLocalMetadataStore(
             financialMonthStartDay = _financialMonthStartDay.value,
             cashWalletOpeningBalance = _cashWalletOpeningBalance.value,
             offlineFxRates = _offlineFxRates.value,
+            mergedDuplicateLinks = _mergedDuplicateLinks.value,
+            dismissedDuplicatePairKeys = _dismissedDuplicatePairKeys.value,
         )
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
@@ -1147,6 +1250,8 @@ class RoomPassbookLocalMetadataStore(
         _financialMonthStartDay.value = snapshot.financialMonthStartDay
         _cashWalletOpeningBalance.value = snapshot.cashWalletOpeningBalance
         _offlineFxRates.value = snapshot.offlineFxRates
+        _mergedDuplicateLinks.value = snapshot.mergedDuplicateLinks
+        _dismissedDuplicatePairKeys.value = snapshot.dismissedDuplicatePairKeys
     }
 
     private fun publishDirtyDomainsLocked(
@@ -1176,6 +1281,12 @@ class RoomPassbookLocalMetadataStore(
         }
         if (PassbookMetadataDomain.OFFLINE_FX_RATES in domains) {
             _offlineFxRates.value = snapshot.offlineFxRates
+        }
+        if (PassbookMetadataDomain.MERGED_DUPLICATE_LINKS in domains) {
+            _mergedDuplicateLinks.value = snapshot.mergedDuplicateLinks
+        }
+        if (PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS in domains) {
+            _dismissedDuplicatePairKeys.value = snapshot.dismissedDuplicatePairKeys
         }
     }
 
@@ -1274,6 +1385,22 @@ class RoomPassbookLocalMetadataStore(
             val currencyCode: String,
         ) : MutationCommand
 
+        data class RecordMergedDuplicateLink(
+            val link: PassbookDuplicateMergeLink,
+        ) : MutationCommand
+
+        data class RemoveMergedDuplicateLink(
+            val droppedTransactionId: String,
+        ) : MutationCommand
+
+        data class DismissDuplicatePair(
+            val pairKey: String,
+        ) : MutationCommand
+
+        data class RestoreDismissedDuplicatePair(
+            val pairKey: String,
+        ) : MutationCommand
+
         data object ClearAll : MutationCommand
     }
 
@@ -1301,6 +1428,12 @@ class RoomPassbookLocalMetadataStore(
                 applySetCashWalletOpeningBalance(state, command.openingBalance)
             is MutationCommand.SetOfflineFxRate -> applySetOfflineFxRate(state, command.rate)
             is MutationCommand.RemoveOfflineFxRate -> applyRemoveOfflineFxRate(state, command.currencyCode)
+            is MutationCommand.RecordMergedDuplicateLink -> applyRecordMergedDuplicateLink(state, command.link)
+            is MutationCommand.RemoveMergedDuplicateLink ->
+                applyRemoveMergedDuplicateLink(state, command.droppedTransactionId)
+            is MutationCommand.DismissDuplicatePair -> applyDismissDuplicatePair(state, command.pairKey)
+            is MutationCommand.RestoreDismissedDuplicatePair ->
+                applyRestoreDismissedDuplicatePair(state, command.pairKey)
             MutationCommand.ClearAll -> AppliedMutation(PersistedPassbookLocalMetadata.EMPTY, emptySet())
         }
 
@@ -1585,6 +1718,65 @@ class RoomPassbookLocalMetadataStore(
         return AppliedMutation(state.copy(offlineFxRates = nextRates), dirty)
     }
 
+    private fun applyRecordMergedDuplicateLink(
+        state: PersistedPassbookLocalMetadata,
+        link: PassbookDuplicateMergeLink,
+    ): AppliedMutation {
+        val nextLinks =
+            normalizeMergedDuplicateLinks(
+                state.mergedDuplicateLinks.filterNot { it.droppedTransactionId == link.droppedTransactionId } + link,
+            )
+        val dirty =
+            if (nextLinks != state.mergedDuplicateLinks) {
+                setOf(PassbookMetadataDomain.MERGED_DUPLICATE_LINKS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(mergedDuplicateLinks = nextLinks), dirty)
+    }
+
+    private fun applyRemoveMergedDuplicateLink(
+        state: PersistedPassbookLocalMetadata,
+        droppedTransactionId: String,
+    ): AppliedMutation {
+        val nextLinks = state.mergedDuplicateLinks.filterNot { it.droppedTransactionId == droppedTransactionId }
+        val dirty =
+            if (nextLinks != state.mergedDuplicateLinks) {
+                setOf(PassbookMetadataDomain.MERGED_DUPLICATE_LINKS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(mergedDuplicateLinks = nextLinks), dirty)
+    }
+
+    private fun applyDismissDuplicatePair(
+        state: PersistedPassbookLocalMetadata,
+        pairKey: String,
+    ): AppliedMutation {
+        val nextKeys = state.dismissedDuplicatePairKeys + pairKey
+        val dirty =
+            if (nextKeys != state.dismissedDuplicatePairKeys) {
+                setOf(PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(dismissedDuplicatePairKeys = nextKeys), dirty)
+    }
+
+    private fun applyRestoreDismissedDuplicatePair(
+        state: PersistedPassbookLocalMetadata,
+        pairKey: String,
+    ): AppliedMutation {
+        val nextKeys = state.dismissedDuplicatePairKeys - pairKey
+        val dirty =
+            if (nextKeys != state.dismissedDuplicatePairKeys) {
+                setOf(PassbookMetadataDomain.DISMISSED_DUPLICATE_PAIRS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(dismissedDuplicatePairKeys = nextKeys), dirty)
+    }
+
     companion object {
         const val LEGACY_PREFS_NAME: String = "passbook_local_metadata"
         internal const val LEGACY_KEY_MANUAL_EXPENSES: String = "manual_cash_expenses_json"
@@ -1604,6 +1796,8 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
         internal const val METADATA_KEY_OFFLINE_FX_RATES: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
+        internal const val METADATA_KEY_MERGED_DUPLICATE_LINKS: String = "passbook_local_merged_duplicate_links_json"
+        internal const val METADATA_KEY_DISMISSED_DUPLICATE_PAIRS: String = "passbook_local_dismissed_duplicate_pairs_json"
 
         internal val OBSERVED_METADATA_KEYS: List<String> =
             listOf(
@@ -1615,6 +1809,8 @@ class RoomPassbookLocalMetadataStore(
                 METADATA_KEY_FINANCIAL_MONTH_START_DAY,
                 METADATA_KEY_CASH_WALLET_OPENING_BALANCE,
                 METADATA_KEY_OFFLINE_FX_RATES,
+                METADATA_KEY_MERGED_DUPLICATE_LINKS,
+                METADATA_KEY_DISMISSED_DUPLICATE_PAIRS,
             )
     }
 }
@@ -2028,6 +2224,54 @@ internal fun normalizeRefundLinks(links: List<RefundLink>): List<RefundLink> {
         compareByDescending<RefundLink> { it.updatedAtEpochMillis }
             .thenBy { it.refundTransactionId },
     )
+}
+
+internal fun sanitizeMergedDuplicateLink(
+    keptTransactionId: String,
+    droppedTransactionId: String,
+    nowMillis: Long,
+): PassbookDuplicateMergeLink? {
+    val kept = keptTransactionId.trim()
+    val dropped = droppedTransactionId.trim()
+    if (kept.isEmpty() || dropped.isEmpty() || kept == dropped) return null
+    return PassbookDuplicateMergeLink(
+        keptTransactionId = kept,
+        droppedTransactionId = dropped,
+        mergedAtEpochMillis = nowMillis.coerceAtLeast(0L),
+    )
+}
+
+internal fun normalizeMergedDuplicateLinks(links: List<PassbookDuplicateMergeLink>): List<PassbookDuplicateMergeLink> {
+    if (links.isEmpty()) return emptyList()
+    val byDroppedId = LinkedHashMap<String, PassbookDuplicateMergeLink>(links.size)
+    links.forEach { link ->
+        val kept = link.keptTransactionId.trim()
+        val dropped = link.droppedTransactionId.trim()
+        if (kept.isNotEmpty() && dropped.isNotEmpty() && kept != dropped) {
+            byDroppedId[dropped] =
+                link.copy(
+                    keptTransactionId = kept,
+                    droppedTransactionId = dropped,
+                    mergedAtEpochMillis = link.mergedAtEpochMillis.coerceAtLeast(0L),
+                )
+        }
+    }
+    return byDroppedId.values.sortedWith(
+        compareByDescending<PassbookDuplicateMergeLink> { it.mergedAtEpochMillis }
+            .thenBy { it.droppedTransactionId },
+    )
+}
+
+internal fun normalizeDismissedDuplicatePairKeys(pairKeys: Set<String>): Set<String> {
+    if (pairKeys.isEmpty()) return emptySet()
+    val normalized = LinkedHashSet<String>(pairKeys.size)
+    pairKeys.forEach { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isNotEmpty()) {
+            normalized.add(trimmed)
+        }
+    }
+    return normalized
 }
 
 internal fun seedAnnotations(

@@ -12,6 +12,13 @@ object PassbookBulkSelectionTestTags {
     const val RECATEGORIZE_BUTTON = "passbook_activity_bulk_recategorize_btn"
     const val ADD_TAG_BUTTON = "passbook_activity_bulk_add_tag_btn"
     const val TOGGLE_EXCLUDE_BUTTON = "passbook_activity_bulk_toggle_exclude_btn"
+    const val MERGE_BUTTON = "passbook_activity_bulk_merge_btn"
+    const val DUPLICATE_BANNER = "passbook_duplicate_review_banner"
+    const val DUPLICATE_BANNER_REVIEW_BUTTON = "passbook_duplicate_banner_review_btn"
+    const val DUPLICATE_BANNER_DISMISS_BUTTON = "passbook_duplicate_banner_dismiss_btn"
+    const val DUPLICATE_REVIEW_SHEET = "passbook_duplicate_review_sheet"
+    const val DETAIL_MERGE_BUTTON = "detail_merge_cash_button"
+    const val DETAIL_MERGE_SHEET = "passbook_detail_merge_sheet"
     const val CATEGORY_SHEET = "passbook_bulk_category_sheet"
     const val CATEGORY_AUTO_OPTION = "passbook_bulk_category_option_auto"
     const val TAG_SHEET = "passbook_bulk_tag_sheet"
@@ -24,6 +31,12 @@ object PassbookBulkSelectionTestTags {
     fun quickTagChipTag(tag: String): String = "passbook_bulk_quick_tag_$tag"
 
     fun rowSelectionIndicatorTag(sourceSmsId: String): String = "txn_row_selected_indicator_$sourceSmsId"
+
+    fun duplicateReviewMergeButtonTag(pairKey: String): String = "passbook_duplicate_review_merge_$pairKey"
+
+    fun duplicateReviewDismissButtonTag(pairKey: String): String = "passbook_duplicate_review_dismiss_$pairKey"
+
+    fun detailMergeCandidateTag(transactionId: String): String = "passbook_detail_merge_candidate_$transactionId"
 }
 
 /**
@@ -50,6 +63,10 @@ sealed interface PassbookBulkActionKind {
     data class IncludedInSpend(
         override val affectedCount: Int,
     ) : PassbookBulkActionKind
+
+    data class Merged(
+        override val affectedCount: Int = 2,
+    ) : PassbookBulkActionKind
 }
 
 /**
@@ -64,6 +81,16 @@ sealed interface PassbookBulkUndoAction {
 
     data class Annotations(
         val priorAnnotations: Map<String, TransactionAnnotation?>,
+    ) : PassbookBulkUndoAction
+
+    data class Merged(
+        val keptTransactionId: String,
+        val droppedTransactionId: String,
+        val restoredManualCashExpense: ManualCashExpense?,
+        val priorKeptAnnotation: TransactionAnnotation?,
+        val priorDroppedAnnotation: TransactionAnnotation?,
+        val priorKeptCategoryKeyOverride: PassbookCategoryKey?,
+        val priorDroppedCategoryKeyOverride: PassbookCategoryKey?,
     ) : PassbookBulkUndoAction
 }
 
