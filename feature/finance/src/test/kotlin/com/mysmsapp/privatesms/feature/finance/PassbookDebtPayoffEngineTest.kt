@@ -244,6 +244,34 @@ class PassbookDebtPayoffEngineTest {
     }
 
     @Test
+    fun `defaultCurrencyCode picks first configured non-INR currency when INR has disabled card dues or incomplete debt`() {
+        val usd = liability("l-usd", "USD Card", 100_000L, aprBps = 2_000, minPaymentPaise = 10_000L, currencyCode = " usd ")
+        val eur = liability("l-eur", "EUR Loan", 200_000L, aprBps = 900, minPaymentPaise = 15_000L, currencyCode = "eur")
+        val incompleteInr = liability("l-inr-inc", "INR Incomplete", 300_000L, aprBps = null, minPaymentPaise = null)
+        val configuredInr = liability("l-inr", "INR Loan", 300_000L, aprBps = 1_200, minPaymentPaise = 20_000L)
+        val cardDues =
+            mapOf(
+                "card-1" to
+                    CardBillDueSummary(
+                        accountId = "card-1",
+                        reminderId = "rem-1",
+                        totalDuePaise = 150_000L,
+                        minimumDuePaise = 15_000L,
+                        dueEpochMillis = now + 86_400_000L,
+                        providerName = "HDFC Card",
+                        maskedLast4 = "4321",
+                    ),
+            )
+
+        assertEquals("EUR", PassbookDebtPayoffEngine.defaultCurrencyCode(listOf(usd, eur), includeCardBills = false, cardDues))
+        assertEquals("INR", PassbookDebtPayoffEngine.defaultCurrencyCode(listOf(usd, eur), includeCardBills = true, cardDues))
+        assertEquals("USD", PassbookDebtPayoffEngine.defaultCurrencyCode(listOf(incompleteInr, usd), includeCardBills = false, cardDues))
+        assertEquals(listOf("INR", "USD"), PassbookDebtPayoffEngine.availableCurrencyCodes(listOf(incompleteInr, usd), cardDues))
+        assertEquals("INR", PassbookDebtPayoffEngine.defaultCurrencyCode(listOf(usd, configuredInr), includeCardBills = false))
+        assertEquals("INR", PassbookDebtPayoffEngine.defaultCurrencyCode(listOf(incompleteInr), includeCardBills = false, cardDues))
+    }
+
+    @Test
     fun `compareStrategies scopes mixed INR and USD liabilities to one currency and preserves all incomplete liabilities`() {
         val inrLoan = liability("l-inr", "INR Loan", 5_000_000L, aprBps = 1_200, minPaymentPaise = 250_000L, currencyCode = "INR")
         val usdLoan = liability("l-usd", "USD Loan", 100_000L, aprBps = 1_800, minPaymentPaise = 10_000L, currencyCode = "usd")

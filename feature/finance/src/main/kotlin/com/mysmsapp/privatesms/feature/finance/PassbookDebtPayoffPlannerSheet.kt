@@ -135,18 +135,26 @@ internal fun PassbookDebtPayoffPlannerSheet(
             draftState = draftState,
             onDraftStateChange = onDraftStateChange,
         )
-    val activeCurrencyCode =
-        rememberDebtPlannerCurrencySelection(
-            availableCurrencyCodes = availableCurrencyCodes,
-            selectedCurrencyCode = currentDraftState.selectedCurrencyCode,
-            onSyncSelectedCurrencyCode = { synced ->
-                updateDraftState(currentDraftState.copy(selectedCurrencyCode = synced))
-            },
-        )
-
     val selectedStrategy = currentDraftState.selectedStrategy
     val includeCardDues = currentDraftState.includeCardDues
     val cardAprInput = currentDraftState.cardAprInput
+    val defaultCurrencyCode =
+        remember(manualAccounts, includeCardDues, cardBillDues) {
+            PassbookDebtPayoffEngine.defaultCurrencyCode(
+                manualAccounts = manualAccounts,
+                includeCardBills = includeCardDues,
+                cardBillDues = cardBillDues,
+            )
+        }
+    val activeCurrencyCode =
+        rememberDebtPlannerCurrencySelection(
+            availableCurrencyCodes = availableCurrencyCodes,
+            defaultCurrencyCode = defaultCurrencyCode,
+            selectedCurrencyCode = currentDraftState.selectedCurrencyCode,
+            onClearInvalidSelection = {
+                updateDraftState(currentDraftState.copy(selectedCurrencyCode = null))
+            },
+        )
     val extraPaymentState =
         rememberPassbookPrivacyAmountState(
             savedPaise = null,
@@ -326,18 +334,27 @@ internal fun PassbookDebtPayoffPlannerSheet(
 @Composable
 private fun rememberDebtPlannerCurrencySelection(
     availableCurrencyCodes: List<String>,
+    defaultCurrencyCode: String,
     selectedCurrencyCode: String?,
-    onSyncSelectedCurrencyCode: (String) -> Unit,
+    onClearInvalidSelection: () -> Unit,
 ): String {
+    val normalizedSelection =
+        selectedCurrencyCode
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(InrCurrencyFormatter::normalizeCurrencyCode)
+    val hasValidManualSelection =
+        normalizedSelection != null && normalizedSelection in availableCurrencyCodes
     val activeCurrencyCode =
         when {
+            hasValidManualSelection -> normalizedSelection
             availableCurrencyCodes.isEmpty() -> InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
-            selectedCurrencyCode != null && selectedCurrencyCode in availableCurrencyCodes -> selectedCurrencyCode
+            defaultCurrencyCode in availableCurrencyCodes -> defaultCurrencyCode
             else -> availableCurrencyCodes.first()
         }
-    LaunchedEffect(activeCurrencyCode, selectedCurrencyCode) {
-        if (selectedCurrencyCode != activeCurrencyCode) {
-            onSyncSelectedCurrencyCode(activeCurrencyCode)
+    LaunchedEffect(selectedCurrencyCode, hasValidManualSelection) {
+        if (selectedCurrencyCode != null && !hasValidManualSelection) {
+            onClearInvalidSelection()
         }
     }
     return activeCurrencyCode

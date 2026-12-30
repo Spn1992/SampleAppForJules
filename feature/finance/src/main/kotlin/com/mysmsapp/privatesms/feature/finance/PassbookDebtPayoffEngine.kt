@@ -100,6 +100,23 @@ object PassbookDebtPayoffEngine {
         return sortCurrencyCodes(codes)
     }
 
+    fun defaultCurrencyCode(
+        manualAccounts: List<PassbookManualAccount>,
+        includeCardBills: Boolean = false,
+        cardBillDues: Map<String, CardBillDueSummary> = emptyMap(),
+    ): String {
+        val visibleLiabilities =
+            manualAccounts.filter {
+                !it.isHidden && it.side == PassbookManualAccountSide.LIABILITY && it.currentBalancePaise > 0L
+            }
+        return resolveTargetCurrencyCode(
+            visibleLiabilities = visibleLiabilities,
+            includeCardBills = includeCardBills,
+            cardBillDues = cardBillDues,
+            requestedCurrencyCode = null,
+        )
+    }
+
     fun buildInputs(
         manualAccounts: List<PassbookManualAccount>,
         includeCardBills: Boolean = false,

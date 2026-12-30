@@ -1010,4 +1010,95 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
                 },
             )
     }
+
+    @Test
+    fun `debt payoff planner opens on configured USD instead of empty INR when INR only has disabled card dues`() {
+        val usdLoan = sampleMultiCurrencyLiabilities().first { it.accountId == "l-usd" }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = listOf(usdLoan),
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertDoesNotExist()
+        assertPayoffRowShowsTexts("l-usd", "$2,000.00", "Interest: $")
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR")).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH)
+            .performScrollTo()
+            .assertIsOff()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("₹", substring = true)
+    }
+
+    @Test
+    fun `debt payoff planner updates default after async load and falls back cleanly when manual currency disappears`() {
+        val usdLoan = sampleMultiCurrencyLiabilities().first { it.accountId == "l-usd" }
+        val eurLoan = usdLoan.copy(accountId = "l-eur", name = "EU Loan", currencyCode = "EUR")
+        val incompleteInr =
+            usdLoan.copy(
+                accountId = "l-inr-inc",
+                name = "Incomplete INR Loan",
+                currencyCode = "INR",
+                aprBps = null,
+                minimumMonthlyPaymentPaise = null,
+            )
+        var accounts by mutableStateOf<List<PassbookManualAccount>>(emptyList())
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = accounts,
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).performScrollTo().assertIsDisplayed()
+
+        composeRule.runOnIdle { accounts = listOf(incompleteInr, usdLoan) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd")).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle { accounts = listOf(incompleteInr, eurLoan) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("EUR")).assertIsSelected()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-eur")).performScrollTo().assertIsDisplayed()
+    }
 }
