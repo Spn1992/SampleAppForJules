@@ -384,6 +384,12 @@ class InboxUnreadWidgetTest {
         }
 
     @Test
+    fun keysetPagingHandlesOver128UnreadThreadsWithHeavyFilteringExact99And99PlusOverflow() =
+        runBlocking {
+            verifyKeysetPagingOver128UnreadThreads(context)
+        }
+
+    @Test
     fun widgetTimestampFormatsWithin24HoursFor12And24HourClocksAndRespectsZeroGuard() {
         val originalLocale = Locale.getDefault()
         val originalTimeZone = TimeZone.getDefault()
@@ -1026,3 +1032,175 @@ private fun sampleSummary(
         category = SmsCategory.PERSONAL.name,
         updatedAtEpochMs = timestampMs,
     )
+
+private suspend fun verifyKeysetPagingOver128UnreadThreads(context: Context) {
+    val auth = newUnlockedAuthSession(appLockEnabled = false)
+    val now = 1_770_000_000_000L
+    val sqlCount = AtomicInteger(0)
+    val countingDb = buildCountingWidgetDb(context, sqlCount)
+    try {
+        seedPagedUnreadWidgetDataset(countingDb, now)
+        val firstPageCalls = AtomicInteger(0)
+        val nextPageCalls = AtomicInteger(0)
+        val realSummaryDao = countingDb.inboxThreadSummaryDao()
+        val dependencies =
+            InboxUnreadWidgetDependencies(
+                authSessionManager = auth,
+                inboxThreadSummaryDao = wrapPagedOnlySummaryDao(realSummaryDao, firstPageCalls, nextPageCalls),
+                privacyFilter = buildWidgetPrivacyFilter(countingDb, now),
+                threadTriageStateDao = countingDb.threadTriageStateDao(),
+            )
+
+        sqlCount.set(0)
+        val content99 = loadInboxUnreadWidgetState(true, dependencies) as InboxUnreadWidgetState.Content
+        val queriesFor99 = sqlCount.get()
+        assertEquals(99, content99.totalUnreadThreads)
+        assertEquals(listOf(99L, 98L, 97L, 96L, 95L), content99.rows.map { it.threadId })
+        assertEquals(1, firstPageCalls.get())
+        assertEquals(1, nextPageCalls.get())
+        assertTrue("Expected bounded SQL queries for 2 pages, got $queriesFor99", queriesFor99 <= 24)
+        assertEquals("99", renderWidgetBadgeText(context, content99, now))
+
+        // Add 120 newer visible unread threads so page 1 alone hits 99+ overflow without page 2.
+        realSummaryDao.upsertInChunks(buildExtraVisibleSummaries(now))
+        firstPageCalls.set(0)
+        nextPageCalls.set(0)
+        sqlCount.set(0)
+        val contentOverflow = loadInboxUnreadWidgetState(true, dependencies) as InboxUnreadWidgetState.Content
+        val queriesForOverflow = sqlCount.get()
+        assertEquals(100, contentOverflow.totalUnreadThreads)
+        assertEquals(listOf(340L, 339L, 338L, 337L, 336L), contentOverflow.rows.map { it.threadId })
+        assertEquals(1, firstPageCalls.get())
+        assertEquals(0, nextPageCalls.get())
+        assertTrue("Expected <= 14 SQL queries for 99+ overflow, got $queriesForOverflow", queriesForOverflow <= 14)
+        assertEquals("99+", renderWidgetBadgeText(context, contentOverflow, now))
+    } finally {
+        countingDb.close()
+    }
+}
+
+private fun buildCountingWidgetDb(
+    context: Context,
+    sqlCount: AtomicInteger,
+): PrivateSmsDatabase {
+    val dmlPrefixes = listOf("SELECT", "INSERT", "UPDATE", "DELETE")
+    return Room
+        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+        .allowMainThreadQueries()
+        .setQueryExecutor(Runnable::run)
+        .setTransactionExecutor(Runnable::run)
+        .setQueryCallback(
+            { sql, _ ->
+                val normalized = sql.trim().uppercase()
+                if (dmlPrefixes.any { normalized.startsWith(it) }) {
+                    sqlCount.incrementAndGet()
+                }
+            },
+            Runnable::run,
+        ).build()
+}
+
+private suspend fun seedPagedUnreadWidgetDataset(
+    db: PrivateSmsDatabase,
+    now: Long,
+) {
+    val summaries =
+        (1..220).map { i ->
+            val ts = if (i in 101..105) now + 101_000L else now + i * 1_000L
+            sampleSummary(
+                threadId = i.toLong(),
+                sender = "+1555300${i.toString().padStart(4, '0')}",
+                snippet = "Unread paged #$i",
+                timestampMs = ts,
+                unreadCount = 1,
+            )
+        }
+    db.inboxThreadSummaryDao().upsertInChunks(summaries)
+
+    val triageDao = db.threadTriageStateDao()
+    val vaultDao = db.vaultTrashDao()
+    val blockDao = db.blockRuleDao()
+    for (i in 100..139) {
+        triageDao.upsert(ThreadTriageStateEntity("thread:$i", isArchived = true, updatedAtMillis = now))
+    }
+    for (i in 140..179) {
+        triageDao.upsert(ThreadTriageStateEntity("thread:$i", isMuted = true, updatedAtMillis = now))
+    }
+    for (i in 180..209) {
+        vaultDao.upsertVaultedThread(
+            VaultedThreadEntity(i.toLong(), "+1555300${i.toString().padStart(4, '0')}", now),
+        )
+    }
+    for (i in 210..220) {
+        val sender = "+1555300${i.toString().padStart(4, '0')}"
+        blockDao.upsertRule(
+            BlockRuleEntity(
+                ruleId = "block-paged-$i",
+                ruleType = BlockRuleType.SENDER.name,
+                pattern = sender,
+                normalizedPattern = sender,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            ),
+        )
+    }
+}
+
+private fun wrapPagedOnlySummaryDao(
+    realSummaryDao: InboxThreadSummaryDao,
+    firstPageCalls: AtomicInteger,
+    nextPageCalls: AtomicInteger,
+): InboxThreadSummaryDao =
+    object : InboxThreadSummaryDao by realSummaryDao {
+        override suspend fun getAll(): List<InboxThreadSummaryEntity> =
+            throw AssertionError("loadInboxUnreadWidgetState must not call getAll()")
+
+        override suspend fun getUnreadSummaries() = throw AssertionError("loadInboxUnreadWidgetState must use bounded keyset paging")
+
+        override suspend fun getUnreadSummaries(limit: Int) =
+            realSummaryDao.getUnreadSummaries(limit).also { firstPageCalls.incrementAndGet() }
+
+        override suspend fun getUnreadSummariesBefore(
+            beforeTimestampEpochMs: Long,
+            beforeThreadKey: String,
+            limit: Int,
+        ) = realSummaryDao
+            .getUnreadSummariesBefore(beforeTimestampEpochMs, beforeThreadKey, limit)
+            .also { nextPageCalls.incrementAndGet() }
+    }
+
+private fun buildWidgetPrivacyFilter(
+    db: PrivateSmsDatabase,
+    now: Long,
+): MessageNotificationPrivacyFilter =
+    MessageNotificationPrivacyFilter(
+        dao = db.vaultTrashDao(),
+        threadTriageStateDao = db.threadTriageStateDao(),
+        blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
+        conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+        appMetadataDao = db.appMetadataDao(),
+        clockMillis = { now },
+    )
+
+private fun buildExtraVisibleSummaries(now: Long): List<InboxThreadSummaryEntity> =
+    (221..340).map { i ->
+        sampleSummary(
+            threadId = i.toLong(),
+            sender = "+1555400${i.toString().padStart(4, '0')}",
+            snippet = "Newest unread #$i",
+            timestampMs = now + i * 1_000L,
+            unreadCount = 1,
+        )
+    }
+
+private fun renderWidgetBadgeText(
+    context: Context,
+    content: InboxUnreadWidgetState.Content,
+    now: Long,
+): String =
+    InboxUnreadWidgetRenderer
+        .buildRemoteViews(context, content, nowEpochMs = now)
+        .apply(context, FrameLayout(context))
+        .findViewById<TextView>(R.id.widget_unread_count_badge)
+        .text
+        .toString()

@@ -343,6 +343,17 @@ class InboxThreadSummaryMigrationTest {
             helper.writableDatabase.use { v23Db ->
                 DatabaseMigrations.MIGRATION_23_24.migrate(v23Db)
                 DatabaseMigrations.MIGRATION_23_24.migrate(v23Db)
+                val v24IndexNames = mutableSetOf<String>()
+                v23Db.query("PRAGMA index_list(`inbox_thread_summaries`)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIdx >= 0) v24IndexNames += cursor.getString(nameIdx)
+                    }
+                }
+                assertTrue(
+                    "Expected index_inbox_thread_summaries_unread_count_timestamp_epoch_ms at v24, found: $v24IndexNames",
+                    "index_inbox_thread_summaries_unread_count_timestamp_epoch_ms" in v24IndexNames,
+                )
             }
             helper.close()
 
@@ -405,8 +416,8 @@ class InboxThreadSummaryMigrationTest {
                         }
                     }
                 assertTrue(
-                    "Expected index_inbox_thread_summaries_unread_count_timestamp_epoch_ms, found: $indexNames",
-                    "index_inbox_thread_summaries_unread_count_timestamp_epoch_ms" in indexNames,
+                    "Expected index_inbox_thread_summaries_has_unread_timestamp_epoch_ms_thread_key, found: $indexNames",
+                    "index_inbox_thread_summaries_has_unread_timestamp_epoch_ms_thread_key" in indexNames,
                 )
 
                 assertEquals(4, migratedDb.inboxThreadSummaryDao().countAll())

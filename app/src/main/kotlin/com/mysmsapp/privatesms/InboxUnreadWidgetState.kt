@@ -29,6 +29,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal const val MAX_WIDGET_UNREAD_ROWS = 5
 private const val WIDGET_BADGE_MAX_DISPLAY = 99
+private const val WIDGET_VISIBLE_UNREAD_LIMIT = WIDGET_BADGE_MAX_DISPLAY + 1
+private const val WIDGET_UNREAD_PAGE_SIZE = 128
 private const val WIDGET_COMPOSE_REQUEST_CODE = 7100
 private const val WIDGET_OPEN_APP_REQUEST_CODE = 7101
 private const val WIDGET_ROW_REQUEST_CODE_BASE = 7200
@@ -88,14 +90,7 @@ internal suspend fun loadInboxUnreadWidgetState(
         return InboxUnreadWidgetState.PreviewsHidden
     }
 
-    val unreadSummaries = dependencies.inboxThreadSummaryDao.getUnreadSummaries()
-
-    val visibleUnread =
-        filterVisibleUnreadSummaries(
-            unreadSummaries = unreadSummaries,
-            privacyFilter = dependencies.privacyFilter,
-            threadTriageStateDao = dependencies.threadTriageStateDao,
-        )
+    val visibleUnread = loadVisibleUnreadSummaries(dependencies)
     if (visibleUnread.isEmpty()) return InboxUnreadWidgetState.Empty
 
     val topRows = visibleUnread.take(MAX_WIDGET_UNREAD_ROWS)
@@ -133,6 +128,49 @@ internal suspend fun loadInboxUnreadWidgetState(
         totalUnreadThreads = visibleUnread.size,
         rows = rows,
     )
+}
+
+private suspend fun loadVisibleUnreadSummaries(dependencies: InboxUnreadWidgetDependencies): List<UnreadInboxThreadSummaryProjection> {
+    val visibleUnread = ArrayList<UnreadInboxThreadSummaryProjection>(WIDGET_VISIBLE_UNREAD_LIMIT)
+    var cursorTimestampEpochMs: Long? = null
+    var cursorThreadKey: String? = null
+
+    while (visibleUnread.size < WIDGET_VISIBLE_UNREAD_LIMIT) {
+        val page =
+            if (cursorTimestampEpochMs == null || cursorThreadKey == null) {
+                dependencies.inboxThreadSummaryDao.getUnreadSummaries(WIDGET_UNREAD_PAGE_SIZE)
+            } else {
+                dependencies.inboxThreadSummaryDao.getUnreadSummariesBefore(
+                    beforeTimestampEpochMs = cursorTimestampEpochMs,
+                    beforeThreadKey = cursorThreadKey,
+                    limit = WIDGET_UNREAD_PAGE_SIZE,
+                )
+            }
+        if (page.isEmpty()) break
+
+        val visiblePage =
+            filterVisibleUnreadSummaries(
+                unreadSummaries = page,
+                privacyFilter = dependencies.privacyFilter,
+                threadTriageStateDao = dependencies.threadTriageStateDao,
+            )
+        val remainingNeeded = WIDGET_VISIBLE_UNREAD_LIMIT - visibleUnread.size
+        if (visiblePage.size <= remainingNeeded) {
+            visibleUnread += visiblePage
+        } else {
+            visibleUnread += visiblePage.take(remainingNeeded)
+        }
+
+        if (page.size < WIDGET_UNREAD_PAGE_SIZE) break
+
+        val last = page.last()
+        if (last.timestampEpochMs == cursorTimestampEpochMs && last.threadKey == cursorThreadKey) {
+            break
+        }
+        cursorTimestampEpochMs = last.timestampEpochMs
+        cursorThreadKey = last.threadKey
+    }
+    return visibleUnread
 }
 
 private suspend fun resolveWidgetPreviewPrivacyMode(

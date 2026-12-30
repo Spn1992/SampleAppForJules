@@ -36,7 +36,7 @@ class WaveN102RepeatUnreadQueryPlanTest {
     }
 
     @Test
-    fun `EXPLAIN QUERY PLAN confirms findUnreadStatusByThreadId uses index_inbox_thread_summaries_thread_id`() =
+    fun `EXPLAIN QUERY PLAN confirms findUnreadStatusByThreadId uses index_inbox_thread_summaries_thread_id_timestamp_epoch_ms`() =
         runBlocking {
             val dao = db.inboxThreadSummaryDao()
             dao.upsertInChunks(
@@ -63,8 +63,12 @@ class WaveN102RepeatUnreadQueryPlanTest {
                             "LIMIT 1",
                 )
             assertTrue(
-                "Expected index_inbox_thread_summaries_thread_id in query plan, got: $plan",
-                plan.contains("index_inbox_thread_summaries_thread_id"),
+                "Expected index_inbox_thread_summaries_thread_id_timestamp_epoch_ms in query plan, got: $plan",
+                plan.contains("index_inbox_thread_summaries_thread_id_timestamp_epoch_ms"),
+            )
+            assertFalse(
+                "Must not use TEMP B-TREE for ORDER BY, got: $plan",
+                plan.contains("USE TEMP B-TREE", ignoreCase = true),
             )
             assertFalse(
                 "Must not full-scan inbox_thread_summaries, got: $plan",

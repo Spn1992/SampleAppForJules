@@ -3905,6 +3905,56 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v71 -> v72 (Wave N1194): Non-destructive idempotent migration adding `has_unread`
+     * (`INTEGER NOT NULL DEFAULT 0`, backfilled from `unread_count > 0`) to
+     * `inbox_thread_summaries` and replacing `index_inbox_thread_summaries_thread_id` and
+     * `index_inbox_thread_summaries_unread_count_timestamp_epoch_ms` with composite
+     * sort-matching indexes `(thread_id ASC, timestamp_epoch_ms DESC)` and
+     * `(has_unread ASC, timestamp_epoch_ms DESC, thread_key ASC)` so unread summary and
+     * repeat-alert status queries execute without temporary B-tree sorts.
+     */
+    val MIGRATION_71_72: Migration =
+        object : Migration(71, 72) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`inbox_thread_summaries`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("has_unread" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `inbox_thread_summaries` " +
+                            "ADD COLUMN `has_unread` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+                db.execSQL(
+                    "UPDATE `inbox_thread_summaries` " +
+                        "SET `has_unread` = CASE WHEN `unread_count` > 0 THEN 1 ELSE 0 END",
+                )
+                db.execSQL("DROP INDEX IF EXISTS `index_inbox_thread_summaries_thread_id`")
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_inbox_thread_summaries_unread_count_timestamp_epoch_ms`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_inbox_thread_summaries_thread_id_timestamp_epoch_ms` " +
+                        "ON `inbox_thread_summaries` (`thread_id` ASC, `timestamp_epoch_ms` DESC)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_inbox_thread_summaries_has_unread_timestamp_epoch_ms_thread_key` " +
+                        "ON `inbox_thread_summaries` " +
+                        "(`has_unread` ASC, `timestamp_epoch_ms` DESC, `thread_key` ASC)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3977,6 +4027,7 @@ object DatabaseMigrations {
             MIGRATION_68_69,
             MIGRATION_69_70,
             MIGRATION_70_71,
+            MIGRATION_71_72,
         )
 }
 
@@ -4037,7 +4088,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 71,
+    version = 72,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -312,11 +312,15 @@ class InboxThreadSummaryIndexesMigration41To42Test {
     ) {
         val unreadPlan = explainQueryPlan(sqliteDb, UNREAD_SUMMARIES_SQL)
         assertTrue(
-            "[$phase] getUnreadSummaries must use unread_count index, got:\n$unreadPlan",
+            "[$phase] getUnreadSummaries must use has_unread composite index, got:\n$unreadPlan",
             unreadPlan.contains(
                 "SEARCH inbox_thread_summaries USING INDEX " +
-                    "index_inbox_thread_summaries_unread_count_timestamp_epoch_ms (unread_count>?)",
+                    "index_inbox_thread_summaries_has_unread_timestamp_epoch_ms_thread_key (has_unread=?)",
             ),
+        )
+        assertFalse(
+            "[$phase] getUnreadSummaries must not temp-sort, got:\n$unreadPlan",
+            unreadPlan.contains("USE TEMP B-TREE", ignoreCase = true),
         )
         assertNoFullTableOrTimestampScan(unreadPlan, "getUnreadSummaries", phase)
 
@@ -513,12 +517,12 @@ class InboxThreadSummaryIndexesMigration41To42Test {
     private companion object {
         val EXPECTED_V42_INDEXES =
             listOf(
-                "index_inbox_thread_summaries_thread_id",
+                "index_inbox_thread_summaries_thread_id_timestamp_epoch_ms",
                 "index_inbox_thread_summaries_timestamp_epoch_ms",
                 "index_inbox_thread_summaries_timestamp_epoch_ms_thread_key",
                 "index_inbox_thread_summaries_category",
                 "index_inbox_thread_summaries_custom_folder_name",
-                "index_inbox_thread_summaries_unread_count_timestamp_epoch_ms",
+                "index_inbox_thread_summaries_has_unread_timestamp_epoch_ms_thread_key",
                 "index_inbox_thread_summaries_sender_address_timestamp_epoch_ms",
                 "index_inbox_thread_summaries_has_outbound_message_sender_address",
                 "index_inbox_thread_summaries_latest_message_is_outbound_sender_address",
@@ -528,8 +532,8 @@ class InboxThreadSummaryIndexesMigration41To42Test {
             "SELECT thread_key, thread_id, latest_message_row_id, latest_message_is_mms, " +
                 "sender_address, snippet, timestamp_epoch_ms, unread_count " +
                 "FROM inbox_thread_summaries " +
-                "WHERE unread_count > 0 AND TRIM(sender_address) != '' " +
-                "ORDER BY +timestamp_epoch_ms DESC"
+                "WHERE has_unread = 1 AND unread_count > 0 AND TRIM(sender_address) != '' " +
+                "ORDER BY timestamp_epoch_ms DESC, thread_key ASC"
 
         const val FIND_UNREAD_STATUS_BY_SENDER_SQL =
             "SELECT unread_count, latest_message_is_read " +
