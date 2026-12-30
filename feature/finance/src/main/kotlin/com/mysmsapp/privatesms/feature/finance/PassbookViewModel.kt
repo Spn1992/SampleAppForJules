@@ -5831,6 +5831,7 @@ class PassbookViewModel(
     }
 
     fun undoBulkAction(undoAction: PassbookBulkUndoAction) {
+        if (isFinanceMutationBlocked()) return
         when (undoAction) {
             is PassbookBulkUndoAction.CategoryOverrides -> {
                 categoryOverrideStore.applyCategoryKeyOverrides(undoAction.priorCategoryKeyOverrides)
@@ -7157,6 +7158,9 @@ class PassbookViewModel(
         iconKey: String = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
         colorToken: String = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
     ): PassbookCustomCategoryCreateResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookCustomCategoryCreateResult.Invalid(PassbookCustomCategoryValidationError.EMPTY)
+        }
         val result =
             customCategoryStore.addCustomCategory(
                 rawLabel = label,
@@ -7180,6 +7184,9 @@ class PassbookViewModel(
         iconKey: String = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
         colorToken: String = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
     ): PassbookCategoryGroupSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.EMPTY)
+        }
         val result =
             customCategoryStore.addCategoryGroup(
                 rawLabel = label,
@@ -7203,6 +7210,9 @@ class PassbookViewModel(
         iconKey: String? = null,
         colorToken: String? = null,
     ): PassbookCategoryGroupSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.NOT_FOUND)
+        }
         val result =
             customCategoryStore.renameCategoryGroup(
                 groupId = groupId,
@@ -7222,6 +7232,7 @@ class PassbookViewModel(
     }
 
     fun deleteCategoryGroup(groupId: String): Boolean {
+        if (isFinanceMutationBlocked()) return false
         val deleted = customCategoryStore.deleteCategoryGroup(groupId)
         val latestGroups = customCategoryStore.customCategoryGroups.value
         val latestCategories = customCategoryStore.customCategories.value
@@ -7239,6 +7250,7 @@ class PassbookViewModel(
     }
 
     fun deleteCustomCategory(categoryId: String) {
+        if (isFinanceMutationBlocked()) return
         val deletedKey = PassbookCategoryKey.custom(categoryId)
         customCategoryStore.deleteCustomCategory(categoryId)
         categoryOverrideStore.clearCategoryKeyOverridesForCategory(deletedKey)
@@ -7284,6 +7296,7 @@ class PassbookViewModel(
         rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
         rolloverStartYearMonth: String? = null,
     ) {
+        if (isFinanceMutationBlocked()) return
         val scopeKey =
             categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
                 ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
@@ -7303,6 +7316,7 @@ class PassbookViewModel(
         rolloverPolicy: BudgetRolloverPolicy = BudgetRolloverPolicy.NONE,
         rolloverStartYearMonth: String? = null,
     ) {
+        if (isFinanceMutationBlocked()) return
         mutateBudgetForScope(scopeKey = scopeKey, monthOnly = monthOnly) { resolvedScopeKey, yearMonth ->
             val existing =
                 budgetStore.budgets.value.firstOrNull {
@@ -7330,6 +7344,7 @@ class PassbookViewModel(
         scopeKey: String,
         thresholdPercent: Int?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val normalizedScopeKey =
             if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
                 val merchantKey = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey) ?: return
@@ -7352,6 +7367,7 @@ class PassbookViewModel(
         categoryKey: PassbookCategoryKey?,
         monthOnly: Boolean,
     ) {
+        if (isFinanceMutationBlocked()) return
         val scopeKey =
             categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
                 ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
@@ -7362,6 +7378,7 @@ class PassbookViewModel(
         scopeKey: String,
         monthOnly: Boolean,
     ) {
+        if (isFinanceMutationBlocked()) return
         mutateBudgetForScope(scopeKey = scopeKey, monthOnly = monthOnly) { resolvedScopeKey, yearMonth ->
             budgetStore.clearBudget(scopeKey = resolvedScopeKey, yearMonth = yearMonth)
         }
@@ -7372,6 +7389,7 @@ class PassbookViewModel(
         monthOnly: Boolean,
         mutate: (scopeKey: String, yearMonth: String) -> Unit,
     ) {
+        if (isFinanceMutationBlocked()) return
         val normalizedScopeKey =
             if (scopeKey.startsWith(PassbookMonthlyBudgetEntity.MERCHANT_SCOPE_PREFIX)) {
                 val merchantKey = PassbookMonthlyBudgetEntity.merchantKeyFromScopeOrNull(scopeKey) ?: return
@@ -7412,6 +7430,7 @@ class PassbookViewModel(
         yearMonth: String,
         level: BudgetAlertLevel,
     ) {
+        if (isFinanceMutationBlocked()) return
         val currentState = _uiState.value
         val activeYearMonth = currentState.selectedYearMonth?.toString().orEmpty()
         val resolvedDismissedYearMonth =
@@ -7450,6 +7469,7 @@ class PassbookViewModel(
     }
 
     fun setBudgetAlertNotificationsEnabled(enabled: Boolean) {
+        if (isFinanceMutationBlocked()) return
         budgetStore.setBudgetAlertNotificationsEnabled(enabled)
         _uiState.update { current ->
             if (current.budgetAlertNotificationsEnabled == enabled) {
@@ -7461,6 +7481,7 @@ class PassbookViewModel(
     }
 
     fun upsertManualCashExpense(expense: ManualCashExpense) {
+        if (isFinanceMutationBlocked()) return
         val normalizedId = normalizeManualCashExpenseId(expense.id)
         val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
         val normalizedExpense =
@@ -7545,6 +7566,7 @@ class PassbookViewModel(
         expense: ManualCashExpense,
         categoryKey: PassbookCategoryKey?,
     ) {
+        if (isFinanceMutationBlocked()) return
         val normalizedId = normalizeManualCashExpenseId(expense.id)
         val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == normalizedId }
         val normalizedExpense =
@@ -7636,6 +7658,7 @@ class PassbookViewModel(
 
     @Suppress("TooGenericExceptionCaught")
     fun deleteManualCashExpense(expenseId: String) {
+        if (isFinanceMutationBlocked()) return
         val previousEntry = localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == expenseId }
         categoryOverrideStore.setCategoryKeyOverride(expenseId, null)
         localMetadataStore.deleteManualCashExpense(expenseId)
@@ -7666,6 +7689,7 @@ class PassbookViewModel(
         categorySplits: List<TransactionCategorySplit> = emptyList(),
         billedInrOverridePaise: Long? = localMetadataStore.annotations.value[transactionId]?.billedInrOverridePaise,
     ) {
+        if (isFinanceMutationBlocked()) return
         localMetadataStore.setAnnotation(
             transactionId = transactionId,
             note = note,
@@ -8525,6 +8549,8 @@ class PassbookViewModel(
             loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
             loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
         )
+
+    private fun isFinanceMutationBlocked(): Boolean = isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked
 
     private fun isFinanceCurrentlyLocked(): Boolean {
         if (_uiState.value.isFinanceLocked) return true
