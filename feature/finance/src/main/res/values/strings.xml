@@ -1472,27 +1472,13 @@
     <string name="passbook_custom_sms_rules_tester_body_label">Sample SMS text</string>
     <string name="passbook_custom_sms_rules_tester_body_placeholder">Paste SMS text here to test offline…</string>
     <string name="passbook_custom_sms_rules_tester_run_action">Test SMS offline</string>
-    <string name="passbook_custom_sms_rules_tester_verdict_built_in">Parsed by built-in rules</string>
-    <string name="passbook_custom_sms_rules_tester_verdict_custom">Parsed by custom rule</string>
-    <string name="passbook_custom_sms_rules_tester_verdict_rejected">Not captured</string>
     <string name="passbook_custom_sms_rules_tester_create_rule_action">Create custom rule for this SMS</string>
     <string name="passbook_custom_sms_rules_tester_candidates_label">Detected numbers</string>
-    <string name="passbook_custom_sms_rules_tester_guard_note">Protected by offline safety guard (TRAI -P promotional header, phishing, or OTP). Custom rules cannot override this guard.</string>
     <string name="passbook_custom_sms_rules_saved_feedback">Custom rule saved. Passbook is refreshing recent SMS matches.</string>
     <string name="passbook_custom_sms_rules_diagnostics_loading">Refreshing recent SMS matches…</string>
     <string name="passbook_custom_sms_rules_builder_sample_label">Sample SMS for live preview (optional)</string>
     <string name="passbook_custom_sms_rules_builder_sample_placeholder">Paste or pick a sample SMS to preview extraction and amount positions…</string>
     <string name="passbook_custom_sms_rules_builder_sample_pick_recent">Matching recent SMS</string>
-    <string name="passbook_custom_sms_rules_reason_trai_promo">Blocked: TRAI -P promotional header</string>
-    <string name="passbook_custom_sms_rules_reason_phishing">Blocked: Flagged as phishing or scam</string>
-    <string name="passbook_custom_sms_rules_reason_otp">Ignored: OTP or verification code</string>
-    <string name="passbook_custom_sms_rules_reason_promo_copy">Ignored: Promotional or marketing copy</string>
-    <string name="passbook_custom_sms_rules_reason_failed">Ignored: Failed or declined transaction</string>
-    <string name="passbook_custom_sms_rules_reason_missing_currency">Missing recognized currency token</string>
-    <string name="passbook_custom_sms_rules_reason_missing_verb">Missing debit or credit keyword</string>
-    <string name="passbook_custom_sms_rules_reason_missing_amount">No valid transaction amount detected</string>
-    <string name="passbook_custom_sms_rules_reason_scorer_excluded">Excluded as promotional or spam</string>
-    <string name="passbook_custom_sms_rules_reason_empty">Empty SMS body</string>
     <string name="passbook_custom_sms_rules_done_action">Done</string>
 
     <!-- Savings Goal Links -->
@@ -1675,12 +1661,9 @@
     <string name="passbook_reconciliation_filter_chip_cd">Reconciliation status filter</string>
     <string name="passbook_reconciliation_status_uncleared">Uncleared</string>
     <string name="passbook_reconciliation_status_cleared">Cleared</string>
-    <string name="passbook_reconciliation_status_reconciled">Reconciled</string>
     <string name="passbook_reconciliation_toggle_to_cleared_cd">Uncleared. Tap to mark cleared</string>
     <string name="passbook_reconciliation_toggle_to_uncleared_cd">Cleared. Tap to mark uncleared</string>
     <string name="passbook_reconciliation_locked_cd">Reconciled and locked</string>
-    <string name="passbook_reconciliation_detail_status_label">Reconciliation status</string>
-    <string name="passbook_reconciliation_detail_reconciled_on">Reconciled on %1$s</string>
     <string name="passbook_reconciled_edit_guard_title">Edit reconciled transaction?</string>
     <string name="passbook_reconciled_edit_guard_body">This transaction was locked during account reconciliation. Changing it may cause your reconciled balance to drift from your bank statement.</string>
     <string name="passbook_reconciled_edit_guard_confirm">Edit anyway</string>

@@ -41,6 +41,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
@@ -1561,6 +1562,7 @@ class WaveN646PassbookIouAccessibilityTest {
         assertEquals(2, iouStore.entries.value.count { it.settlementStatus == PassbookIouStatus.OPEN })
 
         authManager.setFinanceLockEnabled(enabled = false)
+        ShadowLooper.idleMainLooper()
         val settled = vm.settleAllCounterpartyIous("karan", "INR")
         assertEquals(2, settled.size)
         assertEquals(0, vm.uiState.value.iouLedgerSummary.openCounterpartyCount)

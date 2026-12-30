@@ -304,26 +304,28 @@ class PassbookPrivacySheetsTest {
         // Edit merchant only and save -> existing amountPaise must be preserved
         composeRule
             .onNodeWithTag(PassbookManualCashTestTags.MERCHANT_INPUT)
+            .performScrollTo()
             .performTextReplacement("Fresh Market")
-        composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals("Fresh Market", savedExpense?.merchantName)
         assertEquals(45_000L, savedExpense?.amountPaise)
 
         // Tap Reveal -> shows "450"; tap Hide -> hides again; type "725" -> overwrites to 72_500L
-        revealBtn.performClick()
+        revealBtn.performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag(PassbookManualCashTestTags.AMOUNT_INPUT)
+            .performScrollTo()
             .assertTextContains("450", substring = true)
 
-        revealBtn.performClick()
+        revealBtn.performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT).performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag(PassbookManualCashTestTags.AMOUNT_INPUT).performTextInput("725")
-        composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.AMOUNT_INPUT).performScrollTo().performTextInput("725")
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.SAVE_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertEquals(72_500L, savedExpense?.amountPaise)
