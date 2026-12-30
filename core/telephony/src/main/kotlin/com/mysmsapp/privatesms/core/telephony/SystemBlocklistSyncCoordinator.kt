@@ -149,11 +149,16 @@ class SystemBlocklistSyncCoordinator private constructor(
             }
 
         val unblockOutcome =
-            mirrorUnblockBatch(
-                numbersToUnblock = numericToUnblock,
-                enabledNumericSenderKeys = enabledNumericSenderKeys,
+            mirrorBatch(
+                numbers = numericToUnblock,
+                excludedKeys = enabledNumericSenderKeys,
+                writeBatch = { systemBlockedNumbersProvider.unblockNumbers(it) },
             )
-        val blockOutcome = mirrorBlockBatch(numbersToBlock = numericToBlock)
+        val blockOutcome =
+            mirrorBatch(
+                numbers = numericToBlock,
+                writeBatch = { systemBlockedNumbersProvider.blockNumbers(it) },
+            )
 
         return SystemBlocklistMirrorOutcome(
             attemptedAnyWrite = unblockOutcome.attemptedAnyWrite || blockOutcome.attemptedAnyWrite,
@@ -161,16 +166,17 @@ class SystemBlocklistSyncCoordinator private constructor(
         )
     }
 
-    private suspend fun mirrorUnblockBatch(
-        numbersToUnblock: List<String>,
-        enabledNumericSenderKeys: Set<String>,
+    private suspend fun mirrorBatch(
+        numbers: List<String>,
+        excludedKeys: Set<String> = emptySet(),
+        writeBatch: suspend (List<String>) -> SystemBlocklistBatchWriteResult,
     ): SystemBlocklistMirrorOutcome {
         val dedupedNumbers = mutableListOf<String>()
         val seenKeys = HashSet<String>()
-        for (rawNumber in numbersToUnblock) {
+        for (rawNumber in numbers) {
             val targetKeys = extractSenderDedupKeys(rawNumber)
             if (targetKeys.isNotEmpty()) {
-                if (targetKeys.any { it in enabledNumericSenderKeys || it in seenKeys }) continue
+                if (targetKeys.any { it in excludedKeys || it in seenKeys }) continue
                 seenKeys.addAll(targetKeys)
             }
             dedupedNumbers.add(rawNumber)
@@ -181,31 +187,7 @@ class SystemBlocklistSyncCoordinator private constructor(
                 firstFailureReason = null,
             )
         }
-        val batchResult = systemBlockedNumbersProvider.unblockNumbers(dedupedNumbers)
-        return SystemBlocklistMirrorOutcome(
-            attemptedAnyWrite = true,
-            firstFailureReason = batchResult.firstFailureReason,
-        )
-    }
-
-    private suspend fun mirrorBlockBatch(numbersToBlock: List<String>): SystemBlocklistMirrorOutcome {
-        val dedupedNumbers = mutableListOf<String>()
-        val seenKeys = HashSet<String>()
-        for (rawNumber in numbersToBlock) {
-            val targetKeys = extractSenderDedupKeys(rawNumber)
-            if (targetKeys.isNotEmpty()) {
-                if (targetKeys.any { it in seenKeys }) continue
-                seenKeys.addAll(targetKeys)
-            }
-            dedupedNumbers.add(rawNumber)
-        }
-        if (dedupedNumbers.isEmpty()) {
-            return SystemBlocklistMirrorOutcome(
-                attemptedAnyWrite = false,
-                firstFailureReason = null,
-            )
-        }
-        val batchResult = systemBlockedNumbersProvider.blockNumbers(dedupedNumbers)
+        val batchResult = writeBatch(dedupedNumbers)
         return SystemBlocklistMirrorOutcome(
             attemptedAnyWrite = true,
             firstFailureReason = batchResult.firstFailureReason,
