@@ -16,15 +16,29 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewCache
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewSessionBudget
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerOpenHelperFactoryProvider
 import com.mysmsapp.privatesms.feature.backup.viewer.BackupArchiveViewerIndexer
+import com.mysmsapp.privatesms.feature.backup.viewer.DeferredSidecarPreviewWork
 import com.mysmsapp.privatesms.feature.backup.viewer.IndexedArchiveViewerResult
+import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewCachingOptions
+import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewWorkRequest
+import com.mysmsapp.privatesms.feature.backup.viewer.SidecarPreviewWriteBuffer
 import com.mysmsapp.privatesms.feature.backup.viewer.SqlCipherArchiveViewerFactoryProvider
+import com.mysmsapp.privatesms.feature.backup.viewer.cachePendingSidecarImagePreviewsForViewer
+import com.mysmsapp.privatesms.feature.backup.viewer.flushBufferedPreviewBatch
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -57,17 +71,34 @@ internal class ActiveArchiveViewerSession(
 ) {
     private val closed = AtomicBoolean(false)
     private val resourcesClosed = AtomicBoolean(false)
+    private val previewCoordinator: DeferredSidecarPreviewCoordinator? =
+        indexed.deferredSidecarPreviewWork?.let { work ->
+            DeferredSidecarPreviewCoordinator(
+                store = indexed.store,
+                work = work,
+                ioDispatcher = ioDispatcher,
+            )
+        }
     val previewCache: ArchiveMediaPreviewCache =
         ArchiveMediaPreviewCache(
             store = indexed.store,
             ioDispatcher = ioDispatcher,
+            awaitPendingMediaKey = previewCoordinator?.let { coordinator -> coordinator::awaitMediaKey },
         )
 
     val isClosed: Boolean
         get() = closed.get()
 
+    internal val isDeferredPreviewCachingActiveForTesting: Boolean
+        get() = previewCoordinator?.isActive == true
+
+    internal suspend fun awaitDeferredPreviewCachingForTesting() {
+        previewCoordinator?.awaitCompletion()
+    }
+
     fun invalidate(preserveHandoff: Boolean) {
         if (!closed.compareAndSet(false, true)) return
+        previewCoordinator?.cancel()
         indexed.store.markClosed()
         previewCache.clear()
         if (!preserveHandoff) {
@@ -90,6 +121,89 @@ internal class ActiveArchiveViewerSession(
 
     fun close(preserveHandoff: Boolean) {
         closeResources(preserveHandoff = preserveHandoff)
+    }
+}
+
+private class DeferredSidecarPreviewCoordinator(
+    private val store: com.mysmsapp.privatesms.feature.backup.viewer.EphemeralArchiveViewerStore,
+    work: DeferredSidecarPreviewWork,
+    ioDispatcher: CoroutineDispatcher,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val pendingDeferreds = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    private val waitingKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val writeBuffer = SidecarPreviewWriteBuffer()
+    private val cachingJob: Job
+
+    init {
+        for (sha in work.pendingBlobImages.keys) {
+            pendingDeferreds[sha] = CompletableDeferred()
+        }
+        cachingJob =
+            scope.launch {
+                try {
+                    cachePendingSidecarImagePreviewsForViewer(
+                        store = store,
+                        request =
+                            SidecarPreviewWorkRequest(
+                                pendingBlobImages = work.pendingBlobImages,
+                                blobTable = work.blobTable,
+                                blobSource = work.blobSource,
+                            ),
+                        budget = ArchiveMediaPreviewSessionBudget(work.previewBudget),
+                        options =
+                            SidecarPreviewCachingOptions(
+                                ioDispatcher = ioDispatcher,
+                                writeBuffer = writeBuffer,
+                                onKeysReady = ::markKeysReady,
+                                onKeyFailed = ::markKeyFailed,
+                                hasActiveWaiter = { key -> key in waitingKeys },
+                            ),
+                    )
+                } finally {
+                    completeAllPendingWaiters()
+                }
+            }
+    }
+
+    val isActive: Boolean
+        get() = cachingJob.isActive
+
+    suspend fun awaitMediaKey(mediaKey: String) {
+        val deferred = pendingDeferreds[mediaKey] ?: return
+        if (deferred.isCompleted) return
+        waitingKeys += mediaKey
+        try {
+            flushBufferedPreviewBatch(store, writeBuffer.drainAll(), ::markKeysReady)
+            deferred.await()
+        } finally {
+            waitingKeys -= mediaKey
+        }
+    }
+
+    suspend fun awaitCompletion() {
+        cachingJob.join()
+    }
+
+    fun cancel() {
+        scope.cancel()
+        completeAllPendingWaiters()
+    }
+
+    private fun markKeysReady(keys: Collection<String>) {
+        for (key in keys) {
+            pendingDeferreds[key]?.complete(true)
+        }
+    }
+
+    private fun markKeyFailed(key: String) {
+        pendingDeferreds[key]?.complete(false)
+    }
+
+    private fun completeAllPendingWaiters() {
+        for (deferred in pendingDeferreds.values) {
+            deferred.complete(false)
+        }
     }
 }
 
@@ -397,6 +511,7 @@ private suspend fun indexPreparedSessionForViewer(
                     ),
                 verifiedPayloadSha256 = pendingPreview.verifiedPayloadSha256,
                 blobSource = blobSource,
+                deferSidecarPreviewCaching = true,
             )
         }
     }
@@ -463,6 +578,7 @@ private suspend fun indexPsmsbakArchiveForViewer(
                 stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                 includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                 blobSource = blobSource,
+                deferSidecarPreviewCaching = true,
             )
         }
     return indexed to resolvedBlobTreeUri

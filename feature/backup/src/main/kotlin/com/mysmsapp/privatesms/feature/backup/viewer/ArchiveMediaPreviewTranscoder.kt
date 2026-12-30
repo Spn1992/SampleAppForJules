@@ -6,15 +6,22 @@ import android.util.Base64
 import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
+import com.mysmsapp.privatesms.feature.backup.restore.DEFAULT_MAX_CONCURRENT_BLOB_DOWNLOADS
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -44,34 +51,54 @@ internal data class TranscodedArchivePreview(
 )
 
 /**
- * Tracks per-session preview byte budget and deduplication state during single-pass indexing.
+ * Tracks per-session preview byte budget and deduplication state during indexing and background
+ * sidecar preview caching. All state transitions are thread-safe so concurrent download workers
+ * can atomically reserve budget up to [ArchiveMediaPreviewBudget.maxSessionTotalBytes].
  */
 internal class ArchiveMediaPreviewSessionBudget(
     val config: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
 ) {
+    private val lock = Any()
     private var usedBytes: Long = 0L
     private val cachedKeys = HashSet<String>()
     private val failedKeys = HashSet<String>()
 
     val remainingBytes: Long
-        get() = (config.maxSessionTotalBytes - usedBytes).coerceAtLeast(0L)
+        get() = synchronized(lock) { (config.maxSessionTotalBytes - usedBytes).coerceAtLeast(0L) }
 
-    fun isCached(mediaKey: String): Boolean = mediaKey in cachedKeys
+    fun isCached(mediaKey: String): Boolean = synchronized(lock) { mediaKey in cachedKeys }
 
-    fun isFailed(mediaKey: String): Boolean = mediaKey in failedKeys
+    fun isFailed(mediaKey: String): Boolean = synchronized(lock) { mediaKey in failedKeys }
 
     fun markFailed(mediaKey: String) {
-        failedKeys += mediaKey
+        synchronized(lock) {
+            failedKeys += mediaKey
+        }
     }
+
+    fun tryReserve(
+        mediaKey: String,
+        byteSize: Long,
+    ): Boolean =
+        synchronized(lock) {
+            if (mediaKey in cachedKeys) return true
+            val remaining = (config.maxSessionTotalBytes - usedBytes).coerceAtLeast(0L)
+            if (byteSize <= 0L || byteSize > config.maxCompressedBytesPerImage || byteSize > remaining) {
+                failedKeys += mediaKey
+                return false
+            }
+            usedBytes += byteSize
+            cachedKeys += mediaKey
+            failedKeys -= mediaKey
+            true
+        }
 
     fun tryStore(
         store: EphemeralArchiveViewerStore,
         mediaKey: String,
         preview: TranscodedArchivePreview,
     ): Boolean {
-        val size = preview.bytes.size.toLong()
-        if (size <= 0L || size > config.maxCompressedBytesPerImage || size > remainingBytes) {
-            failedKeys += mediaKey
+        if (!tryReserve(mediaKey, preview.bytes.size.toLong())) {
             return false
         }
         store.putMediaPreviewBlob(
@@ -79,8 +106,6 @@ internal class ArchiveMediaPreviewSessionBudget(
             contentType = preview.contentType,
             previewBytes = preview.bytes,
         )
-        usedBytes += size
-        cachedKeys += mediaKey
         return true
     }
 }
@@ -323,58 +348,225 @@ internal fun cacheXmlImagePreviewForViewer(
     return if (budget.tryStore(store, mediaKey, transcoded)) mediaKey else null
 }
 
+internal const val DEFAULT_MEDIA_PREVIEW_WRITE_BATCH_SIZE: Int = 8
+
+internal class SidecarPreviewWriteBuffer(
+    private val batchSize: Int = DEFAULT_MEDIA_PREVIEW_WRITE_BATCH_SIZE,
+) {
+    private val lock = Any()
+    private val pending = ArrayList<ArchiveMediaBlob>(batchSize.coerceAtLeast(1))
+
+    fun enqueueAndDrainIfReady(
+        blob: ArchiveMediaBlob,
+        forceFlush: Boolean,
+    ): List<ArchiveMediaBlob> =
+        synchronized(lock) {
+            pending += blob
+            if (forceFlush || pending.size >= batchSize.coerceAtLeast(1)) {
+                val drained = ArrayList(pending)
+                pending.clear()
+                drained
+            } else {
+                emptyList()
+            }
+        }
+
+    fun drainAll(): List<ArchiveMediaBlob> =
+        synchronized(lock) {
+            if (pending.isEmpty()) {
+                emptyList()
+            } else {
+                val drained = ArrayList(pending)
+                pending.clear()
+                drained
+            }
+        }
+}
+
+internal data class SidecarPreviewCachingOptions(
+    val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    val maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_BLOB_DOWNLOADS,
+    val writeBatchSize: Int = DEFAULT_MEDIA_PREVIEW_WRITE_BATCH_SIZE,
+    val writeBuffer: SidecarPreviewWriteBuffer? = null,
+    val onKeysReady: (Collection<String>) -> Unit = {},
+    val onKeyFailed: (String) -> Unit = {},
+    val hasActiveWaiter: (String) -> Boolean = { false },
+)
+
+internal data class SidecarPreviewWorkRequest(
+    val pendingBlobImages: Map<String, String>,
+    val blobTable: Map<String, SidecarBlobReference>,
+    val blobSource: SidecarBlobSource,
+)
+
 internal suspend fun cachePendingSidecarImagePreviewsForViewer(
     store: EphemeralArchiveViewerStore,
-    pendingBlobImages: Map<String, String>,
-    blobTable: Map<String, SidecarBlobReference>,
-    blobSource: SidecarBlobSource,
+    request: SidecarPreviewWorkRequest,
     budget: ArchiveMediaPreviewSessionBudget,
+    options: SidecarPreviewCachingOptions = SidecarPreviewCachingOptions(),
 ) {
-    val uncachedKeys = LinkedHashSet<String>()
-    for ((sha, _) in pendingBlobImages) {
+    if (request.pendingBlobImages.isEmpty() || store.isClosed) return
+    val pendingShas = request.pendingBlobImages.keys.toList()
+    val writeBuffer = options.writeBuffer ?: SidecarPreviewWriteBuffer(options.writeBatchSize)
+    val context =
+        SidecarPreviewCachingContext(
+            store = store,
+            request = request,
+            budget = budget,
+            writeBuffer = writeBuffer,
+            options = options,
+        )
+    val workerCount = resolvePreviewWorkerCount(request.blobSource, options.maxConcurrentDownloads, pendingShas.size)
+
+    if (workerCount <= 1) {
+        runSequentialSidecarPreviewLoop(pendingShas, context)
+    } else {
+        runConcurrentSidecarPreviewWorkers(pendingShas, workerCount, context)
+    }
+
+    flushBufferedPreviewBatch(store, writeBuffer.drainAll(), options.onKeysReady)
+    stripUncachedPreviewKeysBestEffort(store, context.uncachedKeys)
+}
+
+private fun resolvePreviewWorkerCount(
+    blobSource: SidecarBlobSource,
+    maxConcurrentDownloads: Int,
+    pendingCount: Int,
+): Int =
+    if (blobSource.supportsConcurrentDownloads) {
+        minOf(maxConcurrentDownloads.coerceAtLeast(1), pendingCount)
+    } else {
+        1
+    }
+
+private suspend fun runSequentialSidecarPreviewLoop(
+    pendingShas: List<String>,
+    context: SidecarPreviewCachingContext,
+) {
+    for (sha in pendingShas) {
         currentCoroutineContext().ensureActive()
-        val cached =
-            tryCacheSidecarBlobPreviewForViewer(
-                store = store,
-                sha256Hex = sha,
-                blobRef = blobTable[sha],
-                blobSource = blobSource,
-                budget = budget,
-            )
-        if (!cached) {
-            uncachedKeys += sha
+        if (context.store.isClosed) break
+        processSingleSidecarPreview(sha, context)
+    }
+}
+
+private suspend fun runConcurrentSidecarPreviewWorkers(
+    pendingShas: List<String>,
+    workerCount: Int,
+    context: SidecarPreviewCachingContext,
+) {
+    val nextIndex = AtomicInteger(0)
+    coroutineScope {
+        repeat(workerCount) {
+            launch(context.options.ioDispatcher) {
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    if (context.store.isClosed) break
+                    val index = nextIndex.getAndIncrement()
+                    if (index >= pendingShas.size) break
+                    processSingleSidecarPreview(pendingShas[index], context)
+                }
+            }
         }
     }
-    if (uncachedKeys.isNotEmpty()) {
+}
+
+private fun stripUncachedPreviewKeysBestEffort(
+    store: EphemeralArchiveViewerStore,
+    uncachedKeys: Set<String>,
+) {
+    if (uncachedKeys.isEmpty() || store.isClosed) return
+    try {
         store.stripUncachedPreviewMediaKeys(uncachedKeys)
+    } catch (_: IllegalStateException) {
+        // Store was closed concurrently while background preview caching was finishing.
+    }
+}
+
+private class SidecarPreviewCachingContext(
+    val store: EphemeralArchiveViewerStore,
+    val request: SidecarPreviewWorkRequest,
+    val budget: ArchiveMediaPreviewSessionBudget,
+    val writeBuffer: SidecarPreviewWriteBuffer,
+    val options: SidecarPreviewCachingOptions,
+) {
+    val uncachedKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+}
+
+private suspend fun processSingleSidecarPreview(
+    sha256Hex: String,
+    context: SidecarPreviewCachingContext,
+) {
+    if (context.budget.isCached(sha256Hex)) {
+        context.options.onKeysReady(listOf(sha256Hex))
+        return
+    }
+    val transcoded =
+        downloadAndTranscodeSidecarBlobPreview(
+            sha256Hex = sha256Hex,
+            blobRef = context.request.blobTable[sha256Hex],
+            blobSource = context.request.blobSource,
+            budget = context.budget,
+        )
+    if (transcoded == null || !context.budget.tryReserve(sha256Hex, transcoded.bytes.size.toLong())) {
+        context.uncachedKeys += sha256Hex
+        context.options.onKeyFailed(sha256Hex)
+        return
+    }
+    val batchToFlush =
+        context.writeBuffer.enqueueAndDrainIfReady(
+            blob =
+                ArchiveMediaBlob(
+                    mediaKey = sha256Hex,
+                    contentType = transcoded.contentType,
+                    previewBytes = transcoded.bytes,
+                ),
+            forceFlush = context.options.hasActiveWaiter(sha256Hex),
+        )
+    if (batchToFlush.isNotEmpty()) {
+        flushBufferedPreviewBatch(context.store, batchToFlush, context.options.onKeysReady)
+    }
+}
+
+internal fun flushBufferedPreviewBatch(
+    store: EphemeralArchiveViewerStore,
+    batch: List<ArchiveMediaBlob>,
+    onKeysReady: (Collection<String>) -> Unit,
+): Boolean {
+    if (batch.isEmpty() || store.isClosed) return false
+    return try {
+        store.putMediaPreviewBlobBatch(batch)
+        onKeysReady(batch.map { it.mediaKey })
+        true
+    } catch (_: IllegalStateException) {
+        false
     }
 }
 
 @Suppress("TooGenericExceptionCaught")
-private suspend fun tryCacheSidecarBlobPreviewForViewer(
-    store: EphemeralArchiveViewerStore,
+private suspend fun downloadAndTranscodeSidecarBlobPreview(
     sha256Hex: String,
     blobRef: SidecarBlobReference?,
     blobSource: SidecarBlobSource,
     budget: ArchiveMediaPreviewSessionBudget,
-): Boolean {
-    if (budget.isCached(sha256Hex)) return true
+): TranscodedArchivePreview? {
     if (blobRef == null || budget.remainingBytes <= 0L) {
         budget.markFailed(sha256Hex)
-        return false
+        return null
     }
     if (blobRef.plaintextSizeBytes > 0L && blobRef.plaintextSizeBytes > budget.config.maxSourceBytesPerImage) {
         budget.markFailed(sha256Hex)
-        return false
+        return null
     }
     return try {
-        if (!blobSource.blobExistsSuspend(blobRef)) {
+        val resolvedBlobId = blobSource.resolveBlobIdSuspend(blobRef)
+        if (resolvedBlobId == null) {
             budget.markFailed(sha256Hex)
-            return false
+            return null
         }
         val originUuid = UUID.fromString(blobRef.originBackupId)
         val boundedOut = BoundedByteArrayOutputStream(budget.config.maxSourceBytesPerImage)
-        blobSource.openBlobInputStreamSuspend(blobRef).use { encryptedIn ->
+        blobSource.openBlobInputStreamSuspend(resolvedBlobId).use { encryptedIn ->
             SidecarBlobCipher.decryptBlob(
                 ciphertextInput = encryptedIn,
                 plaintextOutput = boundedOut,
@@ -390,17 +582,15 @@ private suspend fun tryCacheSidecarBlobPreviewForViewer(
             )
         if (transcoded == null) {
             budget.markFailed(sha256Hex)
-            false
-        } else {
-            budget.tryStore(store, sha256Hex, transcoded)
         }
+        transcoded
     } catch (e: CancellationException) {
         throw e
     } catch (_: OutOfMemoryError) {
         budget.markFailed(sha256Hex)
-        false
+        null
     } catch (_: Exception) {
         budget.markFailed(sha256Hex)
-        false
+        null
     }
 }

@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
+import java.util.Locale
 
 /**
  * [SidecarBlobSource] backed by Google Drive (`blobs/<sha256>.psmsblob`).
@@ -57,7 +58,7 @@ class DriveSidecarBlobSource(
                     .listRemoteBlobs(
                         accessToken = accessToken,
                         scopeMode = scopeMode,
-                    ).mapTo(HashSet()) { it.lowercase() }
+                    ).mapTo(HashSet()) { it.trim().lowercase(Locale.ROOT) }
             indexMutex.withLock {
                 cachedRemoteBlobShas = loaded
                 if (inFlightIndex === deferred) {
@@ -81,12 +82,12 @@ class DriveSidecarBlobSource(
 
     override fun blobExists(sha256Hex: String): Boolean {
         val shas = cachedRemoteBlobShas ?: runBlocking { ensureRemoteBlobShas() }
-        return sha256Hex.lowercase() in shas
+        return sha256Hex.trim().lowercase(Locale.ROOT) in shas
     }
 
     override suspend fun blobExistsSuspend(sha256Hex: String): Boolean {
         val shas = ensureRemoteBlobShas()
-        return sha256Hex.lowercase() in shas
+        return sha256Hex.trim().lowercase(Locale.ROOT) in shas
     }
 
     override fun openBlobInputStream(sha256Hex: String): InputStream =

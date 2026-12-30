@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.viewer
 import android.content.Context
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.SupportSQLiteStatement
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
@@ -21,6 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -508,7 +510,106 @@ class EphemeralArchiveViewerStoreTest {
         val residualFiles = cacheRoot.walkTopDown().filter { it.isFile }.toList()
         assertTrue("Expected zero residual files in cacheRoot, found: $residualFiles", residualFiles.isEmpty())
     }
+
+    @Test
+    fun putMediaPreviewBlobBatch_reusesCompiledStatementInSingleTransaction_andStripAvoidsTableRewrite() {
+        val cacheRoot = tempFolder.newFolder("viewer_batched_media_cache")
+        val mediaInsertCompileCount = AtomicInteger(0)
+        val messageUpdateCompileCount = AtomicInteger(0)
+        val transactionCount = AtomicInteger(0)
+        val recordingFactory =
+            createRecordingMediaFactoryProvider(mediaInsertCompileCount, messageUpdateCompileCount, transactionCount)
+
+        EphemeralArchiveViewerStore.open(context, cacheRoot, recordingFactory).use { store ->
+            store.insertMessageBatch(listOf(sampleBatchPhotoMessageRow(count = 6)))
+            mediaInsertCompileCount.set(0)
+            messageUpdateCompileCount.set(0)
+            transactionCount.set(0)
+
+            val batch =
+                (0 until 5).map { idx ->
+                    ArchiveMediaBlob("batch-key-$idx", "image/jpeg", byteArrayOf(idx.toByte(), 1, 2, 3))
+                }
+            store.putMediaPreviewBlobBatch(batch)
+
+            assertEquals("Expected single compiled INSERT for entire batch", 1, mediaInsertCompileCount.get())
+            assertEquals("Expected single transaction for entire batch", 1, transactionCount.get())
+            for (idx in 0 until 5) {
+                assertTrue(byteArrayOf(idx.toByte(), 1, 2, 3).contentEquals(store.getMediaPreviewBlob("batch-key-$idx")?.previewBytes))
+            }
+
+            store.stripUncachedPreviewMediaKeys(setOf("batch-key-5"))
+            assertEquals("stripUncachedPreviewMediaKeys must not rewrite viewer_messages", 0, messageUpdateCompileCount.get())
+
+            val attachmentsAfterStrip = store.getMessagesPage("+15551234567", includeProtected = false).items[0].attachments
+            assertEquals("batch-key-0", attachmentsAfterStrip[0].previewMediaKey)
+            assertEquals(null, attachmentsAfterStrip[5].previewMediaKey)
+
+            store.putMediaPreviewBlobBatch(listOf(ArchiveMediaBlob("batch-key-5", "image/jpeg", byteArrayOf(5, 6, 7))))
+            val pageAfterPopulate = store.getMessagesPage("+15551234567", includeProtected = false)
+            assertEquals("batch-key-5", pageAfterPopulate.items[0].attachments[5].previewMediaKey)
+        }
+    }
+
+    private fun sampleBatchPhotoMessageRow(count: Int): ArchiveMessageInsertRow =
+        ArchiveMessageInsertRow(
+            conversationKey = "+15551234567",
+            senderLabel = "Alice",
+            senderAddress = "+15551234567",
+            timestampEpochMs = 1_000L,
+            isIncoming = true,
+            protocol = ArchiveMessageProtocol.MMS,
+            body = "Batch photos",
+            attachments =
+                (0 until count).map { idx ->
+                    ArchiveAttachmentMetadata(
+                        contentType = "image/jpeg",
+                        fileName = "photo_$idx.jpg",
+                        byteSize = 1_024L,
+                        previewMediaKey = "batch-key-$idx",
+                    )
+                },
+        )
 }
+
+private fun createRecordingMediaFactoryProvider(
+    mediaInsertCompileCount: AtomicInteger,
+    messageUpdateCompileCount: AtomicInteger,
+    transactionCount: AtomicInteger,
+): ArchiveViewerOpenHelperFactoryProvider =
+    ArchiveViewerOpenHelperFactoryProvider {
+        val delegateFactory = FrameworkSQLiteOpenHelperFactory()
+        SupportSQLiteOpenHelper.Factory { config ->
+            val delegateHelper = delegateFactory.create(config)
+            object : SupportSQLiteOpenHelper by delegateHelper {
+                override val writableDatabase: SupportSQLiteDatabase
+                    get() {
+                        val db = delegateHelper.writableDatabase
+                        return object : SupportSQLiteDatabase by db {
+                            override fun beginTransaction() {
+                                transactionCount.incrementAndGet()
+                                db.beginTransaction()
+                            }
+
+                            override fun beginTransactionNonExclusive() {
+                                transactionCount.incrementAndGet()
+                                db.beginTransactionNonExclusive()
+                            }
+
+                            override fun compileStatement(sql: String): SupportSQLiteStatement {
+                                if (sql.contains("INSERT OR REPLACE INTO archive_media_blobs", ignoreCase = true)) {
+                                    mediaInsertCompileCount.incrementAndGet()
+                                }
+                                if (sql.contains("UPDATE viewer_messages", ignoreCase = true)) {
+                                    messageUpdateCompileCount.incrementAndGet()
+                                }
+                                return db.compileStatement(sql)
+                            }
+                        }
+                    }
+            }
+        }
+    }
 
 private fun createGatedStoreFactoryProvider(
     gateArmed: AtomicBoolean,
