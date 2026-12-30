@@ -696,6 +696,10 @@ internal class ConversationPinnedMessagesController(
         private set
 
     private var currentState: ConversationMoveUiState? = null
+    private var hasSyncedEffectivePins: Boolean = false
+    private var lastSyncedRawPins: List<PinnedConversationMessageUiModel>? = null
+    private var lastSyncedMessages: List<EvaluatedSmsMessage>? = null
+    private var lastSyncedHasMoreOlderMessages: Boolean = false
     var effectivePinnedMessages: List<PinnedConversationMessageUiModel> = emptyList()
         private set
     var effectiveActivePinnedIndex: Int = 0
@@ -716,16 +720,34 @@ internal class ConversationPinnedMessagesController(
             } else {
                 state.pinnedMessages.ifEmpty { localPinnedMessages }
             }
-        effectivePinnedMessages =
-            rawPins.filter { pin ->
-                state.messages.any { it.sms.messageId == pin.messageId } ||
-                    (state.hasMoreOlderMessages && state.messages.isNotEmpty() && pin.isVerifiedProviderBacked)
+        val messages = state.messages
+        val hasMoreOlderMessages = state.hasMoreOlderMessages
+        val needsPinRecompute =
+            !hasSyncedEffectivePins ||
+                rawPins !== lastSyncedRawPins ||
+                messages !== lastSyncedMessages ||
+                hasMoreOlderMessages != lastSyncedHasMoreOlderMessages
+        if (needsPinRecompute) {
+            hasSyncedEffectivePins = true
+            lastSyncedRawPins = rawPins
+            lastSyncedMessages = messages
+            lastSyncedHasMoreOlderMessages = hasMoreOlderMessages
+            effectivePinnedMessages =
+                filterEffectivePinnedMessages(
+                    rawPins = rawPins,
+                    messages = messages,
+                    hasMoreOlderMessages = hasMoreOlderMessages,
+                )
+            val pinIdsChanged =
+                effectivePinnedMessages.size != lastSyncedPinIds.size ||
+                    effectivePinnedMessages.indices.any { index ->
+                        effectivePinnedMessages[index].messageId != lastSyncedPinIds[index]
+                    }
+            if (pinIdsChanged) {
+                lastSyncedPinIds = effectivePinnedMessages.map { it.messageId }
+                localHasJumpedToActivePin = false
+                localLastJumpedPinnedMessageId = null
             }
-        val nextPinIds = effectivePinnedMessages.map { it.messageId }
-        if (nextPinIds != lastSyncedPinIds) {
-            lastSyncedPinIds = nextPinIds
-            localHasJumpedToActivePin = false
-            localLastJumpedPinnedMessageId = null
         }
         effectiveActivePinnedIndex =
             if (effectivePinnedMessages.isEmpty()) {
@@ -900,6 +922,27 @@ internal class ConversationPinnedMessagesController(
         localLastJumpedPinnedMessageId = null
         reportActionFeedback(strings.unpinnedFeedback)
     }
+
+    private fun filterEffectivePinnedMessages(
+        rawPins: List<PinnedConversationMessageUiModel>,
+        messages: List<EvaluatedSmsMessage>,
+        hasMoreOlderMessages: Boolean,
+    ): List<PinnedConversationMessageUiModel> {
+        if (rawPins.isEmpty() || messages.isEmpty()) return emptyList()
+        var loadedMessageIds: HashSet<String>? = null
+        return rawPins.filter { pin ->
+            if (hasMoreOlderMessages && pin.isVerifiedProviderBacked) {
+                true
+            } else {
+                val ids =
+                    loadedMessageIds
+                        ?: messages.mapTo(HashSet(messages.size)) { it.sms.messageId }.also {
+                            loadedMessageIds = it
+                        }
+                pin.messageId in ids
+            }
+        }
+    }
 }
 
 @Composable
@@ -910,14 +953,19 @@ internal fun rememberConversationPinnedMessagesController(
     onLocalJumpToMessage: (String) -> Unit,
     snackbarHostState: SnackbarHostState? = null,
 ): ConversationPinnedMessagesController {
+    val attachmentFallback = stringResource(R.string.inbox_pinned_attachment_fallback)
+    val pinnedFeedback = stringResource(R.string.inbox_feedback_message_pinned)
+    val unpinnedFeedback = stringResource(R.string.inbox_feedback_message_unpinned)
     val strings =
-        ConversationPinnedMessagesStrings(
-            attachmentFallback = stringResource(R.string.inbox_pinned_attachment_fallback),
-            pinnedFeedback = stringResource(R.string.inbox_feedback_message_pinned),
-            unpinnedFeedback = stringResource(R.string.inbox_feedback_message_unpinned),
-        )
+        remember(attachmentFallback, pinnedFeedback, unpinnedFeedback) {
+            ConversationPinnedMessagesStrings(
+                attachmentFallback = attachmentFallback,
+                pinnedFeedback = pinnedFeedback,
+                unpinnedFeedback = unpinnedFeedback,
+            )
+        }
     val controller =
-        remember(state.threadHeader.rawSender) {
+        remember(state.threadId, state.threadHeader.rawSender) {
             ConversationPinnedMessagesController(
                 strings = strings,
                 onDismissSheet = onDismissSheet,
