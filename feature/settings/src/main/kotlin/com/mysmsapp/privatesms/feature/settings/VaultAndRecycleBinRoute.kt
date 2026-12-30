@@ -36,6 +36,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.VaultContactValidationError
@@ -139,6 +141,7 @@ fun VaultAndRecycleBinStatefulRoute(
     attachmentPreparer: MmsAttachmentPreparer = remember { MmsAttachmentPreparer() },
     preRegisteredContactsStore: VaultPreRegisteredContactsStore? = null,
     contactsResolver: ContactsResolver? = null,
+    appMetadataDao: AppMetadataDao? = null,
 ) {
     val context = LocalContext.current
     val hostActivity = LocalActivity.current
@@ -444,6 +447,7 @@ fun VaultAndRecycleBinStatefulRoute(
         privateContactRestoredStatusMsg = privateContactRestoredStatusMsg,
         privateContactSaveFailedMsg = privateContactSaveFailedMsg,
         privateContactRemoveFailedMsg = privateContactRemoveFailedMsg,
+        appMetadataDao = appMetadataDao,
         modifier = modifier,
     )
 
@@ -778,6 +782,7 @@ private fun VaultDestinationContent(
     privateContactRestoredStatusMsg: String = "",
     privateContactSaveFailedMsg: String = "",
     privateContactRemoveFailedMsg: String = "",
+    appMetadataDao: AppMetadataDao? = null,
     modifier: Modifier = Modifier,
 ) {
     var vaultSearchQuery by remember { mutableStateOf("") }
@@ -939,6 +944,27 @@ private fun VaultDestinationContent(
                     ?.collectAsStateWithLifecycle()
                     ?.value
                     ?: emptySet()
+            val composerPrefs =
+                rememberVaultComposerPreferences(
+                    appMetadataDao = appMetadataDao,
+                    activeSims = activeSims,
+                    isVaultUnlocked = authUi.isVaultUnlocked,
+                )
+            val onLoadThreadSignatureOverride: (suspend (PrivateVaultThreadSummary) -> ConversationSignatureOverride)? =
+                composerPrefs.appMetadataDao?.let { metadataDao ->
+                    { thread ->
+                        if (!authSessionManager.isUnlocked.value) {
+                            ConversationSignatureOverride.Inherit
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                loadVaultThreadSignatureOverrideSuspend(
+                                    appMetadataDao = metadataDao,
+                                    thread = thread,
+                                )
+                            }
+                        }
+                    }
+                }
             val onLoadReaderContent: suspend (MessageMetaRecord) -> VaultArchivedMessageContent? =
                 remember(dao, authSessionManager, feedback, strings) {
                     { item ->
@@ -1235,6 +1261,9 @@ private fun VaultDestinationContent(
                 activeSims = activeSims,
                 defaultSmsSubId = defaultSmsSubId,
                 enterKeySendsMessage = enterKeySendsMessage,
+                simpleCharactersEnabled = composerPrefs.simpleCharactersEnabled,
+                signatureSettings = composerPrefs.signatureSettings,
+                onLoadThreadSignatureOverride = onLoadThreadSignatureOverride,
                 onObserveThreadSmsEnvelopes = onObserveThreadSmsEnvelopes,
                 onObserveThreadMmsPdus = onObserveThreadMmsPdus,
                 attachmentUriLoader = attachmentUriLoader,
@@ -1263,9 +1292,9 @@ private fun VaultDestinationContent(
                             }.getOrNull()
                         }
                     },
-                onSendVaultReply =
+                onSendVaultReplyWithSignatureOption =
                     outboundSmsCustodyHandler?.let { handler ->
-                        { thread, body, subId ->
+                        { thread, body, subId, includeSignature ->
                             authSessionManager.onVaultUserInteraction()
                             val replyAddress = thread.replyAddress?.trim()
                             if (!authSessionManager.isUnlocked.value) {
@@ -1295,6 +1324,7 @@ private fun VaultDestinationContent(
                                             body = body,
                                             subId = subId,
                                             timestampEpochMs = clockMillis(),
+                                            includeSignature = includeSignature,
                                         )
                                     }
                                 }.getOrElse { error ->

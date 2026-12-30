@@ -72,6 +72,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
+import com.mysmsapp.privatesms.core.common.SignatureSettings
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
@@ -436,6 +439,10 @@ fun PrivateVaultManagementScreen(
     onRegisterPrivateContact: (suspend (String, String?) -> VaultPreRegisteredContactSaveResult)? = null,
     onRemovePrivateContact: ((String) -> Unit)? = null,
     contactsResolver: ContactsResolver? = null,
+    simpleCharactersEnabled: Boolean = false,
+    signatureSettings: SignatureSettings = SignatureSettings(),
+    onLoadThreadSignatureOverride: (suspend (PrivateVaultThreadSummary) -> ConversationSignatureOverride)? = null,
+    onSendVaultReplyWithSignatureOption: (suspend (PrivateVaultThreadSummary, String, Int, Boolean) -> OutboundSmsResult)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -505,6 +512,8 @@ fun PrivateVaultManagementScreen(
     val latestOpenExportOutputStream by rememberUpdatedState(openExportOutputStream)
     val latestOnShowTransientMessage by rememberUpdatedState(onShowTransientMessage)
     val latestOnSendVaultReply by rememberUpdatedState(onSendVaultReply)
+    val latestOnSendVaultReplyWithSignatureOption by rememberUpdatedState(onSendVaultReplyWithSignatureOption)
+    val latestOnLoadThreadSignatureOverride by rememberUpdatedState(onLoadThreadSignatureOverride)
     val latestOnSendVaultMmsReply by rememberUpdatedState(onSendVaultMmsReply)
     val latestOnRetryVaultReply by rememberUpdatedState(onRetryVaultReply)
     val latestIsDefaultSmsApp by rememberUpdatedState(isDefaultSmsApp)
@@ -779,6 +788,10 @@ fun PrivateVaultManagementScreen(
             var attachmentErrorMessage by remember { mutableStateOf<String?>(null) }
             var isSendingReply by remember { mutableStateOf(false) }
             var selectionClearNonce by remember { mutableIntStateOf(0) }
+            var isSignatureHiddenForSession by remember { mutableStateOf(false) }
+            var conversationSignatureOverride by remember {
+                mutableStateOf<ConversationSignatureOverride>(ConversationSignatureOverride.Inherit)
+            }
             var pendingExportJob by remember {
                 mutableStateOf<PendingVaultConversationExport?>(null)
             }
@@ -787,8 +800,48 @@ fun PrivateVaultManagementScreen(
             LaunchedEffect(isRealUnlocked) {
                 if (!isRealUnlocked) {
                     pendingExportJob = null
+                    isSignatureHiddenForSession = false
+                    conversationSignatureOverride = ConversationSignatureOverride.Inherit
                 }
             }
+            LaunchedEffect(
+                activeThread.threadKey,
+                activeThread.threadId,
+                activeThread.replyAddress,
+                isRealUnlocked,
+                onLoadThreadSignatureOverride != null,
+            ) {
+                conversationSignatureOverride =
+                    if (!isRealUnlocked) {
+                        ConversationSignatureOverride.Inherit
+                    } else {
+                        latestOnLoadThreadSignatureOverride?.invoke(activeThread)
+                            ?: ConversationSignatureOverride.Inherit
+                    }
+            }
+            val effectiveSelectedSubId =
+                if (selectedSimSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
+                    activeSims.any { it.subscriptionId == selectedSimSubId }
+                ) {
+                    selectedSimSubId
+                } else {
+                    activeSims.firstOrNull { it.isDefaultSms }?.subscriptionId
+                        ?: activeSims.firstOrNull()?.subscriptionId
+                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                }
+            val configuredSignature =
+                remember(signatureSettings, effectiveSelectedSubId, conversationSignatureOverride) {
+                    SmsSignatureResolver.resolveActiveSignature(
+                        isSignatureEnabled = signatureSettings.isEnabled,
+                        globalSignature = signatureSettings.globalSignature,
+                        perSimSignatures = signatureSettings.perSimSignatures,
+                        selectedSubscriptionId = effectiveSelectedSubId,
+                        conversationOverride = conversationSignatureOverride,
+                        isSignatureHiddenForSession = false,
+                    )
+                }
+            val latestConfiguredSignature by rememberUpdatedState(configuredSignature)
+            val latestIsSignatureHiddenForSession by rememberUpdatedState(isSignatureHiddenForSession)
             val exportDocumentLauncher =
                 rememberLauncherForActivityResult(
                     contract = CreateVaultExportDocumentContract(),
@@ -948,16 +1001,27 @@ fun PrivateVaultManagementScreen(
                     carrierConfigResolver,
                     attachmentUriLoader,
                     attachmentPreparer,
+                    configuredSignature,
+                    isSignatureHiddenForSession,
+                    simpleCharactersEnabled,
                 ) {
                     if (pendingAttachments.isEmpty()) {
                         value = null
                     } else {
                         snapshotFlow { composerDraftState.value }.collectLatest { currentDraft ->
+                            val effectiveDraft =
+                                computeVaultEffectiveDraft(
+                                    draftText = currentDraft,
+                                    activeSignature = configuredSignature,
+                                    isSignatureHiddenForSession = isSignatureHiddenForSession,
+                                    simpleCharactersEnabled = simpleCharactersEnabled,
+                                    isMms = true,
+                                )
                             value =
                                 withContext(Dispatchers.IO) {
                                     estimateDraftMmsBudget(
                                         attachments = pendingAttachments,
-                                        textBody = currentDraft,
+                                        textBody = effectiveDraft,
                                         subscriptionId = selectedSimSubId,
                                         carrierConfigResolver = carrierConfigResolver,
                                         attachmentUriLoader = attachmentUriLoader,
@@ -1348,12 +1412,23 @@ fun PrivateVaultManagementScreen(
                                     }
                                 }
                             } else {
+                                val signatureAwareSender = latestOnSendVaultReplyWithSignatureOption
                                 val sender = latestOnSendVaultReply
-                                if (sender == null) {
+                                if (signatureAwareSender == null && sender == null) {
                                     latestOnShowTransientMessage?.invoke(latestReplyUnavailableMsg)
                                 } else {
                                     isSendingReply = true
                                     val chosenSubId = selectedSimSubId
+                                    val includeSignature = !latestIsSignatureHiddenForSession
+                                    val fallbackPayload =
+                                        if (includeSignature) {
+                                            SmsSignatureResolver.applySignatureToBody(
+                                                body = trimmed,
+                                                activeSignature = latestConfiguredSignature,
+                                            )
+                                        } else {
+                                            trimmed
+                                        }
                                     scope.launch {
                                         try {
                                             executeVaultOutboundSend(
@@ -1364,7 +1439,16 @@ fun PrivateVaultManagementScreen(
                                                     }
                                                 },
                                             ) {
-                                                sender(currentThread, trimmed, chosenSubId)
+                                                if (signatureAwareSender != null) {
+                                                    signatureAwareSender(
+                                                        currentThread,
+                                                        trimmed,
+                                                        chosenSubId,
+                                                        includeSignature,
+                                                    )
+                                                } else {
+                                                    sender!!.invoke(currentThread, fallbackPayload, chosenSubId)
+                                                }
                                             }
                                         } finally {
                                             isSendingReply = false
@@ -1470,6 +1554,10 @@ fun PrivateVaultManagementScreen(
                 isSending = isSendingReply,
                 retryingMessageIds = retryingMessageIds,
                 enterKeySendsMessage = enterKeySendsMessage,
+                simpleCharactersEnabled = simpleCharactersEnabled,
+                activeSignature = configuredSignature,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
+                onToggleSignatureHiddenForSession = { hidden -> isSignatureHiddenForSession = hidden },
                 pendingAttachments = pendingAttachments,
                 mmsBudget = mmsBudget,
                 attachmentErrorMessage = attachmentErrorMessage,

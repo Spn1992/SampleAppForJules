@@ -1421,6 +1421,11 @@
     <string name="private_vault_composer_mms_budget_format">MMS size: %1$s / %2$s</string>
     <string name="private_vault_composer_mms_budget_over_limit_format">MMS exceeds carrier limit (%1$s / %2$s)</string>
     <string name="private_vault_composer_picker_unavailable">No compatible file picker is available on this device.</string>
+    <string name="private_vault_composer_signature_preview_format">Signature: %1$s</string>
+    <string name="private_vault_composer_signature_hide_cta">Hide</string>
+    <string name="private_vault_composer_signature_hidden_label">Signature hidden for this session</string>
+    <string name="private_vault_composer_signature_show_cta">Show</string>
+    <string name="private_vault_composer_signature_show_cd">Show SMS signature for this session</string>
     <string name="private_vault_reply_send_failed">Could not send reply. Tap Retry in this conversation to try again.</string>
     <string name="private_vault_reply_unavailable">Sending replies is unavailable right now.</string>
     <string name="private_vault_new_chat_cta">New private chat</string>
