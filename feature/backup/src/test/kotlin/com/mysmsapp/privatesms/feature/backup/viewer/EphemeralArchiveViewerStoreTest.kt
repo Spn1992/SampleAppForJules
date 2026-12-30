@@ -424,6 +424,90 @@ class EphemeralArchiveViewerStoreTest {
         assertFalse("WAL sidecar must be deleted on deferred close", walFile.exists())
         assertTrue("In-memory key must be zeroized on deferred close", store.isKeyZeroizedForTesting())
     }
+
+    @Test
+    fun mediaPreviewBlobs_putGetOverwriteAndStripUncachedKeys_behavesCorrectly() {
+        val cacheRoot = tempFolder.newFolder("viewer_media_blobs_cache")
+        EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider).use { store ->
+            val blobA = byteArrayOf(1, 2, 3, 4)
+            val blobAUpdated = byteArrayOf(9, 8, 7)
+            store.putMediaPreviewBlob(
+                mediaKey = "blob-a",
+                contentType = "image/jpeg",
+                previewBytes = blobA,
+            )
+            val loaded = store.getMediaPreviewBlob("blob-a")
+            assertEquals("blob-a", loaded?.mediaKey)
+            assertEquals("image/jpeg", loaded?.contentType)
+            assertTrue(blobA.contentEquals(loaded?.previewBytes))
+            assertEquals(null, store.getMediaPreviewBlob("missing-key"))
+
+            // Overwrite existing key
+            store.putMediaPreviewBlob(
+                mediaKey = "blob-a",
+                contentType = "image/jpeg",
+                previewBytes = blobAUpdated,
+            )
+            assertTrue(blobAUpdated.contentEquals(store.getMediaPreviewBlob("blob-a")?.previewBytes))
+
+            // Insert message referencing both a cached key and an uncached key
+            store.insertMessageBatch(
+                listOf(
+                    ArchiveMessageInsertRow(
+                        conversationKey = "+15551234567",
+                        senderLabel = "Alice",
+                        senderAddress = "+15551234567",
+                        timestampEpochMs = 1_000L,
+                        isIncoming = true,
+                        protocol = ArchiveMessageProtocol.MMS,
+                        body = "Two photos",
+                        attachments =
+                            listOf(
+                                ArchiveAttachmentMetadata(
+                                    contentType = "image/jpeg",
+                                    fileName = "cached.jpg",
+                                    byteSize = 1024L,
+                                    previewMediaKey = "blob-a",
+                                ),
+                                ArchiveAttachmentMetadata(
+                                    contentType = "image/png",
+                                    fileName = "missing.png",
+                                    byteSize = 2048L,
+                                    previewMediaKey = "blob-missing",
+                                ),
+                            ),
+                    ),
+                ),
+            )
+
+            store.stripUncachedPreviewMediaKeys(setOf("blob-missing"))
+            val page = store.getMessagesPage("+15551234567", includeProtected = false)
+            assertEquals(1, page.items.size)
+            val attachments = page.items[0].attachments
+            assertEquals(2, attachments.size)
+            assertEquals("blob-a", attachments[0].previewMediaKey)
+            assertEquals(null, attachments[1].previewMediaKey)
+        }
+    }
+
+    @Test
+    fun close_withMediaPreviewBlobs_deletesDatabaseAndLeavesZeroResidualMediaFiles() {
+        val cacheRoot = tempFolder.newFolder("viewer_media_cleanup_cache")
+        val store = EphemeralArchiveViewerStore.open(context, cacheRoot, testFactoryProvider)
+        store.putMediaPreviewBlob(
+            mediaKey = "xml-0",
+            contentType = "image/jpeg",
+            previewBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()),
+        )
+        assertTrue(store.dbFile.exists())
+
+        store.close()
+
+        assertFalse("Main DB file must be deleted on close", store.dbFile.exists())
+        assertTrue("In-memory key must be zeroized on close", store.isKeyZeroizedForTesting())
+        val residualFiles = cacheRoot.walkTopDown().filter { it.isFile }.toList()
+        assertTrue("Expected zero residual files in cacheRoot, found: $residualFiles", residualFiles.isEmpty())
+    }
 }
 
 private fun createGatedStoreFactoryProvider(

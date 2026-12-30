@@ -1,14 +1,18 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +48,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.longClickOnlyAction
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMediaPreviewTranscoder
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageProtocol
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
@@ -63,6 +69,8 @@ internal fun ArchiveViewerMessageBubble(
     locale: Locale,
     highlightTerms: List<String>,
     onCopyMessage: ((String) -> Unit)? = null,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
+    onOpenPhotoLightbox: ((List<ArchiveAttachmentMetadata>, Int) -> Unit)? = null,
 ) {
     val isIncoming = message.isIncoming
     val bubbleColor = if (isIncoming) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primaryContainer
@@ -121,6 +129,8 @@ internal fun ArchiveViewerMessageBubble(
                     metaColor = metaColor,
                     highlightBg = highlightBg,
                     highlightFg = highlightFg,
+                    onLoadAttachmentPreview = onLoadAttachmentPreview,
+                    onOpenPhotoLightbox = onOpenPhotoLightbox,
                 )
                 ArchiveViewerMessageMetadataRow(
                     message = message,
@@ -142,6 +152,8 @@ private fun ArchiveViewerMessageBodyContent(
     metaColor: Color,
     highlightBg: Color,
     highlightFg: Color,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
+    onOpenPhotoLightbox: ((List<ArchiveAttachmentMetadata>, Int) -> Unit)? = null,
 ) {
     if (message.isIncoming && message.senderLabel.isNotBlank()) {
         Text(
@@ -179,27 +191,67 @@ private fun ArchiveViewerMessageBodyContent(
         )
     }
     if (message.attachments.isNotEmpty()) {
-        val extended = LocalPrivateSmsExtendedColors.current
-        val chipContainerColor =
-            if (message.isIncoming) {
-                MaterialTheme.colorScheme.surfaceContainerLowest
-            } else {
-                extended.outboundAttachment.container
+        ArchiveViewerAttachmentList(
+            attachments = message.attachments,
+            isIncoming = message.isIncoming,
+            locale = locale,
+            onLoadAttachmentPreview = onLoadAttachmentPreview,
+            onOpenPhotoLightbox = onOpenPhotoLightbox,
+        )
+    }
+}
+
+@Composable
+private fun ArchiveViewerAttachmentList(
+    attachments: List<ArchiveAttachmentMetadata>,
+    isIncoming: Boolean,
+    locale: Locale,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)?,
+    onOpenPhotoLightbox: ((List<ArchiveAttachmentMetadata>, Int) -> Unit)?,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    val chipContainerColor =
+        if (isIncoming) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        } else {
+            extended.outboundAttachment.container
+        }
+    val chipContentColor =
+        if (isIncoming) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            extended.outboundAttachment.content
+        }
+    val chipBorderColor = if (isIncoming) null else extended.outboundAttachmentBorder
+    val previewablePhotos =
+        remember(attachments) {
+            attachments.filter { attachment ->
+                !attachment.previewMediaKey.isNullOrBlank() &&
+                    ArchiveMediaPreviewTranscoder.isSupportedPreviewImageMimeType(attachment.contentType)
             }
-        val chipContentColor =
-            if (message.isIncoming) {
-                MaterialTheme.colorScheme.onSurface
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        attachments.forEach { attachment ->
+            val mediaKey = attachment.previewMediaKey?.takeIf { it.isNotBlank() }
+            val isPreviewableImage =
+                mediaKey != null &&
+                    onLoadAttachmentPreview != null &&
+                    ArchiveMediaPreviewTranscoder.isSupportedPreviewImageMimeType(attachment.contentType)
+            if (isPreviewableImage) {
+                val photoIndex = previewablePhotos.indexOfFirst { it.previewMediaKey == mediaKey }.coerceAtLeast(0)
+                ArchiveAttachmentImageThumbnailCard(
+                    attachment = attachment,
+                    mediaKey = mediaKey,
+                    locale = locale,
+                    containerColor = chipContainerColor,
+                    contentColor = chipContentColor,
+                    borderColor = chipBorderColor,
+                    onLoadPreview = onLoadAttachmentPreview,
+                    onClick = {
+                        onOpenPhotoLightbox?.invoke(previewablePhotos, photoIndex)
+                    },
+                )
             } else {
-                extended.outboundAttachment.content
-            }
-        val chipBorderColor =
-            if (message.isIncoming) {
-                null
-            } else {
-                extended.outboundAttachmentBorder
-            }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            message.attachments.forEach { attachment ->
                 ArchiveAttachmentMetadataChip(
                     attachment = attachment,
                     locale = locale,
@@ -314,6 +366,53 @@ internal fun ArchiveScopeBadge(scope: ArchiveMessageScope) {
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+internal fun ArchiveViewerThreadMessageList(
+    state: BackupArchiveViewerUiState,
+    locale: Locale,
+    highlightTerms: List<String>,
+    prefetchThreshold: Int,
+    onLoadMoreMessages: () -> Unit,
+    onCopyMessage: (String) -> Unit,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)?,
+    onOpenPhotoLightbox: (List<ArchiveAttachmentMetadata>, Int) -> Unit,
+    loadingFooterContent: @Composable () -> Unit,
+) {
+    LazyColumn(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        backupArchiveThreadMessageItems(
+            threadMessages = state.threadMessages,
+            isLoadingMore = state.isLoadingMoreMessages,
+            messageContent = { index, message ->
+                if (state.hasMoreThreadMessages &&
+                    !state.isLoadingMoreMessages &&
+                    index >= state.threadMessages.size - prefetchThreshold
+                ) {
+                    LaunchedEffect(state.threadMessages.size) {
+                        onLoadMoreMessages()
+                    }
+                }
+                ArchiveViewerMessageBubble(
+                    message = message,
+                    locale = locale,
+                    highlightTerms = highlightTerms,
+                    onCopyMessage = onCopyMessage,
+                    onLoadAttachmentPreview = onLoadAttachmentPreview,
+                    onOpenPhotoLightbox = onOpenPhotoLightbox,
+                )
+            },
+            loadingFooterContent = { loadingFooterContent() },
+        )
     }
 }
 

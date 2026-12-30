@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.ui
 import android.content.Context
 import android.content.res.Resources
 import android.database.sqlite.SQLiteException
+import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -3863,6 +3864,11 @@ class BackupSettingsViewModel
                     pendingRestorePreview = handoffPreview,
                 )
             }
+        }
+
+        suspend fun loadArchiveViewerPreviewBitmap(mediaKey: String): Bitmap? {
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return null
+            return session.previewCache.loadPreviewBitmap(mediaKey)
         }
 
         fun onCloseArchiveViewer() {

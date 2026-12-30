@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,8 +36,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,6 +73,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
@@ -103,6 +108,7 @@ object BackupArchiveViewerTestTags {
     const val THREAD_LOADING_FOOTER = "archive_viewer_thread_loading_footer"
     const val MESSAGE_LIST = "archive_viewer_message_list"
     const val THREAD_SNACKBAR_HOST = "archive_viewer_thread_snackbar_host"
+    const val PHOTO_LIGHTBOX_PREFIX = "archive_viewer_photo_lightbox"
 }
 
 private const val PAGE_PREFETCH_THRESHOLD = 8
@@ -122,6 +128,7 @@ internal fun BackupArchiveViewerScreen(
     onRetry: () -> Unit = {},
     onCloseViewer: () -> Unit = {},
     onCopyMessageText: ((String) -> Boolean)? = null,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     // Always enforce FLAG_SECURE on all archive viewer screens so archived messages and OTPs
@@ -148,6 +155,7 @@ internal fun BackupArchiveViewerScreen(
                     onLoadMoreMessages = onLoadMoreMessages,
                     onRestoreConversation = onRestoreConversation,
                     onCopyMessageText = onCopyMessageText,
+                    onLoadAttachmentPreview = onLoadAttachmentPreview,
                 )
             else ->
                 ArchiveViewerConversationListContent(
@@ -694,6 +702,7 @@ private fun ArchiveViewerThreadReaderContent(
     onLoadMoreMessages: () -> Unit,
     onRestoreConversation: (String) -> Unit,
     onCopyMessageText: ((String) -> Boolean)? = null,
+    onLoadAttachmentPreview: (suspend (String) -> Bitmap?)? = null,
 ) {
     val conversationKey = state.selectedConversationKey ?: return
     val locale = LocalLocale.current.platformLocale
@@ -704,6 +713,7 @@ private fun ArchiveViewerThreadReaderContent(
     val copyFailedSnackbarMessage = stringResource(R.string.backup_viewer_message_copy_failed_snackbar)
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    var lightboxState by remember(conversationKey) { mutableStateOf<Pair<List<ArchiveAttachmentMetadata>, Int>?>(null) }
     val copyMessageText: (String) -> Boolean =
         onCopyMessageText ?: { text ->
             copySensitiveTextToClipboard(
@@ -794,41 +804,26 @@ private fun ArchiveViewerThreadReaderContent(
                     )
                 }
                 else -> {
-                    LazyColumn(
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .testTag(BackupArchiveViewerTestTags.MESSAGE_LIST),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        backupArchiveThreadMessageItems(
-                            threadMessages = state.threadMessages,
-                            isLoadingMore = state.isLoadingMoreMessages,
-                            messageContent = { index, message ->
-                                if (state.hasMoreThreadMessages &&
-                                    !state.isLoadingMoreMessages &&
-                                    index >= state.threadMessages.size - PAGE_PREFETCH_THRESHOLD
-                                ) {
-                                    LaunchedEffect(state.threadMessages.size) {
-                                        onLoadMoreMessages()
-                                    }
-                                }
-                                ArchiveViewerMessageBubble(
-                                    message = message,
-                                    locale = locale,
-                                    highlightTerms = highlightTerms,
-                                    onCopyMessage = handleCopyMessage,
-                                )
-                            },
-                            loadingFooterContent = {
-                                ArchiveViewerPaginationFooter(
-                                    contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
-                                    testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
-                                )
-                            },
-                        )
-                    }
+                    ArchiveViewerThreadMessageList(
+                        state = state,
+                        locale = locale,
+                        highlightTerms = highlightTerms,
+                        prefetchThreshold = PAGE_PREFETCH_THRESHOLD,
+                        onLoadMoreMessages = onLoadMoreMessages,
+                        onCopyMessage = handleCopyMessage,
+                        onLoadAttachmentPreview = onLoadAttachmentPreview,
+                        onOpenPhotoLightbox = { photos, index ->
+                            if (onLoadAttachmentPreview != null && photos.isNotEmpty()) {
+                                lightboxState = photos to index
+                            }
+                        },
+                        loadingFooterContent = {
+                            ArchiveViewerPaginationFooter(
+                                contentDescription = stringResource(R.string.backup_viewer_loading_more_messages_cd),
+                                testTag = BackupArchiveViewerTestTags.THREAD_LOADING_FOOTER,
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -839,6 +834,16 @@ private fun ArchiveViewerThreadReaderContent(
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag(BackupArchiveViewerTestTags.THREAD_SNACKBAR_HOST),
+        )
+    }
+
+    val activeLightbox = lightboxState
+    if (activeLightbox != null && onLoadAttachmentPreview != null) {
+        ArchiveViewerPhotoLightboxDialog(
+            photos = activeLightbox.first,
+            initialIndex = activeLightbox.second,
+            onLoadAttachmentPreview = onLoadAttachmentPreview,
+            onDismiss = { lightboxState = null },
         )
     }
 }

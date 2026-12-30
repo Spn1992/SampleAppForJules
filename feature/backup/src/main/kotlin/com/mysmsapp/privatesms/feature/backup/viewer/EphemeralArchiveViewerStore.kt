@@ -137,6 +137,89 @@ class EphemeralArchiveViewerStore private constructor(
         }
     }
 
+    internal fun putMediaPreviewBlob(
+        mediaKey: String,
+        contentType: String,
+        previewBytes: ByteArray,
+    ) {
+        if (mediaKey.isBlank() || previewBytes.isEmpty()) return
+        withOpenWriteLock {
+            val db = helper.writableDatabase
+            val stmt = db.compileStatement(INSERT_MEDIA_BLOB_SQL)
+            try {
+                stmt.bindString(MEDIA_COL_KEY, mediaKey)
+                stmt.bindString(MEDIA_COL_CONTENT_TYPE, contentType)
+                stmt.bindBlob(MEDIA_COL_PREVIEW_BYTES, previewBytes)
+                stmt.executeInsert()
+            } finally {
+                stmt.close()
+            }
+        }
+    }
+
+    fun getMediaPreviewBlob(mediaKey: String): ArchiveMediaBlob? {
+        if (mediaKey.isBlank()) return null
+        return withOpenReadLock {
+            val db = helper.readableDatabase
+            db.query(SELECT_MEDIA_BLOB_SQL, arrayOf(mediaKey)).use { cursor ->
+                if (!cursor.moveToFirst()) {
+                    null
+                } else {
+                    val contentType = cursor.getString(0)
+                    val bytes = cursor.getBlob(1)
+                    if (bytes == null || bytes.isEmpty()) {
+                        null
+                    } else {
+                        ArchiveMediaBlob(
+                            mediaKey = mediaKey,
+                            contentType = contentType,
+                            previewBytes = bytes,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun stripUncachedPreviewMediaKeys(uncachedKeys: Set<String>) {
+        if (uncachedKeys.isEmpty()) return
+        withOpenWriteLock {
+            val db = helper.writableDatabase
+            val updates = mutableListOf<Pair<Long, String>>()
+            db.query(SELECT_MESSAGES_WITH_ATTACHMENTS_SQL).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val rowId = cursor.getLong(0)
+                    val attachments = decodeAttachments(cursor.getString(1))
+                    if (attachments.any { it.previewMediaKey in uncachedKeys }) {
+                        val cleaned =
+                            attachments.map { attachment ->
+                                if (attachment.previewMediaKey in uncachedKeys) {
+                                    attachment.copy(previewMediaKey = null)
+                                } else {
+                                    attachment
+                                }
+                            }
+                        updates += rowId to encodeAttachments(cleaned)
+                    }
+                }
+            }
+            if (updates.isEmpty()) return@withOpenWriteLock
+            db.transaction {
+                val stmt = db.compileStatement(UPDATE_MESSAGE_ATTACHMENTS_SQL)
+                try {
+                    for ((rowId, encodedJson) in updates) {
+                        stmt.clearBindings()
+                        stmt.bindString(1, encodedJson)
+                        stmt.bindLong(2, rowId)
+                        stmt.executeUpdateDelete()
+                    }
+                } finally {
+                    stmt.close()
+                }
+            }
+        }
+    }
+
     fun getStats(includeProtected: Boolean): ArchiveViewerStats =
         withFreshSummariesReadLock {
             val db = helper.readableDatabase
@@ -644,6 +727,10 @@ class EphemeralArchiveViewerStore private constructor(
         private const val FTS_COL_SENDER_ADDRESS = 3
         private const val FTS_COL_BODY = 4
 
+        private const val MEDIA_COL_KEY = 1
+        private const val MEDIA_COL_CONTENT_TYPE = 2
+        private const val MEDIA_COL_PREVIEW_BYTES = 3
+
         private val attachmentsJson =
             Json {
                 ignoreUnknownKeys = true
@@ -758,6 +845,45 @@ class EphemeralArchiveViewerStore private constructor(
                 content_rowid='id',
                 tokenize='unicode61'
             )
+            """
+
+        private const val CREATE_MEDIA_BLOBS_TABLE_SQL =
+            """
+            CREATE TABLE archive_media_blobs (
+                media_key TEXT PRIMARY KEY NOT NULL,
+                content_type TEXT NOT NULL,
+                preview_bytes BLOB NOT NULL
+            )
+            """
+
+        private const val INSERT_MEDIA_BLOB_SQL =
+            """
+            INSERT OR REPLACE INTO archive_media_blobs (
+                media_key,
+                content_type,
+                preview_bytes
+            ) VALUES (?, ?, ?)
+            """
+
+        private const val SELECT_MEDIA_BLOB_SQL =
+            """
+            SELECT content_type, preview_bytes
+            FROM archive_media_blobs
+            WHERE media_key = ?
+            """
+
+        private const val SELECT_MESSAGES_WITH_ATTACHMENTS_SQL =
+            """
+            SELECT id, attachments_json
+            FROM viewer_messages
+            WHERE attachment_count > 0
+            """
+
+        private const val UPDATE_MESSAGE_ATTACHMENTS_SQL =
+            """
+            UPDATE viewer_messages
+            SET attachments_json = ?
+            WHERE id = ?
             """
 
         private const val INSERT_MESSAGE_SQL =
@@ -1019,6 +1145,7 @@ class EphemeralArchiveViewerStore private constructor(
                         db.execSQL(CREATE_CONV_SUMMARIES_PREVIEW_INDEX_SQL)
                         db.execSQL(CREATE_ARCHIVE_STATS_TABLE_SQL)
                         db.execSQL(INIT_ARCHIVE_STATS_ROW_SQL)
+                        db.execSQL(CREATE_MEDIA_BLOBS_TABLE_SQL)
                         try {
                             db.execSQL(CREATE_FTS5_TABLE_SQL)
                             ftsFlag.set(true)

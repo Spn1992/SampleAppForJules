@@ -35,7 +35,29 @@ data class ArchiveAttachmentMetadata(
     val contentType: String,
     val fileName: String = "",
     val byteSize: Long = 0L,
+    val previewMediaKey: String? = null,
 )
+
+data class ArchiveMediaBlob(
+    val mediaKey: String,
+    val contentType: String,
+    val previewBytes: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ArchiveMediaBlob) return false
+        return mediaKey == other.mediaKey &&
+            contentType == other.contentType &&
+            previewBytes.contentEquals(other.previewBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = mediaKey.hashCode()
+        result = 31 * result + contentType.hashCode()
+        result = 31 * result + previewBytes.contentHashCode()
+        return result
+    }
+}
 
 data class ArchiveViewerConversation(
     val conversationKey: String,
