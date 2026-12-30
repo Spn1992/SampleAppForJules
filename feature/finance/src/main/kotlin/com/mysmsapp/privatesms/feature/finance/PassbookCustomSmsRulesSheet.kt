@@ -9,15 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,7 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,35 +39,43 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
+import com.mysmsapp.privatesms.core.designsystem.component.RecentSmsSelectorStrip
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
+import com.mysmsapp.privatesms.core.designsystem.component.SmsParserDiagnosticSummary
+import com.mysmsapp.privatesms.core.designsystem.component.SmsParserRuleValidationField
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
-import com.mysmsapp.privatesms.core.designsystem.component.formatCustomSmsRuleValidationError
-import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionDirectionLabel
-import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionStateLabel
+import com.mysmsapp.privatesms.core.designsystem.component.formatSmsExtractionRejectionReason
+import com.mysmsapp.privatesms.core.designsystem.component.isNonOverridableSmsRejection
+import com.mysmsapp.privatesms.core.designsystem.component.mapSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
 import com.mysmsapp.privatesms.core.model.DetectedNumericCandidate
-import com.mysmsapp.privatesms.core.model.ExtractionMatchSource
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
-import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.model.UncapturedSenderGroup
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.intelligence.extractors.CustomSmsSenderMatcher
@@ -564,13 +569,17 @@ internal fun PassbookCustomSmsRulesSheet(
 
             item(key = "tabs") {
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.UNCAPTURED,
                         onClick = { activeTab = CustomSmsRulesSheetTab.UNCAPTURED },
+                        role = Role.Tab,
                         label = {
                             Text(
                                 stringResource(
@@ -587,6 +596,7 @@ internal fun PassbookCustomSmsRulesSheet(
                     PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.RULES,
                         onClick = { activeTab = CustomSmsRulesSheetTab.RULES },
+                        role = Role.Tab,
                         label = {
                             Text(
                                 stringResource(
@@ -603,6 +613,7 @@ internal fun PassbookCustomSmsRulesSheet(
                     PrivateSmsFilterChip(
                         selected = activeTab == CustomSmsRulesSheetTab.TESTER,
                         onClick = { activeTab = CustomSmsRulesSheetTab.TESTER },
+                        role = Role.Tab,
                         label = {
                             Text(stringResource(R.string.passbook_custom_sms_rules_tab_tester))
                         },
@@ -664,12 +675,15 @@ internal fun PassbookCustomSmsRulesSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .testTag(PassbookCustomSmsRulesTestTags.UNCAPTURED_EMPTY),
+                                        .semantics(mergeDescendants = true) {
+                                            liveRegion = LiveRegionMode.Polite
+                                        }.testTag(PassbookCustomSmsRulesTestTags.UNCAPTURED_EMPTY),
                             ) {
-                                Text(
+                                AccessibleInlineStatusText(
                                     text = stringResource(R.string.passbook_custom_sms_rules_uncaptured_empty),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    liveRegionMode = null,
                                     modifier = Modifier.padding(16.dp),
                                 )
                             }
@@ -789,12 +803,15 @@ internal fun PassbookCustomSmsRulesSheet(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .testTag(PassbookCustomSmsRulesTestTags.SAVED_EMPTY),
+                                        .semantics(mergeDescendants = true) {
+                                            liveRegion = LiveRegionMode.Polite
+                                        }.testTag(PassbookCustomSmsRulesTestTags.SAVED_EMPTY),
                             ) {
-                                Text(
+                                AccessibleInlineStatusText(
                                     text = stringResource(R.string.passbook_custom_sms_rules_saved_empty),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    liveRegionMode = null,
                                     modifier = Modifier.padding(16.dp),
                                 )
                             }
@@ -925,6 +942,11 @@ private fun UncapturedSenderCard(
     group: UncapturedSenderGroup,
     onAddRule: () -> Unit,
 ) {
+    val addRuleLabel = stringResource(R.string.passbook_custom_sms_rules_add_rule_action)
+    val senderMaxLines = adaptiveMaxLines(standardMaxLines = 1)
+    val bodyMaxLines = adaptiveMaxLines(standardMaxLines = 3)
+    val textOverflow = adaptiveTextOverflow()
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -938,42 +960,43 @@ private fun UncapturedSenderCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = group.displaySender,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.passbook_custom_sms_rules_uncaptured_count,
-                                group.messageCount,
-                            ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onAddRule,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.uncapturedAddButton(group.displaySender)),
-                ) {
-                    Text(stringResource(R.string.passbook_custom_sms_rules_add_rule_action))
-                }
-            }
+            AdaptiveActionRow(
+                primaryAction = { contentModifier ->
+                    Column(modifier = contentModifier) {
+                        Text(
+                            text = group.displaySender,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = senderMaxLines,
+                            overflow = textOverflow,
+                        )
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.passbook_custom_sms_rules_uncaptured_count,
+                                    group.messageCount,
+                                ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                secondaryAction = { actionModifier ->
+                    Button(
+                        onClick = onAddRule,
+                        modifier =
+                            actionModifier
+                                .contextualActionSemantics(
+                                    visibleLabel = addRuleLabel,
+                                    context = group.displaySender,
+                                ).testTag(PassbookCustomSmsRulesTestTags.uncapturedAddButton(group.displaySender)),
+                    ) {
+                        Text(addRuleLabel)
+                    }
+                },
+            )
             Text(
-                text = formatRejectionReason(group.sampleDiagnostic.rejectionReason),
+                text = formatSmsExtractionRejectionReason(group.sampleDiagnostic.rejectionReason),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
@@ -981,8 +1004,8 @@ private fun UncapturedSenderCard(
                 text = group.sampleSms.body,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = bodyMaxLines,
+                overflow = textOverflow,
             )
         }
     }
@@ -1016,6 +1039,20 @@ private fun GuidedCustomRuleBuilderCard(
     onSave: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val mappedError = mapSmsParserRuleValidationError(validationError)
+    val senderErrorMessage =
+        mappedError?.takeIf { it.field == SmsParserRuleValidationField.SENDER }?.message
+    val keywordErrorMessage =
+        mappedError?.takeIf { it.field == SmsParserRuleValidationField.KEYWORDS }?.message
+    val creditKeywordErrorMessage =
+        mappedError
+            ?.takeIf { it.error == CustomSmsParserRuleValidationError.NO_DIRECTION_KEYWORDS }
+            ?.message
+    val currencyErrorMessage =
+        mappedError?.takeIf { it.field == SmsParserRuleValidationField.CURRENCY_TOKENS }?.message
+    val amountIndexErrorMessage =
+        mappedError?.takeIf { it.field == SmsParserRuleValidationField.AMOUNT_INDEX }?.message
+
     Surface(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
@@ -1049,29 +1086,32 @@ private fun GuidedCustomRuleBuilderCard(
                 label = stringResource(R.string.passbook_custom_sms_rules_sender_label),
                 placeholder = stringResource(R.string.passbook_custom_sms_rules_sender_placeholder),
                 singleLine = true,
+                isError = senderErrorMessage != null,
+                errorSpokenMessage = senderErrorMessage,
+                errorContent = senderErrorMessage?.let { {} },
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag(PassbookCustomSmsRulesTestTags.SENDER_INPUT),
             )
+            BuilderInlineError(senderErrorMessage)
 
             Text(
                 text = stringResource(R.string.passbook_custom_sms_rules_match_mode_label),
                 style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { heading() },
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
             ) {
                 CustomSmsSenderMatchMode.entries.forEach { mode ->
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = matchMode == mode,
                         onClick = { onMatchModeChange(mode) },
                         label = { Text(formatMatchModeLabel(mode)) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookCustomSmsRulesTestTags.matchModeChip(mode)),
+                        modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.matchModeChip(mode)),
                     )
                 }
             }
@@ -1082,11 +1122,15 @@ private fun GuidedCustomRuleBuilderCard(
                 label = stringResource(R.string.passbook_custom_sms_rules_debit_keywords_label),
                 placeholder = stringResource(R.string.passbook_custom_sms_rules_debit_keywords_placeholder),
                 singleLine = true,
+                isError = keywordErrorMessage != null,
+                errorSpokenMessage = keywordErrorMessage,
+                errorContent = keywordErrorMessage?.let { {} },
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag(PassbookCustomSmsRulesTestTags.DEBIT_KEYWORDS_INPUT),
             )
+            BuilderInlineError(keywordErrorMessage)
 
             PrivateSmsLabeledTextField(
                 value = creditKeywords,
@@ -1094,6 +1138,9 @@ private fun GuidedCustomRuleBuilderCard(
                 label = stringResource(R.string.passbook_custom_sms_rules_credit_keywords_label),
                 placeholder = stringResource(R.string.passbook_custom_sms_rules_credit_keywords_placeholder),
                 singleLine = true,
+                isError = creditKeywordErrorMessage != null,
+                errorSpokenMessage = creditKeywordErrorMessage,
+                errorContent = creditKeywordErrorMessage?.let { {} },
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1106,39 +1153,28 @@ private fun GuidedCustomRuleBuilderCard(
                 label = stringResource(R.string.passbook_custom_sms_rules_currency_tokens_label),
                 placeholder = stringResource(R.string.passbook_custom_sms_rules_currency_tokens_placeholder),
                 singleLine = true,
+                isError = currencyErrorMessage != null,
+                errorSpokenMessage = currencyErrorMessage,
+                errorContent = currencyErrorMessage?.let { {} },
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag(PassbookCustomSmsRulesTestTags.CURRENCY_TOKENS_INPUT),
             )
+            BuilderInlineError(currencyErrorMessage)
 
             if (matchingSampleSms.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.passbook_custom_sms_rules_builder_sample_pick_recent),
                     style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.semantics { heading() },
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    matchingSampleSms.forEach { sms ->
-                        PrivateSmsFilterChip(
-                            selected = sampleBody.trim() == sms.body.trim(),
-                            onClick = { onSelectSampleSms(sms) },
-                            label = {
-                                Text(
-                                    text = sms.senderAddress,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(PassbookCustomSmsRulesTestTags.builderSampleSmsChip(sms.smsId)),
-                        )
-                    }
-                }
+                RecentSmsSelectorStrip(
+                    messages = matchingSampleSms,
+                    isSelected = { sms -> sampleBody.trim() == sms.body.trim() },
+                    onSelect = onSelectSampleSms,
+                    chipTestTag = { sms -> PassbookCustomSmsRulesTestTags.builderSampleSmsChip(sms.smsId) },
+                )
             }
 
             PrivateSmsLabeledTextField(
@@ -1156,23 +1192,22 @@ private fun GuidedCustomRuleBuilderCard(
             Text(
                 text = stringResource(R.string.passbook_custom_sms_rules_amount_position_label),
                 style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { heading() },
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
             ) {
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = amountTokenIndex == null,
                     onClick = { onAmountTokenIndexChange(null) },
                     label = { Text(stringResource(R.string.passbook_custom_sms_rules_amount_position_auto)) },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(null)),
+                    modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(null)),
                 )
                 if (sampleCandidates.isNotEmpty()) {
                     sampleCandidates.take(6).forEach { candidate ->
-                        PrivateSmsFilterChip(
+                        RadioChip(
                             selected = amountTokenIndex == candidate.index,
                             onClick = { onAmountTokenIndexChange(candidate.index) },
                             label = {
@@ -1184,15 +1219,12 @@ private fun GuidedCustomRuleBuilderCard(
                                     ),
                                 )
                             },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(candidate.index)),
+                            modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(candidate.index)),
                         )
                     }
                 } else {
                     for (idx in 0..3) {
-                        PrivateSmsFilterChip(
+                        RadioChip(
                             selected = amountTokenIndex == idx,
                             onClick = { onAmountTokenIndexChange(idx) },
                             label = {
@@ -1203,28 +1235,27 @@ private fun GuidedCustomRuleBuilderCard(
                                     ),
                                 )
                             },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(idx)),
+                            modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.amountPositionChip(idx)),
                         )
                     }
                 }
             }
+            BuilderInlineError(amountIndexErrorMessage)
 
             Text(
                 text = stringResource(R.string.passbook_custom_sms_rules_account_kind_label),
                 style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { heading() },
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PrivateSmsSingleSelectChipGroup(
+                layout = SingleSelectChipLayout.FlowWrap,
+                horizontalSpacing = 8.dp,
+                verticalSpacing = 6.dp,
             ) {
-                PrivateSmsFilterChip(
+                RadioChip(
                     selected = accountKind == null,
                     onClick = { onAccountKindChange(null) },
                     label = { Text(stringResource(R.string.passbook_custom_sms_rules_account_kind_auto)) },
-                    modifier = Modifier.heightIn(min = 48.dp),
                 )
                 val selectableKinds =
                     listOf(
@@ -1234,11 +1265,10 @@ private fun GuidedCustomRuleBuilderCard(
                         AccountKind.WALLET to R.string.passbook_custom_sms_rules_account_kind_wallet,
                     )
                 selectableKinds.forEach { (kind, labelRes) ->
-                    PrivateSmsFilterChip(
+                    RadioChip(
                         selected = accountKind == kind,
                         onClick = { onAccountKindChange(kind) },
                         label = { Text(stringResource(labelRes)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
             }
@@ -1260,48 +1290,37 @@ private fun GuidedCustomRuleBuilderCard(
                             text = stringResource(R.string.passbook_custom_sms_rules_live_preview_title),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.semantics { heading() },
                         )
-                        DiagnosticVerdictSummary(diagnostic = preview)
+                        SmsParserDiagnosticSummary(diagnostic = preview)
                     }
                 }
             }
 
-            validationError?.let { error ->
-                AccessibleInlineStatusText(
-                    text = formatCustomSmsRuleValidationError(error),
-                    tone = AccessibleInlineStatusTone.Error,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(PassbookCustomSmsRulesTestTags.BUILDER_ERROR),
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.CANCEL_BUILDER_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_custom_sms_rules_cancel_action))
-                }
-                Button(
-                    onClick = onSave,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.SAVE_RULE_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_custom_sms_rules_save_action))
-                }
-            }
+            AdaptiveEqualButtonRow(
+                firstButton = { buttonModifier, _ ->
+                    OutlinedButton(
+                        onClick = onCancel,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookCustomSmsRulesTestTags.CANCEL_BUILDER_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_custom_sms_rules_cancel_action))
+                    }
+                },
+                secondButton = { buttonModifier, _ ->
+                    Button(
+                        onClick = onSave,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookCustomSmsRulesTestTags.SAVE_RULE_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_custom_sms_rules_save_action))
+                    }
+                },
+            )
         }
     }
 }
@@ -1313,6 +1332,9 @@ private fun SavedCustomSmsRuleCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val editLabel = stringResource(R.string.passbook_merchant_rules_edit_action)
+    val deleteLabel = stringResource(R.string.passbook_merchant_rules_delete_action)
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1326,29 +1348,13 @@ private fun SavedCustomSmsRuleCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = rule.senderPattern,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = formatMatchModeLabel(rule.senderMatchMode),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = rule.enabled,
-                    onCheckedChange = onToggleEnabled,
-                    modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.savedRuleToggle(rule.ruleId)),
-                )
-            }
+            PrivateSmsToggleRow(
+                title = rule.senderPattern,
+                subtitle = formatMatchModeLabel(rule.senderMatchMode),
+                checked = rule.enabled,
+                onCheckedChange = onToggleEnabled,
+                modifier = Modifier.testTag(PassbookCustomSmsRulesTestTags.savedRuleToggle(rule.ruleId)),
+            )
             val keywordSummary =
                 buildString {
                     if (rule.debitKeywords.isNotEmpty()) {
@@ -1371,24 +1377,31 @@ private fun SavedCustomSmsRuleCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TextButton(
                     onClick = onEdit,
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.savedRuleEdit(rule.ruleId)),
+                            .contextualActionSemantics(
+                                visibleLabel = editLabel,
+                                context = rule.senderPattern,
+                            ).testTag(PassbookCustomSmsRulesTestTags.savedRuleEdit(rule.ruleId)),
                 ) {
-                    Text(stringResource(R.string.passbook_merchant_rules_edit_action))
+                    Text(editLabel)
                 }
                 TextButton(
                     onClick = onDelete,
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCustomSmsRulesTestTags.savedRuleDelete(rule.ruleId)),
+                            .contextualActionSemantics(
+                                visibleLabel = deleteLabel,
+                                context = rule.senderPattern,
+                            ).testTag(PassbookCustomSmsRulesTestTags.savedRuleDelete(rule.ruleId)),
                 ) {
-                    Text(stringResource(R.string.passbook_merchant_rules_delete_action))
+                    Text(deleteLabel)
                 }
             }
         }
@@ -1425,29 +1438,14 @@ private fun OfflineSmsParserTesterSection(
             Text(
                 text = stringResource(R.string.passbook_custom_sms_rules_tester_pick_recent),
                 style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.semantics { heading() },
             )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(
-                    items = recentLocalSms.take(15),
-                    key = { sms -> sms.smsId },
-                ) { sms ->
-                    PrivateSmsFilterChip(
-                        selected = sender == sms.senderAddress && body == sms.body,
-                        onClick = { onSelectRecentSms(sms) },
-                        label = {
-                            Text(
-                                text = sms.senderAddress,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookCustomSmsRulesTestTags.recentSmsChip(sms.smsId)),
-                    )
-                }
-            }
+            RecentSmsSelectorStrip(
+                messages = recentLocalSms,
+                isSelected = { sms -> sender == sms.senderAddress && body == sms.body },
+                onSelect = onSelectRecentSms,
+                chipTestTag = { sms -> PassbookCustomSmsRulesTestTags.recentSmsChip(sms.smsId) },
+            )
         }
 
         PrivateSmsLabeledTextField(
@@ -1499,12 +1497,13 @@ private fun OfflineSmsParserTesterSection(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    DiagnosticVerdictSummary(diagnostic = result)
+                    SmsParserDiagnosticSummary(diagnostic = result)
 
                     if (result.numericCandidates.isNotEmpty()) {
                         Text(
                             text = stringResource(R.string.passbook_custom_sms_rules_tester_candidates_label),
                             style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.semantics { heading() },
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1525,18 +1524,10 @@ private fun OfflineSmsParserTesterSection(
                         }
                     }
 
-                    val nonOverridable =
-                        result.rejectionReason == SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX ||
-                            result.rejectionReason == SmsExtractionRejectionReason.PHISHING_FLAGGED ||
-                            result.rejectionReason == SmsExtractionRejectionReason.OTP_CHALLENGE
+                    val nonOverridable = isNonOverridableSmsRejection(result.rejectionReason)
+                    val hasSmsInput = sender.isNotBlank() && body.isNotBlank()
 
-                    if (nonOverridable) {
-                        Text(
-                            text = stringResource(R.string.passbook_custom_sms_rules_tester_guard_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    } else if (!result.isCaptured && sender.isNotBlank() && body.isNotBlank()) {
+                    if (!nonOverridable && !result.isCaptured && hasSmsInput) {
                         OutlinedButton(
                             onClick = onCreateRuleFromTestedSms,
                             modifier =
@@ -1555,51 +1546,16 @@ private fun OfflineSmsParserTesterSection(
 }
 
 @Composable
-private fun DiagnosticVerdictSummary(diagnostic: SmsExtractionDiagnostic) {
-    val txn = diagnostic.transaction
-    val verdictText =
-        when (diagnostic.matchSource) {
-            ExtractionMatchSource.BUILT_IN ->
-                stringResource(R.string.passbook_custom_sms_rules_tester_verdict_built_in)
-            ExtractionMatchSource.CUSTOM_RULE ->
-                stringResource(R.string.passbook_custom_sms_rules_tester_verdict_custom)
-            ExtractionMatchSource.NONE ->
-                stringResource(R.string.passbook_custom_sms_rules_tester_verdict_rejected)
-        }
-    Text(
-        text = verdictText,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        color =
-            if (txn != null) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.error
-            },
-        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+private fun BuilderInlineError(errorText: String?) {
+    if (errorText == null) return
+    AccessibleInlineStatusText(
+        text = errorText,
+        tone = AccessibleInlineStatusTone.Error,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(PassbookCustomSmsRulesTestTags.BUILDER_ERROR),
     )
-    if (txn != null) {
-        val formattedAmount = InrCurrencyFormatter.formatAmount(txn.amountPaise, txn.currencyCode)
-        val accountLabel = "${txn.institution} ••••${txn.last4}"
-        val directionLabel = formatTransactionDirectionLabel(txn.direction)
-        val stateLabel = formatTransactionStateLabel(txn.state)
-        Text(
-            text = "$directionLabel • $formattedAmount • $accountLabel",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            text = "Merchant: ${txn.merchantDisplayName} • State: $stateLabel",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    } else {
-        Text(
-            text = formatRejectionReason(diagnostic.rejectionReason),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 }
 
 @Composable
@@ -1609,31 +1565,6 @@ private fun formatMatchModeLabel(mode: CustomSmsSenderMatchMode): String =
         CustomSmsSenderMatchMode.PRINCIPAL_CODE -> stringResource(R.string.passbook_custom_sms_rules_mode_principal)
         CustomSmsSenderMatchMode.SUBSTRING -> stringResource(R.string.passbook_custom_sms_rules_mode_contains)
         CustomSmsSenderMatchMode.WILDCARD_GLOB -> stringResource(R.string.passbook_custom_sms_rules_mode_wildcard)
-    }
-
-@Composable
-private fun formatRejectionReason(reason: SmsExtractionRejectionReason?): String =
-    when (reason) {
-        SmsExtractionRejectionReason.TRAI_PROMOTIONAL_SUFFIX ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_trai_promo)
-        SmsExtractionRejectionReason.PHISHING_FLAGGED ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_phishing)
-        SmsExtractionRejectionReason.OTP_CHALLENGE ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_otp)
-        SmsExtractionRejectionReason.PROMOTIONAL_COPY ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_promo_copy)
-        SmsExtractionRejectionReason.FAILED_TRANSACTION_GUARD ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_failed)
-        SmsExtractionRejectionReason.MISSING_CURRENCY_TOKEN ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_missing_currency)
-        SmsExtractionRejectionReason.MISSING_DEBIT_OR_CREDIT_VERB ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_missing_verb)
-        SmsExtractionRejectionReason.MISSING_PRIMARY_AMOUNT ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_missing_amount)
-        SmsExtractionRejectionReason.SCORER_EXCLUDED_PROMO_OR_SPAM ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_scorer_excluded)
-        SmsExtractionRejectionReason.EMPTY_BODY, null ->
-            stringResource(R.string.passbook_custom_sms_rules_reason_empty)
     }
 
 private fun parseCommaSeparatedTokens(raw: String): List<String> =
