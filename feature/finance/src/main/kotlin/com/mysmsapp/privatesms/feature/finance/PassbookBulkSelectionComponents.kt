@@ -228,6 +228,14 @@ internal fun PassbookBulkCategorySheet(
                     PrivateSmsActionChip(
                         onClick = { onSelectCategory(key, label) },
                         label = { Text(label) },
+                        leadingIcon = {
+                            PassbookCategoryIconBadge(
+                                iconKey = category.defaultIconKey,
+                                colorToken = category.defaultColorToken,
+                                badgeSize = 18.dp,
+                                iconSize = 12.dp,
+                            )
+                        },
                         modifier = Modifier.testTag(PassbookBulkSelectionTestTags.categoryOptionTag(key)),
                     )
                 }
@@ -236,6 +244,14 @@ internal fun PassbookBulkCategorySheet(
                     PrivateSmsActionChip(
                         onClick = { onSelectCategory(key, custom.label) },
                         label = { Text(custom.label) },
+                        leadingIcon = {
+                            PassbookCategoryIconBadge(
+                                iconKey = custom.effectiveIconKey,
+                                colorToken = custom.effectiveColorToken,
+                                badgeSize = 18.dp,
+                                iconSize = 12.dp,
+                            )
+                        },
                         modifier = Modifier.testTag(PassbookBulkSelectionTestTags.categoryOptionTag(key)),
                     )
                 }

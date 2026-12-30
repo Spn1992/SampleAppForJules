@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -396,7 +397,6 @@ internal fun LazyListScope.settledActivityItems(
                 index = index,
                 totalCount = totalCount,
                 hideBalances = hideBalances,
-                customCategories = customCategories,
                 customCategoriesById = customCategoriesById,
                 categoryOverrides = categoryOverrides,
                 categoryKeyOverrides = categoryKeyOverrides,
@@ -414,14 +414,13 @@ internal fun LazyListScope.settledActivityItems(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun SettledActivityRowSelectionSlot(
     txn: FinancialTransaction,
     index: Int,
     totalCount: Int,
     hideBalances: Boolean,
-    customCategories: List<PassbookCustomCategory>,
     customCategoriesById: Map<String, PassbookCustomCategory>,
     categoryOverrides: Map<String, PassbookExpenseCategory>,
     categoryKeyOverrides: Map<String, PassbookCategoryKey>,
@@ -472,14 +471,16 @@ private fun SettledActivityRowSelectionSlot(
                 ?: manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
                 ?: overlay.ruleCategoryKey
         }
+    val resolvedExplicitCategory =
+        remember(explicitKey, customCategoriesById) {
+            explicitKey?.let { key -> resolvePassbookCategory(key, customCategoriesById) }
+        }
     val customLabel =
-        remember(explicitKey, customCategories) {
-            explicitKey?.let { key ->
-                if (key.builtInOrNull == null) {
-                    resolvePassbookCategory(key, customCategories).label
-                } else {
-                    null
-                }
+        remember(explicitKey, resolvedExplicitCategory) {
+            if (explicitKey != null && explicitKey.builtInOrNull == null) {
+                resolvedExplicitCategory?.label
+            } else {
+                null
             }
         }
     val builtInOverride =
@@ -537,6 +538,8 @@ private fun SettledActivityRowSelectionSlot(
         hideBalances = hideBalances,
         categoryOverride = builtInOverride,
         customCategoryLabel = customLabel,
+        categoryIconKey = resolvedExplicitCategory?.iconKey,
+        categoryColorToken = resolvedExplicitCategory?.colorToken,
         annotation = effectiveAnnotation,
         refundDisplayInfo = refundDisplayInfo,
         splitAllocations = splitAllocations,
@@ -619,7 +622,7 @@ internal fun PassbookActivityFiltersBar(
                 }
             }
             PrivateSmsChipFlowRow(
-                horizontalSpacing = 8.dp,
+                horizontalSpacing = 6.dp,
                 verticalSpacing = 8.dp,
             ) {
                 if (availableCurrencyCodes.size > 1) {
@@ -669,19 +672,61 @@ internal fun PassbookActivityFiltersBar(
                 PassbookExpenseCategory.entries.forEach { category ->
                     val categoryKey = PassbookCategoryKey.of(category)
                     val isSelected = selectedCategoryKey == categoryKey
+                    val badgeColors = PassbookCategoryVisualPalette.resolveColors(category.defaultColorToken)
                     PrivateSmsFilterChip(
                         selected = isSelected,
                         onClick = { onToggleCategoryKeyFilter(categoryKey) },
-                        label = { Text(stringResource(category.labelResId)) },
+                        label = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    badgeColors.accent
+                                                },
+                                            ),
+                                )
+                                Text(stringResource(category.labelResId))
+                            }
+                        },
                         modifier = Modifier.testTag("passbook_category_${category.name}"),
                     )
                 }
                 customCategories.forEach { custom ->
                     val isSelected = selectedCategoryKey == custom.key
+                    val badgeColors = PassbookCategoryVisualPalette.resolveColors(custom.effectiveColorToken)
                     PrivateSmsFilterChip(
                         selected = isSelected,
                         onClick = { onToggleCategoryKeyFilter(custom.key) },
-                        label = { Text(custom.label) },
+                        label = {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    badgeColors.accent
+                                                },
+                                            ),
+                                )
+                                Text(custom.label)
+                            }
+                        },
                         modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
                     )
                 }
@@ -1370,6 +1415,8 @@ private fun SettledActivityRowSurface(
     hideBalances: Boolean,
     categoryOverride: PassbookExpenseCategory? = null,
     customCategoryLabel: String? = null,
+    categoryIconKey: String? = null,
+    categoryColorToken: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
     splitAllocations: List<PassbookCategoryAllocation> = emptyList(),
@@ -1430,6 +1477,8 @@ private fun SettledActivityRowSurface(
                 hideBalances = hideBalances,
                 categoryOverride = categoryOverride,
                 customCategoryLabel = customCategoryLabel,
+                categoryIconKey = categoryIconKey,
+                categoryColorToken = categoryColorToken,
                 annotation = annotation,
                 refundDisplayInfo = refundDisplayInfo,
                 splitAllocations = splitAllocations,

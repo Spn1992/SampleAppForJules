@@ -1,13 +1,19 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.MerchantNormalizer
 import java.util.Locale
 
 internal const val MAX_CUSTOM_CATEGORIES: Int = 50
+internal const val MAX_CUSTOM_CATEGORY_GROUPS: Int = 20
 internal const val MAX_MERCHANT_CATEGORY_RULES: Int = 500
 internal const val MAX_CUSTOM_CATEGORY_LABEL_LENGTH: Int = 32
+internal const val MAX_CATEGORY_GROUP_LABEL_LENGTH: Int = 32
 internal const val MAX_MERCHANT_RENAME_LENGTH: Int = 64
 internal const val MIN_CONTAINS_RULE_ALPHANUMERIC_LENGTH: Int = 3
+internal const val DEFAULT_CUSTOM_CATEGORY_ICON_KEY: String = "category"
+internal const val DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN: String = "slate"
 
 /**
  * String-backed adapter representing either a built-in [PassbookExpenseCategory]
@@ -61,6 +67,109 @@ value class PassbookCategoryKey(
 }
 
 /**
+ * Parent category group used to organize built-in and custom expense categories
+ * across pickers, budgets, and spend analytics rollups.
+ */
+data class PassbookCategoryGroup(
+    val id: String,
+    val label: String,
+    val iconKey: String? = null,
+    val colorToken: String? = null,
+    val sortOrder: Int = 0,
+    val isBuiltIn: Boolean = false,
+    val createdAtEpochMillis: Long = 0L,
+    val updatedAtEpochMillis: Long = createdAtEpochMillis,
+) {
+    val effectiveIconKey: String
+        get() = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+
+    val effectiveColorToken: String
+        get() = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
+}
+
+/**
+ * Default offline parent category groups shipped with Passbook.
+ */
+object PassbookDefaultCategoryGroups {
+    const val ESSENTIALS_ID: String = "essentials"
+    const val LIFESTYLE_ID: String = "lifestyle"
+    const val FINANCIAL_ID: String = "financial"
+    const val OTHER_ID: String = "other"
+
+    val ESSENTIALS: PassbookCategoryGroup =
+        PassbookCategoryGroup(
+            id = ESSENTIALS_ID,
+            label = "Essentials",
+            iconKey = "home",
+            colorToken = "teal",
+            sortOrder = 0,
+            isBuiltIn = true,
+        )
+
+    val LIFESTYLE: PassbookCategoryGroup =
+        PassbookCategoryGroup(
+            id = LIFESTYLE_ID,
+            label = "Lifestyle",
+            iconKey = "shopping",
+            colorToken = "purple",
+            sortOrder = 1,
+            isBuiltIn = true,
+        )
+
+    val FINANCIAL: PassbookCategoryGroup =
+        PassbookCategoryGroup(
+            id = FINANCIAL_ID,
+            label = "Financial",
+            iconKey = "account_balance",
+            colorToken = "blue",
+            sortOrder = 2,
+            isBuiltIn = true,
+        )
+
+    val OTHER: PassbookCategoryGroup =
+        PassbookCategoryGroup(
+            id = OTHER_ID,
+            label = "Other",
+            iconKey = "category",
+            colorToken = "slate",
+            sortOrder = 3,
+            isBuiltIn = true,
+        )
+
+    val ALL: List<PassbookCategoryGroup> = listOf(ESSENTIALS, LIFESTYLE, FINANCIAL, OTHER)
+    val BUILT_IN_IDS: Set<String> = setOf(ESSENTIALS_ID, LIFESTYLE_ID, FINANCIAL_ID, OTHER_ID)
+    private val BY_ID: Map<String, PassbookCategoryGroup> = ALL.associateBy { it.id }
+
+    fun fromIdOrNull(rawId: String?): PassbookCategoryGroup? {
+        val normalized = normalizeCategoryGroupId(rawId) ?: return null
+        return BY_ID[normalized]
+    }
+
+    fun isBuiltInId(rawId: String?): Boolean {
+        val normalized = normalizeCategoryGroupId(rawId) ?: return false
+        return normalized in BUILT_IN_IDS
+    }
+}
+
+enum class PassbookCategoryGroupValidationError {
+    EMPTY,
+    DUPLICATE,
+    LIMIT_REACHED,
+    BUILT_IN_IMMUTABLE,
+    NOT_FOUND,
+}
+
+sealed interface PassbookCategoryGroupSaveResult {
+    data class Saved(
+        val group: PassbookCategoryGroup,
+    ) : PassbookCategoryGroupSaveResult
+
+    data class Invalid(
+        val error: PassbookCategoryGroupValidationError,
+    ) : PassbookCategoryGroupSaveResult
+}
+
+/**
  * User-defined custom expense category persisted in encrypted `app_metadata`.
  */
 data class PassbookCustomCategory(
@@ -68,20 +177,37 @@ data class PassbookCustomCategory(
     val label: String,
     val createdAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = createdAtEpochMillis,
+    val groupId: String? = null,
+    val iconKey: String? = null,
+    val colorToken: String? = null,
+    val sortOrder: Int = 0,
 ) {
     val key: PassbookCategoryKey
         get() = PassbookCategoryKey.custom(id)
+
+    val effectiveGroupId: String
+        get() = normalizeCategoryGroupId(groupId) ?: PassbookDefaultCategoryGroups.OTHER_ID
+
+    val effectiveIconKey: String
+        get() = normalizeCategoryVisualToken(iconKey) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+
+    val effectiveColorToken: String
+        get() = normalizeCategoryVisualToken(colorToken) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
 }
 
 /**
- * Resolved expense category with stable key and display label for filters, budgets, analytics,
- * manual cash entry, and CSV export.
+ * Resolved expense category with stable key, display label, parent group, and curated visual tokens
+ * for filters, budgets, analytics, manual cash entry, and CSV export.
  */
 data class PassbookResolvedCategory(
     val key: PassbookCategoryKey,
     val label: String,
     val builtIn: PassbookExpenseCategory? = key.builtInOrNull,
     val isCustom: Boolean = key.isCustom,
+    val groupId: String = builtIn?.defaultGroupId ?: PassbookDefaultCategoryGroups.OTHER_ID,
+    val iconKey: String = builtIn?.defaultIconKey ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+    val colorToken: String = builtIn?.defaultColorToken ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+    val sortOrder: Int = builtIn?.ordinal ?: 0,
 ) {
     companion object {
         fun ofBuiltIn(category: PassbookExpenseCategory): PassbookResolvedCategory =
@@ -90,6 +216,10 @@ data class PassbookResolvedCategory(
                 label = category.label,
                 builtIn = category,
                 isCustom = false,
+                groupId = category.defaultGroupId,
+                iconKey = category.defaultIconKey,
+                colorToken = category.defaultColorToken,
+                sortOrder = category.ordinal,
             )
 
         fun ofCustom(customCategory: PassbookCustomCategory): PassbookResolvedCategory =
@@ -98,6 +228,10 @@ data class PassbookResolvedCategory(
                 label = customCategory.label,
                 builtIn = null,
                 isCustom = true,
+                groupId = customCategory.effectiveGroupId,
+                iconKey = customCategory.effectiveIconKey,
+                colorToken = customCategory.effectiveColorToken,
+                sortOrder = customCategory.sortOrder,
             )
     }
 }
@@ -277,6 +411,98 @@ internal fun normalizeCustomCategoryLabel(raw: String): String =
         .replace(WHITESPACE_REGEX, " ")
         .take(MAX_CUSTOM_CATEGORY_LABEL_LENGTH)
         .trim()
+
+internal fun normalizeCategoryGroupLabel(raw: String): String =
+    raw
+        .trim()
+        .replace(WHITESPACE_REGEX, " ")
+        .take(MAX_CATEGORY_GROUP_LABEL_LENGTH)
+        .trim()
+
+internal fun normalizeCategoryGroupId(raw: String?): String? =
+    raw
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() }
+
+internal fun normalizeCategoryVisualToken(raw: String?): String? =
+    raw
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() }
+
+/**
+ * Returns all effective parent groups: the 4 default built-in groups followed by sorted custom groups.
+ */
+internal fun resolveAllPassbookCategoryGroups(customGroups: List<PassbookCategoryGroup> = emptyList()): List<PassbookCategoryGroup> {
+    if (customGroups.isEmpty()) return PassbookDefaultCategoryGroups.ALL
+    val customSorted =
+        customGroups
+            .asSequence()
+            .filter { !it.isBuiltIn && !PassbookDefaultCategoryGroups.isBuiltInId(it.id) }
+            .distinctBy { it.id }
+            .sortedWith(compareBy<PassbookCategoryGroup>({ it.sortOrder }, { it.label.lowercase(Locale.ROOT) }))
+            .toList()
+    return PassbookDefaultCategoryGroups.ALL + customSorted
+}
+
+/**
+ * Resolves a [groupId] to its [PassbookCategoryGroup], safely falling back to [PassbookDefaultCategoryGroups.OTHER].
+ */
+internal fun resolvePassbookCategoryGroup(
+    groupId: String?,
+    customGroups: List<PassbookCategoryGroup> = emptyList(),
+): PassbookCategoryGroup {
+    val normalized = normalizeCategoryGroupId(groupId) ?: return PassbookDefaultCategoryGroups.OTHER
+    PassbookDefaultCategoryGroups.fromIdOrNull(normalized)?.let { return it }
+    return customGroups.firstOrNull { normalizeCategoryGroupId(it.id) == normalized }
+        ?: PassbookDefaultCategoryGroups.OTHER
+}
+
+/**
+ * Grouped section of resolved categories under a single parent [PassbookCategoryGroup].
+ */
+data class PassbookGroupedCategoriesSection(
+    val group: PassbookCategoryGroup,
+    val categories: List<PassbookResolvedCategory>,
+)
+
+/**
+ * Groups all 9 built-in categories and user-defined [customCategories] under their parent groups.
+ */
+internal fun groupPassbookCategoriesByParent(
+    customCategories: List<PassbookCustomCategory>,
+    customGroups: List<PassbookCategoryGroup> = emptyList(),
+    includeEmptyGroups: Boolean = false,
+): List<PassbookGroupedCategoriesSection> {
+    val allGroups = resolveAllPassbookCategoryGroups(customGroups)
+    val groupsById = allGroups.associateBy { it.id }
+    val buckets = LinkedHashMap<String, MutableList<PassbookResolvedCategory>>(allGroups.size)
+    allGroups.forEach { group -> buckets[group.id] = ArrayList() }
+
+    PassbookExpenseCategory.entries.forEach { builtIn ->
+        val resolved = PassbookResolvedCategory.ofBuiltIn(builtIn)
+        val targetGroupId = if (resolved.groupId in groupsById) resolved.groupId else PassbookDefaultCategoryGroups.OTHER_ID
+        buckets.getValue(targetGroupId).add(resolved)
+    }
+
+    customCategories
+        .sortedWith(compareBy<PassbookCustomCategory>({ it.sortOrder }, { it.label.lowercase(Locale.ROOT) }))
+        .forEach { custom ->
+            val resolved = PassbookResolvedCategory.ofCustom(custom)
+            val targetGroupId = if (resolved.groupId in groupsById) resolved.groupId else PassbookDefaultCategoryGroups.OTHER_ID
+            buckets.getValue(targetGroupId).add(resolved)
+        }
+
+    return allGroups.mapNotNull { group ->
+        val items = buckets[group.id].orEmpty()
+        if (!includeEmptyGroups && items.isEmpty()) {
+            null
+        } else {
+            PassbookGroupedCategoriesSection(group = group, categories = items)
+        }
+    }
+}
 
 internal fun normalizeMerchantRuleKey(raw: String): String =
     raw

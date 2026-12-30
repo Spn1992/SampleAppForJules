@@ -140,7 +140,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedBut
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -228,7 +227,11 @@ fun PassbookScreen(
     onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)? = null,
     onSetMerchantCategoryRule: ((String, PassbookCategoryKey?) -> Unit)? = null,
     onAddCustomCategory: ((String) -> PassbookCustomCategoryCreateResult)? = null,
+    onAddCustomCategoryWithVisuals: ((String, String, String, String) -> PassbookCustomCategoryCreateResult)? = null,
     onDeleteCustomCategory: ((String) -> Unit)? = null,
+    onAddCategoryGroup: ((String, String, String) -> PassbookCategoryGroupSaveResult)? = null,
+    onRenameCategoryGroup: ((String, String, String?, String?) -> PassbookCategoryGroupSaveResult)? = null,
+    onDeleteCategoryGroup: ((String) -> Boolean)? = null,
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onSaveBudgetWithRollover: ((PassbookCategoryKey?, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
     onSaveBudgetForScope: ((String, Long, Boolean, BudgetRolloverPolicy, String?) -> Unit)? = null,
@@ -398,6 +401,32 @@ fun PassbookScreen(
     val effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult =
         onAddCustomCategory ?: { label ->
             PassbookCustomCategoryStoreRegistry.getOrCreate(context).addCustomCategory(label)
+        }
+    val effectiveOnAddCustomCategoryWithVisuals: (String, String, String, String) -> PassbookCustomCategoryCreateResult =
+        onAddCustomCategoryWithVisuals
+            ?: onAddCustomCategory?.let { legacyAdd -> { label, _, _, _ -> legacyAdd(label) } }
+            ?: { label, groupId, iconKey, colorToken ->
+                PassbookCustomCategoryStoreRegistry
+                    .getOrCreate(context)
+                    .addCustomCategory(label, groupId, iconKey, colorToken)
+            }
+    val effectiveOnAddCategoryGroup: (String, String, String) -> PassbookCategoryGroupSaveResult =
+        onAddCategoryGroup ?: { label, iconKey, colorToken ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .addCategoryGroup(label, iconKey, colorToken)
+        }
+    val effectiveOnRenameCategoryGroup: (String, String, String?, String?) -> PassbookCategoryGroupSaveResult =
+        onRenameCategoryGroup ?: { groupId, label, iconKey, colorToken ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .renameCategoryGroup(groupId, label, iconKey, colorToken)
+        }
+    val effectiveOnDeleteCategoryGroup: (String) -> Boolean =
+        onDeleteCategoryGroup ?: { groupId ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .deleteCategoryGroup(groupId)
         }
     val effectiveOnDeleteCustomCategory: (String) -> Unit =
         onDeleteCustomCategory ?: { categoryId ->
@@ -2123,6 +2152,7 @@ fun PassbookScreen(
                                                     effectiveOnToggleCategoryKeyFilter(key)
                                                     navigateToActivityTab()
                                                 },
+                                                customCategoryGroups = effectiveState.customCategoryGroups,
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
@@ -2432,6 +2462,8 @@ fun PassbookScreen(
                                                     showBudgetEditor = true
                                                 },
                                                 selectedAccountDisplayName = selectedAccountDisplayName,
+                                                customCategories = effectiveState.customCategories,
+                                                customCategoryGroups = effectiveState.customCategoryGroups,
                                                 modifier =
                                                     Modifier
                                                         .padding(horizontal = 16.dp)
@@ -2684,6 +2716,7 @@ fun PassbookScreen(
                 initialMerchantDisplayName = budgetEditorInitialMerchantDisplayName,
                 knownMerchants = knownBudgetMerchants,
                 customCategories = state.customCategories,
+                customCategoryGroups = effectiveState.customCategoryGroups,
                 monthLabel = summary.monthLabel,
                 activeYearMonth = activeYearMonth,
                 existingBudgets = state.budgetConfigs,
@@ -3057,7 +3090,11 @@ fun PassbookScreen(
                 effectiveOnSetCategoryOverride = effectiveOnSetCategoryOverride,
                 effectiveOnSetMerchantCategoryRule = effectiveOnSetMerchantCategoryRule,
                 effectiveOnAddCustomCategory = effectiveOnAddCustomCategory,
+                effectiveOnAddCustomCategoryWithVisuals = effectiveOnAddCustomCategoryWithVisuals,
                 effectiveOnDeleteCustomCategory = effectiveOnDeleteCustomCategory,
+                effectiveOnAddCategoryGroup = effectiveOnAddCategoryGroup,
+                effectiveOnRenameCategoryGroup = effectiveOnRenameCategoryGroup,
+                effectiveOnDeleteCategoryGroup = effectiveOnDeleteCategoryGroup,
                 effectiveOnSaveTransactionAnnotation = effectiveOnSaveTransactionAnnotation,
                 effectiveOnSaveTransactionSpendAnnotation = effectiveOnSaveTransactionSpendAnnotation,
                 effectiveOnSaveTransactionCategorySplitsAnnotation = effectiveOnSaveTransactionCategorySplitsAnnotation,
@@ -3251,7 +3288,11 @@ private fun PassbookTransactionDetailHost(
     effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit,
     effectiveOnSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit,
     effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult,
+    effectiveOnAddCustomCategoryWithVisuals: (String, String, String, String) -> PassbookCustomCategoryCreateResult,
     effectiveOnDeleteCustomCategory: (String) -> Unit,
+    effectiveOnAddCategoryGroup: (String, String, String) -> PassbookCategoryGroupSaveResult,
+    effectiveOnRenameCategoryGroup: (String, String, String?, String?) -> PassbookCategoryGroupSaveResult,
+    effectiveOnDeleteCategoryGroup: (String) -> Boolean,
     effectiveOnSaveTransactionAnnotation: (String, String, List<String>) -> Unit,
     effectiveOnSaveTransactionSpendAnnotation: (String, String, List<String>, Boolean, Long?) -> Unit,
     effectiveOnSaveTransactionCategorySplitsAnnotation: (
@@ -3344,7 +3385,12 @@ private fun PassbookTransactionDetailHost(
         },
         onSetMerchantCategoryRule = effectiveOnSetMerchantCategoryRule,
         onAddCustomCategory = effectiveOnAddCustomCategory,
+        onAddCustomCategoryWithVisuals = effectiveOnAddCustomCategoryWithVisuals,
         onDeleteCustomCategory = effectiveOnDeleteCustomCategory,
+        customCategoryGroups = effectiveState.customCategoryGroups,
+        onAddCategoryGroup = effectiveOnAddCategoryGroup,
+        onRenameCategoryGroup = effectiveOnRenameCategoryGroup,
+        onDeleteCategoryGroup = effectiveOnDeleteCategoryGroup,
         onSaveAnnotation = { note, tags ->
             effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
         },
@@ -5014,6 +5060,8 @@ internal fun ActivityTransactionRow(
     onClick: () -> Unit,
     categoryOverride: PassbookExpenseCategory? = null,
     customCategoryLabel: String? = null,
+    categoryIconKey: String? = null,
+    categoryColorToken: String? = null,
     annotation: TransactionAnnotation? = null,
     refundDisplayInfo: TransactionRefundDisplayInfo? = null,
     splitAllocations: List<PassbookCategoryAllocation> = emptyList(),
@@ -5211,10 +5259,18 @@ internal fun ActivityTransactionRow(
                     val resolvedCategoryBadgeText =
                         customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
                     if (resolvedCategoryBadgeText != null) {
-                        StateBadgePill(
-                            text = resolvedCategoryBadgeText,
-                            backgroundColor = MaterialTheme.colorScheme.primaryContainer,
-                            textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        val badgeIconKey =
+                            categoryIconKey
+                                ?: categoryOverride?.defaultIconKey
+                                ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                        val badgeColorToken =
+                            categoryColorToken
+                                ?: categoryOverride?.defaultColorToken
+                                ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
+                        PassbookCategoryPillBadge(
+                            label = resolvedCategoryBadgeText,
+                            iconKey = badgeIconKey,
+                            colorToken = badgeColorToken,
                             modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
                         )
                     }
@@ -5480,7 +5536,16 @@ private fun TransactionDetailOverlay(
     onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult = {
         PassbookCustomCategoryCreateResult.Invalid(PassbookCustomCategoryValidationError.EMPTY)
     },
+    onAddCustomCategoryWithVisuals: ((String, String, String, String) -> PassbookCustomCategoryCreateResult)? = null,
     onDeleteCustomCategory: (String) -> Unit = {},
+    customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
+    onAddCategoryGroup: (String, String, String) -> PassbookCategoryGroupSaveResult = { _, _, _ ->
+        PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.EMPTY)
+    },
+    onRenameCategoryGroup: (String, String, String?, String?) -> PassbookCategoryGroupSaveResult = { _, _, _, _ ->
+        PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.NOT_FOUND)
+    },
+    onDeleteCategoryGroup: (String) -> Boolean = { false },
     onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
     onSaveSpendAnnotation: ((String, List<String>, Boolean, Long?) -> Unit)? = null,
     onSaveCategorySplitsAnnotation: (
@@ -6110,6 +6175,11 @@ private fun TransactionDetailOverlay(
                             applyToMerchant = false
                         },
                         onAddCustomCategory = onAddCustomCategory,
+                        onAddCustomCategoryWithVisuals = onAddCustomCategoryWithVisuals,
+                        customCategoryGroups = customCategoryGroups,
+                        onAddCategoryGroup = onAddCategoryGroup,
+                        onRenameCategoryGroup = onRenameCategoryGroup,
+                        onDeleteCategoryGroup = onDeleteCategoryGroup,
                         onDeleteCustomCategory = { categoryId ->
                             val deletedKey = PassbookCategoryKey.custom(categoryId)
                             if (selectedCategoryKeyOverride == deletedKey) {
@@ -7198,6 +7268,15 @@ private fun CategoryOverrideSelector(
     onClearMerchantRule: () -> Unit,
     onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult,
     onDeleteCustomCategory: (String) -> Unit,
+    onAddCustomCategoryWithVisuals: ((String, String, String, String) -> PassbookCustomCategoryCreateResult)? = null,
+    customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
+    onAddCategoryGroup: (String, String, String) -> PassbookCategoryGroupSaveResult = { _, _, _ ->
+        PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.EMPTY)
+    },
+    onRenameCategoryGroup: (String, String, String?, String?) -> PassbookCategoryGroupSaveResult = { _, _, _, _ ->
+        PassbookCategoryGroupSaveResult.Invalid(PassbookCategoryGroupValidationError.NOT_FOUND)
+    },
+    onDeleteCategoryGroup: (String) -> Boolean = { false },
     onStartCategorySplit: ((PassbookCategoryKey) -> Unit)? = null,
 ) {
     val resources = LocalResources.current
@@ -7223,12 +7302,17 @@ private fun CategoryOverrideSelector(
         }
 
     var showCreator by remember(transaction.id) { mutableStateOf(false) }
+    var showGroupManager by remember(transaction.id) { mutableStateOf(false) }
     var newCategoryName by remember(transaction.id) { mutableStateOf("") }
+    var newCategoryGroupId by remember(transaction.id) { mutableStateOf(PassbookDefaultCategoryGroups.OTHER_ID) }
+    var newCategoryIconKey by remember(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_ICON_KEY) }
+    var newCategoryColorToken by remember(transaction.id) { mutableStateOf(DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN) }
     var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
     var pendingDeleteCustomCategory by remember(transaction.id) { mutableStateOf<PassbookCustomCategory?>(null) }
     var showClearMerchantRuleConfirm by remember(transaction.id, merchantRuleKey, activeMerchantRuleKey) {
         mutableStateOf(false)
     }
+    val allAvailableGroups = remember(customCategoryGroups) { resolveAllPassbookCategoryGroups(customCategoryGroups) }
 
     SectionHeader(
         title = stringResource(R.string.passbook_detail_category_header),
@@ -7264,6 +7348,26 @@ private fun CategoryOverrideSelector(
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     modifier = Modifier.testTag("category_add_custom_chip"),
+                )
+                PrivateSmsFilterChip(
+                    selected = showGroupManager,
+                    onClick = { showGroupManager = !showGroupManager },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.passbook_category_group_manage_chip),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    role = Role.Button,
+                    shape = CircleShape,
+                    colors =
+                        FilterChipDefaults.filterChipColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            labelColor = MaterialTheme.colorScheme.primary,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    modifier = Modifier.testTag(PassbookCategoryVisualTestTags.GROUP_MANAGER_TOGGLE_CHIP),
                 )
                 if (onStartCategorySplit != null) {
                     PrivateSmsFilterChip(
@@ -7329,6 +7433,8 @@ private fun CategoryOverrideSelector(
                 label = stringResource(category.labelResId),
                 isSelected = currentCategoryKeyOverride == key,
                 testTag = "category_chip_${category.name}",
+                iconKey = category.defaultIconKey,
+                colorToken = category.defaultColorToken,
                 onClick = { onSelectCategoryKeyOverride(key) },
             )
         }
@@ -7337,6 +7443,8 @@ private fun CategoryOverrideSelector(
                 label = customCategory.label,
                 isSelected = currentCategoryKeyOverride == customCategory.key,
                 testTag = "category_chip_${customCategory.key.rawKey}",
+                iconKey = customCategory.effectiveIconKey,
+                colorToken = customCategory.effectiveColorToken,
                 onClick = { onSelectCategoryKeyOverride(customCategory.key) },
             )
         }
@@ -7404,66 +7512,58 @@ private fun CategoryOverrideSelector(
     }
 
     if (showCreator) {
-        val activeError = creatorError
-        val errorText =
-            when (activeError) {
-                PassbookCustomCategoryValidationError.EMPTY ->
-                    stringResource(R.string.passbook_custom_category_error_empty)
-                PassbookCustomCategoryValidationError.DUPLICATE ->
-                    stringResource(R.string.passbook_custom_category_error_duplicate)
-                PassbookCustomCategoryValidationError.LIMIT_REACHED ->
-                    stringResource(R.string.passbook_custom_category_error_limit)
-                null -> null
-            }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrivateSmsLabeledTextField(
-                    value = newCategoryName,
-                    onValueChange = {
-                        newCategoryName = it
+        PassbookCustomCategoryCreatorPanel(
+            name = newCategoryName,
+            onNameChange = {
+                newCategoryName = it
+                creatorError = null
+            },
+            selectedGroupId = newCategoryGroupId,
+            onSelectGroupId = { newCategoryGroupId = it },
+            selectedIconKey = newCategoryIconKey,
+            onSelectIconKey = { newCategoryIconKey = it },
+            selectedColorToken = newCategoryColorToken,
+            onSelectColorToken = { newCategoryColorToken = it },
+            availableGroups = allAvailableGroups,
+            error = creatorError,
+            onCreateClick = {
+                val result =
+                    if (onAddCustomCategoryWithVisuals != null) {
+                        onAddCustomCategoryWithVisuals(
+                            newCategoryName,
+                            newCategoryGroupId,
+                            newCategoryIconKey,
+                            newCategoryColorToken,
+                        )
+                    } else {
+                        onAddCustomCategory(newCategoryName)
+                    }
+                when (result) {
+                    is PassbookCustomCategoryCreateResult.Created -> {
+                        onSelectCategoryKeyOverride(result.category.key)
+                        newCategoryName = ""
+                        newCategoryGroupId = PassbookDefaultCategoryGroups.OTHER_ID
+                        newCategoryIconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                        newCategoryColorToken = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
                         creatorError = null
-                    },
-                    label = stringResource(R.string.passbook_custom_category_name_label),
-                    placeholder = stringResource(R.string.passbook_custom_category_name_placeholder),
-                    errorMessage = errorText,
-                    errorTestTag = "custom_category_name_error",
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag("custom_category_name_input"),
-                )
-                PrivateSmsTonalButton(
-                    onClick = {
-                        when (val result = onAddCustomCategory(newCategoryName)) {
-                            is PassbookCustomCategoryCreateResult.Created -> {
-                                onSelectCategoryKeyOverride(result.category.key)
-                                newCategoryName = ""
-                                creatorError = null
-                                showCreator = false
-                            }
+                        showCreator = false
+                    }
 
-                            is PassbookCustomCategoryCreateResult.Invalid -> {
-                                creatorError = result.error
-                            }
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("custom_category_create_button"),
-                ) {
-                    Text(stringResource(R.string.passbook_custom_category_create_action))
+                    is PassbookCustomCategoryCreateResult.Invalid -> {
+                        creatorError = result.error
+                    }
                 }
-            }
-        }
+            },
+        )
+    }
+
+    if (showGroupManager) {
+        PassbookCategoryGroupManagerSection(
+            customGroups = customCategoryGroups,
+            onAddCategoryGroup = onAddCategoryGroup,
+            onRenameCategoryGroup = onRenameCategoryGroup,
+            onDeleteCategoryGroup = onDeleteCategoryGroup,
+        )
     }
 
     if (merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
@@ -7553,6 +7653,8 @@ private fun SingleSelectChipGroupScope.CategoryOptionChip(
     isSelected: Boolean,
     testTag: String,
     onClick: () -> Unit,
+    iconKey: String? = null,
+    colorToken: String? = null,
 ) {
     RadioChip(
         selected = isSelected,
@@ -7563,6 +7665,19 @@ private fun SingleSelectChipGroupScope.CategoryOptionChip(
                 style = MaterialTheme.typography.labelMedium,
             )
         },
+        leadingIcon =
+            if (iconKey != null && colorToken != null) {
+                {
+                    PassbookCategoryIconBadge(
+                        iconKey = iconKey,
+                        colorToken = colorToken,
+                        badgeSize = 18.dp,
+                        iconSize = 12.dp,
+                    )
+                }
+            } else {
+                null
+            },
         shape = CircleShape,
         colors =
             FilterChipDefaults.filterChipColors(

@@ -23,6 +23,23 @@ data class PassbookCategorySpendBreakdownItem(
     val transactionCount: Int,
     val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(category),
     val categoryLabel: String = category.label,
+    val groupId: String = category.defaultGroupId,
+    val iconKey: String = category.defaultIconKey,
+    val colorToken: String = category.defaultColorToken,
+)
+
+/**
+ * Aggregated spend rollup for a parent category group (e.g. Essentials, Lifestyle, Financial,
+ * Other, or user-defined custom groups) computed directly from child
+ * [PassbookCategorySpendBreakdownItem] rows with zero double counting.
+ */
+data class PassbookCategoryGroupSpendRollup(
+    val group: PassbookCategoryGroup,
+    val totalAmountPaise: Long,
+    val shareFraction: Float,
+    val sharePercent: Int,
+    val transactionCount: Int,
+    val children: List<PassbookCategorySpendBreakdownItem>,
 )
 
 /**
@@ -182,7 +199,7 @@ data class PassbookRecurringBillsSummary(
  * recurring monthly bills, and multi-period monthly spend trends computed directly from local
  * Passbook transactions.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 object PassbookAnalyticsCalculator {
     const val DEFAULT_MAX_TOP_MERCHANTS: Int = 5
 
@@ -397,11 +414,65 @@ object PassbookAnalyticsCalculator {
                     transactionCount = countsByKey[key] ?: 0,
                     categoryKey = resolved.key,
                     categoryLabel = resolved.label,
+                    groupId = resolved.groupId,
+                    iconKey = resolved.iconKey,
+                    colorToken = resolved.colorToken,
                 )
             }.sortedWith(
                 compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
                     .thenBy { it.categoryLabel },
             ).toList()
+    }
+
+    /**
+     * Rolls up [breakdown] items into parent [PassbookCategoryGroupSpendRollup] entries.
+     *
+     * Every [PassbookCategorySpendBreakdownItem] is assigned to exactly one parent group (falling
+     * back to [PassbookDefaultCategoryGroups.OTHER] when an item's `groupId` is unknown), ensuring
+     * the sum of parent group totals equals the sum of child breakdown totals with zero double
+     * counting.
+     */
+    fun computeCategoryGroupRollups(
+        breakdown: List<PassbookCategorySpendBreakdownItem>,
+        customGroups: List<PassbookCategoryGroup> = emptyList(),
+    ): List<PassbookCategoryGroupSpendRollup> {
+        if (breakdown.isEmpty()) return emptyList()
+        val totalSpendPaise = breakdown.sumOf { it.amountPaise.coerceAtLeast(0L) }
+        if (totalSpendPaise <= 0L) return emptyList()
+
+        val childrenByGroupId = LinkedHashMap<String, MutableList<PassbookCategorySpendBreakdownItem>>()
+        val resolvedGroupById = LinkedHashMap<String, PassbookCategoryGroup>()
+
+        for (item in breakdown) {
+            if (item.amountPaise <= 0L) continue
+            val group = resolvePassbookCategoryGroup(item.groupId, customGroups)
+            resolvedGroupById.putIfAbsent(group.id, group)
+            childrenByGroupId.getOrPut(group.id) { ArrayList() }.add(item)
+        }
+
+        return childrenByGroupId.entries
+            .map { (groupId, children) ->
+                val group = resolvedGroupById.getValue(groupId)
+                val sortedChildren =
+                    children.sortedWith(
+                        compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
+                            .thenBy { it.categoryLabel },
+                    )
+                val groupTotalPaise = sortedChildren.sumOf { it.amountPaise }
+                val fraction = (groupTotalPaise.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                PassbookCategoryGroupSpendRollup(
+                    group = group,
+                    totalAmountPaise = groupTotalPaise,
+                    shareFraction = fraction,
+                    sharePercent = (fraction * 100f).roundToInt(),
+                    transactionCount = sortedChildren.sumOf { it.transactionCount },
+                    children = sortedChildren,
+                )
+            }.sortedWith(
+                compareByDescending<PassbookCategoryGroupSpendRollup> { it.totalAmountPaise }
+                    .thenBy { it.group.sortOrder }
+                    .thenBy { it.group.label },
+            )
     }
 
     internal data class MerchantSpendAggregation(

@@ -1570,4 +1570,38 @@
     <string name="passbook_debt_planner_empty_body">Add a manual liability with an APR and minimum monthly payment (or enable credit card dues above) to simulate payoff schedules.</string>
     <string name="passbook_debt_planner_add_liability_cta">Add manual liability</string>
     <string name="passbook_debt_planner_close_cta">Done</string>
+
+    <!-- Category Groups & Visual Icons -->
+    <string name="passbook_category_group_essentials">Essentials</string>
+    <string name="passbook_category_group_lifestyle">Lifestyle</string>
+    <string name="passbook_category_group_financial">Financial</string>
+    <string name="passbook_category_group_other">Other</string>
+    <string name="passbook_category_group_picker_label">Parent group</string>
+    <string name="passbook_category_icon_picker_label">Icon</string>
+    <string name="passbook_category_color_picker_label">Color</string>
+    <string name="passbook_category_group_manage_chip">Manage groups</string>
+    <string name="passbook_category_group_manage_title">Category groups</string>
+    <string name="passbook_category_group_name_label">New group name</string>
+    <string name="passbook_category_group_name_placeholder">e.g. Family, Side Hustle</string>
+    <string name="passbook_category_group_add_action">Add group</string>
+    <string name="passbook_category_group_rename_cd">Rename group %1$s</string>
+    <string name="passbook_category_group_delete_cd">Delete group %1$s</string>
+    <string name="passbook_category_group_rename_save_action">Save</string>
+    <string name="passbook_category_group_delete_confirm_title">Delete “%1$s” group?</string>
+    <string name="passbook_category_group_delete_confirm_body">Categories in “%1$s” will be moved safely to Other. Transactions and budgets will not be lost.</string>
+    <string name="passbook_category_group_delete_confirm_action">Delete group</string>
+    <string name="passbook_category_group_error_empty">Enter a group name.</string>
+    <string name="passbook_category_group_error_duplicate">A group with this name already exists.</string>
+    <string name="passbook_category_group_error_limit">Maximum custom category groups reached.</string>
+    <string name="passbook_category_group_error_built_in">Default groups cannot be renamed or deleted.</string>
+    <string name="passbook_category_group_error_not_found">Category group not found.</string>
+    <string name="passbook_category_group_empty_custom">No custom groups yet. Create one above to organize custom categories.</string>
+    <string name="passbook_category_icon_option_cd">Select %1$s icon</string>
+    <string name="passbook_category_color_option_cd">Select %1$s color</string>
+    <string name="passbook_insights_group_expand_cd">Expand %1$s group</string>
+    <string name="passbook_insights_group_collapse_cd">Collapse %1$s group</string>
+    <string name="passbook_insights_group_row_cd">%1$s group, %2$s, %3$d percent, %4$d transactions</string>
+    <string name="passbook_insights_group_row_masked_cd">%1$s group, %2$s, %3$d transactions</string>
+    <string name="passbook_insights_group_expanded_state">Expanded</string>
+    <string name="passbook_insights_group_collapsed_state">Collapsed</string>
 </resources>

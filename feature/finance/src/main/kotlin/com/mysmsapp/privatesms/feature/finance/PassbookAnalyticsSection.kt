@@ -18,12 +18,18 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +94,8 @@ object PassbookAnalyticsTestTags {
 
     fun categoryRowByKey(categoryKey: PassbookCategoryKey): String = "passbook_breakdown_category_${categoryKey.rawKey}"
 
+    fun categoryGroupRow(groupId: String): String = "passbook_breakdown_group_$groupId"
+
     fun merchantRow(index: Int): String = "passbook_top_merchant_$index"
 
     fun merchantBudgetAction(index: Int): String = "passbook_top_merchant_budget_$index"
@@ -107,6 +115,7 @@ object PassbookAnalyticsTestTags {
     fun recurringBillRow(index: Int): String = "passbook_recurring_bill_$index"
 }
 
+@Suppress("LongMethod")
 @Composable
 internal fun PassbookCategorySpendBreakdownCard(
     items: List<PassbookCategorySpendBreakdownItem>,
@@ -115,7 +124,17 @@ internal fun PassbookCategorySpendBreakdownCard(
     modifier: Modifier = Modifier,
     selectedCategoryKey: PassbookCategoryKey? = null,
     onSelectCategoryKey: ((PassbookCategoryKey) -> Unit)? = null,
+    customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
 ) {
+    val groupRollups =
+        remember(items, customCategoryGroups) {
+            PassbookAnalyticsCalculator.computeCategoryGroupRollups(
+                breakdown = items,
+                customGroups = customCategoryGroups,
+            )
+        }
+    var collapsedGroupIds by remember { mutableStateOf(emptySet<String>()) }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -140,22 +159,162 @@ internal fun PassbookCategorySpendBreakdownCard(
                     modifier = Modifier.testTag(PassbookAnalyticsTestTags.CATEGORY_BREAKDOWN_EMPTY),
                 )
             } else {
-                items.forEach { item ->
-                    CategoryBreakdownRow(
-                        item = item,
+                groupRollups.forEach { rollup ->
+                    val isExpanded = rollup.group.id !in collapsedGroupIds
+                    CategoryGroupRollupHeaderRow(
+                        rollup = rollup,
                         hideBalances = hideBalances,
-                        isSelected = selectedCategoryKey == item.categoryKey,
-                        onClick = {
-                            if (onSelectCategoryKey != null) {
-                                onSelectCategoryKey(item.categoryKey)
-                            } else {
-                                onSelectCategory(item.category)
-                            }
+                        isExpanded = isExpanded,
+                        onToggleExpand = {
+                            collapsedGroupIds =
+                                if (isExpanded) {
+                                    collapsedGroupIds + rollup.group.id
+                                } else {
+                                    collapsedGroupIds - rollup.group.id
+                                }
                         },
                     )
+                    if (isExpanded) {
+                        Column(
+                            modifier = Modifier.padding(start = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rollup.children.forEach { item ->
+                                CategoryBreakdownRow(
+                                    item = item,
+                                    hideBalances = hideBalances,
+                                    isSelected = selectedCategoryKey == item.categoryKey,
+                                    onClick = {
+                                        if (onSelectCategoryKey != null) {
+                                            onSelectCategoryKey(item.categoryKey)
+                                        } else {
+                                            onSelectCategory(item.category)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CategoryGroupRollupHeaderRow(
+    rollup: PassbookCategoryGroupSpendRollup,
+    hideBalances: Boolean,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+) {
+    val groupLabel = localizedCategoryGroupLabel(rollup.group)
+    val groupColors = PassbookCategoryVisualPalette.resolveColors(rollup.group.colorToken)
+    val amountDisplay = passbookMaskedAmountDisplay(rollup.totalAmountPaise, hideBalances)
+    val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, rollup.transactionCount, rollup.transactionCount)
+    val stateLabel =
+        stringResource(
+            if (isExpanded) {
+                R.string.passbook_insights_group_expanded_state
+            } else {
+                R.string.passbook_insights_group_collapsed_state
+            },
+        )
+    val rowCd =
+        if (hideBalances) {
+            stringResource(
+                R.string.passbook_insights_group_row_masked_cd,
+                groupLabel,
+                amountDisplay.spokenText,
+                rollup.transactionCount,
+            )
+        } else {
+            stringResource(
+                R.string.passbook_insights_group_row_cd,
+                groupLabel,
+                amountDisplay.spokenText,
+                rollup.sharePercent,
+                rollup.transactionCount,
+            )
+        }
+    val toggleLabel =
+        stringResource(
+            if (isExpanded) {
+                R.string.passbook_insights_group_collapse_cd
+            } else {
+                R.string.passbook_insights_group_expand_cd
+            },
+            groupLabel,
+        )
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = toggleLabel,
+                    onClick = onToggleExpand,
+                ).padding(horizontal = 4.dp, vertical = 6.dp)
+                .testTag(PassbookAnalyticsTestTags.categoryGroupRow(rollup.group.id))
+                .clearAndSetSemantics {
+                    contentDescription = rowCd
+                    stateDescription = stateLabel
+                    role = Role.Button
+                },
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassbookCategoryIconBadge(
+                    iconKey = rollup.group.iconKey,
+                    colorToken = rollup.group.colorToken,
+                    badgeSize = 24.dp,
+                    iconSize = 14.dp,
+                )
+                Text(
+                    text = "$groupLabel · $countText",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = groupColors.accent,
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        PassbookPrivacyGatedProgressBar(
+            hideBalances = hideBalances,
+            contentDescription = rowCd,
+            progress = { rollup.shareFraction.coerceIn(0f, 1f) },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(6.dp),
+            color = groupColors.accent,
+        )
     }
 }
 
@@ -168,6 +327,7 @@ private fun CategoryBreakdownRow(
 ) {
     val builtIn = item.categoryKey.builtInOrNull
     val categoryLabel = builtIn?.let { stringResource(it.labelResId) } ?: item.categoryLabel
+    val categoryColors = PassbookCategoryVisualPalette.resolveColors(item.colorToken)
     val rowTag =
         if (builtIn != null) {
             PassbookAnalyticsTestTags.categoryRow(builtIn)
@@ -197,12 +357,20 @@ private fun CategoryBreakdownRow(
         title = "$categoryLabel · $countText",
         valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
         progress = item.shareFraction.coerceIn(0f, 1f),
-        accentColor = MaterialTheme.colorScheme.primary,
+        accentColor = categoryColors.accent,
         hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = rowTag,
         contentDescription = rowCd,
         onClick = onClick,
+        leadingContent = {
+            PassbookCategoryIconBadge(
+                iconKey = item.iconKey,
+                colorToken = item.colorToken,
+                badgeSize = 22.dp,
+                iconSize = 13.dp,
+            )
+        },
     )
 }
 
@@ -454,6 +622,7 @@ private fun AnalyticsBreakdownRow(
     testTag: String,
     contentDescription: String,
     onClick: (() -> Unit)?,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     AnalyticsSelectableRowContainer(
         isSelected = isSelected,
@@ -474,20 +643,26 @@ private fun AnalyticsBreakdownRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style =
-                        MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                    color =
-                        if (isSelected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(end = 8.dp),
-                )
+                ) {
+                    leadingContent?.invoke()
+                    Text(
+                        text = title,
+                        style =
+                            MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                    )
+                }
                 Text(
                     text = valueText,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),

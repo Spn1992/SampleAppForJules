@@ -501,6 +501,14 @@ private fun PassbookCategorySplitLegCard(
                                 leg.isCategoryPickerExpanded = false
                             },
                             label = { Text(stringResource(builtIn.labelResId)) },
+                            leadingIcon = {
+                                PassbookCategoryIconBadge(
+                                    iconKey = builtIn.defaultIconKey,
+                                    colorToken = builtIn.defaultColorToken,
+                                    badgeSize = 18.dp,
+                                    iconSize = 12.dp,
+                                )
+                            },
                             shape = CircleShape,
                             modifier = Modifier.testTag("detail_split_leg_${index}_cat_${builtIn.name}"),
                         )
@@ -513,6 +521,14 @@ private fun PassbookCategorySplitLegCard(
                                 leg.isCategoryPickerExpanded = false
                             },
                             label = { Text(custom.label) },
+                            leadingIcon = {
+                                PassbookCategoryIconBadge(
+                                    iconKey = custom.effectiveIconKey,
+                                    colorToken = custom.effectiveColorToken,
+                                    badgeSize = 18.dp,
+                                    iconSize = 12.dp,
+                                )
+                            },
                             shape = CircleShape,
                             modifier = Modifier.testTag("detail_split_leg_${index}_cat_${custom.key.rawKey}"),
                         )
