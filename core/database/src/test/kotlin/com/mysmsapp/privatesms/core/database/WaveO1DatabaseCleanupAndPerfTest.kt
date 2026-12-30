@@ -272,6 +272,7 @@ class WaveO1DatabaseCleanupAndPerfTest {
                         .observeScheduledMessagesForConversation(
                             state = ScheduledMessageState.SCHEDULED.name,
                             conversationId = 77L,
+                            normalizedRecipientAddress = "+919820144120",
                         ).first()
                 assertEquals(1, loaded.size)
                 assertEquals("sched-v19-preserved", loaded.single().scheduleUuid)
@@ -283,8 +284,198 @@ class WaveO1DatabaseCleanupAndPerfTest {
         }
 
     @Test
-    fun `EXPLAIN QUERY PLAN uses idx_sched_state_conv_time for conversation-scoped scheduled message queries`() {
+    @Suppress("LongMethod")
+    fun `MIGRATION_69_70 creates idx_rem_event_time and idx_sched_time without data loss and is idempotent`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v69DbName = "migration_v69_to_v70_test.db"
+            context.deleteDatabase(v69DbName)
+            val dbFile = context.getDatabasePath(v69DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val pre70Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 69 }
+            val helper =
+                FrameworkSQLiteOpenHelperFactory().create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v69DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(69) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    db.execSQL(
+                                        """
+                                        CREATE TABLE IF NOT EXISTS `app_metadata` (
+                                            `metadata_key` TEXT NOT NULL,
+                                            `metadata_value` TEXT NOT NULL,
+                                            `created_at_epoch_millis` INTEGER NOT NULL,
+                                            `updated_at_epoch_millis` INTEGER NOT NULL,
+                                            PRIMARY KEY(`metadata_key`)
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                    db.execSQL(
+                                        "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` " +
+                                            "ON `app_metadata` (`updated_at_epoch_millis`)",
+                                    )
+                                    pre70Migrations.forEach { it.migrate(db) }
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `reminders` (
+                                            `reminder_id`, `source_message_id`, `reminder_type`, `title`, `provider_name`,
+                                            `event_epoch_millis`, `amount_paise`, `reference_code`, `status`,
+                                            `recurrence_rule`, `created_at_epoch_millis`, `updated_at_epoch_millis`,
+                                            `user_modified_at_epoch_millis`, `matched_transaction_id`,
+                                            `last_reconciled_payment_epoch_millis`, `last_reconciled_transaction_id`,
+                                            `delivery_stage`
+                                        ) VALUES (
+                                            'rem-v69-preserved', NULL, 'BILL_DUE', 'Electricity Bill', 'BESCOM',
+                                            1765600000000, 125000, 'REF-69', 'ACTIVE',
+                                            NULL, 1765000000000, 1765000000000,
+                                            NULL, NULL, NULL, NULL, NULL
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `scheduled_messages` (
+                                            `schedule_uuid`, `conversation_id`, `recipient_address`, `recipient_display_name`,
+                                            `body_text`, `sub_id`, `sim_label`, `scheduled_for_epoch_millis`,
+                                            `exact_alarm_granted`, `state`, `attempt_count`, `provider_message_uri`,
+                                            `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                        ) VALUES (
+                                            'sched-v69-preserved', 77, '+919820144120', 'Aarav',
+                                            'Preserved across v69->v70', 1, 'SIM 1', 1765500000000,
+                                            1, 'SCHEDULED', 0, NULL,
+                                            1765000000000, 1765000000000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v69DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val sqliteDb = migratedDb.openHelper.writableDatabase
+                sqliteDb.query("PRAGMA foreign_key_check").use { cursor ->
+                    assertFalse("Expected zero foreign_key_check violations", cursor.moveToFirst())
+                }
+
+                val reminderIndexes =
+                    buildSet {
+                        sqliteDb
+                            .query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'reminders'")
+                            .use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    add(cursor.getString(0))
+                                }
+                            }
+                    }
+                assertTrue(
+                    "Expected idx_rem_event_time after MIGRATION_69_70, found $reminderIndexes",
+                    "idx_rem_event_time" in reminderIndexes,
+                )
+
+                val scheduledIndexes =
+                    buildSet {
+                        sqliteDb
+                            .query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'scheduled_messages'")
+                            .use { cursor ->
+                                while (cursor.moveToNext()) {
+                                    add(cursor.getString(0))
+                                }
+                            }
+                    }
+                assertTrue(
+                    "Expected idx_sched_time after MIGRATION_69_70, found $scheduledIndexes",
+                    "idx_sched_time" in scheduledIndexes,
+                )
+
+                // Re-running MIGRATION_69_70 must be idempotent
+                DatabaseMigrations.MIGRATION_69_70.migrate(sqliteDb)
+
+                val reminders = migratedDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+                assertEquals(listOf("rem-v69-preserved"), reminders.map { it.reminder.reminderId })
+
+                val scheduled = migratedDb.scheduledMessageLedgerDao().getAllWithParts()
+                assertEquals(listOf("sched-v69-preserved"), scheduled.map { it.message.scheduleUuid })
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v69DbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `EXPLAIN QUERY PLAN uses timestamp and recipient indexes without temp B-tree sorts`() {
         val sqliteDb = db.openHelper.readableDatabase
+
+        val allWithPartsPlan =
+            queryPlanLines(
+                sqliteDb,
+                """
+                SELECT sm.* FROM scheduled_messages sm
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM vaulted_thread_rule vtr
+                    WHERE sm.conversation_id > 0
+                      AND vtr.thread_id = sm.conversation_id
+                )
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM scheduled_message_recipients smr
+                    INNER JOIN vaulted_thread_rule vtr
+                      ON vtr.normalized_address_key = smr.normalized_address_key
+                    WHERE smr.schedule_uuid = sm.schedule_uuid
+                      AND vtr.normalized_address_key != ''
+                  )
+                ORDER BY sm.scheduled_for_epoch_millis ASC
+                """.trimIndent(),
+                emptyArray(),
+            )
+        assertTrue(
+            "Expected idx_sched_time in observeAllWithParts plan, got:\n${allWithPartsPlan.joinToString("\n")}",
+            allWithPartsPlan.any { it.contains("idx_sched_time", ignoreCase = true) },
+        )
+        assertFalse(
+            "Expected no USE TEMP B-TREE FOR ORDER BY on observeAllWithParts, got:\n${allWithPartsPlan.joinToString("\n")}",
+            allWithPartsPlan.any { it.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true) },
+        )
+
+        val allRemindersPlan =
+            queryPlanLines(
+                sqliteDb,
+                """
+                SELECT r.* FROM reminders r
+                WHERE ${SuppressionSqlPredicates.REMINDER_NOT_SUPPRESSED_SQL}
+                ORDER BY r.event_epoch_millis ASC
+                """.trimIndent(),
+                emptyArray(),
+            )
+        assertTrue(
+            "Expected idx_rem_event_time in observeAllRemindersWithSchedules plan, got:\n${allRemindersPlan.joinToString("\n")}",
+            allRemindersPlan.any { it.contains("idx_rem_event_time", ignoreCase = true) },
+        )
+        assertFalse(
+            "Expected no USE TEMP B-TREE FOR ORDER BY on observeAllRemindersWithSchedules, got:\n${allRemindersPlan.joinToString("\n")}",
+            allRemindersPlan.any { it.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true) },
+        )
+
         val exactConvPlan =
             queryPlanLines(
                 sqliteDb,
@@ -300,34 +491,45 @@ class WaveO1DatabaseCleanupAndPerfTest {
             queryPlanLines(
                 sqliteDb,
                 """
-                SELECT * FROM (
+                SELECT sm.* FROM (
                     SELECT * FROM scheduled_messages
                     WHERE state = ?
                       AND conversation_id = ?
                     UNION ALL
-                    SELECT * FROM scheduled_messages
-                    WHERE state = ?
-                      AND conversation_id <= 0
-                      AND conversation_id != ?
-                )
-                ORDER BY scheduled_for_epoch_millis ASC
+                    SELECT sm_unattached.*
+                    FROM scheduled_message_recipients smr_match
+                    CROSS JOIN scheduled_messages sm_unattached
+                      ON sm_unattached.schedule_uuid = smr_match.schedule_uuid
+                    WHERE ? != ''
+                      AND smr_match.normalized_address_key = ?
+                      AND sm_unattached.state = ?
+                      AND sm_unattached.conversation_id <= 0
+                      AND sm_unattached.conversation_id != ?
+                ) sm
+                ORDER BY sm.scheduled_for_epoch_millis ASC
                 """.trimIndent(),
                 arrayOf(
                     ScheduledMessageState.SCHEDULED.name,
                     42L,
+                    "+919820144120",
+                    "+919820144120",
                     ScheduledMessageState.SCHEDULED.name,
                     42L,
                 ),
             )
         assertTrue(
             "Expected idx_sched_state_conv_time in conversation-or-unset query plan, got:\n${scopedOrUnsetPlan.joinToString("\n")}",
-            scopedOrUnsetPlan.count { it.contains("idx_sched_state_conv_time", ignoreCase = true) } == 2,
+            scopedOrUnsetPlan.any { it.contains("idx_sched_state_conv_time", ignoreCase = true) },
+        )
+        assertTrue(
+            "Expected idx_sched_recip_addr_uuid for recipient-scoped unattached branch, got:\n${scopedOrUnsetPlan.joinToString("\n")}",
+            scopedOrUnsetPlan.any { it.contains("idx_sched_recip_addr_uuid", ignoreCase = true) },
         )
     }
 
     @Test
     @Suppress("LongMethod")
-    fun `observeScheduledMessagesForConversation filters threads, includes unset ids, and ignores parts-only writes`() =
+    fun `observeScheduledMessagesForConversation filters threads, scopes unset rows by recipient, and ignores parts-only writes`() =
         runTest {
             val ledgerDao = db.scheduledMessageLedgerDao()
             val now = 1_765_000_000_000L
@@ -335,13 +537,47 @@ class WaveO1DatabaseCleanupAndPerfTest {
             ledgerDao.upsertMessage(sampleScheduledMessage("sched-c42-late", 42L, ScheduledMessageState.SCHEDULED, now + 90_000L, now))
             ledgerDao.upsertMessage(sampleScheduledMessage("sched-c42-early", 42L, ScheduledMessageState.SCHEDULED, now + 30_000L, now))
             ledgerDao.upsertMessage(sampleScheduledMessage("sched-unset", 0L, ScheduledMessageState.SCHEDULED, now + 60_000L, now))
+            ledgerDao.upsertMessage(
+                sampleScheduledMessage("sched-unset-other-recipient", 0L, ScheduledMessageState.SCHEDULED, now + 45_000L, now)
+                    .copy(recipientAddress = "+919999999999"),
+            )
             ledgerDao.upsertMessage(sampleScheduledMessage("sched-other-conv", 99L, ScheduledMessageState.SCHEDULED, now + 10_000L, now))
             ledgerDao.upsertMessage(sampleScheduledMessage("sched-c42-sent", 42L, ScheduledMessageState.SENT, now + 5_000L, now))
 
             val byState = ledgerDao.observeScheduledMessagesByState(ScheduledMessageState.SCHEDULED.name).first()
             assertEquals(
-                listOf("sched-other-conv", "sched-c42-early", "sched-unset", "sched-c42-late"),
+                listOf("sched-other-conv", "sched-c42-early", "sched-unset-other-recipient", "sched-unset", "sched-c42-late"),
                 byState.map { it.scheduleUuid },
+            )
+
+            // Empty normalizedRecipientAddress must match zero unattached rows so other recipients never leak
+            val emptyRecipientRows =
+                ledgerDao
+                    .observeScheduledMessagesForConversation(
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        conversationId = 42L,
+                        normalizedRecipientAddress = "",
+                    ).first()
+            assertEquals(
+                listOf("sched-c42-early", "sched-c42-late"),
+                emptyRecipientRows.map { it.scheduleUuid },
+            )
+
+            // Recipient-scoped query returns only matching recipient rows and empty for blank address
+            val byRecipient =
+                ledgerDao
+                    .observeScheduledMessagesForRecipient(
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        normalizedRecipientAddress = "+919999999999",
+                    ).first()
+            assertEquals(listOf("sched-unset-other-recipient"), byRecipient.map { it.scheduleUuid })
+            assertTrue(
+                ledgerDao
+                    .observeScheduledMessagesForRecipient(
+                        state = ScheduledMessageState.SCHEDULED.name,
+                        normalizedRecipientAddress = "",
+                    ).first()
+                    .isEmpty(),
             )
 
             val emissions = mutableListOf<List<String>>()
@@ -351,6 +587,7 @@ class WaveO1DatabaseCleanupAndPerfTest {
                         .observeScheduledMessagesForConversation(
                             state = ScheduledMessageState.SCHEDULED.name,
                             conversationId = 42L,
+                            normalizedRecipientAddress = "+919820144120",
                         ).collect { rows ->
                             emissions += rows.map { it.scheduleUuid }
                         }

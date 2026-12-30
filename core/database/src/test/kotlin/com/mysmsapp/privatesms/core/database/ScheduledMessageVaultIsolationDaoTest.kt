@@ -146,19 +146,26 @@ class ScheduledMessageVaultIsolationDaoTest {
                 attentionWithParts.map { it.message.scheduleUuid },
             )
 
+            val scheduled = ScheduledMessageState.SCHEDULED.name
             val vaultedConversationRows =
-                ledgerDao.observeScheduledMessagesForConversation(ScheduledMessageState.SCHEDULED.name, 42L).first()
+                ledgerDao.observeScheduledMessagesForConversation(scheduled, 42L, "+15550100123").first()
             assertTrue("Vaulted conversation must return zero rows", vaultedConversationRows.isEmpty())
 
             val vaultedGroupConversationRows =
-                ledgerDao.observeScheduledMessagesForConversation(ScheduledMessageState.SCHEDULED.name, 77L).first()
+                ledgerDao.observeScheduledMessagesForConversation(scheduled, 77L, "+15550199999").first()
             assertTrue("Group MMS conversation with vaulted member must return zero rows", vaultedGroupConversationRows.isEmpty())
 
             val publicConversationRows =
-                ledgerDao.observeScheduledMessagesForConversation(ScheduledMessageState.SCHEDULED.name, 99L).first()
+                ledgerDao.observeScheduledMessagesForConversation(scheduled, 99L, "+15550199999").first()
+            assertEquals(listOf("public-scheduled-thread99"), publicConversationRows.map { it.scheduleUuid })
+
+            assertTrue(
+                "Vaulted recipient must return zero rows",
+                ledgerDao.observeScheduledMessagesForRecipient(scheduled, "+15550100123").first().isEmpty(),
+            )
             assertEquals(
-                listOf("public-scheduled-thread99"),
-                publicConversationRows.map { it.scheduleUuid },
+                listOf("public-scheduled-thread99", "public-group-mms-thread88"),
+                ledgerDao.observeScheduledMessagesForRecipient(scheduled, "+15550199999").first().map { it.scheduleUuid },
             )
 
             val scheduledByState = ledgerDao.observeScheduledMessagesByState(ScheduledMessageState.SCHEDULED.name).first()
@@ -257,12 +264,40 @@ class ScheduledMessageVaultIsolationDaoTest {
                     WHERE state = 'SCHEDULED'
                       AND conversation_id = 99
                     UNION ALL
-                    SELECT * FROM scheduled_messages
-                    WHERE state = 'SCHEDULED'
-                      AND conversation_id <= 0
-                      AND conversation_id != 99
+                    SELECT sm_unattached.*
+                    FROM scheduled_message_recipients smr_match
+                    CROSS JOIN scheduled_messages sm_unattached
+                      ON sm_unattached.schedule_uuid = smr_match.schedule_uuid
+                    WHERE '+15550199999' != ''
+                      AND smr_match.normalized_address_key = '+15550199999'
+                      AND sm_unattached.state = 'SCHEDULED'
+                      AND sm_unattached.conversation_id <= 0
+                      AND sm_unattached.conversation_id != 99
                 ) sm
                 WHERE NOT EXISTS (
+                    SELECT 1 FROM vaulted_thread_rule vtr
+                    WHERE sm.conversation_id > 0
+                      AND vtr.thread_id = sm.conversation_id
+                )
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM scheduled_message_recipients smr
+                    INNER JOIN vaulted_thread_rule vtr
+                      ON vtr.normalized_address_key = smr.normalized_address_key
+                    WHERE smr.schedule_uuid = sm.schedule_uuid
+                      AND vtr.normalized_address_key != ''
+                )
+                ORDER BY sm.scheduled_for_epoch_millis ASC
+                """.trimIndent(),
+                """
+                SELECT sm.*
+                FROM scheduled_message_recipients smr_match
+                CROSS JOIN scheduled_messages sm
+                  ON sm.schedule_uuid = smr_match.schedule_uuid
+                WHERE sm.state = 'SCHEDULED'
+                  AND '+15550199999' != ''
+                  AND smr_match.normalized_address_key = '+15550199999'
+                  AND NOT EXISTS (
                     SELECT 1 FROM vaulted_thread_rule vtr
                     WHERE sm.conversation_id > 0
                       AND vtr.thread_id = sm.conversation_id

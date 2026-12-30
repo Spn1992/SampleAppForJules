@@ -1888,13 +1888,19 @@ class LiveConversationViewModel(
         scheduledObserveJob?.cancel()
         val scheduledState = ScheduledMessageState.SCHEDULED.name
         val sourceFlow =
-            if (resolvedThreadId > 0L) {
-                dao.observeScheduledMessagesForConversation(
-                    state = scheduledState,
-                    conversationId = resolvedThreadId,
-                )
-            } else {
-                dao.observeScheduledMessagesByState(state = scheduledState)
+            when {
+                resolvedThreadId > 0L ->
+                    dao.observeScheduledMessagesForConversation(
+                        state = scheduledState,
+                        conversationId = resolvedThreadId,
+                        normalizedRecipientAddress = normalizedTarget,
+                    )
+                normalizedTarget.isNotEmpty() ->
+                    dao.observeScheduledMessagesForRecipient(
+                        state = scheduledState,
+                        normalizedRecipientAddress = normalizedTarget,
+                    )
+                else -> flowOf(emptyList())
             }
         scheduledObserveJob =
             viewModelScope.launch {

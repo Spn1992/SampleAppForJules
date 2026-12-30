@@ -3844,6 +3844,25 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v69 -> v70 (Wave N1164): Add standalone timestamp ordering indexes `idx_rem_event_time`
+     * on `reminders(event_epoch_millis)` and `idx_sched_time` on
+     * `scheduled_messages(scheduled_for_epoch_millis)` to eliminate temporary B-tree sorts.
+     */
+    val MIGRATION_69_70: Migration =
+        object : Migration(69, 70) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_event_time` " +
+                        "ON `reminders` (`event_epoch_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_sched_time` " +
+                        "ON `scheduled_messages` (`scheduled_for_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3914,6 +3933,7 @@ object DatabaseMigrations {
             MIGRATION_66_67,
             MIGRATION_67_68,
             MIGRATION_68_69,
+            MIGRATION_69_70,
         )
 }
 
@@ -3974,7 +3994,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 69,
+    version = 70,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
