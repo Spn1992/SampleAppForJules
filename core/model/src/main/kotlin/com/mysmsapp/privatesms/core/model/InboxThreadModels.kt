@@ -106,6 +106,30 @@ data class ComposeDraftPayload(
 )
 
 /**
+ * Returns `true` when [snoozedUntilEpochMillis] represents an active snooze strictly in the future
+ * relative to [nowEpochMillis].
+ */
+fun isSnoozeActiveAt(
+    snoozedUntilEpochMillis: Long?,
+    nowEpochMillis: Long,
+): Boolean = snoozedUntilEpochMillis != null && snoozedUntilEpochMillis > nowEpochMillis
+
+/**
+ * Computes an overflow-safe, non-negative delay in milliseconds until [snoozedUntilEpochMillis]
+ * expires relative to [nowEpochMillis].
+ */
+fun computeRemainingSnoozeDelayMillis(
+    snoozedUntilEpochMillis: Long,
+    nowEpochMillis: Long,
+): Long {
+    if (snoozedUntilEpochMillis <= nowEpochMillis) return 0L
+    if (nowEpochMillis < 0L && snoozedUntilEpochMillis > Long.MAX_VALUE + nowEpochMillis) {
+        return Long.MAX_VALUE
+    }
+    return (snoozedUntilEpochMillis - nowEpochMillis).coerceAtLeast(0L)
+}
+
+/**
  * Unified conversation thread summary rendered by `InboxHomeScreen` from Android's
  * `Telephony.Sms.CONTENT_URI` and `Telephony.Mms.CONTENT_URI` providers.
  */
@@ -145,7 +169,7 @@ data class InboxThreadSummary(
     val hasFailedMessage: Boolean
         get() = failedMessageCount > 0
 
-    fun isSnoozedAt(nowEpochMillis: Long): Boolean = snoozedUntilEpochMillis != null && snoozedUntilEpochMillis > nowEpochMillis
+    fun isSnoozedAt(nowEpochMillis: Long): Boolean = isSnoozeActiveAt(snoozedUntilEpochMillis, nowEpochMillis)
 
     val isSnoozed: Boolean
         get() = isSnoozedAt(System.currentTimeMillis())
@@ -153,7 +177,7 @@ data class InboxThreadSummary(
     fun isEffectivelyMutedAt(nowEpochMillis: Long): Boolean {
         val until = snoozedUntilEpochMillis
         if (until != null) {
-            return until > nowEpochMillis
+            return isSnoozeActiveAt(until, nowEpochMillis)
         }
         return isMuted
     }
