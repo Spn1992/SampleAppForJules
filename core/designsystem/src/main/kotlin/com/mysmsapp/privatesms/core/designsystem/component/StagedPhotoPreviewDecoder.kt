@@ -235,8 +235,7 @@ internal fun decodePreviewBitmapWithRotation(
     openInputStream: ((String) -> InputStream?)?,
 ): PhotoLightboxLoadedImage? {
     val rawBytes = readPreviewBytes(context, uriString, openInputStream) ?: return null
-    val decoded = decodeSampledPreviewBitmap(rawBytes, maxDimensionPx) ?: return null
-    val oriented = applyExifAndRecycleSource(decoded, rawBytes) ?: return null
+    val oriented = decodeBasePreviewBitmap(rawBytes, maxDimensionPx) ?: return null
     val finalBitmap = applyClockwiseRotationAndRecycleSource(oriented, rotationDegrees) ?: return null
 
     return PhotoLightboxLoadedImage(
@@ -249,25 +248,50 @@ internal fun decodePreviewBitmapWithRotation(
     )
 }
 
+internal fun decodeBasePreviewBitmap(
+    rawBytes: ByteArray,
+    maxDimensionPx: Int,
+): Bitmap? {
+    val decoded = decodeSampledPreviewBitmap(rawBytes, maxDimensionPx) ?: return null
+    return applyExifAndRecycleSource(decoded, rawBytes)
+}
+
+internal fun computePreviewSampleSize(
+    outWidth: Int,
+    outHeight: Int,
+    maxDimensionPx: Int,
+): Int {
+    val safeMax = max(1, maxDimensionPx)
+    var sampleSize = 1
+    while ((outWidth / sampleSize > safeMax || outHeight / sampleSize > safeMax) &&
+        sampleSize <= Int.MAX_VALUE / 2
+    ) {
+        sampleSize *= 2
+    }
+    return max(1, sampleSize)
+}
+
 private fun decodeSampledPreviewBitmap(
     rawBytes: ByteArray,
     maxDimensionPx: Int,
 ): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    try {
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+    } catch (_: OutOfMemoryError) {
+        return null
+    } catch (_: RuntimeException) {
+        return null
+    }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-    var sampleSize = 1
-    val safeMax = max(1, maxDimensionPx)
-    while (bounds.outWidth / (sampleSize * 2) >= safeMax &&
-        bounds.outHeight / (sampleSize * 2) >= safeMax
-    ) {
-        sampleSize *= 2
-    }
-    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = max(1, sampleSize) }
+    val sampleSize = computePreviewSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     return try {
         BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
     } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: RuntimeException) {
         null
     }
 }
@@ -284,6 +308,11 @@ private fun applyExifAndRecycleSource(
         }
         oriented
     } catch (_: OutOfMemoryError) {
+        if (!decoded.isRecycled) {
+            decoded.recycle()
+        }
+        null
+    } catch (_: RuntimeException) {
         if (!decoded.isRecycled) {
             decoded.recycle()
         }
@@ -311,10 +340,15 @@ internal fun applyClockwiseRotationAndRecycleSource(
             oriented.recycle()
         }
         null
+    } catch (_: RuntimeException) {
+        if (!oriented.isRecycled) {
+            oriented.recycle()
+        }
+        null
     }
 }
 
-private fun readPreviewBytes(
+internal fun readPreviewBytes(
     context: Context,
     uriString: String,
     openInputStream: ((String) -> InputStream?)?,

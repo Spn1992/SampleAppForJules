@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,8 +79,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.InputStream
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -110,10 +109,18 @@ fun StagedPhotoPreviewEditDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val editorState = rememberSaveable(saver = StagedPhotoEditorStateSaver) { StagedPhotoEditorState() }
+    val baseBitmapCache = remember { StagedPhotoPreviewBaseBitmapCache() }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+
+    DisposableEffect(baseBitmapCache) {
+        onDispose {
+            baseBitmapCache.clear()
+        }
+    }
 
     LaunchedEffect(attachments) {
         editorState.reconcileAttachments(attachments)
+        baseBitmapCache.retainAll(attachments.mapTo(HashSet(attachments.size)) { it.uri })
     }
 
     val saveFailedMessage = stringResource(R.string.staged_photo_editor_save_failed)
@@ -148,15 +155,13 @@ fun StagedPhotoPreviewEditDialog(
         itemContentDescription = { item -> item.displayName },
         loadPageImage = { item ->
             val rot = editorState.rotationFor(item.uri)
-            withContext(Dispatchers.Default) {
-                decodePreviewBitmapWithRotation(
-                    context = context,
-                    uriString = item.uri,
-                    rotationDegrees = rot,
-                    maxDimensionPx = MAX_EDITOR_PREVIEW_DIMENSION_PX,
-                    openInputStream = openInputStream,
-                )
-            }
+            baseBitmapCache.loadPreviewImage(
+                context = context,
+                uriString = item.uri,
+                rotationDegrees = rot,
+                maxDimensionPx = MAX_EDITOR_PREVIEW_DIMENSION_PX,
+                openInputStream = openInputStream,
+            )
         },
         onDismiss = {
             if (!editorState.isSaving) {
