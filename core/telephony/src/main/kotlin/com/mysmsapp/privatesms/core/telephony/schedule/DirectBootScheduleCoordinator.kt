@@ -1727,7 +1727,7 @@ class DirectBootScheduleCoordinator(
             val reminderDao = reminderDaoProvider.get()
             var deletedCount = 0
             val scheduleIdsToCancelNotifications = mutableListOf<String>()
-            var removedAnyDirectBootEntry = false
+            val directBootKeysToRemove = mutableListOf<Pair<DirectBootItemType, String>>()
 
             for (chunk in uniqueIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
                 val bundles = reminderDao.getRemindersWithSchedulesBySourceMessageIds(chunk)
@@ -1740,8 +1740,7 @@ class DirectBootScheduleCoordinator(
                     for (schedule in bundle.schedules) {
                         val canonicalId = schedule.scheduleId.lowercase()
                         scheduleIdsToCancelNotifications += canonicalId
-                        directBootIndexStore.removeEntry(itemType, canonicalId, nowEpochMillis)
-                        removedAnyDirectBootEntry = true
+                        directBootKeysToRemove += itemType to canonicalId
                     }
                 }
                 deletedCount += reminderDao.deleteRemindersBySourceMessageIds(chunk)
@@ -1750,11 +1749,9 @@ class DirectBootScheduleCoordinator(
             if (scheduleIdsToCancelNotifications.isNotEmpty()) {
                 notificationHelper.cancelReminderNotifications(scheduleIdsToCancelNotifications)
             }
-            if (removedAnyDirectBootEntry) {
-                val remaining = runCatching { directBootIndexStore.readEntries().size }.getOrNull()
-                if (remaining != null) {
-                    _armedDirectBootCount.value = remaining
-                }
+            if (directBootKeysToRemove.isNotEmpty()) {
+                _armedDirectBootCount.value =
+                    directBootIndexStore.removeEntries(directBootKeysToRemove, nowEpochMillis)
             }
             deletedCount
         }

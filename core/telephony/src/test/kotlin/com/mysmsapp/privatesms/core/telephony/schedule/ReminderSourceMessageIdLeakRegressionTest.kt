@@ -228,6 +228,87 @@ class ReminderSourceMessageIdLeakRegressionTest {
             }
         }
 
+    @Test
+    fun purgeRemindersForSourceMessageIds_batchesDirectBootIndexRemovalsIntoSingleWrite() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val now = 1_765_000_000_000L
+            try {
+                val (coordinator, indexStore) = createCoordinator(context, db)
+                val survivingScheduleId = UUID.randomUUID().toString()
+                val (firstReminderId, secondReminderId, survivingReminderId) =
+                    scheduleBatchPurgeFixtures(coordinator, survivingScheduleId, now)
+                assertEquals(6, indexStore.readEntries().size)
+                assertEquals(6, coordinator.armedDirectBootCount.value)
+
+                indexStore.resetIndexWriteCountForTesting()
+
+                val deletedCount =
+                    coordinator.purgeRemindersForSourceMessageIds(
+                        sourceMessageIds = listOf(101L, 102L),
+                        nowEpochMillis = now + 1_000L,
+                    )
+
+                assertEquals(2, deletedCount)
+                assertEquals(1L, indexStore.indexWriteCountForTesting())
+                val remainingEntries = indexStore.readEntries()
+                assertEquals(listOf(survivingScheduleId.lowercase()), remainingEntries.map { it.scheduleUuid })
+                assertEquals(remainingEntries.size, coordinator.armedDirectBootCount.value)
+                assertNull(db.reminderScheduleDao().getReminderWithSchedules(firstReminderId))
+                assertNull(db.reminderScheduleDao().getReminderWithSchedules(secondReminderId))
+                assertEquals(
+                    survivingReminderId,
+                    db
+                        .reminderScheduleDao()
+                        .getReminderWithSchedules(survivingReminderId)
+                        ?.reminder
+                        ?.reminderId,
+                )
+            } finally {
+                db.close()
+            }
+        }
+
+    private suspend fun scheduleBatchPurgeFixtures(
+        coordinator: DirectBootScheduleCoordinator,
+        survivingScheduleId: String,
+        now: Long,
+    ): Triple<String, String, String> {
+        val firstReminderId = UUID.randomUUID().toString()
+        val secondReminderId = UUID.randomUUID().toString()
+        val survivingReminderId = UUID.randomUUID().toString()
+        coordinator.scheduleReminder(
+            reminderId = firstReminderId,
+            reminderType = ReminderType.CUSTOM,
+            title = "Bill due soon",
+            eventEpochMillis = now + 14_400_000L,
+            triggerEpochMillisList = listOf(now + 3_600_000L, now + 7_200_000L),
+            nowEpochMillis = now,
+            sourceMessageId = 101L,
+        )
+        coordinator.scheduleReminder(
+            reminderId = secondReminderId,
+            reminderType = ReminderType.BILL,
+            title = "Card autopay alert",
+            eventEpochMillis = now + 21_600_000L,
+            triggerEpochMillisList = listOf(now + 5_400_000L, now + 10_800_000L, now + 18_000_000L),
+            nowEpochMillis = now,
+            sourceMessageId = 102L,
+        )
+        coordinator.scheduleReminder(
+            reminderId = survivingReminderId,
+            scheduleId = survivingScheduleId,
+            reminderType = ReminderType.CUSTOM,
+            title = "Surviving reminder",
+            eventEpochMillis = now + 28_800_000L,
+            triggerEpochMillis = now + 9_000_000L,
+            nowEpochMillis = now,
+            sourceMessageId = 203L,
+        )
+        return Triple(firstReminderId, secondReminderId, survivingReminderId)
+    }
+
     private suspend fun markSmsVaultOwned(
         db: PrivateSmsDatabase,
         smsRowId: Long,
