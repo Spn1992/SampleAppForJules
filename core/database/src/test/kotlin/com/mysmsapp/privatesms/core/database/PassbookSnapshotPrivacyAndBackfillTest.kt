@@ -396,14 +396,42 @@ class PassbookSnapshotPrivacyAndBackfillTest {
                     db = db,
                     sql =
                         """
-                        SELECT DISTINCT m.senderAddress
-                        FROM sms_message_meta AS m
-                        WHERE ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
+                        WITH RECURSIVE distinct_senders(senderAddress) AS (
+                            SELECT MIN(senderAddress)
+                            FROM sms_message_meta
+                            UNION ALL
+                            SELECT (
+                                SELECT MIN(m2.senderAddress)
+                                FROM sms_message_meta AS m2
+                                WHERE m2.senderAddress > d.senderAddress
+                            )
+                            FROM distinct_senders AS d
+                            WHERE d.senderAddress IS NOT NULL
+                        )
+                        SELECT d.senderAddress
+                        FROM distinct_senders AS d
+                        WHERE d.senderAddress IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1
+                              FROM sms_message_meta AS m
+                              WHERE m.senderAddress = d.senderAddress
+                                AND ${SuppressionSqlPredicates.SMS_MESSAGE_META_NOT_SUPPRESSED_SQL}
+                          )
                         """.trimIndent(),
                 )
             assertTrue(
-                "Expected senderAddress index in distinct-sender query plan, got:\n$distinctSenderPlan",
-                distinctSenderPlan.contains("index_sms_message_meta_senderAddress_timestampEpochMillis", ignoreCase = true),
+                "Expected covering-index SEARCH on senderAddress index in distinct-sender query plan, got:\n$distinctSenderPlan",
+                Regex(
+                    """SEARCH\s+\S+\s+USING\s+COVERING\s+INDEX\s+index_sms_message_meta_senderAddress_timestampEpochMillis""",
+                    RegexOption.IGNORE_CASE,
+                ).containsMatchIn(distinctSenderPlan),
+            )
+            assertFalse(
+                "Expected no SCAN on sms_message_meta or m in distinct-sender query plan, got:\n$distinctSenderPlan",
+                Regex(
+                    """\bSCAN\s+(?:TABLE\s+)?(?:sms_message_meta|m2?)\b""",
+                    RegexOption.IGNORE_CASE,
+                ).containsMatchIn(distinctSenderPlan),
             )
 
             val bySendersPlan =
@@ -424,6 +452,83 @@ class PassbookSnapshotPrivacyAndBackfillTest {
             assertTrue(
                 "Expected senderAddress index in by-senders query plan, got:\n$bySendersPlan",
                 bySendersPlan.contains("index_sms_message_meta_senderAddress_timestampEpochMillis", ignoreCase = true),
+            )
+        }
+
+    @Test
+    fun `getDistinctSenderAddresses handles empty table, mixed-case COLLATE NOCASE, and full or partial tombstones`() =
+        runTest {
+            val dao = database.passbookDao()
+
+            // 1. Empty sms_message_meta table must return an empty list (no NULL row leakage).
+            assertTrue(
+                "Expected empty distinct senders on empty sms_message_meta table",
+                dao.getDistinctSenderAddresses().isEmpty(),
+            )
+
+            val baseTime = 1_763_350_000_000L
+            dao.upsertSmsMessages(
+                listOf(
+                    // Mixed-case COLLATE NOCASE sender where both variants are visible.
+                    smsEntity("sms:501", "ad-hdfcbk-t", "Visible lowercase", baseTime + 1_000L),
+                    smsEntity("sms:502", "AD-HDFCBK-T", "Visible uppercase", baseTime + 2_000L),
+                    // Mixed-case sender where one variant is tombstoned and the other is visible.
+                    smsEntity("sms:503", "vm-icici-s", "Tombstoned lowercase", baseTime + 3_000L),
+                    smsEntity("sms:504", "VM-ICICI-S", "Visible uppercase", baseTime + 4_000L),
+                    // Fully tombstoned sender across VAULT_OWNED SMS and TRASH_OWNED MMS.
+                    smsEntity("sms:505", "AD-FULLTB-T", "Vaulted SMS", baseTime + 5_000L),
+                    smsEntity("mms:506", "ad-fulltb-t", "Trashed MMS", baseTime + 6_000L),
+                    // Partially tombstoned sender with tombstoned rows and one visible row.
+                    smsEntity("sms:507", "AX-PARTTB-T", "Vaulted msg 1", baseTime + 7_000L),
+                    smsEntity("sms:508", "AX-PARTTB-T", "Trashed msg 2", baseTime + 8_000L),
+                    smsEntity("sms:509", "AX-PARTTB-T", "Visible msg 3", baseTime + 9_000L),
+                ),
+            )
+            insertTombstone(
+                providerId = 503L,
+                protocol = MessageProtocol.SMS,
+                sender = "vm-icici-s",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                timestamp = baseTime,
+            )
+            insertTombstone(
+                providerId = 505L,
+                protocol = MessageProtocol.SMS,
+                sender = "AD-FULLTB-T",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                timestamp = baseTime,
+            )
+            insertTombstone(
+                providerId = 506L,
+                protocol = MessageProtocol.MMS,
+                sender = "ad-fulltb-t",
+                ownershipState = MessageStorageState.TRASH_OWNED,
+                timestamp = baseTime,
+            )
+            insertTombstone(
+                providerId = 507L,
+                protocol = MessageProtocol.SMS,
+                sender = "AX-PARTTB-T",
+                ownershipState = MessageStorageState.VAULT_OWNED,
+                timestamp = baseTime,
+            )
+            insertTombstone(
+                providerId = 508L,
+                protocol = MessageProtocol.SMS,
+                sender = "AX-PARTTB-T",
+                ownershipState = MessageStorageState.TRASH_OWNED,
+                timestamp = baseTime,
+            )
+
+            val distinctSenders = dao.getDistinctSenderAddresses()
+            assertEquals(
+                "Expected exactly 3 distinct case-insensitive visible senders, got $distinctSenders",
+                3,
+                distinctSenders.size,
+            )
+            assertEquals(
+                listOf("ad-hdfcbk-t", "ax-parttb-t", "vm-icici-s"),
+                distinctSenders.map { it.lowercase() }.sorted(),
             )
         }
 
