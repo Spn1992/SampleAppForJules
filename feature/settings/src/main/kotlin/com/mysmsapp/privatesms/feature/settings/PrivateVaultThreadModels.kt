@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 
 private const val GROUP_MMS_FALLBACK_ADDRESS = "Group MMS"
@@ -117,8 +118,14 @@ internal fun resolveVaultSmsFailureMessage(
     details: SmsSendFailureDetails?,
     fallbackReason: String?,
     defaultMessage: String,
+    mmsFailureState: MmsUiErrorState? = null,
 ): String =
-    resolveVaultSmsFailureDetailsMessage(context, details)
+    mmsFailureState?.let { mmsFailure ->
+        runCatching { MmsErrorMapper.localize(context, mmsFailure).userMessage }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: mmsFailure.userMessage.takeIf { it.isNotBlank() }
+    } ?: resolveVaultSmsFailureDetailsMessage(context, details)
         ?: fallbackReason?.trim()?.takeIf { it.isNotBlank() }
         ?: defaultMessage
 
