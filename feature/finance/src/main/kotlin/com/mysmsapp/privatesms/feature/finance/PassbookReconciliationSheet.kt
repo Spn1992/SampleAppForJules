@@ -40,9 +40,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -282,9 +279,10 @@ private fun ReconciliationBalanceCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "$clearedLabel, ${clearedDisplay.spokenText}"
-                        }.testTag(PassbookReconciliationTestTags.RECONCILE_CLEARED_BALANCE),
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_CLEARED_BALANCE)
+                        .passbookMaskedContainerSemantics(
+                            contentDescription = "$clearedLabel, ${clearedDisplay.spokenText}",
+                        ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -305,9 +303,10 @@ private fun ReconciliationBalanceCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .semantics(mergeDescendants = true) {
-                            contentDescription = "$diffLabel, $differenceSpoken"
-                        }.testTag(PassbookReconciliationTestTags.RECONCILE_DIFFERENCE),
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_DIFFERENCE)
+                        .passbookMaskedContainerSemantics(
+                            contentDescription = "$diffLabel, $differenceSpoken",
+                        ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -472,11 +471,12 @@ private fun ReconciliationCandidateRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .testTag(PassbookReconciliationTestTags.reconcileRowToggleTag(candidate.transaction.id))
                 .clickable(role = Role.Checkbox, onClick = onToggle)
-                .semantics(mergeDescendants = true) {
-                    role = Role.Checkbox
-                    contentDescription = rowCd
-                }.testTag(PassbookReconciliationTestTags.reconcileRowToggleTag(candidate.transaction.id)),
+                .passbookMaskedContainerSemantics(
+                    contentDescription = rowCd,
+                    role = Role.Checkbox,
+                ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
