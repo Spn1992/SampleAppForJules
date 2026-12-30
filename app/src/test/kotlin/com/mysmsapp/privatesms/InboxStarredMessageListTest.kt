@@ -8,6 +8,7 @@ import android.os.Build
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -17,7 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -46,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -64,6 +68,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -555,6 +560,12 @@ class InboxStarredMessageListTest {
     @Test
     fun buildStarredThreadLookup_matchesDirectFilteringWithLastWriteWinsAndGatesMapBuilds() {
         verifyStarredThreadLookupAndGatedMapBuilds()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "fr-rFR-w390dp-h844dp-xxhdpi")
+    fun inboxStarredMessageRow_formatsTimestampUsingLocalLocaleAndRecomposesOnLocaleChange() {
+        verifyInboxStarredMessageRowLocalLocaleRecomposition(composeRule)
     }
 
     @Suppress("LongParameterList")
@@ -1170,5 +1181,58 @@ private fun captureViewToPng(
     outputFile.parentFile?.mkdirs()
     FileOutputStream(outputFile).use { stream ->
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+    }
+}
+
+private fun verifyInboxStarredMessageRowLocalLocaleRecomposition(composeRule: ComposeTestRule) {
+    val zoneId = ZoneId.systemDefault()
+    val nowMs = ZonedDateTime.of(2026, 12, 23, 14, 30, 0, 0, zoneId).toInstant().toEpochMilli()
+    val mayMs = ZonedDateTime.of(2026, 5, 15, 12, 0, 0, 0, zoneId).toInstant().toEpochMilli()
+    val expectedFr = formatStarredMessageTimestamp(mayMs, nowMs, zoneId, Locale.FRANCE)
+    val expectedUs = formatStarredMessageTimestamp(mayMs, nowMs, zoneId, Locale.US)
+    assertNotEquals(expectedFr, expectedUs)
+
+    val item =
+        InboxStarredMessageItem(
+            messageId = "sms:801",
+            threadId = 11L,
+            senderAddress = "+919876543210",
+            senderDisplayName = "Aarav Sharma",
+            bodySnippet = "Locale test note",
+            timestampEpochMs = mayMs,
+            formattedTimestamp = "",
+        )
+    var overrideLocaleTag by mutableStateOf<String?>(null)
+
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+        scenario.onActivity { activity ->
+            activity.setContentView(
+                ComposeView(activity).apply {
+                    setContent {
+                        val activeLocaleList =
+                            overrideLocaleTag?.let(::ComposeLocaleList) ?: LocalProvidableLocaleList.current
+                        CompositionLocalProvider(LocalProvidableLocaleList provides activeLocaleList) {
+                            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                                InboxStarredMessageRow(
+                                    item = item,
+                                    parentThread = null,
+                                    paletteIndex = 0,
+                                    nowEpochMs = nowMs,
+                                    onClick = {},
+                                    onUnstarClick = {},
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(expectedFr).assertIsDisplayed()
+
+        composeRule.runOnIdle { overrideLocaleTag = "en-US" }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(expectedUs).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr).assertDoesNotExist()
     }
 }

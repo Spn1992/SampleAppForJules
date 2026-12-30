@@ -1075,4 +1075,193 @@ class BoundedMessageQueryDaoTest {
                 )
             assertEquals(listOf(1L), filterOnlyAddressDateRange.map { it.meta.providerMessageId })
         }
+
+    @Test
+    fun `EXPLAIN QUERY PLAN for getRecentProviderBackedSenders bounds message_meta scan before LIKE and vault checks`() =
+        runTest {
+            val now = 1_767_200_000_000L
+            for (i in 1..20) {
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = i.toLong(),
+                        address = "+1555010${i.toString().padStart(4, '0')}",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = i.toLong(),
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = now + i * 1_000L,
+                        isRead = true,
+                        displayTitle = "Sender $i",
+                        previewSummary = "Body $i",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            }
+
+            val explainSql =
+                "EXPLAIN QUERY PLAN " +
+                    BoundedMessageQueryDao.QUERY_RECENT_PROVIDER_BACKED_SENDERS_SQL
+                        .replace(":scanLimit", "250")
+                        .replace(":hasExcludedVaultAddresses", "0")
+                        .replace(":excludedVaultAddresses", "'__empty__'")
+                        .replace(":contactLikePattern", "'%no-match%'")
+                        .replace(":limit", "20")
+
+            val planLines = mutableListOf<String>()
+            db.openHelper.readableDatabase.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+                val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) {
+                    planLines += cursor.getString(detailIndex)
+                }
+            }
+            val combinedPlan = planLines.joinToString("\n")
+            val coroutineIndex = planLines.indexOfFirst { it.contains("CO-ROUTINE") || it.contains("MATERIALIZE") }
+            val metaSearchIndex =
+                planLines.indexOfFirst {
+                    it.contains("index_message_meta_storage_state_timestamp_millis")
+                }
+            val vaultSubqueryIndex = planLines.indexOfFirst { it.contains("vaulted_thread_rule") }
+            assertTrue(
+                "Expected bounded recent subquery (CO-ROUTINE or MATERIALIZE) in plan:\n$combinedPlan",
+                coroutineIndex >= 0,
+            )
+            assertTrue(
+                "Expected message_meta index lookup on (storage_state, timestamp_millis) in plan:\n$combinedPlan",
+                metaSearchIndex > coroutineIndex,
+            )
+            assertTrue(
+                "Expected vaulted_thread_rule check to run outside bounded recent subquery in plan:\n$combinedPlan",
+                vaultSubqueryIndex > metaSearchIndex &&
+                    planLines.subList(metaSearchIndex, vaultSubqueryIndex).any { it.contains("AS recent") },
+            )
+            assertTrue(
+                "Expected no full table SCAN on message_meta in plan:\n$combinedPlan",
+                planLines.none { it.contains("SCAN TABLE message_meta") || it.contains("SCAN m ") },
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `getRecentProviderBackedSenders bounds scanLimit window before LIKE and vault filtering on large fixture`() =
+        runTest {
+            val baseTime = 1_767_200_000_000L
+            val olderCount = 2_500
+            val recentWindow = 100
+
+            // Seed 2,500 older PROVIDER_BACKED rows including a matching sender well outside scanLimit
+            db.runInTransaction {
+                val sqliteDb = db.openHelper.writableDatabase
+                val sql =
+                    """
+                    INSERT INTO message_meta (
+                        thread_id, address, normalized_address, protocol, provider_message_id,
+                        storage_state, timestamp_millis, is_read, display_title, preview_summary,
+                        attachment_count, mms_photo_count, is_outbound, sim_slot, subscription_id,
+                        created_at_millis, updated_at_millis
+                    ) VALUES (?, ?, ?, 'SMS', ?, 'PROVIDER_BACKED', ?, 1, ?, 'body', 0, 0, 0, 0, -1, ?, ?)
+                    """.trimIndent()
+                val stmt = sqliteDb.compileStatement(sql)
+                for (i in 1..olderCount) {
+                    val isLegacyTarget = i == 1
+                    val address = if (isLegacyTarget) "+15550990001" else "+1555020${(i % 50).toString().padStart(4, '0')}"
+                    val title = if (isLegacyTarget) "Legacy Match" else "Older Sender ${i % 50}"
+                    val ts = baseTime + i.toLong()
+                    stmt.clearBindings()
+                    stmt.bindLong(1, i.toLong())
+                    stmt.bindString(2, address)
+                    stmt.bindString(3, address)
+                    stmt.bindLong(4, i.toLong())
+                    stmt.bindLong(5, ts)
+                    stmt.bindString(6, title)
+                    stmt.bindLong(7, ts)
+                    stmt.bindLong(8, ts)
+                    stmt.executeInsert()
+                }
+            }
+
+            // Vault one thread and exclude another normalized address within the recent window
+            val vaultedThreadId = 90_001L
+            val excludedAddress = "+15550990002"
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = vaultedThreadId,
+                    normalizedAddressKey = "+15550990003",
+                    lockedAtMillis = baseTime + 10_000L,
+                ),
+            )
+
+            // Seed 100 recent rows: 1 vaulted, 1 excluded address, 1 matching recent sender, rest filler
+            for (i in 1..recentWindow) {
+                val ts = baseTime + olderCount + i.toLong()
+                val (threadId, address, title) =
+                    when (i) {
+                        recentWindow -> Triple(vaultedThreadId, "+15550990003", "Vaulted Recent")
+                        recentWindow - 1 -> Triple(90_002L, excludedAddress, "Excluded Recent")
+                        recentWindow - 2 -> Triple(90_003L, "+15550990004", "Recent Match")
+                        else -> Triple(90_100L + i, "+1555030${i.toString().padStart(4, '0')}", "Filler $i")
+                    }
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = threadId,
+                        address = address,
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = (olderCount + i).toLong(),
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = ts,
+                        isRead = true,
+                        displayTitle = title,
+                        previewSummary = "Recent body $i",
+                        createdAtMillis = ts,
+                        updatedAtMillis = ts,
+                    ),
+                )
+            }
+
+            val dao = db.boundedMessageQueryDao()
+
+            // Legacy Match is at row 2,600 (outside scanLimit = 100), so bounded scan must NOT scan down to it
+            val legacyMiss =
+                dao.getRecentProviderBackedSenders(
+                    contactLikePattern = "%Legacy Match%",
+                    hasExcludedVaultAddresses = true,
+                    excludedVaultAddresses = listOf(excludedAddress),
+                    scanLimit = recentWindow,
+                    limit = 20,
+                )
+            assertTrue("Expected scanLimit=$recentWindow to stop before older row 1", legacyMiss.isEmpty())
+
+            // Recent Match is inside scanLimit = 100 and must be returned
+            val recentHit =
+                dao.getRecentProviderBackedSenders(
+                    contactLikePattern = "%Recent Match%",
+                    hasExcludedVaultAddresses = true,
+                    excludedVaultAddresses = listOf(excludedAddress),
+                    scanLimit = recentWindow,
+                    limit = 20,
+                )
+            assertEquals(listOf("Recent Match"), recentHit.map { it.displayTitle })
+
+            // Vaulted and excluded senders inside scanLimit = 100 must remain excluded
+            val recentUnfiltered =
+                dao.getRecentProviderBackedSenders(
+                    contactLikePattern = null,
+                    hasExcludedVaultAddresses = true,
+                    excludedVaultAddresses = listOf(excludedAddress),
+                    scanLimit = recentWindow,
+                    limit = 20,
+                )
+            assertTrue(recentUnfiltered.none { it.threadId == vaultedThreadId })
+            assertTrue(recentUnfiltered.none { it.normalizedAddress == excludedAddress })
+
+            // Non-matching LIKE pattern on 2,600+ rows returns empty cleanly within bounded scan window
+            val nonMatching =
+                dao.getRecentProviderBackedSenders(
+                    contactLikePattern = "%completely-absent-keyword%",
+                    hasExcludedVaultAddresses = true,
+                    excludedVaultAddresses = listOf(excludedAddress),
+                    scanLimit = recentWindow,
+                    limit = 20,
+                )
+            assertTrue(nonMatching.isEmpty())
+        }
 }

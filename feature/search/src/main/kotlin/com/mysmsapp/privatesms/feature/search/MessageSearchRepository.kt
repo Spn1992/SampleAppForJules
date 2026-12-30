@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.search
 
+import androidx.room.InvalidationTracker
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
@@ -43,7 +44,12 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -623,6 +629,17 @@ class MessageSearchRepository private constructor(
 
     private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
     private val vaultMembershipResolver: VaultMembershipResolver = VaultMembershipResolver(dao, appMetadataDao)
+    private val contactPoolInvalidationGeneration = AtomicLong(0L)
+    private val cachedRecentContactPool = AtomicReference<CachedRecentContactPool?>(null)
+    private val contactPoolObserverRegistered = AtomicBoolean(false)
+    private val contactPoolObserverLock = Any()
+    private val contactPoolLoadMutex = Mutex()
+    private val contactPoolInvalidationObserver =
+        object : InvalidationTracker.Observer(CONTACT_POOL_INVALIDATION_TABLES) {
+            override fun onInvalidated(tables: Set<String>) {
+                invalidateContactSuggestionCache()
+            }
+        }
 
     /**
      * Emits a conflated signal whenever any Room table backing offline search results is
@@ -734,15 +751,7 @@ class MessageSearchRepository private constructor(
      */
     suspend fun loadSuggestedContacts(limit: Int = DEFAULT_SUGGESTED_CONTACTS_LIMIT): List<SearchContactSuggestion> {
         val boundedLimit = limit.coerceIn(1, MAX_SUGGESTED_CONTACTS_LIMIT)
-        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return emptyList()
-        val candidates =
-            querySafeProviderBackedSenders(
-                contactLikePattern = null,
-                vaultSnapshot = vaultSnapshot,
-                scanLimit = SUGGESTED_CONTACTS_SCAN_LIMIT,
-                limit = boundedLimit * 2,
-            ).take(boundedLimit)
-        return enrichContactSuggestions(candidates)
+        return loadRecentContactSuggestionPool().take(boundedLimit)
     }
 
     /**
@@ -757,28 +766,7 @@ class MessageSearchRepository private constructor(
         val needle = rawQuery.trim()
         if (needle.isEmpty()) return emptyList()
         val boundedLimit = limit.coerceIn(1, MAX_SUGGESTED_CONTACTS_LIMIT)
-        val vaultSnapshot = loadVaultSnapshotOrNull() ?: return emptyList()
-        val sqlLikePattern = buildAsciiSqlContactPattern(needle)
-        val sqlMatches =
-            if (sqlLikePattern != null) {
-                querySafeProviderBackedSenders(
-                    contactLikePattern = sqlLikePattern,
-                    vaultSnapshot = vaultSnapshot,
-                    scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
-                    limit = boundedLimit * 3,
-                )
-            } else {
-                emptyList()
-            }
-        val recentSenders =
-            querySafeProviderBackedSenders(
-                contactLikePattern = null,
-                vaultSnapshot = vaultSnapshot,
-                scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
-                limit = RECENT_ENRICH_MATCH_POOL_LIMIT,
-            )
-        val mergedCandidates = deduplicateSenderCandidates(sqlMatches + recentSenders)
-        val enriched = enrichContactSuggestions(mergedCandidates)
+        val enriched = loadRecentContactSuggestionPool()
         val needleDigits = needle.filter { it.isDigit() }
         return enriched
             .filter { suggestion -> matchesContactSuggestionQuery(suggestion, needle, needleDigits) }
@@ -787,6 +775,123 @@ class MessageSearchRepository private constructor(
                     .thenByDescending { it.latestTimestampMillis },
             ).take(boundedLimit)
     }
+
+    internal fun invalidateContactSuggestionCache() {
+        contactPoolInvalidationGeneration.incrementAndGet()
+        cachedRecentContactPool.set(null)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun ensureContactPoolInvalidationObserverRegistered(): Boolean {
+        val db = database ?: return false
+        if (contactPoolObserverRegistered.get()) return true
+        return synchronized(contactPoolObserverLock) {
+            if (contactPoolObserverRegistered.get()) return@synchronized true
+            try {
+                db.invalidationTracker.addObserver(contactPoolInvalidationObserver)
+                contactPoolObserverRegistered.set(true)
+                true
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun readContactsPermissionState(): Boolean =
+        try {
+            contactsResolver.hasReadContactsPermission()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
+
+    private fun readValidCachedContactPool(
+        canCache: Boolean,
+        hasReadContactsPermission: Boolean,
+        clearOnPermissionMismatch: Boolean = false,
+    ): List<SearchContactSuggestion>? {
+        if (!canCache) return null
+        val currentGeneration = contactPoolInvalidationGeneration.get()
+        val cached = cachedRecentContactPool.get() ?: return null
+        if (cached.generation == currentGeneration && cached.hasReadContactsPermission == hasReadContactsPermission) {
+            return cached.suggestions
+        }
+        if (clearOnPermissionMismatch && cached.hasReadContactsPermission != hasReadContactsPermission) {
+            cachedRecentContactPool.compareAndSet(cached, null)
+        }
+        return null
+    }
+
+    private suspend fun loadRecentContactSuggestionPool(): List<SearchContactSuggestion> {
+        val canCache = ensureContactPoolInvalidationObserverRegistered()
+        readValidCachedContactPool(
+            canCache = canCache,
+            hasReadContactsPermission = readContactsPermissionState(),
+        )?.let { return it }
+        return contactPoolLoadMutex.withLock {
+            val permissionNow = readContactsPermissionState()
+            readValidCachedContactPool(
+                canCache = canCache,
+                hasReadContactsPermission = permissionNow,
+                clearOnPermissionMismatch = true,
+            )?.let { return@withLock it }
+            fetchAndCacheRecentContactPool(
+                canCache = canCache,
+                hasReadContactsPermission = permissionNow,
+            )
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun fetchAndCacheRecentContactPool(
+        canCache: Boolean,
+        hasReadContactsPermission: Boolean,
+    ): List<SearchContactSuggestion> {
+        val loadGeneration = contactPoolInvalidationGeneration.get()
+        val vaultSnapshot = loadVaultSnapshotOrNull()
+        if (vaultSnapshot == null) {
+            invalidateContactSuggestionCache()
+            return emptyList()
+        }
+        val candidates =
+            try {
+                querySafeProviderBackedSenders(
+                    contactLikePattern = null,
+                    vaultSnapshot = vaultSnapshot,
+                    scanLimit = MATCHING_CONTACTS_SCAN_LIMIT,
+                    limit = RECENT_ENRICH_MATCH_POOL_LIMIT,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                invalidateContactSuggestionCache()
+                return emptyList()
+            }
+        val enriched = enrichContactSuggestions(candidates)
+        if (canCache &&
+            contactPoolInvalidationGeneration.get() == loadGeneration &&
+            readContactsPermissionState() == hasReadContactsPermission
+        ) {
+            cachedRecentContactPool.set(
+                CachedRecentContactPool(
+                    generation = loadGeneration,
+                    hasReadContactsPermission = hasReadContactsPermission,
+                    suggestions = enriched,
+                ),
+            )
+        }
+        return enriched
+    }
+
+    private data class CachedRecentContactPool(
+        val generation: Long,
+        val hasReadContactsPermission: Boolean,
+        val suggestions: List<SearchContactSuggestion>,
+    )
 
     private suspend fun querySafeProviderBackedSenders(
         contactLikePattern: String?,
@@ -4139,7 +4244,6 @@ class MessageSearchRepository private constructor(
         const val DEFAULT_SUGGESTED_CONTACTS_LIMIT = 10
         const val DEFAULT_MATCHING_CONTACTS_LIMIT = 3
         private const val MAX_SUGGESTED_CONTACTS_LIMIT = 20
-        private const val SUGGESTED_CONTACTS_SCAN_LIMIT = BoundedMessageQueryDao.DEFAULT_RECENT_SENDER_SCAN_LIMIT
         private const val MATCHING_CONTACTS_SCAN_LIMIT = 500
         private const val RECENT_ENRICH_MATCH_POOL_LIMIT = 40
         private const val MIN_PHONE_DIGIT_MATCH_LENGTH = 2
@@ -4164,6 +4268,12 @@ class MessageSearchRepository private constructor(
                 "vaulted_thread_rule",
             )
         private const val APP_METADATA_TABLE = "app_metadata"
+        private val CONTACT_POOL_INVALIDATION_TABLES =
+            arrayOf(
+                "message_meta",
+                "vaulted_thread_rule",
+                APP_METADATA_TABLE,
+            )
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val REPLY_DRAFT_THREAD_PREFIX = "reply_draft:thread:"
         private const val REPLY_DRAFT_ADDR_PREFIX = "reply_draft:addr:"

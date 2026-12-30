@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,12 +22,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import java.time.LocalDate
 
 @Composable
@@ -98,12 +101,15 @@ internal fun PassbookManualEntryFormShell(
     deleteButtonTestTag: String? = null,
     onDeleteClick: (() -> Unit)? = null,
     primaryActionLabel: String = stringResource(R.string.passbook_cash_save_button),
+    cancelActionLabel: String = stringResource(R.string.passbook_cancel),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = onRequestDismiss,
         testTag = sheetTestTag,
         containerColor = MaterialTheme.colorScheme.surface,
+        securePolicy = SecureFlagPolicy.SecureOn,
         scrollable = false,
     ) {
         Column(
@@ -131,9 +137,13 @@ internal fun PassbookManualEntryFormShell(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag(deleteButtonTestTag),
                     ) {
-                        Text(deleteButtonLabel)
+                        Text(
+                            text = deleteButtonLabel,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -144,6 +154,7 @@ internal fun PassbookManualEntryFormShell(
                 onPrimaryClick = onPrimaryActionClick,
                 cancelButtonTestTag = cancelButtonTestTag,
                 primaryButtonTestTag = primaryButtonTestTag,
+                cancelLabel = cancelActionLabel,
             )
         }
     }

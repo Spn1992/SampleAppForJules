@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -120,9 +121,10 @@ private fun PromoOptOutSenderRow(
                 R.string.settings_promo_opt_outs_mode_local_mute
             },
         )
+    val locale = LocalLocale.current.platformLocale
     val formattedDate =
-        remember(record.optedOutAtEpochMillis, zoneId) {
-            formatPromoOptOutDate(record.optedOutAtEpochMillis, zoneId)
+        remember(record.optedOutAtEpochMillis, zoneId, locale) {
+            formatPromoOptOutDate(record.optedOutAtEpochMillis, zoneId, locale)
         }
     val reenableCd =
         displaySender.takeIf { it.isNotBlank() }?.let {
@@ -215,11 +217,12 @@ private fun PromoOptOutModeBadge(
 private fun formatPromoOptOutDate(
     epochMillis: Long,
     zoneId: ZoneId,
+    locale: Locale,
 ): String {
     val formatter =
         DateTimeFormatter
             .ofLocalizedDate(FormatStyle.MEDIUM)
-            .withLocale(Locale.getDefault())
+            .withLocale(locale)
     return Instant
         .ofEpochMilli(epochMillis)
         .atZone(zoneId)

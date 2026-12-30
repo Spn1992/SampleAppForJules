@@ -3,6 +3,11 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -35,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,6 +49,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -215,6 +227,59 @@ class WaveN1076SettingsPromoOptOutsTest {
 
         composeRule.onNodeWithTag(SettingsPromoOptOutsTestTags.EMPTY_STATE).assertIsDisplayed()
         composeRule.onNodeWithText("No opted-out promotional senders").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "fr-rFR-w411dp-h891dp-xxhdpi")
+    fun promoOptOutsSection_formatsDateUsingLocalLocaleAndRecomposesOnLocaleChange() {
+        val sampleMillis = Instant.parse("2026-05-15T12:00:00Z").toEpochMilli()
+        val expectedFr =
+            Instant
+                .ofEpochMilli(sampleMillis)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.FRANCE))
+        val expectedUs =
+            Instant
+                .ofEpochMilli(sampleMillis)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(Locale.US))
+        assertNotEquals(expectedFr, expectedUs)
+
+        val records =
+            listOf(
+                PromoOptOutRecord(
+                    normalizedSenderKey = "56161",
+                    rawSender = "56161",
+                    mode = PromoOptOutMode.STOP_SMS_SENT,
+                    optedOutAtEpochMillis = sampleMillis,
+                ),
+            )
+        var overrideLocaleTag by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            val activeLocaleList = overrideLocaleTag?.let(::ComposeLocaleList) ?: LocalProvidableLocaleList.current
+            CompositionLocalProvider(LocalProvidableLocaleList provides activeLocaleList) {
+                MySmsTheme {
+                    SettingsPromoOptOutsSection(
+                        records = records,
+                        errorMessage = null,
+                        onReenableSender = {},
+                        zoneId = ZoneOffset.UTC,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedFr, substring = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { overrideLocaleTag = "en-US" }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(expectedUs, substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText(expectedFr, substring = true).assertDoesNotExist()
     }
 
     @Test

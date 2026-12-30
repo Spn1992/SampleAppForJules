@@ -2135,26 +2135,26 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
                 m.timestamp_millis
             FROM message_meta AS m
             WHERE m.storage_state = 'PROVIDER_BACKED'
-              AND TRIM(m.address) != ''
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM vaulted_thread_rule AS v
-                  WHERE v.thread_id = m.thread_id
-                     OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
-              )
-              AND (
-                  :hasExcludedVaultAddresses = 0
-                  OR m.normalized_address NOT IN (:excludedVaultAddresses)
-              )
-              AND (
-                  :contactLikePattern IS NULL
-                  OR m.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-                  OR m.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-                  OR m.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
-              )
             ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
             LIMIT :scanLimit
         ) AS recent
+        WHERE TRIM(recent.address) != ''
+          AND NOT EXISTS (
+              SELECT 1
+              FROM vaulted_thread_rule AS v
+              WHERE v.thread_id = recent.thread_id
+                 OR (recent.normalized_address != '' AND v.normalized_address_key = recent.normalized_address)
+          )
+          AND (
+              :hasExcludedVaultAddresses = 0
+              OR recent.normalized_address NOT IN (:excludedVaultAddresses)
+          )
+          AND (
+              :contactLikePattern IS NULL
+              OR recent.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+              OR recent.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+              OR recent.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+          )
         GROUP BY CASE
             WHEN recent.normalized_address != '' THEN recent.normalized_address
             ELSE LOWER(TRIM(recent.address))

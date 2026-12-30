@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -164,6 +165,7 @@ internal fun InboxStarredMessageRow(
                 ?: computeStarredAvatarInitials(senderTitle)
         }
     val resources = LocalResources.current
+    val locale = LocalLocale.current.platformLocale
     val nowLabel = stringResource(R.string.inbox_starred_timestamp_now)
     val yesterdayLabel = stringResource(R.string.inbox_starred_timestamp_yesterday)
     val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS
@@ -175,11 +177,13 @@ internal fun InboxStarredMessageRow(
             nowLabel,
             yesterdayLabel,
             resources,
+            locale,
         ) {
             item.formattedTimestamp.trim().ifEmpty {
                 formatStarredMessageTimestamp(
                     timestampEpochMs = item.timestampEpochMs,
                     nowEpochMs = nowEpochMs,
+                    locale = locale,
                     labels =
                         StarredTimestampLabels(
                             now = nowLabel,

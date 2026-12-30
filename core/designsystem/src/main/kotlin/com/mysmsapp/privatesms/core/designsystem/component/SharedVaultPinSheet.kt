@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -82,7 +83,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
-import java.util.Locale
 
 private const val SHARED_MIN_PIN_LENGTH = 4
 private const val SHARED_MAX_PIN_LENGTH = 8
@@ -180,6 +180,7 @@ data class SharedVaultPinSheetStrings(
  */
 @Composable
 fun defaultSharedVaultPinSheetStrings(): SharedVaultPinSheetStrings {
+    val locale = LocalLocale.current.platformLocale
     val dotsFormat = stringResource(R.string.vault_pin_dots_cd_format)
     val throttledFormat = stringResource(R.string.vault_pin_error_throttled_format)
     return SharedVaultPinSheetStrings(
@@ -192,7 +193,7 @@ fun defaultSharedVaultPinSheetStrings(): SharedVaultPinSheetStrings {
         noDeviceScreenLockNotice = stringResource(R.string.vault_pin_no_screen_lock_notice),
         closeContentDescription = stringResource(R.string.vault_pin_close_cd),
         dotsDescriptionFormat = { current, total ->
-            String.format(Locale.getDefault(), dotsFormat, current, total)
+            String.format(locale, dotsFormat, current, total)
         },
         biometricKeyContentDescription = stringResource(R.string.vault_pin_biometric_key_cd),
         backspaceContentDescription = stringResource(R.string.vault_pin_backspace_cd),
@@ -203,7 +204,7 @@ fun defaultSharedVaultPinSheetStrings(): SharedVaultPinSheetStrings {
         minLengthError = stringResource(R.string.vault_pin_error_min_length),
         mismatchError = stringResource(R.string.vault_pin_error_mismatch),
         throttledFormat = { seconds ->
-            String.format(Locale.getDefault(), throttledFormat, seconds)
+            String.format(locale, throttledFormat, seconds)
         },
         useKeyboardOrPasswordManagerCta = stringResource(R.string.vault_pin_use_keyboard_paste_cta),
         useNumericKeypadCta = stringResource(R.string.vault_pin_use_keypad_cta),
