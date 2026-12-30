@@ -14,10 +14,6 @@ import kotlinx.serialization.json.put
 fun PassbookLocalMetadataJsonCodec.normalizeReconciliationStatus(rawStatus: String?): TransactionReconciliationStatus =
     PassbookReconciliationJsonCodecSupport.normalizeStatus(rawStatus)
 
-fun PassbookLocalMetadataJsonCodec.normalizeAccountReconciliationCheckpoints(
-    checkpoints: Collection<PassbookAccountReconciliationCheckpointWireRecord>,
-): List<PassbookAccountReconciliationCheckpointWireRecord> = PassbookReconciliationJsonCodecSupport.normalizeCheckpoints(checkpoints)
-
 fun PassbookLocalMetadataJsonCodec.decodeAccountReconciliationCheckpoints(
     rawJson: String?,
 ): List<PassbookAccountReconciliationCheckpointWireRecord> = PassbookReconciliationJsonCodecSupport.decodeCheckpoints(rawJson)

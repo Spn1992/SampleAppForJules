@@ -363,18 +363,6 @@ interface PassbookLocalMetadataStore {
         excludedFromSpend: Boolean? = null,
     )
 
-    fun setReconciliationStatus(
-        transactionId: String,
-        status: TransactionReconciliationStatus,
-        reconciledAtEpochMillis: Long? = null,
-    ) {
-        batchSetReconciliationStatus(
-            transactionIds = setOf(transactionId),
-            status = status,
-            reconciledAtEpochMillis = reconciledAtEpochMillis,
-        )
-    }
-
     fun batchSetReconciliationStatus(
         transactionIds: Set<String>,
         status: TransactionReconciliationStatus,
