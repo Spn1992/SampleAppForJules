@@ -211,10 +211,13 @@ fun OfflineSearchRoute(
         onToggleLinksOnly = viewModel::toggleLinksOnly,
         onCycleMediaFilter = viewModel::cycleMediaFilter,
         onContactFilterChange = viewModel::setContactFilter,
-        onSelectContactSuggestion = viewModel::selectContactSuggestion,
+        onSelectContactSuggestion = { viewModel.selectContactSuggestion(it, clearQuery = false) },
+        onSelectLiveContactSuggestion = { viewModel.selectContactSuggestion(it, clearQuery = true) },
         suggestedContacts = state.suggestedContacts,
         matchingContactSuggestions = state.matchingContactSuggestions,
+        matchingContactSuggestionsScopeHint = state.matchingContactSuggestionsScopeHint,
         filterSheetContactSuggestions = state.filterSheetContactSuggestions,
+        filterSheetContactSuggestionsScopeHint = state.filterSheetContactSuggestionsScopeHint,
         onToggleStarredOnly = viewModel::toggleStarredOnly,
         onSetMediaFilter = viewModel::setMediaFilter,
         onSetDateRange = viewModel::setDateRange,
@@ -312,12 +315,23 @@ fun OfflineSearchTab(
     onRetryConversationGroupMatches: ((Long) -> Unit)? = null,
     suggestedContacts: List<SearchContactSuggestion> = emptyList(),
     matchingContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    matchingContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
+    onSelectLiveContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
     val effectiveSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? =
         onSelectContactSuggestion
             ?: onContactFilterChange?.let { setContact -> { suggestion -> setContact(suggestion.filterQueryValue) } }
+    val effectiveSelectLiveContactSuggestion: ((SearchContactSuggestion) -> Unit)? =
+        onSelectLiveContactSuggestion
+            ?: effectiveSelectContactSuggestion?.let { selectContact ->
+                { suggestion ->
+                    onClearQuery()
+                    selectContact(suggestion)
+                }
+            }
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
             onToggleCategoryFilter = onToggleCategoryFilter,
@@ -407,11 +421,12 @@ fun OfflineSearchTab(
             val isTypingUnfilteredQuery = query.isNotBlank() && filters.contactFilter.isBlank()
             if (isTypingUnfilteredQuery &&
                 matchingContactSuggestions.isNotEmpty() &&
-                effectiveSelectContactSuggestion != null
+                effectiveSelectLiveContactSuggestion != null
             ) {
                 LiveContactSuggestionsStrip(
                     suggestions = matchingContactSuggestions,
-                    onSelectContact = effectiveSelectContactSuggestion,
+                    onSelectContact = effectiveSelectLiveContactSuggestion,
+                    scopeHint = matchingContactSuggestionsScopeHint,
                 )
             }
 
@@ -509,6 +524,7 @@ fun OfflineSearchTab(
         availableCustomFolderOptions = availableCustomFolderOptions,
         suggestedContacts = suggestedContacts,
         filterSheetContactSuggestions = filterSheetContactSuggestions,
+        filterSheetContactSuggestionsScopeHint = filterSheetContactSuggestionsScopeHint,
         filterCallbacks = filterCallbacks,
         onSaveCurrentSearch = onSaveCurrentSearch,
         onDeleteSavedSearch = onDeleteSavedSearch,
@@ -534,6 +550,7 @@ private fun OfflineSearchDialogs(
     availableCustomFolderOptions: List<CustomFolderPresentation>,
     suggestedContacts: List<SearchContactSuggestion>,
     filterSheetContactSuggestions: List<SearchContactSuggestion>,
+    filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint?,
     filterCallbacks: OfflineSearchFilterCallbacks,
     onSaveCurrentSearch: ((String?) -> Unit)?,
     onDeleteSavedSearch: ((String) -> Unit)?,
@@ -551,6 +568,7 @@ private fun OfflineSearchDialogs(
             availableCustomFolderOptions = availableCustomFolderOptions,
             suggestedContacts = suggestedContacts,
             filterSheetContactSuggestions = filterSheetContactSuggestions,
+            filterSheetContactSuggestionsScopeHint = filterSheetContactSuggestionsScopeHint,
             callbacks = filterCallbacks,
             onDismissRequest = onDismissFiltersSheet,
         )
