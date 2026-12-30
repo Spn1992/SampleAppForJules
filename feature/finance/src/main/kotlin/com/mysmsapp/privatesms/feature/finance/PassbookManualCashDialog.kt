@@ -224,8 +224,6 @@ internal fun PassbookManualCashEditorSheet(
     manualAccounts: List<PassbookManualAccount> = emptyList(),
     accountNicknames: Map<String, String> = emptyMap(),
 ) {
-    FlagSecureScreenEffect(enabled = true)
-
     val isEditing = existingExpense != null
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
     val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
