@@ -72,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
@@ -94,6 +95,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.common.SmsSegmentWarningLevel
+import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.common.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -103,6 +107,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.JumpToLatestButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
+import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -112,7 +117,9 @@ import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
+import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import kotlinx.coroutines.CoroutineDispatcher
@@ -127,6 +134,7 @@ internal var onPrivateVaultConversationBubbleComposedForTest: ((Long) -> Unit)? 
 
 private const val VAULT_JUMP_HIGHLIGHT_DURATION_MS = 1_500L
 private const val VAULT_JUMP_HIGHLIGHT_ANIMATION_MS = 250
+internal const val VAULT_SMS_SEGMENT_LOW_REMAINING_THRESHOLD = 20
 
 private enum class PrivateVaultConversationItemType {
     INBOUND,
@@ -183,6 +191,10 @@ fun PrivateVaultConversationScreen(
     onMoveSelectedMessagesToTrash: ((List<Long>) -> Unit)? = null,
     onUnvaultSelectedMessages: ((List<Long>) -> Unit)? = null,
     onExportSelectedMessages: ((List<PrivateVaultConversationItem>, VaultSelectionExportFormat) -> Unit)? = null,
+    simpleCharactersEnabled: Boolean = false,
+    activeSignature: String? = null,
+    isSignatureHiddenForSession: Boolean = false,
+    onToggleSignatureHiddenForSession: ((Boolean) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -702,6 +714,16 @@ fun PrivateVaultConversationScreen(
                 },
                 isSending = isSending,
                 enterKeySendsMessage = enterKeySendsMessage,
+                simpleCharactersEnabled = simpleCharactersEnabled,
+                activeSignature = activeSignature,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
+                onToggleSignatureHiddenForSession =
+                    onToggleSignatureHiddenForSession?.let { toggle ->
+                        { hidden ->
+                            onUserInteraction()
+                            toggle(hidden)
+                        }
+                    },
                 pendingAttachments = pendingAttachments,
                 mmsBudget = mmsBudget,
                 attachmentErrorMessage = attachmentErrorMessage,
@@ -1569,6 +1591,10 @@ private fun PrivateVaultReplyComposerBar(
     onSelectSim: (Int) -> Unit,
     isSending: Boolean,
     enterKeySendsMessage: Boolean = false,
+    simpleCharactersEnabled: Boolean = false,
+    activeSignature: String? = null,
+    isSignatureHiddenForSession: Boolean = false,
+    onToggleSignatureHiddenForSession: ((Boolean) -> Unit)? = null,
     pendingAttachments: List<DraftMmsAttachment> = emptyList(),
     mmsBudget: MmsDraftBudgetState? = null,
     attachmentErrorMessage: String? = null,
@@ -1579,7 +1605,42 @@ private fun PrivateVaultReplyComposerBar(
     onSendReply: () -> Unit,
 ) {
     val draftText = draftTextState.value
-    val segmentMetrics = remember(draftText) { SmsSegmentCounter.calculate(draftText) }
+    val hasAttachments = pendingAttachments.isNotEmpty()
+    val configuredSignature = activeSignature?.trim()?.takeIf { it.isNotEmpty() }
+    val effectiveDraft =
+        remember(
+            draftText,
+            configuredSignature,
+            isSignatureHiddenForSession,
+            simpleCharactersEnabled,
+            hasAttachments,
+        ) {
+            computeVaultEffectiveDraft(
+                draftText = draftText,
+                activeSignature = configuredSignature,
+                isSignatureHiddenForSession = isSignatureHiddenForSession,
+                simpleCharactersEnabled = simpleCharactersEnabled,
+                isMms = hasAttachments,
+            )
+        }
+    val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
+    val segmentWarningLevel =
+        remember(segmentMetrics) {
+            resolveSmsSegmentWarningLevel(
+                charCount = segmentMetrics.charCount,
+                segmentCount = segmentMetrics.segmentCount,
+                isUcs2 = segmentMetrics.encoding == SmsEncoding.UCS_2,
+            )
+        }
+    val isNearSegmentBoundary =
+        segmentMetrics.charCount > 0 &&
+            segmentMetrics.remainingInCurrentSegment <= VAULT_SMS_SEGMENT_LOW_REMAINING_THRESHOLD
+    val effectiveMmsBudget =
+        if (hasAttachments && mmsBudget != null) {
+            remember(mmsBudget, effectiveDraft) { mmsBudget.withTextBody(effectiveDraft) }
+        } else {
+            null
+        }
     val effectiveSelectedSubId =
         if (selectedSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID &&
             activeSims.any { it.subscriptionId == selectedSubId }
@@ -1590,8 +1651,7 @@ private fun PrivateVaultReplyComposerBar(
                 ?: activeSims.firstOrNull()?.subscriptionId
                 ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         }
-    val hasAttachments = pendingAttachments.isNotEmpty()
-    val overCarrierLimit = mmsBudget?.isOverBudget == true
+    val overCarrierLimit = effectiveMmsBudget?.isOverBudget == true
     val canCompose = isDefaultSmsApp && hasReplyAddress && !isSending
     val canSend = canCompose && (draftText.isNotBlank() || hasAttachments) && !overCarrierLimit
 
@@ -1677,6 +1737,12 @@ private fun PrivateVaultReplyComposerBar(
                     attachments = pendingAttachments,
                     enabled = canCompose,
                     onRemoveAttachment = onRemoveAttachment,
+                )
+            } else if (configuredSignature != null) {
+                VaultComposerSignatureIndicator(
+                    configuredSignature = configuredSignature,
+                    isSignatureHiddenForSession = isSignatureHiddenForSession,
+                    onToggleSignatureHiddenForSession = onToggleSignatureHiddenForSession,
                 )
             }
 
@@ -1791,11 +1857,11 @@ private fun PrivateVaultReplyComposerBar(
                 }
             }
 
-            if (hasAttachments && mmsBudget != null) {
-                val usedLabel = MmsDraftBudgetState.formatKiB(mmsBudget.estimatedTotalBytes)
-                val maxLabel = MmsDraftBudgetState.formatKiB(mmsBudget.maxMessageSizeBytes)
+            if (hasAttachments && effectiveMmsBudget != null) {
+                val usedLabel = MmsDraftBudgetState.formatKiB(effectiveMmsBudget.estimatedTotalBytes)
+                val maxLabel = MmsDraftBudgetState.formatKiB(effectiveMmsBudget.maxMessageSizeBytes)
                 val budgetText =
-                    if (mmsBudget.isOverBudget) {
+                    if (effectiveMmsBudget.isOverBudget) {
                         stringResource(
                             R.string.private_vault_composer_mms_budget_over_limit_format,
                             usedLabel,
@@ -1815,9 +1881,9 @@ private fun PrivateVaultReplyComposerBar(
                     Text(
                         text = budgetText,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (mmsBudget.isOverBudget) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (effectiveMmsBudget.isOverBudget) FontWeight.SemiBold else FontWeight.Normal,
                         color =
-                            if (mmsBudget.isOverBudget) {
+                            if (effectiveMmsBudget.isOverBudget) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -1829,6 +1895,21 @@ private fun PrivateVaultReplyComposerBar(
                     )
                 }
             } else if (draftText.isNotEmpty()) {
+                val (counterColor, counterFontWeight) =
+                    resolveVaultCounterStyle(
+                        segmentWarningLevel = segmentWarningLevel,
+                        isNearSegmentBoundary = isNearSegmentBoundary,
+                    )
+                val hasWarning =
+                    segmentWarningLevel != SmsSegmentWarningLevel.NONE || isNearSegmentBoundary
+                val counterModifier =
+                    if (hasWarning) {
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("vault_composer_char_counter")
+                    } else {
+                        Modifier.testTag("vault_composer_char_counter")
+                    }
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.CenterEnd,
@@ -1836,9 +1917,111 @@ private fun PrivateVaultReplyComposerBar(
                     Text(
                         text = segmentMetrics.formatUserSummary(includeRemaining = true),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("vault_composer_char_counter"),
+                        fontWeight = counterFontWeight,
+                        color = counterColor,
+                        modifier = counterModifier,
                     )
+                }
+            }
+        }
+    }
+}
+
+internal fun computeVaultEffectiveDraft(
+    draftText: String,
+    activeSignature: String?,
+    isSignatureHiddenForSession: Boolean,
+    simpleCharactersEnabled: Boolean,
+    isMms: Boolean,
+): String {
+    if (isMms) return draftText
+    val effectiveSignature =
+        if (isSignatureHiddenForSession) null else activeSignature?.trim()?.takeIf { it.isNotEmpty() }
+    val withSignature =
+        SmsSignatureResolver.applySignatureToBody(
+            body = draftText,
+            activeSignature = effectiveSignature,
+        )
+    return if (simpleCharactersEnabled) {
+        SmsSimpleCharacterTransliterator.transliterate(withSignature)
+    } else {
+        withSignature
+    }
+}
+
+@Composable
+internal fun resolveVaultCounterStyle(
+    segmentWarningLevel: SmsSegmentWarningLevel,
+    isNearSegmentBoundary: Boolean,
+): Pair<Color, FontWeight> {
+    val colors = MaterialTheme.colorScheme
+    val color =
+        when {
+            segmentWarningLevel == SmsSegmentWarningLevel.UCS2 -> colors.error
+            segmentWarningLevel == SmsSegmentWarningLevel.MULTIPART || isNearSegmentBoundary -> colors.tertiary
+            else -> colors.onSurfaceVariant
+        }
+    val weight =
+        when {
+            segmentWarningLevel != SmsSegmentWarningLevel.NONE -> FontWeight.SemiBold
+            isNearSegmentBoundary -> FontWeight.Medium
+            else -> FontWeight.Normal
+        }
+    return color to weight
+}
+
+@Composable
+private fun VaultComposerSignatureIndicator(
+    configuredSignature: String,
+    isSignatureHiddenForSession: Boolean,
+    onToggleSignatureHiddenForSession: ((Boolean) -> Unit)?,
+) {
+    if (!isSignatureHiddenForSession) {
+        SignaturePreviewRow(
+            previewText = stringResource(R.string.private_vault_composer_signature_preview_format, configuredSignature),
+            disableActionLabel = stringResource(R.string.private_vault_composer_signature_hide_cta),
+            previewTestTag = "vault_composer_signature_preview",
+            disableButtonTestTag = "vault_composer_signature_hide_btn",
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            onDisableSignatureClick =
+                onToggleSignatureHiddenForSession?.let { toggle ->
+                    { toggle(true) }
+                },
+        )
+    } else if (onToggleSignatureHiddenForSession != null) {
+        val showCd = stringResource(R.string.private_vault_composer_signature_show_cd)
+        Surface(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_composer_signature_hidden_row"),
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.private_vault_composer_signature_hidden_label),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = { onToggleSignatureHiddenForSession(false) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("vault_composer_signature_show_btn")
+                            .semantics { contentDescription = showCd },
+                ) {
+                    Text(stringResource(R.string.private_vault_composer_signature_show_cta))
                 }
             }
         }

@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
 import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
+import com.mysmsapp.privatesms.core.telephony.OutboundSmsSignatureApplier
 import com.mysmsapp.privatesms.core.telephony.R
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -1103,6 +1104,7 @@ class OutboundSmsCustodyHandler(
     private val mmsAttachmentPreparer: MmsAttachmentPreparer = MmsAttachmentPreparer(),
     private val vaultMembershipResolverProvider: (() -> VaultMembershipResolver?)? = null,
     private val preRegisteredVaultContactsStoreProvider: (() -> VaultPreRegisteredContactsStore?)? = null,
+    private val appMetadataDaoProvider: (() -> AppMetadataDao?)? = null,
 ) {
     @Inject
     constructor(
@@ -1122,6 +1124,7 @@ class OutboundSmsCustodyHandler(
         mmsAttachmentPreparer: MmsAttachmentPreparer,
         vaultMembershipResolverLazy: dagger.Lazy<VaultMembershipResolver>,
         preRegisteredVaultContactsStoreLazy: dagger.Lazy<VaultPreRegisteredContactsStore>,
+        appMetadataDaoLazy: dagger.Lazy<AppMetadataDao>,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1140,6 +1143,7 @@ class OutboundSmsCustodyHandler(
         mmsAttachmentPreparer = mmsAttachmentPreparer,
         vaultMembershipResolverProvider = { vaultMembershipResolverLazy.get() },
         preRegisteredVaultContactsStoreProvider = { preRegisteredVaultContactsStoreLazy.get() },
+        appMetadataDaoProvider = { appMetadataDaoLazy.get() },
     )
 
     constructor(
@@ -1374,6 +1378,36 @@ class OutboundSmsCustodyHandler(
     private fun resolveVaultTrashDao(): VaultTrashDao? =
         vaultTrashDaoProvider?.let { provider -> runCatchingNonCancellation { provider.invoke() }.getOrNull() }
 
+    private fun resolveAppMetadataDao(): AppMetadataDao? =
+        appMetadataDaoProvider?.let { provider -> runCatchingNonCancellation { provider.invoke() }.getOrNull() }
+
+    private suspend fun prepareVaultSmsOutboundBodySuspend(
+        body: String,
+        recipient: String,
+        threadId: Long,
+        subId: Int,
+        includeSignature: Boolean,
+    ): String {
+        val bodyWithSignature =
+            if (includeSignature) {
+                OutboundSmsSignatureApplier.applyConfiguredSignature(
+                    body = body,
+                    recipient = recipient,
+                    threadId = threadId.takeIf { it > 0L },
+                    requestedSubId = subId,
+                    activeSimProvider = activeSimProvider,
+                    metadataDao = resolveAppMetadataDao(),
+                )
+            } else {
+                body
+            }
+        return if (preferenceReader.isSmsSimpleCharactersEnabledSuspend()) {
+            SmsSimpleCharacterTransliterator.transliterate(bodyWithSignature)
+        } else {
+            bodyWithSignature
+        }
+    }
+
     private fun resolveSimSlotIndex(subId: Int): Int? {
         if (subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID || subId < 0) return null
         return runCatchingNonCancellation {
@@ -1407,6 +1441,7 @@ class OutboundSmsCustodyHandler(
         body: String,
         subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
         timestampEpochMs: Long = System.currentTimeMillis(),
+        includeSignature: Boolean = true,
     ): OutboundSmsResult {
         if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
             return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
@@ -1428,9 +1463,14 @@ class OutboundSmsCustodyHandler(
             resolveVaultTrashDao()
                 ?: return OutboundSmsResult.Failed(emptyList(), "Encrypted vault storage unavailable")
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
-        val useSimpleCharacters = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
         val effectiveBody =
-            if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
+            prepareVaultSmsOutboundBodySuspend(
+                body = body,
+                recipient = cleanedRecipient,
+                threadId = threadId,
+                subId = subId,
+                includeSignature = includeSignature,
+            )
         val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(cleanedRecipient)
         val resolvedTitle = displayTitle.trim().ifEmpty { cleanedRecipient }
         val preview = effectiveBody.trim().take(VAULT_PREVIEW_MAX_CHARS)

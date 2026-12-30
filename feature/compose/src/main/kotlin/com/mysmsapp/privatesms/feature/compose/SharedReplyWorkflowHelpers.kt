@@ -550,21 +550,16 @@ fun loadMmsAttachmentsStrict(
 }
 
 /**
- * Warning severity for displaying SMS segment counters.
+ * Backwards-compatible alias for [com.mysmsapp.privatesms.core.common.SmsSegmentWarningLevel].
  */
-enum class SmsSegmentWarningLevel {
-    NONE,
-    MULTIPART,
-    UCS2,
-}
+typealias SmsSegmentWarningLevel = com.mysmsapp.privatesms.core.common.SmsSegmentWarningLevel
 
 /**
  * Determines whether an SMS draft triggers a segment-count or encoding warning.
  */
 fun resolveSmsSegmentWarningLevel(metrics: SmsSegmentMetrics): SmsSegmentWarningLevel =
-    when {
-        metrics.charCount <= 0 -> SmsSegmentWarningLevel.NONE
-        metrics.encoding == SmsEncoding.UCS_2 -> SmsSegmentWarningLevel.UCS2
-        metrics.segmentCount > 1 -> SmsSegmentWarningLevel.MULTIPART
-        else -> SmsSegmentWarningLevel.NONE
-    }
+    com.mysmsapp.privatesms.core.common.resolveSmsSegmentWarningLevel(
+        charCount = metrics.charCount,
+        segmentCount = metrics.segmentCount,
+        isUcs2 = metrics.encoding == SmsEncoding.UCS_2,
+    )
