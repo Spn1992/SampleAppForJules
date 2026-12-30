@@ -377,7 +377,7 @@ class WaveN644PassbookSavingsGoalsTest {
 
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_NAME_INPUT).performTextInput("Emergency Fund")
         composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_TARGET_INPUT).performTextInput("25000")
-        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performClick()
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
 
         assertEquals("Emergency Fund", savedName)
         assertEquals(2_500_000L, savedTargetPaise)
