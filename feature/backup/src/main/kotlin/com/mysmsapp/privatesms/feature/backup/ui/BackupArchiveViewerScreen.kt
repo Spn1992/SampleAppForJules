@@ -73,7 +73,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
-import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveMessageScope
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerConversation
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerSearchHit
@@ -713,7 +712,14 @@ private fun ArchiveViewerThreadReaderContent(
     val copyFailedSnackbarMessage = stringResource(R.string.backup_viewer_message_copy_failed_snackbar)
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var lightboxState by remember(conversationKey) { mutableStateOf<Pair<List<ArchiveAttachmentMetadata>, Int>?>(null) }
+    var lightboxState by remember(conversationKey) { mutableStateOf<ArchivePhotoLightboxState?>(null) }
+    val visiblePreviewMediaKeys = rememberVisiblePreviewMediaKeys(state.threadMessages)
+    ArchiveViewerLightboxGuardEffect(
+        isVaultUnlocked = state.isVaultUnlocked,
+        visiblePreviewMediaKeys = visiblePreviewMediaKeys,
+        lightboxState = lightboxState,
+        onDismiss = { lightboxState = null },
+    )
     val copyMessageText: (String) -> Boolean =
         onCopyMessageText ?: { text ->
             copySensitiveTextToClipboard(
@@ -814,7 +820,12 @@ private fun ArchiveViewerThreadReaderContent(
                         onLoadAttachmentPreview = onLoadAttachmentPreview,
                         onOpenPhotoLightbox = { photos, index ->
                             if (onLoadAttachmentPreview != null && photos.isNotEmpty()) {
-                                lightboxState = photos to index
+                                lightboxState =
+                                    ArchivePhotoLightboxState(
+                                        photos = photos,
+                                        initialIndex = index,
+                                        openedWhileVaultUnlocked = state.isVaultUnlocked,
+                                    )
                             }
                         },
                         loadingFooterContent = {
@@ -837,11 +848,12 @@ private fun ArchiveViewerThreadReaderContent(
         )
     }
 
-    val activeLightbox = lightboxState
+    val activeLightbox =
+        lightboxState?.takeIf { it.isValidFor(state.isVaultUnlocked, visiblePreviewMediaKeys) }
     if (activeLightbox != null && onLoadAttachmentPreview != null) {
         ArchiveViewerPhotoLightboxDialog(
-            photos = activeLightbox.first,
-            initialIndex = activeLightbox.second,
+            photos = activeLightbox.photos,
+            initialIndex = activeLightbox.initialIndex,
             onLoadAttachmentPreview = onLoadAttachmentPreview,
             onDismiss = { lightboxState = null },
         )

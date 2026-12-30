@@ -9154,27 +9154,43 @@ private fun PassbookManageAccountsAndFxModalsHost(
 
     if (reconcileAccountId != null) {
         val targetAccount =
-            (visibleAccounts + state.hiddenAccounts).firstOrNull { it.accountId == reconcileAccountId }
+            remember(reconcileAccountId, visibleAccounts, state.hiddenAccounts) {
+                visibleAccounts.firstOrNull { it.accountId == reconcileAccountId }
+                    ?: state.hiddenAccounts.firstOrNull { it.accountId == reconcileAccountId }
+            }
         if (targetAccount != null) {
+            val checkpoint = state.reconciliationCheckpoints[targetAccount.accountId]
             val summary =
-                PassbookReconciliationCalculator.computeSummary(
-                    account = targetAccount,
-                    allTransactions = state.summary.allTransactions,
-                    annotations = state.transactionAnnotations,
-                    checkpoint = state.reconciliationCheckpoints[targetAccount.accountId],
-                    cashWalletOpeningBalance = state.cashWalletOpeningBalance,
-                )
+                remember(
+                    targetAccount,
+                    state.summary.allTransactions,
+                    state.transactionAnnotations,
+                    checkpoint,
+                    state.cashWalletOpeningBalance,
+                ) {
+                    PassbookReconciliationCalculator.computeSummary(
+                        account = targetAccount,
+                        allTransactions = state.summary.allTransactions,
+                        annotations = state.transactionAnnotations,
+                        checkpoint = checkpoint,
+                        cashWalletOpeningBalance = state.cashWalletOpeningBalance,
+                    )
+                }
+            val onToggleTransactionCleared =
+                remember(context, reconciliationCallbacks.onToggleTransactionCleared) {
+                    { txnId: String ->
+                        executeToggleTransactionClearedFallback(
+                            context = context,
+                            transactionId = txnId,
+                            callback = reconciliationCallbacks.onToggleTransactionCleared,
+                        )
+                    }
+                }
             PassbookAccountReconciliationSheet(
                 summary = summary,
                 accountDisplayName = resolveAccountDisplayName(targetAccount, state.accountNicknames),
                 hideBalances = hideBalances,
-                onToggleTransactionCleared = { txnId ->
-                    executeToggleTransactionClearedFallback(
-                        context = context,
-                        transactionId = txnId,
-                        callback = reconciliationCallbacks.onToggleTransactionCleared,
-                    )
-                },
+                onToggleTransactionCleared = onToggleTransactionCleared,
                 onLockReconciled = { statementBalancePaise ->
                     executeCompleteAccountReconciliationFallback(
                         context = context,

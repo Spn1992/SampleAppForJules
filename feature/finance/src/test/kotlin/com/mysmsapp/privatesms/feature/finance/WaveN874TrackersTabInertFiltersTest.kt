@@ -17,6 +17,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -196,9 +198,11 @@ class WaveN874TrackersTabInertFiltersTest {
         composeRule.onNodeWithTag("passbook_prev_month_btn").performClick()
         composeRule.waitUntil(3_000L) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
-            vm.uiState.value.selectedYearMonth == YearMonth.of(2026, 10) &&
-                vm.uiState.value.summary.monthLabel
-                    .contains("Oct 2026")
+            composeRule
+                .onAllNodes(
+                    hasTestTag("passbook_period_header_label") and hasText("Oct 2026", substring = true),
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
         }
         composeRule.waitForIdle()
 

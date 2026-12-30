@@ -3610,13 +3610,18 @@ class BackupSettingsViewModel
             isVaultUnlocked: Boolean,
             showUnlockBanner: Boolean,
         ) {
+            val wasVaultUnlocked = archiveViewerVaultUnlocked
             val changed =
                 archiveViewerVaultUnlocked != isVaultUnlocked ||
                     archiveViewerShowVaultUnlockBanner != showUnlockBanner
             archiveViewerVaultUnlocked = isVaultUnlocked
             archiveViewerShowVaultUnlockBanner = showUnlockBanner
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed }
+            if (wasVaultUnlocked && !isVaultUnlocked) {
+                session?.previewCache?.clear()
+            }
             if (!changed) return
-            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
+            if (session == null) return
             val currentViewer = _uiState.value.archiveViewer ?: return
             if (currentViewer.isIndexing) return
             launchArchiveViewerVaultRefresh(
@@ -3635,7 +3640,18 @@ class BackupSettingsViewModel
         ) {
             _uiState.update { state ->
                 val viewer = state.archiveViewer ?: return@update state
-                state.copy(archiveViewer = viewer.clearingError())
+                val cleared = viewer.clearingError()
+                state.copy(
+                    archiveViewer =
+                        if (!isVaultUnlocked) {
+                            cleared.copy(
+                                isVaultUnlocked = false,
+                                showVaultUnlockBanner = showUnlockBanner,
+                            )
+                        } else {
+                            cleared
+                        },
+                )
             }
             launchArchiveViewerQuery(
                 session = session,
@@ -3868,7 +3884,11 @@ class BackupSettingsViewModel
 
         suspend fun loadArchiveViewerPreviewBitmap(mediaKey: String): Bitmap? {
             val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return null
-            return session.previewCache.loadPreviewBitmap(mediaKey)
+            val includeProtected = archiveViewerVaultUnlocked && canAccessRealVault()
+            return session.previewCache.loadPreviewBitmap(
+                mediaKey = mediaKey,
+                includeProtected = includeProtected,
+            )
         }
 
         fun onCloseArchiveViewer() {

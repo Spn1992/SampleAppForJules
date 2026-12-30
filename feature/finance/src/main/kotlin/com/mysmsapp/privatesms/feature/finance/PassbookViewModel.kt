@@ -8769,18 +8769,21 @@ class PassbookViewModel(
                 .filter { it.accountId == accountId }
         }
         return withContext(ioDispatcher) {
-            val smsTransactions = repo.getTransactionsSnapshot().filter { it.accountId == accountId }
+            val smsTransactions = ensureDescendingByTimestamp(repo.getTransactionsByAccountIds(listOf(accountId)))
             val importedTransactions =
-                csvImportStore
-                    .getAllTransactionsSnapshot()
-                    .map { it.transaction }
-                    .filter { it.accountId == accountId }
-            val combined =
-                mergeDescendingByTimestamp(smsTransactions, ensureDescendingByTimestamp(importedTransactions))
-            val allOverrides = repo.getUserOverridesSnapshot()
+                ensureDescendingByTimestamp(
+                    csvImportStore.getTransactionsByAccountId(accountId).map { it.transaction },
+                )
+            val combined = mergeDescendingByTimestamp(smsTransactions, importedTransactions)
+            val overrides =
+                if (combined.isEmpty()) {
+                    emptyMap()
+                } else {
+                    repo.getUserOverridesByTransactionIds(combined.map { it.id })
+                }
             engine.buildSettledActivityFromPersistedRows(
                 transactions = combined,
-                userOverrides = allOverrides,
+                userOverrides = overrides,
             )
         }
     }

@@ -176,7 +176,8 @@ class WaveN1095ArchiveViewerPhotoPreviewTest {
                 val unlockedVaultPage = indexed.store.getMessagesPage("+15559998888", includeProtected = true)
                 assertEquals(1, unlockedVaultPage.totalCount)
                 assertEquals(fixture.vaultBlobSha, unlockedVaultPage.items[0].attachments[0].previewMediaKey)
-                assertNotNull(indexed.store.getMediaPreviewBlob(fixture.vaultBlobSha))
+                assertNull(indexed.store.getMediaPreviewBlob(fixture.vaultBlobSha, includeProtected = false))
+                assertNotNull(indexed.store.getMediaPreviewBlob(fixture.vaultBlobSha, includeProtected = true))
             }
 
             val residualFiles = cacheRoot.walkTopDown().filter { it.isFile }.toList()

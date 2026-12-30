@@ -215,7 +215,6 @@ object SettingsTestTags {
     const val SETTINGS_SIMPLE_CHARACTERS_SWITCH = "settings_simple_characters_switch"
     const val SETTINGS_ENTER_KEY_SENDS_CARD = "settings_enter_key_sends_card"
     const val SETTINGS_ENTER_KEY_SENDS_SWITCH = "settings_enter_key_sends_switch"
-    const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
     const val SETTINGS_NOTIFICATION_PREVIEW_PRIVACY_GROUP = "settings_notification_preview_privacy_group"
 
     fun notificationPreviewPrivacyModeOption(mode: NotificationPreviewPrivacyMode): String =
