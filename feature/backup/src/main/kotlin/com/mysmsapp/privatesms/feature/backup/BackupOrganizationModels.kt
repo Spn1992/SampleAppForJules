@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContact
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.validateAndCanonicalizeVaultContactAddress
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -27,6 +29,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -76,6 +79,7 @@ object BackupSettingsAllowlist {
         PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
     const val PASSBOOK_HIDE_BALANCES_DEFAULT_KEY: String = "passbook_hide_balances_default"
     const val PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY: String = "passbook_budget_alert_notifications_enabled"
+    const val PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY: String = "passbook_budget_warning_thresholds_v1"
     const val RETENTION_KEEP_UNREAD_KEY: String = "retention_keep_unread"
     const val RETENTION_RECYCLE_BIN_WINDOW_KEY: String = "retention_recycle_bin_window"
     const val INCOGNITO_KEYBOARD_ENABLED_KEY: String = "incognito_keyboard_enabled"
@@ -94,6 +98,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_OFFLINE_FX_RATES_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
+            PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -164,6 +169,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_OFFLINE_FX_RATES_KEY,
             PASSBOOK_HIDE_BALANCES_DEFAULT_KEY,
             PASSBOOK_BUDGET_ALERT_NOTIFICATIONS_ENABLED_KEY,
+            PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
             COMPOSE_SAVED_RECIPIENT_LISTS_KEY,
             AUTO_REMIND_BOOKMARKED_OFFERS_KEY,
         ) + AwayModeMetadataKeys.ALL_SETTING_KEYS
@@ -236,6 +242,7 @@ object BackupSettingsAllowlist {
             PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
             PASSBOOK_CASH_WALLET_OPENING_BALANCE_KEY,
             PASSBOOK_OFFLINE_FX_RATES_KEY,
+            PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY,
         )
 
     private fun normalizePassbookAllowedValue(
@@ -257,6 +264,8 @@ object BackupSettingsAllowlist {
                     .decodeOfflineFxRates(value)
                     .takeIf { it.isNotEmpty() }
                     ?.let { PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(it) }
+            PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY ->
+                PassbookBudgetWarningThresholdsBackupCodec.normalize(value)
             else -> null
         }
 
@@ -374,6 +383,53 @@ object BackupSettingsAllowlist {
         }
         return result
     }
+}
+
+private object PassbookBudgetWarningThresholdsBackupCodec {
+    private const val MIN_WARNING_THRESHOLD_PERCENT: Int = 10
+    private const val MAX_WARNING_THRESHOLD_PERCENT: Int = 99
+    private const val DEFAULT_WARNING_THRESHOLD_PERCENT: Int = 80
+    private val VALID_WARNING_THRESHOLD_RANGE: IntRange =
+        MIN_WARNING_THRESHOLD_PERCENT..MAX_WARNING_THRESHOLD_PERCENT
+
+    fun normalize(rawJson: String): String? {
+        val jsonObject = parseJsonObject(rawJson) ?: return null
+        val normalized = sortedMapOf<String, Int>()
+        for ((rawKey, rawValue) in jsonObject) {
+            if (rawKey.isBlank()) continue
+            val percent = parseValidPercent(rawValue) ?: continue
+            val canonicalScopeKey = PassbookMonthlyBudgetEntity.canonicalizeScopeKey(rawKey)
+            if (canonicalScopeKey.isNotBlank()) {
+                normalized[canonicalScopeKey] = percent
+            }
+        }
+        return if (normalized.isEmpty()) null else encode(normalized)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun parseJsonObject(rawJson: String): JsonObject? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            Json.parseToJsonElement(trimmed) as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseValidPercent(rawValue: JsonElement): Int? {
+        val primitive = rawValue as? JsonPrimitive ?: return null
+        if (primitive.isString) return null
+        val percent = primitive.intOrNull ?: return null
+        return percent.takeIf { it in VALID_WARNING_THRESHOLD_RANGE && it != DEFAULT_WARNING_THRESHOLD_PERCENT }
+    }
+
+    private fun encode(normalized: Map<String, Int>): String =
+        buildJsonObject {
+            for ((scopeKey, percent) in normalized) {
+                put(scopeKey, percent)
+            }
+        }.toString()
 }
 
 private const val MAX_PROMO_OPT_OUT_SENDER_KEY_LENGTH: Int = 64

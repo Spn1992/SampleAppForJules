@@ -1198,6 +1198,198 @@ class PassbookLocalMetadataBackupRestoreTest {
         }
 
     @Test
+    fun budgetWarningThresholds_normalizesValidEntriesAndCanonicalizesScopes() {
+        val key = BackupSettingsAllowlist.PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY
+        assertEquals("passbook_budget_warning_thresholds_v1", key)
+        assertTrue(key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS)
+        assertTrue(key in BackupSettingsAllowlist.ALLOWED_KEYS)
+        assertTrue(BackupSettingsAllowlist.isAllowedKey(key))
+
+        val mixedPayload =
+            """
+            {
+              "OVERALL": 70,
+              "MERCHANT:swiggy instamart": 90,
+              "CATEGORY:FOOD": 10,
+              "CATEGORY:TRAVEL": 99,
+              "CATEGORY:DEFAULT_80": 80,
+              "CATEGORY:TOO_LOW": 9,
+              "CATEGORY:TOO_HIGH": 100,
+              "CATEGORY:NEGATIVE": -5,
+              "CATEGORY:STRING_NUM": "70",
+              "CATEGORY:FLOAT_NUM": 75.5,
+              "CATEGORY:FLOAT_WHOLE": 75.0,
+              "CATEGORY:BOOL_TRUE": true,
+              "CATEGORY:BOOL_FALSE": false,
+              "CATEGORY:NULL_VAL": null,
+              "CATEGORY:ARRAY_VAL": [70],
+              "CATEGORY:OBJ_VAL": {"percent": 70},
+              "": 65,
+              "   ": 65
+            }
+            """.trimIndent()
+        val expectedNormalized =
+            """{"CATEGORY:FOOD":10,"CATEGORY:TRAVEL":99,"MERCHANT:swiggyinstamart":90,"OVERALL":70}"""
+        assertEquals(
+            mapOf(key to expectedNormalized),
+            BackupSettingsAllowlist.filterAllowed(mapOf(key to mixedPayload)),
+        )
+
+        // Determinism: different key ordering produces identical sorted-key JSON output.
+        val reorderedPayload =
+            """{"OVERALL":70,"CATEGORY:TRAVEL":99,"CATEGORY:FOOD":10,"MERCHANT:Swiggy  Instamart":90}"""
+        assertEquals(
+            expectedNormalized,
+            BackupSettingsAllowlist.normalizeAllowedValue(key, reorderedPayload),
+        )
+    }
+
+    @Test
+    fun budgetWarningThresholds_rejectsMalformedAndDefaultOnlyPayloads() {
+        val key = BackupSettingsAllowlist.PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY
+        val malformedPayloads =
+            listOf(
+                "",
+                "   ",
+                "not-json",
+                "{broken",
+                "[70, 90]",
+                "70",
+                "\"70\"",
+                "true",
+                "null",
+                "{}",
+                """{"OVERALL":80}""",
+                """{"OVERALL":9,"CATEGORY:FOOD":100,"MERCHANT:uber":"70","CATEGORY:BILLS":75.5,"CATEGORY:OTHER":true}""",
+                """{"   ":70,"":90}""",
+            )
+        for (invalid in malformedPayloads) {
+            assertNull(
+                "Expected '$invalid' to normalize to null",
+                BackupSettingsAllowlist.normalizeAllowedValue(key, invalid),
+            )
+            assertTrue(
+                "Expected '$invalid' to be excluded by filterAllowed",
+                BackupSettingsAllowlist.filterAllowed(mapOf(key to invalid)).isEmpty(),
+            )
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun budgetWarningThresholds_gatesByIncludeFinanceAndRoundTripsEncryptedBackup() =
+        runBlocking {
+            val key = BackupSettingsAllowlist.PASSBOOK_BUDGET_WARNING_THRESHOLDS_KEY
+            val now = 1_765_965_000_000L
+            val passphrase = "budget-warning-thresholds-pass!".toCharArray()
+            val rawThresholds =
+                """{"OVERALL":70,"MERCHANT:swiggy instamart":90,"CATEGORY:FOOD":80,"CATEGORY:BILLS":65}"""
+            val expectedNormalized =
+                """{"CATEGORY:BILLS":65,"MERCHANT:swiggyinstamart":90,"OVERALL":70}"""
+
+            sourceDb.appMetadataDao().upsertAll(
+                listOf(
+                    AppMetadataEntity(key, rawThresholds, now, now),
+                    AppMetadataEntity(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY, "true", now, now),
+                ),
+            )
+
+            // Full backup + restore with includeFinance = true preserves normalized custom warning thresholds.
+            val fullArchive =
+                runOrchestratorBackupFromSourceDb(
+                    db = sourceDb,
+                    passphrase = passphrase,
+                    contentSelection = BackupContentSelection(includeFinance = true, includeSettings = true),
+                    now = now,
+                )
+            val fullOutcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = fullArchive,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                )
+            assertEquals(2, fullOutcome.organizationCounts.settingsRestored)
+            assertEquals(expectedNormalized, targetDb.appMetadataDao().getByKey(key)?.metadataValue)
+            assertEquals(
+                "true",
+                targetDb.appMetadataDao().getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)?.metadataValue,
+            )
+
+            // Export with includeFinance = false omits budget warning thresholds while keeping general settings.
+            val noFinanceArchive =
+                runOrchestratorBackupFromSourceDb(
+                    db = sourceDb,
+                    passphrase = passphrase,
+                    contentSelection = BackupContentSelection(includeFinance = false, includeSettings = true),
+                    now = now + 1_000L,
+                )
+            val noFinanceTargetDb = buildInMemoryDb()
+            try {
+                val noFinanceOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = noFinanceArchive,
+                        passphrase = passphrase,
+                        db = noFinanceTargetDb,
+                        contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                    )
+                assertEquals(1, noFinanceOutcome.organizationCounts.settingsRestored)
+                assertNull(noFinanceTargetDb.appMetadataDao().getByKey(key))
+                assertEquals(
+                    "true",
+                    noFinanceTargetDb
+                        .appMetadataDao()
+                        .getByKey(BackupSettingsAllowlist.INCOGNITO_KEYBOARD_ENABLED_KEY)
+                        ?.metadataValue,
+                )
+            } finally {
+                noFinanceTargetDb.close()
+            }
+
+            // Restore with includeFinance = false skips budget warning thresholds even when present in archive.
+            val skipFinanceRestoreDb = buildInMemoryDb()
+            try {
+                val skipFinanceOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = fullArchive,
+                        passphrase = passphrase,
+                        db = skipFinanceRestoreDb,
+                        contentSelection = RestoreContentSelection(includeFinance = false, includeSettings = true),
+                    )
+                assertEquals(1, skipFinanceOutcome.organizationCounts.settingsRestored)
+                assertNull(skipFinanceRestoreDb.appMetadataDao().getByKey(key))
+            } finally {
+                skipFinanceRestoreDb.close()
+            }
+
+            // Malformed or default-only persisted payload is safely ignored during backup and restore.
+            val invalidSourceDb = buildInMemoryDb()
+            val invalidTargetDb = buildInMemoryDb()
+            try {
+                invalidSourceDb.appMetadataDao().upsert(AppMetadataEntity(key, """{"OVERALL":80}""", now, now))
+                val invalidArchive =
+                    runOrchestratorBackupFromSourceDb(
+                        db = invalidSourceDb,
+                        passphrase = passphrase,
+                        contentSelection = BackupContentSelection(includeFinance = true, includeSettings = true),
+                        now = now + 2_000L,
+                    )
+                val invalidOutcome =
+                    restoreArchiveToTargetDb(
+                        archiveFile = invalidArchive,
+                        passphrase = passphrase,
+                        db = invalidTargetDb,
+                        contentSelection = RestoreContentSelection(includeFinance = true, includeSettings = true),
+                    )
+                assertEquals(0, invalidOutcome.organizationCounts.settingsRestored)
+                assertNull(invalidTargetDb.appMetadataDao().getByKey(key))
+            } finally {
+                invalidSourceDb.close()
+                invalidTargetDb.close()
+            }
+        }
+
+    @Test
     fun restorePassbookMetadataBatches_emptyInputs_returnZeroWithoutEnteringIoOrQueryingRoom() =
         runBlocking {
             var dbAccessed = false
