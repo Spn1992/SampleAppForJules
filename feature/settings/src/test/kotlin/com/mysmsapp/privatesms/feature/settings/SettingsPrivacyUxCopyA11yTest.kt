@@ -95,14 +95,14 @@ class SettingsPrivacyUxCopyA11yTest {
 
             store.setHideNotificationPreviews(enabled = true, nowMillis = 1_000L)
             assertEquals(
-                SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_SENDER_AND_CONTENT,
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT.name,
                 dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
             )
             assertTrue(store.observePreferences().first().hideNotificationPreviews)
 
             store.setHideNotificationPreviews(enabled = false, nowMillis = 2_000L)
             assertEquals(
-                SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_OTP_CODES,
+                NotificationPreviewPrivacyMode.HIDE_OTP_CODES.name,
                 dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
             )
             assertFalse(store.observePreferences().first().hideNotificationPreviews)
@@ -135,7 +135,7 @@ class SettingsPrivacyUxCopyA11yTest {
                 nowMillis = 4_000L,
             )
             assertEquals(
-                SettingsExperiencePreferencesStore.PRIVACY_MODE_SHOW_SENDER_ONLY,
+                NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
                 dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
             )
             assertNull(dao.getByKey(SettingsExperiencePreferencesStore.KEY_HIDE_NOTIFICATION_PREVIEWS))
