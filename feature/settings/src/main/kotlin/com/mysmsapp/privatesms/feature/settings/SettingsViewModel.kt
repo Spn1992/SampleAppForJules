@@ -22,6 +22,9 @@ import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
+import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.designsystem.labelRes
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
@@ -90,11 +93,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -340,6 +346,8 @@ class SettingsViewModel private constructor(
     private val passbookRepository: OfflinePassbookRepository? = null,
     private val passbookLedgerEngine: PassbookLedgerEngine? = null,
     private val promoOptOutStore: PromoOptOutStore? = null,
+    private val vaultMembershipResolver: VaultMembershipResolver? = null,
+    private val vaultTrashDao: VaultTrashDao? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -385,6 +393,8 @@ class SettingsViewModel private constructor(
         passbookRepository: OfflinePassbookRepository,
         passbookLedgerEngine: PassbookLedgerEngine,
         promoOptOutStore: PromoOptOutStore,
+        vaultMembershipResolver: VaultMembershipResolver,
+        vaultTrashDao: VaultTrashDao,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -429,6 +439,8 @@ class SettingsViewModel private constructor(
         passbookRepository = passbookRepository,
         passbookLedgerEngine = passbookLedgerEngine,
         promoOptOutStore = promoOptOutStore,
+        vaultMembershipResolver = vaultMembershipResolver,
+        vaultTrashDao = vaultTrashDao,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -545,6 +557,8 @@ class SettingsViewModel private constructor(
         passbookRepository: OfflinePassbookRepository? = null,
         passbookLedgerEngine: PassbookLedgerEngine? = null,
         promoOptOutStore: PromoOptOutStore? = null,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
+        vaultTrashDao: VaultTrashDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -596,6 +610,8 @@ class SettingsViewModel private constructor(
         passbookRepository = passbookRepository,
         passbookLedgerEngine = passbookLedgerEngine,
         promoOptOutStore = promoOptOutStore,
+        vaultMembershipResolver = vaultMembershipResolver,
+        vaultTrashDao = vaultTrashDao,
         ioDispatcher = ioDispatcher,
     )
 
@@ -732,17 +748,25 @@ class SettingsViewModel private constructor(
         }
         if (awayModePreferencesStore != null) {
             viewModelScope.launch {
-                awayModePreferencesStore.observeSettings().collect { awaySettings ->
-                    val nowMillis = awayModeClockMillis()
-                    val reconciled = reconcileObservedAwayModeSettings(awaySettings, nowMillis)
-                    _uiState.update { it.copy(awayModeSettings = reconciled) }
-                    syncAwayModeStatusAndExpiration(reconciled, nowMillis)
-                }
+                awayModePreferencesStore
+                    .observeSettings()
+                    .combineWithVaultVisibility { awaySettings, visibility ->
+                        awaySettings to visibility
+                    }.collect { (awaySettings, visibility) ->
+                        val nowMillis = awayModeClockMillis()
+                        val reconciled = reconcileObservedAwayModeSettings(awaySettings, nowMillis)
+                        val filtered = filterAwayModeExclusions(reconciled, visibility)
+                        _uiState.update { it.copy(awayModeSettings = filtered) }
+                        syncAwayModeStatusAndExpiration(filtered, nowMillis)
+                    }
             }
             viewModelScope.launch {
-                awayModePreferencesStore.observeReplyLog().collect { replyLog ->
-                    _uiState.update { it.copy(awayModeReplyLog = replyLog) }
-                }
+                awayModePreferencesStore
+                    .observeReplyLog()
+                    .combineWithVaultVisibility(::filterAwayModeReplyLog)
+                    .collect { filteredReplyLog ->
+                        _uiState.update { it.copy(awayModeReplyLog = filteredReplyLog) }
+                    }
             }
         }
         if (quietHoursPreferencesStore != null) {
@@ -754,14 +778,13 @@ class SettingsViewModel private constructor(
         }
         if (promoOptOutStore != null) {
             viewModelScope.launch {
-                promoOptOutStore.observeAllOptOuts().collect { recordsBySender ->
-                    val sorted =
-                        recordsBySender.values.sortedWith(
-                            compareByDescending<PromoOptOutRecord> { it.optedOutAtEpochMillis }
-                                .thenBy { it.rawSender.lowercase(Locale.ROOT) },
-                        )
-                    _uiState.update { it.copy(promoOptOutRecords = sorted) }
-                }
+                promoOptOutStore
+                    .observeAllOptOuts()
+                    .combineWithVaultVisibility { recordsBySender, visibility ->
+                        filterPromoOptOutRecords(recordsBySender.values, visibility)
+                    }.collect { sorted ->
+                        _uiState.update { it.copy(promoOptOutRecords = sorted) }
+                    }
             }
         }
         if (wholeAppFlagSecurePreferencesStore != null) {
@@ -877,19 +900,8 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 scopedMoveRuleDao
                     .observeAllRules()
-                    .map { entities ->
-                        entities.map { entity ->
-                            SavedMoveRuleSummary(
-                                ruleId = entity.ruleId,
-                                sender = entity.normalizedSender,
-                                scope = runCatching { RuleScope.valueOf(entity.scope) }.getOrDefault(RuleScope.SIMILAR_MESSAGES),
-                                destinationCategory =
-                                    runCatching { SmsCategory.valueOf(entity.targetCategory) }
-                                        .getOrDefault(SmsCategory.PERSONAL),
-                                customFolderName = entity.customFolderName,
-                            )
-                        }
-                    }.distinctUntilChanged()
+                    .combineWithVaultVisibility(::filterSavedMoveRules)
+                    .distinctUntilChanged()
                     .collect { summaries ->
                         _uiState.update { it.copy(savedMoveRules = summaries) }
                     }
@@ -2774,7 +2786,14 @@ class SettingsViewModel private constructor(
 
     fun onDeleteMoveRule(ruleId: String) {
         viewModelScope.launch {
-            scopedMoveRuleDao?.deleteRuleById(ruleId)
+            val dao = scopedMoveRuleDao
+            if (dao != null && isVaultLockedForSenderMetadata()) {
+                val existing = loadMoveRuleForVaultGuardOrNull(dao, ruleId) ?: return@launch
+                if (isSenderMutationBlockedByVaultLock(existing.normalizedSender)) {
+                    return@launch
+                }
+            }
+            dao?.deleteRuleById(ruleId)
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
                 it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_move_rule_deleted)))
@@ -2791,9 +2810,19 @@ class SettingsViewModel private constructor(
         if (scope == RuleScope.JUST_THIS_MESSAGE) return
         val cleanedFolder = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
         viewModelScope.launch {
-            val existing = scopedMoveRuleDao?.getAllRules()?.firstOrNull { it.ruleId == ruleId }
+            val dao = scopedMoveRuleDao
+            val existing =
+                if (dao != null && isVaultLockedForSenderMetadata()) {
+                    val found = loadMoveRuleForVaultGuardOrNull(dao, ruleId) ?: return@launch
+                    if (isSenderMutationBlockedByVaultLock(found.normalizedSender)) {
+                        return@launch
+                    }
+                    found
+                } else {
+                    dao?.getAllRules()?.firstOrNull { it.ruleId == ruleId }
+                }
             if (existing != null) {
-                scopedMoveRuleDao.upsertRule(
+                dao?.upsertRule(
                     ScopedMoveRuleEntity.fromModel(
                         existing.toModel().copy(
                             scope = scope,
@@ -3876,6 +3905,23 @@ class SettingsViewModel private constructor(
 
     fun onRemoveAwayModeDoNotReplyExclusion(entry: String) {
         val normalized = AwayModePreferencesStore.normalizeExclusionEntry(entry) ?: entry.trim()
+        if (isVaultLockedForSenderMetadata()) {
+            viewModelScope.launch {
+                val blocked =
+                    isSenderMutationBlockedByVaultLock(entry) ||
+                        (normalized != entry && isSenderMutationBlockedByVaultLock(normalized))
+                if (blocked) return@launch
+                applyRemoveAwayModeDoNotReplyExclusion(entry = entry, normalized = normalized)
+            }
+            return
+        }
+        applyRemoveAwayModeDoNotReplyExclusion(entry = entry, normalized = normalized)
+    }
+
+    private fun applyRemoveAwayModeDoNotReplyExclusion(
+        entry: String,
+        normalized: String,
+    ) {
         val updatedList =
             _uiState.value.awayModeSettings.doNotReplyExclusions
                 .filterNot { it == entry || it == normalized }
@@ -4166,6 +4212,10 @@ class SettingsViewModel private constructor(
     }
 
     fun onClearAwayModeReplyLog() {
+        if (isVaultLockedForSenderMetadata()) {
+            clearPublicAwayModeReplyLogWhileVaultLocked()
+            return
+        }
         val previousLog = _uiState.value.awayModeReplyLog
         if (previousLog.isEmpty()) return
         _uiState.update {
@@ -4184,17 +4234,72 @@ class SettingsViewModel private constructor(
         }
     }
 
+    private fun clearPublicAwayModeReplyLogWhileVaultLocked() {
+        val store = awayModePreferencesStore ?: return
+        val resolver = vaultMembershipResolver ?: return
+        viewModelScope.launch {
+            val publicEntries =
+                withContext(ioDispatcher) {
+                    val snapshot = loadVaultMembershipSnapshotOrNull(resolver) ?: return@withContext null
+                    val persisted = store.loadReplyLog()
+                    val (vaultedEntries, nonVaultedEntries) =
+                        persisted.partition { entry ->
+                            snapshot.isVaulted(threadId = null, address = entry.normalizedSender)
+                        }
+                    if (nonVaultedEntries.isEmpty()) {
+                        return@withContext emptyList()
+                    }
+                    store.clearReplyLog()
+                    if (vaultedEntries.isNotEmpty()) {
+                        store.restoreReplyLog(vaultedEntries)
+                    }
+                    nonVaultedEntries
+                }
+            if (publicEntries.isNullOrEmpty()) return@launch
+            _uiState.update {
+                it.copy(
+                    awayModeReplyLog = emptyList(),
+                    snackbarEvent =
+                        newSnackbarEvent(
+                            message = context.getString(R.string.settings_status_auto_reply_log_cleared),
+                            actionLabel = context.getString(R.string.vault_action_undo),
+                            onAction = { restoreClearedAwayModeReplyLog(publicEntries) },
+                        ),
+                )
+            }
+        }
+    }
+
     private fun restoreClearedAwayModeReplyLog(previousEntries: List<AwayModeReplyLogEntry>) {
         if (previousEntries.isEmpty()) return
+        if (isVaultLockedForSenderMetadata()) {
+            val resolver = vaultMembershipResolver ?: return
+            viewModelScope.launch {
+                val allowedEntries =
+                    withContext(ioDispatcher) {
+                        val snapshot = loadVaultMembershipSnapshotOrNull(resolver) ?: return@withContext null
+                        previousEntries.filterNot { entry ->
+                            snapshot.isVaulted(threadId = null, address = entry.normalizedSender)
+                        }
+                    }
+                if (allowedEntries.isNullOrEmpty()) return@launch
+                applyRestoreClearedAwayModeReplyLog(allowedEntries)
+            }
+            return
+        }
+        applyRestoreClearedAwayModeReplyLog(previousEntries)
+    }
+
+    private fun applyRestoreClearedAwayModeReplyLog(entriesToRestore: List<AwayModeReplyLogEntry>) {
         _uiState.update { state ->
             val merged =
-                (state.awayModeReplyLog + previousEntries)
+                (state.awayModeReplyLog + entriesToRestore)
                     .distinct()
                     .take(AwayModeSettings.MAX_REPLY_LOG_ENTRIES)
             state.copy(awayModeReplyLog = merged)
         }
         viewModelScope.launch(ioDispatcher) {
-            awayModePreferencesStore?.restoreReplyLog(previousEntries)
+            awayModePreferencesStore?.restoreReplyLog(entriesToRestore)
         }
     }
 
@@ -4356,6 +4461,11 @@ class SettingsViewModel private constructor(
             previousRecord?.rawSender?.takeIf { it.isNotBlank() }
                 ?: senderAddress.trim().ifBlank { normalizedKey }
         viewModelScope.launch {
+            if (isSenderMutationBlockedByVaultLock(senderAddress) ||
+                (previousRecord != null && isSenderMutationBlockedByVaultLock(previousRecord.rawSender))
+            ) {
+                return@launch
+            }
             try {
                 withContext(ioDispatcher) {
                     store.clearOptOut(senderAddress)
@@ -4404,6 +4514,9 @@ class SettingsViewModel private constructor(
         val store = promoOptOutStore ?: return
         val displaySender = record.rawSender.ifBlank { record.normalizedSenderKey }
         viewModelScope.launch {
+            if (isPromoOptOutRestoreBlockedByVaultLock(record = record, displaySender = displaySender)) {
+                return@launch
+            }
             try {
                 val restored =
                     withContext(ioDispatcher) {
@@ -4456,6 +4569,190 @@ class SettingsViewModel private constructor(
             }
         }
     }
+
+    private sealed interface VaultVisibilityState {
+        data object Unrestricted : VaultVisibilityState
+
+        data object FailClosed : VaultVisibilityState
+
+        data class Filtered(
+            val snapshot: VaultMembershipSnapshot,
+        ) : VaultVisibilityState
+    }
+
+    private val isVaultIsolationConfigured: Boolean
+        get() = vaultAuthSessionManager != null || vaultMembershipResolver != null || vaultTrashDao != null
+
+    private fun isVaultLockedForSenderMetadata(): Boolean = isVaultIsolationConfigured && vaultAuthSessionManager?.isUnlocked?.value != true
+
+    private fun <T, R> Flow<T>.combineWithVaultVisibility(transform: (T, VaultVisibilityState) -> R): Flow<R> =
+        if (!isVaultIsolationConfigured) {
+            map { value -> transform(value, VaultVisibilityState.Unrestricted) }
+        } else {
+            combine(this, observeVaultVisibility(), transform)
+        }
+
+    private fun observeVaultVisibility(): Flow<VaultVisibilityState> {
+        if (!isVaultIsolationConfigured) {
+            return flowOf(VaultVisibilityState.Unrestricted)
+        }
+        val isUnlockedFlow: Flow<Boolean> = vaultAuthSessionManager?.isUnlocked ?: flowOf(false)
+        val resolver = vaultMembershipResolver
+        val trashDao = vaultTrashDao
+        val snapshotFlow: Flow<VaultMembershipSnapshot?> =
+            if (resolver == null || trashDao == null) {
+                flowOf(null)
+            } else {
+                try {
+                    resolver
+                        .observeSnapshot(trashDao.observeAllVaultedThreads())
+                        .map<VaultMembershipSnapshot, VaultMembershipSnapshot?> { it }
+                        .catch { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            emit(null)
+                        }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (
+                    @Suppress("TooGenericExceptionCaught")
+                    _: Throwable,
+                ) {
+                    flowOf(null)
+                }
+            }
+        return combine(isUnlockedFlow, snapshotFlow) { unlocked, snapshot ->
+            when {
+                unlocked -> VaultVisibilityState.Unrestricted
+                snapshot != null -> VaultVisibilityState.Filtered(snapshot)
+                else -> VaultVisibilityState.FailClosed
+            }
+        }.distinctUntilChanged()
+    }
+
+    private suspend fun isSenderMutationBlockedByVaultLock(senderAddress: String?): Boolean {
+        if (!isVaultLockedForSenderMetadata()) return false
+        val resolver = vaultMembershipResolver ?: return true
+        return withContext(ioDispatcher) {
+            resolver.isThreadOrAddressVaulted(
+                threadId = null,
+                address = senderAddress,
+                failClosed = true,
+            )
+        }
+    }
+
+    private suspend fun isPromoOptOutRestoreBlockedByVaultLock(
+        record: PromoOptOutRecord,
+        displaySender: String,
+    ): Boolean {
+        if (isSenderMutationBlockedByVaultLock(displaySender)) return true
+        val normalizedKey = record.normalizedSenderKey
+        return normalizedKey.isNotBlank() &&
+            normalizedKey != displaySender &&
+            isSenderMutationBlockedByVaultLock(normalizedKey)
+    }
+
+    private suspend fun loadMoveRuleForVaultGuardOrNull(
+        dao: ScopedMoveRuleDao,
+        ruleId: String,
+    ): ScopedMoveRuleEntity? =
+        try {
+            withContext(ioDispatcher) { dao.getRuleById(ruleId) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            _: Throwable,
+        ) {
+            null
+        }
+
+    private suspend fun loadVaultMembershipSnapshotOrNull(resolver: VaultMembershipResolver): VaultMembershipSnapshot? =
+        try {
+            resolver.loadSnapshot()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            _: Throwable,
+        ) {
+            null
+        }
+
+    private fun filterPromoOptOutRecords(
+        records: Collection<PromoOptOutRecord>,
+        visibility: VaultVisibilityState,
+    ): List<PromoOptOutRecord> {
+        val visible =
+            when (visibility) {
+                VaultVisibilityState.Unrestricted -> records
+                VaultVisibilityState.FailClosed -> return emptyList()
+                is VaultVisibilityState.Filtered ->
+                    records.filterNot { record ->
+                        visibility.snapshot.isVaulted(threadId = null, address = record.rawSender) ||
+                            visibility.snapshot.isVaulted(threadId = null, address = record.normalizedSenderKey)
+                    }
+            }
+        return visible.sortedWith(
+            compareByDescending<PromoOptOutRecord> { it.optedOutAtEpochMillis }
+                .thenBy { it.rawSender.lowercase(Locale.ROOT) },
+        )
+    }
+
+    private fun filterSavedMoveRules(
+        entities: List<ScopedMoveRuleEntity>,
+        visibility: VaultVisibilityState,
+    ): List<SavedMoveRuleSummary> {
+        val visible =
+            when (visibility) {
+                VaultVisibilityState.Unrestricted -> entities
+                VaultVisibilityState.FailClosed -> return emptyList()
+                is VaultVisibilityState.Filtered ->
+                    entities.filterNot { entity ->
+                        visibility.snapshot.isVaulted(threadId = null, address = entity.normalizedSender)
+                    }
+            }
+        return visible.map { entity ->
+            SavedMoveRuleSummary(
+                ruleId = entity.ruleId,
+                sender = entity.normalizedSender,
+                scope = runCatching { RuleScope.valueOf(entity.scope) }.getOrDefault(RuleScope.SIMILAR_MESSAGES),
+                destinationCategory =
+                    runCatching { SmsCategory.valueOf(entity.targetCategory) }
+                        .getOrDefault(SmsCategory.PERSONAL),
+                customFolderName = entity.customFolderName,
+            )
+        }
+    }
+
+    private fun filterAwayModeReplyLog(
+        replyLog: List<AwayModeReplyLogEntry>,
+        visibility: VaultVisibilityState,
+    ): List<AwayModeReplyLogEntry> =
+        when (visibility) {
+            VaultVisibilityState.Unrestricted -> replyLog
+            VaultVisibilityState.FailClosed -> emptyList()
+            is VaultVisibilityState.Filtered ->
+                replyLog.filterNot { entry ->
+                    visibility.snapshot.isVaulted(threadId = null, address = entry.normalizedSender)
+                }
+        }
+
+    private fun filterAwayModeExclusions(
+        settings: AwayModeSettings,
+        visibility: VaultVisibilityState,
+    ): AwayModeSettings =
+        when (visibility) {
+            VaultVisibilityState.Unrestricted -> settings
+            VaultVisibilityState.FailClosed -> settings.copy(doNotReplyExclusions = emptyList())
+            is VaultVisibilityState.Filtered ->
+                settings.copy(
+                    doNotReplyExclusions =
+                        settings.doNotReplyExclusions.filterNot { entry ->
+                            visibility.snapshot.isVaulted(threadId = null, address = entry)
+                        },
+                )
+        }
 
     private companion object {
         private const val MAX_PARSER_TESTER_RECENT_SMS: Int = 25
