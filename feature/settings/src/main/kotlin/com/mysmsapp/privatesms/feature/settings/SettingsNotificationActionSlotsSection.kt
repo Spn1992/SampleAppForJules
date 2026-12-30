@@ -14,13 +14,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -466,102 +464,24 @@ private fun NotificationActionSlotPickerSheet(
                                 .indexOfFirst { it == option }
                                 .takeIf { it >= 0 && it != slotIndex }
                         }
-                    NotificationActionSlotPickerItem(
-                        slotIndex = slotIndex,
-                        option = option,
+                    SettingsSelectableOptionCard(
+                        title = stringResource(option.labelRes()),
                         selected = isSelected,
-                        otherSlotIndex = otherSlotIndex,
                         onClick = { onSelectAction(option) },
+                        subtitle =
+                            otherSlotIndex?.let { otherIndex ->
+                                stringResource(
+                                    R.string.settings_notification_actions_picker_swap_indicator_format,
+                                    otherIndex + 1,
+                                )
+                            },
+                        subtitleTestTag =
+                            otherSlotIndex?.let {
+                                SettingsTestTags.notificationActionSlotSwapIndicator(option)
+                            },
+                        testTag = SettingsTestTags.notificationActionSlotOption(slotIndex, option),
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotificationActionSlotPickerItem(
-    slotIndex: Int,
-    option: NotificationActionSlotOption,
-    selected: Boolean,
-    otherSlotIndex: Int?,
-    onClick: () -> Unit,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    val shape = RoundedCornerShape(14.dp)
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clip(shape)
-                .selectable(
-                    selected = selected,
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                ).testTag(SettingsTestTags.notificationActionSlotOption(slotIndex, option)),
-        shape = shape,
-        color =
-            if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        border =
-            if (selected) {
-                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-            } else {
-                BorderStroke(1.dp, extended.controlBorder)
-            },
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(option.labelRes()),
-                    style =
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                    color =
-                        if (selected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                )
-                if (otherSlotIndex != null) {
-                    Text(
-                        text =
-                            stringResource(
-                                R.string.settings_notification_actions_picker_swap_indicator_format,
-                                otherSlotIndex + 1,
-                            ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier =
-                            Modifier.testTag(
-                                SettingsTestTags.notificationActionSlotSwapIndicator(option),
-                            ),
-                    )
-                }
-            }
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
             }
         }
     }
