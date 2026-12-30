@@ -2,6 +2,7 @@
 
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -146,6 +147,8 @@ internal object PassbookCustomSmsRulesTestTags {
 
     fun savedRuleToggle(ruleId: String): String = "custom_sms_rules_saved_toggle_$ruleId"
 
+    fun savedRuleEdit(ruleId: String): String = "custom_sms_rules_saved_edit_$ruleId"
+
     fun savedRuleDelete(ruleId: String): String = "custom_sms_rules_saved_delete_$ruleId"
 
     fun recentSmsChip(smsId: String): String = "custom_sms_rules_recent_sms_$smsId"
@@ -155,6 +158,71 @@ internal enum class CustomSmsRulesSheetTab {
     UNCAPTURED,
     RULES,
     TESTER,
+}
+
+internal const val DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS = "debited, paid, withdrawn, spent"
+internal const val DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS = "credited, received, deposited"
+
+internal data class CustomSmsRuleDraftState(
+    val senderPattern: String = "",
+    val matchMode: CustomSmsSenderMatchMode = CustomSmsSenderMatchMode.PRINCIPAL_CODE,
+    val debitKeywords: String = DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS,
+    val creditKeywords: String = DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS,
+    val currencyTokens: String = "",
+    val amountTokenIndex: Int? = null,
+    val accountKind: AccountKind? = null,
+    val sampleSender: String = "",
+    val sampleBody: String = "",
+)
+
+private fun CustomSmsRuleDraftState.normalizedForComparison(): CustomSmsRuleDraftState =
+    copy(
+        senderPattern = senderPattern.trim(),
+        debitKeywords = debitKeywords.trim(),
+        creditKeywords = creditKeywords.trim(),
+        currencyTokens = currencyTokens.trim(),
+        sampleSender = sampleSender.trim(),
+        sampleBody = sampleBody.trim(),
+    )
+
+internal fun hasUnsavedCustomSmsRuleChanges(
+    isBuilderOpen: Boolean,
+    draft: CustomSmsRuleDraftState,
+    existingRule: CustomSmsParserRule?,
+): Boolean {
+    if (!isBuilderOpen) return false
+    val baseline =
+        if (existingRule == null) {
+            CustomSmsRuleDraftState()
+        } else {
+            CustomSmsRuleDraftState(
+                senderPattern = existingRule.senderPattern,
+                matchMode = existingRule.senderMatchMode,
+                debitKeywords = existingRule.debitKeywords.joinToString(", "),
+                creditKeywords = existingRule.creditKeywords.joinToString(", "),
+                currencyTokens = existingRule.customCurrencyTokens.joinToString(", "),
+                amountTokenIndex = existingRule.amountTokenIndex,
+                accountKind = existingRule.accountKind,
+                sampleSender = existingRule.senderPattern,
+                sampleBody = "",
+            )
+        }
+    return draft.normalizedForComparison() != baseline.normalizedForComparison()
+}
+
+private sealed interface CustomSmsRulePendingDiscardAction {
+    data object DismissSheet : CustomSmsRulePendingDiscardAction
+
+    data object CancelBuilder : CustomSmsRulePendingDiscardAction
+
+    data class EditRule(
+        val rule: CustomSmsParserRule,
+    ) : CustomSmsRulePendingDiscardAction
+
+    data class OpenSample(
+        val sender: String,
+        val body: String,
+    ) : CustomSmsRulePendingDiscardAction
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -183,8 +251,8 @@ internal fun PassbookCustomSmsRulesSheet(
     var editingRuleId by remember { mutableStateOf<String?>(null) }
     var draftSenderPattern by remember { mutableStateOf("") }
     var draftMatchMode by remember { mutableStateOf(CustomSmsSenderMatchMode.PRINCIPAL_CODE) }
-    var draftDebitKeywords by remember { mutableStateOf("debited, paid, withdrawn, spent") }
-    var draftCreditKeywords by remember { mutableStateOf("credited, received, deposited") }
+    var draftDebitKeywords by remember { mutableStateOf(DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS) }
+    var draftCreditKeywords by remember { mutableStateOf(DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS) }
     var draftCurrencyTokens by remember { mutableStateOf("") }
     var draftAmountTokenIndex by remember { mutableStateOf<Int?>(null) }
     var draftAccountKind by remember { mutableStateOf<AccountKind?>(null) }
@@ -192,20 +260,54 @@ internal fun PassbookCustomSmsRulesSheet(
     var draftSampleBody by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<CustomSmsParserRuleValidationError?>(null) }
     var pendingDeleteRule by remember { mutableStateOf<CustomSmsParserRule?>(null) }
+    var pendingDiscardAction by remember { mutableStateOf<CustomSmsRulePendingDiscardAction?>(null) }
 
     var testerSender by remember { mutableStateOf("") }
     var testerBody by remember { mutableStateOf("") }
     var testerDiagnostic by remember { mutableStateOf<SmsExtractionDiagnostic?>(null) }
 
-    fun openGuidedBuilderFromSample(
+    val existingEditingRule = editingRuleId?.let { id -> rules.firstOrNull { it.ruleId == id } }
+    val hasUnsavedChanges =
+        hasUnsavedCustomSmsRuleChanges(
+            isBuilderOpen = isBuilderOpen,
+            draft =
+                CustomSmsRuleDraftState(
+                    senderPattern = draftSenderPattern,
+                    matchMode = draftMatchMode,
+                    debitKeywords = draftDebitKeywords,
+                    creditKeywords = draftCreditKeywords,
+                    currencyTokens = draftCurrencyTokens,
+                    amountTokenIndex = draftAmountTokenIndex,
+                    accountKind = draftAccountKind,
+                    sampleSender = draftSampleSender,
+                    sampleBody = draftSampleBody,
+                ),
+            existingRule = existingEditingRule,
+        )
+
+    fun resetBuilderDraftToDefaults() {
+        editingRuleId = null
+        draftSenderPattern = ""
+        draftMatchMode = CustomSmsSenderMatchMode.PRINCIPAL_CODE
+        draftDebitKeywords = DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS
+        draftCreditKeywords = DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS
+        draftCurrencyTokens = ""
+        draftAmountTokenIndex = null
+        draftAccountKind = null
+        draftSampleSender = ""
+        draftSampleBody = ""
+        validationError = null
+    }
+
+    fun applyGuidedBuilderFromSample(
         sender: String,
         body: String,
     ) {
         editingRuleId = null
         draftSenderPattern = sender.trim()
         draftMatchMode = CustomSmsSenderMatchMode.EXACT
-        draftDebitKeywords = "debited, paid, withdrawn, spent"
-        draftCreditKeywords = "credited, received, deposited"
+        draftDebitKeywords = DEFAULT_CUSTOM_SMS_DEBIT_KEYWORDS
+        draftCreditKeywords = DEFAULT_CUSTOM_SMS_CREDIT_KEYWORDS
         draftCurrencyTokens = ""
         draftAmountTokenIndex = null
         draftAccountKind = null
@@ -214,6 +316,58 @@ internal fun PassbookCustomSmsRulesSheet(
         validationError = null
         isBuilderOpen = true
         activeTab = CustomSmsRulesSheetTab.RULES
+    }
+
+    fun executeDiscardAction(action: CustomSmsRulePendingDiscardAction) {
+        when (action) {
+            CustomSmsRulePendingDiscardAction.DismissSheet -> onDismiss()
+            CustomSmsRulePendingDiscardAction.CancelBuilder -> {
+                resetBuilderDraftToDefaults()
+                isBuilderOpen = false
+            }
+            is CustomSmsRulePendingDiscardAction.EditRule -> {
+                val rule = action.rule
+                editingRuleId = rule.ruleId
+                draftSenderPattern = rule.senderPattern
+                draftMatchMode = rule.senderMatchMode
+                draftDebitKeywords = rule.debitKeywords.joinToString(", ")
+                draftCreditKeywords = rule.creditKeywords.joinToString(", ")
+                draftCurrencyTokens = rule.customCurrencyTokens.joinToString(", ")
+                draftAmountTokenIndex = rule.amountTokenIndex
+                draftAccountKind = rule.accountKind
+                draftSampleSender = rule.senderPattern
+                draftSampleBody = ""
+                validationError = null
+                isBuilderOpen = true
+            }
+            is CustomSmsRulePendingDiscardAction.OpenSample -> {
+                applyGuidedBuilderFromSample(sender = action.sender, body = action.body)
+            }
+        }
+    }
+
+    fun requestGuardedAction(action: CustomSmsRulePendingDiscardAction) {
+        if (hasUnsavedChanges) {
+            pendingDiscardAction = action
+        } else {
+            executeDiscardAction(action)
+        }
+    }
+
+    fun openGuidedBuilderFromSample(
+        sender: String,
+        body: String,
+    ) {
+        requestGuardedAction(
+            CustomSmsRulePendingDiscardAction.OpenSample(
+                sender = sender,
+                body = body,
+            ),
+        )
+    }
+
+    BackHandler(enabled = hasUnsavedChanges) {
+        requestGuardedAction(CustomSmsRulePendingDiscardAction.DismissSheet)
     }
 
     fun buildDraftRule(): CustomSmsParserRule {
@@ -257,7 +411,7 @@ internal fun PassbookCustomSmsRulesSheet(
         }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestGuardedAction(CustomSmsRulePendingDiscardAction.DismissSheet) },
         testTag = PassbookCustomSmsRulesTestTags.SHEET,
         scrollable = false,
     ) {
@@ -397,17 +551,7 @@ internal fun PassbookCustomSmsRulesSheet(
                         item(key = "new_rule_button") {
                             Button(
                                 onClick = {
-                                    editingRuleId = null
-                                    draftSenderPattern = ""
-                                    draftMatchMode = CustomSmsSenderMatchMode.PRINCIPAL_CODE
-                                    draftDebitKeywords = "debited, paid, withdrawn, spent"
-                                    draftCreditKeywords = "credited, received, deposited"
-                                    draftCurrencyTokens = ""
-                                    draftAmountTokenIndex = null
-                                    draftAccountKind = null
-                                    draftSampleSender = ""
-                                    draftSampleBody = ""
-                                    validationError = null
+                                    resetBuilderDraftToDefaults()
                                     isBuilderOpen = true
                                 },
                                 modifier =
@@ -463,9 +607,9 @@ internal fun PassbookCustomSmsRulesSheet(
                                     onSaveRule(candidateRule) { result ->
                                         when (result) {
                                             is CustomSmsParserRuleSaveResult.Saved -> {
-                                                validationError = null
+                                                resetBuilderDraftToDefaults()
                                                 isBuilderOpen = false
-                                                editingRuleId = null
+                                                pendingDiscardAction = null
                                             }
                                             is CustomSmsParserRuleSaveResult.Invalid -> {
                                                 validationError = result.error
@@ -474,9 +618,7 @@ internal fun PassbookCustomSmsRulesSheet(
                                     }
                                 },
                                 onCancel = {
-                                    isBuilderOpen = false
-                                    editingRuleId = null
-                                    validationError = null
+                                    requestGuardedAction(CustomSmsRulePendingDiscardAction.CancelBuilder)
                                 },
                             )
                         }
@@ -509,18 +651,7 @@ internal fun PassbookCustomSmsRulesSheet(
                                 rule = rule,
                                 onToggleEnabled = { enabled -> onToggleRule(rule.ruleId, enabled) },
                                 onEdit = {
-                                    editingRuleId = rule.ruleId
-                                    draftSenderPattern = rule.senderPattern
-                                    draftMatchMode = rule.senderMatchMode
-                                    draftDebitKeywords = rule.debitKeywords.joinToString(", ")
-                                    draftCreditKeywords = rule.creditKeywords.joinToString(", ")
-                                    draftCurrencyTokens = rule.customCurrencyTokens.joinToString(", ")
-                                    draftAmountTokenIndex = rule.amountTokenIndex
-                                    draftAccountKind = rule.accountKind
-                                    draftSampleSender = rule.senderPattern
-                                    draftSampleBody = ""
-                                    validationError = null
-                                    isBuilderOpen = true
+                                    requestGuardedAction(CustomSmsRulePendingDiscardAction.EditRule(rule))
                                 },
                                 onDelete = { pendingDeleteRule = rule },
                             )
@@ -558,7 +689,7 @@ internal fun PassbookCustomSmsRulesSheet(
 
             item(key = "done_button") {
                 OutlinedButton(
-                    onClick = onDismiss,
+                    onClick = { requestGuardedAction(CustomSmsRulePendingDiscardAction.DismissSheet) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -569,6 +700,16 @@ internal fun PassbookCustomSmsRulesSheet(
                 }
             }
         }
+    }
+
+    pendingDiscardAction?.let { action ->
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { pendingDiscardAction = null },
+            onDiscard = {
+                pendingDiscardAction = null
+                executeDiscardAction(action)
+            },
+        )
     }
 
     pendingDeleteRule?.let { targetRule ->
@@ -1002,7 +1143,10 @@ private fun SavedCustomSmsRuleCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onEdit,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookCustomSmsRulesTestTags.savedRuleEdit(rule.ruleId)),
                 ) {
                     Text(stringResource(R.string.passbook_merchant_rules_edit_action))
                 }
