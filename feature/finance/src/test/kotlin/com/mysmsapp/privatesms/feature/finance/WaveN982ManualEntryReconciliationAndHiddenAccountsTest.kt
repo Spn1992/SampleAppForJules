@@ -12,7 +12,6 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -173,7 +172,7 @@ class WaveN982ManualEntryReconciliationAndHiddenAccountsTest {
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
 
-        // Enable finance lock and verify Net Worth balance is NOT adjusted while locked
+        // Enable finance lock and verify manual cash mutations and Net Worth adjustments are blocked while locked
         authSession.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
         val lockedVm = newViewModel(netWorthStore, localStore, authSession)
         ShadowLooper.idleMainLooper()
@@ -183,16 +182,13 @@ class WaveN982ManualEntryReconciliationAndHiddenAccountsTest {
         lockedVm.upsertManualCashExpense(lockedCredit)
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
-        assertFalse(
-            localStore.manualCashExpenses.value
-                .first { it.id == lockedCredit.id }
-                .adjustsManualNetWorthBalance,
-        )
+        assertTrue(localStore.manualCashExpenses.value.none { it.id == lockedCredit.id })
 
-        // Deleting previously adjusted entry while locked does not modify balance
+        // Deleting previously adjusted entry while locked is blocked and does not modify balance
         lockedVm.deleteManualCashExpense(largeDebit.id)
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
+        assertTrue(localStore.manualCashExpenses.value.any { it.id == largeDebit.id })
     }
 
     @Test
