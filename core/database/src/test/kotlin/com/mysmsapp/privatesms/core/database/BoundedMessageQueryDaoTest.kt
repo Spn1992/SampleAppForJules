@@ -922,11 +922,14 @@ class BoundedMessageQueryDaoTest {
                 }
             }
             assertTrue(
-                "Expected thread substring query to use {thread_id, storage_state} composite index, got: $planDetails",
+                "Expected thread substring query to use index_message_meta_storage_state_thread_id_timestamp_millis, got: $planDetails",
                 planDetails.any { detail ->
-                    detail.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) ||
-                        detail.contains("index_message_meta_storage_state_thread_id", ignoreCase = true)
+                    detail.contains("index_message_meta_storage_state_thread_id_timestamp_millis", ignoreCase = true)
                 },
+            )
+            assertTrue(
+                "Expected no USE TEMP B-TREE FOR ORDER BY for thread substring query, got: $planDetails",
+                planDetails.none { it.contains("TEMP B-TREE", ignoreCase = true) },
             )
             assertTrue(
                 "Expected no full table scan on message_meta, got: $planDetails",

@@ -1415,7 +1415,7 @@ interface BoundedMessageQueryDao {
               OR m.timestamp_millis < :cursorTimestampMillis
               OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
           )
-        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
         LIMIT :limit
         """
 
