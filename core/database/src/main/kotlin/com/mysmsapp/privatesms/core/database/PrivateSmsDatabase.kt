@@ -3863,6 +3863,48 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v70 -> v71 (Wave N1176): Non-destructive idempotent index migration replacing the 3
+     * single-column Passbook CSV import indexes with composite indexes
+     * `imported_statement_batches(imported_at_epoch_millis, batch_id)`,
+     * `imported_financial_transactions(batch_id, row_number)`, and
+     * `imported_financial_transactions(occurred_at_epoch_millis, id)` so all Passbook CSV
+     * query families execute in index order without temporary B-tree sorts while preserving
+     * all imported rows intact.
+     */
+    val MIGRATION_70_71: Migration =
+        object : Migration(70, 71) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_imported_statement_batches_imported_at_epoch_millis`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_imported_statement_batches_imported_at_epoch_millis_batch_id` " +
+                        "ON `imported_statement_batches` (`imported_at_epoch_millis`, `batch_id`)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_imported_financial_transactions_batch_id`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_imported_financial_transactions_batch_id_row_number` " +
+                        "ON `imported_financial_transactions` (`batch_id`, `row_number`)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_imported_financial_transactions_occurred_at_epoch_millis`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_imported_financial_transactions_occurred_at_epoch_millis_id` " +
+                        "ON `imported_financial_transactions` (`occurred_at_epoch_millis`, `id`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -3934,6 +3976,7 @@ object DatabaseMigrations {
             MIGRATION_67_68,
             MIGRATION_68_69,
             MIGRATION_69_70,
+            MIGRATION_70_71,
         )
 }
 
@@ -3994,7 +4037,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 70,
+    version = 71,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -988,7 +988,7 @@ private fun seedMultiYearCsvDataset(
 }
 
 private const val CSV_OCCURRED_AT_INDEX =
-    "index_imported_financial_transactions_occurred_at_epoch_millis"
+    "index_imported_financial_transactions_occurred_at_epoch_millis_id"
 private const val CSV_DISTINCT_MONTHS_LEGACY_SQL =
     "SELECT DISTINCT strftime('%Y-%m', (occurred_at_epoch_millis + 19800000) / 1000, 'unixepoch') " +
         "FROM imported_financial_transactions ORDER BY 1 ASC"

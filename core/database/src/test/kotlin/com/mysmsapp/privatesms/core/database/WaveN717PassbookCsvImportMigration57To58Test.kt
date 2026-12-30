@@ -108,23 +108,26 @@ class WaveN717PassbookCsvImportMigration57To58Test {
                     csvDao.observeTransactionsInWindow(1_796_000_000_000L, 1_796_200_000_000L).first().map { it.id },
                 )
 
-                // Re-running MIGRATION_57_58 must be idempotent and preserve rows.
-                DatabaseMigrations.MIGRATION_57_58.migrate(migratedDb.openHelper.writableDatabase)
-                assertEquals(listOf("batch-1"), csvDao.observeRecentBatches().first().map { it.batchId })
-                assertEquals(listOf("csv_import:batch-1:2"), csvDao.observeAllTransactions().first().map { it.id })
-
+                // Verify expected indices exist after upgrading through allMigrations (v57 -> v71).
                 val batchIndices = readIndexNames(migratedDb, "imported_statement_batches")
-                assertTrue("index_imported_statement_batches_imported_at_epoch_millis" in batchIndices)
+                assertTrue(
+                    "index_imported_statement_batches_imported_at_epoch_millis_batch_id" in batchIndices,
+                )
 
                 val txnIndices = readIndexNames(migratedDb, "imported_financial_transactions")
-                assertTrue("index_imported_financial_transactions_batch_id" in txnIndices)
-                assertTrue("index_imported_financial_transactions_occurred_at_epoch_millis" in txnIndices)
+                assertTrue("index_imported_financial_transactions_batch_id_row_number" in txnIndices)
+                assertTrue("index_imported_financial_transactions_occurred_at_epoch_millis_id" in txnIndices)
                 assertTrue("index_imported_financial_transactions_account_id_occurred_at_epoch_millis" in txnIndices)
                 assertTrue(
                     "index_imported_financial_transactions_last4_merchant_normalized_amount_paise_occurred_at_epoch_millis" in
                         txnIndices,
                 )
                 assertTrue("index_imported_financial_transactions_rrn" in txnIndices)
+
+                // Re-running MIGRATION_57_58 must be idempotent and preserve rows.
+                DatabaseMigrations.MIGRATION_57_58.migrate(migratedDb.openHelper.writableDatabase)
+                assertEquals(listOf("batch-1"), csvDao.observeRecentBatches().first().map { it.batchId })
+                assertEquals(listOf("csv_import:batch-1:2"), csvDao.observeAllTransactions().first().map { it.id })
 
                 // Undoing batch removes only imported rows and leaves SMS-derived transactions untouched.
                 val deleted = csvDao.undoBatch("batch-1")
