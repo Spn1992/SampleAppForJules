@@ -8,10 +8,15 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoTransform
 import com.mysmsapp.privatesms.core.telephony.SmsEncoding
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentMetrics
 import com.mysmsapp.privatesms.core.telephony.SystemCapabilitySnapshotCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoCropRect
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditRequest
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditor
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
@@ -501,20 +506,20 @@ sealed interface StrictMmsAttachmentLoadResult {
                         "Remove or re-select them before sending."
             }
         }
+
+        private fun sanitizeAttachmentDisplayNameOrNull(rawName: String): String? {
+            val trimmed = rawName.trim()
+            if (trimmed.isEmpty()) return null
+            val lower = trimmed.lowercase(Locale.ROOT)
+            if (lower.startsWith("content://") || lower.startsWith("file://")) {
+                return null
+            }
+            return trimmed
+        }
+
+        private fun sanitizeAttachmentDisplayName(rawName: String): String = sanitizeAttachmentDisplayNameOrNull(rawName) ?: "attachment"
     }
 }
-
-private fun sanitizeAttachmentDisplayNameOrNull(rawName: String): String? {
-    val trimmed = rawName.trim()
-    if (trimmed.isEmpty()) return null
-    val lower = trimmed.lowercase(Locale.ROOT)
-    if (lower.startsWith("content://") || lower.startsWith("file://")) {
-        return null
-    }
-    return trimmed
-}
-
-private fun sanitizeAttachmentDisplayName(rawName: String): String = sanitizeAttachmentDisplayNameOrNull(rawName) ?: "attachment"
 
 /**
  * Strictly loads every attachment in [attachments] using [loader].
@@ -563,3 +568,32 @@ fun resolveSmsSegmentWarningLevel(metrics: SmsSegmentMetrics): SmsSegmentWarning
         segmentCount = metrics.segmentCount,
         isUcs2 = metrics.encoding == SmsEncoding.UCS_2,
     )
+
+/**
+ * Converts a UI [StagedPhotoTransform] into a [DraftMmsPhotoEditRequest] and delegates
+ * transformation and encrypted re-staging to [DraftMmsPhotoEditor.transformAndRestagePhoto].
+ */
+suspend fun transformAndRestageStagedPhoto(
+    sourceUri: String,
+    transform: StagedPhotoTransform,
+    draftMmsAttachmentStore: DraftMmsAttachmentStore,
+    attachmentUriLoader: MmsAttachmentUriLoader? = null,
+): DraftMmsAttachment? {
+    val request =
+        DraftMmsPhotoEditRequest(
+            rotationDegrees = transform.normalizedRotationDegrees,
+            cropRect =
+                DraftMmsPhotoCropRect(
+                    left = transform.cropRect.left,
+                    top = transform.cropRect.top,
+                    right = transform.cropRect.right,
+                    bottom = transform.cropRect.bottom,
+                ),
+        )
+    return DraftMmsPhotoEditor.transformAndRestagePhoto(
+        sourceUri = sourceUri,
+        request = request,
+        draftMmsAttachmentStore = draftMmsAttachmentStore,
+        attachmentUriLoader = attachmentUriLoader,
+    )
+}

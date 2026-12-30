@@ -117,9 +117,6 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
-import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoCropRect
-import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditRequest
-import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsPhotoEditor
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.StrictMmsAttachmentBatchResult
@@ -155,6 +152,7 @@ import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
 import com.mysmsapp.privatesms.feature.compose.recalculateDraftMmsBudget
 import com.mysmsapp.privatesms.feature.compose.refreshExactAlarmCapabilityIntoState
 import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
+import com.mysmsapp.privatesms.feature.compose.transformAndRestageStagedPhoto
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -4703,21 +4701,10 @@ class LiveConversationViewModel(
         val expectedGeneration = bindGeneration.get()
         val threadId = boundThreadId
         val address = boundSenderAddress?.trim().orEmpty()
-        val request =
-            DraftMmsPhotoEditRequest(
-                rotationDegrees = transform.normalizedRotationDegrees,
-                cropRect =
-                    DraftMmsPhotoCropRect(
-                        left = transform.cropRect.left,
-                        top = transform.cropRect.top,
-                        right = transform.cropRect.right,
-                        bottom = transform.cropRect.bottom,
-                    ),
-            )
         val staged =
-            DraftMmsPhotoEditor.transformAndRestagePhoto(
+            transformAndRestageStagedPhoto(
                 sourceUri = oldUri,
-                request = request,
+                transform = transform,
                 draftMmsAttachmentStore = store,
                 attachmentUriLoader = mmsAttachmentUriLoader,
             ) ?: return false

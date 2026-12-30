@@ -130,7 +130,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -222,10 +221,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SensitiveSelectionContainer
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
-import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
-import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
-import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
-import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoPreviewEditDialog
 import com.mysmsapp.privatesms.core.designsystem.component.StagedPhotoTransform
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
@@ -273,6 +268,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.takeBestEffortPersistableReadG
 import com.mysmsapp.privatesms.feature.compose.MMS_SUBJECT_MAX_LENGTH
 import com.mysmsapp.privatesms.feature.compose.QuickReplyPersistenceError
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
+import com.mysmsapp.privatesms.feature.compose.StagedAttachmentPreviewSection
 import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
 import com.mysmsapp.privatesms.feature.compose.quickReplyPersistenceErrorRes
 import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
@@ -9275,61 +9271,21 @@ private fun ConversationReplyBar(
                     onDismissQuotedReply = onDismissQuotedReply,
                 )
 
-                var previewPhotoIndex by rememberSaveable { mutableStateOf<Int?>(null) }
-                val canPreviewAndEditAttachments = !isSendingReply
-                LaunchedEffect(canPreviewAndEditAttachments) {
-                    if (!canPreviewAndEditAttachments) {
-                        previewPhotoIndex = null
-                    }
-                }
-                val stagedImageAttachments =
-                    remember(pendingAttachments) {
-                        pendingAttachments.filter { it.isImage && it.uri.isNotBlank() }
-                    }
-
                 // Middle Strip: Removable draft attachment thumbnails / file chips
-                if (pendingAttachments.isNotEmpty()) {
-                    StagedAttachmentStrip(
-                        attachments = pendingAttachments.map { it.toStagedAttachmentItem() },
-                        modifier =
-                            Modifier
-                                .heightIn(max = 144.dp)
-                                .verticalScroll(rememberScrollState()),
-                        onRemoveAttachment = onRemoveAttachment,
-                        stripTestTag = "conversation_attachment_strip",
-                        removeButtonTestTag = { index -> "remove_attachment_$index" },
-                        openInputStream = openAttachmentInputStream,
-                        onPreviewAttachment =
-                            if (canPreviewAndEditAttachments) {
-                                { tappedIndex ->
-                                    val tappedUri = pendingAttachments.getOrNull(tappedIndex)?.uri
-                                    val imageIdx =
-                                        stagedImageAttachments.indexOfFirst { it.uri == tappedUri }
-                                    if (imageIdx >= 0) {
-                                        previewPhotoIndex = imageIdx
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                    )
-                }
-
-                val activePreviewIndex = previewPhotoIndex
-                if (activePreviewIndex != null && canPreviewAndEditAttachments && stagedImageAttachments.isNotEmpty()) {
-                    StagedPhotoPreviewEditDialog(
-                        attachments = stagedImageAttachments.map { it.toStagedAttachmentItem() },
-                        initialIndex = activePreviewIndex.coerceIn(0, stagedImageAttachments.lastIndex),
-                        onDismiss = { previewPhotoIndex = null },
-                        onRemoveAttachment = onRemoveAttachment,
-                        onSaveEdit =
-                            onEditStagedPhoto?.let { editor ->
-                                { item, transform -> editor(item.uri, transform) }
-                            },
-                        openInputStream = openAttachmentInputStream,
-                        testTagPrefix = "conversation_staged_photo_editor",
-                    )
-                }
+                StagedAttachmentPreviewSection(
+                    pendingAttachments = pendingAttachments,
+                    canPreviewAndEditAttachments = !isSendingReply,
+                    onRemoveAttachment = onRemoveAttachment,
+                    onEditStagedPhoto = onEditStagedPhoto,
+                    openAttachmentInputStream = openAttachmentInputStream,
+                    stripTestTag = "conversation_attachment_strip",
+                    removeButtonTestTag = { index -> "remove_attachment_$index" },
+                    editorTestTagPrefix = "conversation_staged_photo_editor",
+                    stripModifier =
+                        Modifier
+                            .heightIn(max = 144.dp)
+                            .verticalScroll(rememberScrollState()),
+                )
 
                 if (isSubjectFieldVisible || subject.isNotBlank()) {
                     ConversationReplySubjectField(
@@ -9483,20 +9439,6 @@ private fun ConversationReplySimChip(
         modifier = Modifier.heightIn(min = 48.dp),
     )
 }
-
-private fun DraftMmsAttachment.toStagedAttachmentItem(): StagedAttachmentItem =
-    StagedAttachmentItem(
-        uri = uri,
-        displayName = displayName,
-        kind =
-            when {
-                isImage -> StagedAttachmentKind.IMAGE
-                isVCard -> StagedAttachmentKind.VCARD
-                isAudio -> StagedAttachmentKind.AUDIO
-                isVideo -> StagedAttachmentKind.VIDEO
-                else -> StagedAttachmentKind.FILE
-            },
-    )
 
 private fun invokeScopedSenderAction(
     isGroupMmsThread: Boolean,
