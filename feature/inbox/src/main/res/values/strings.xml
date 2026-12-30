@@ -174,6 +174,9 @@
     <string name="inbox_group_participants_this_device_sim">This device · %1$s</string>
     <string name="inbox_group_participants_footer">Replies send as a Group MMS to all participants.</string>
     <string name="inbox_group_message_participant_cd">Message %1$s</string>
+    <string name="inbox_group_participant_actions_cd">Open actions for %1$s</string>
+    <string name="inbox_group_participant_action_message">Message</string>
+    <string name="inbox_group_participant_action_call">Call</string>
     <string name="inbox_reply_label">Reply</string>
     <string name="inbox_reply_placeholder">Write a reply</string>
     <string name="inbox_schedule_sms_cd">Schedule SMS</string>

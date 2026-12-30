@@ -84,6 +84,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
@@ -94,6 +95,8 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -309,6 +312,7 @@ data class GroupParticipantUiModel(
     val photoThumbnailUri: String? = null,
     val isSelf: Boolean = false,
     val subtitle: String? = null,
+    val contactLookupKey: String? = null,
 ) {
     val primaryLabel: String
         get() = if (isSelf) "You" else displayName?.takeIf { it.isNotBlank() } ?: address
@@ -2984,6 +2988,54 @@ fun ConversationMoveRuleScreen(
                     }
                     handleDismissSheet()
                 },
+                onCallParticipant = { participant ->
+                    val number = participant.address.trim()
+                    handleDismissSheet()
+                    if (number.isNotEmpty() && AndroidContactsResolver.isPhoneLookupCandidate(number)) {
+                        if (activePhishingBanner != null || state.isSpamThread) {
+                            val assessment =
+                                ConversationLinkDetector.assessLinkSafety(
+                                    target = number,
+                                    kind = DetectedLinkKind.PHONE,
+                                    isSavedContact =
+                                        !participant.displayName.isNullOrBlank() ||
+                                            !participant.contactLookupKey.isNullOrBlank(),
+                                    isOtpMessage = false,
+                                    hasPhishingBanner = activePhishingBanner != null,
+                                    isSpamThread = state.isSpamThread,
+                                )
+                            pendingUrlSafetyAssessment = assessment
+                            pendingUrlSafetyConfirmAction = { performCallSender(assessment.normalizedUrl) }
+                        } else {
+                            performCallSender(number)
+                        }
+                    }
+                },
+                onOpenOrAddParticipantContact = { participant ->
+                    val number = participant.address.trim()
+                    val lookupKey = participant.contactLookupKey
+                    handleDismissSheet()
+                    if (number.isNotEmpty() && AndroidContactsResolver.isPhoneLookupCandidate(number)) {
+                        if (onOpenOrAddContact != null) {
+                            onOpenOrAddContact(number, lookupKey)
+                        } else {
+                            launchOpenOrAddContactIntent(context, number, lookupKey)?.let(reportActionFeedback)
+                        }
+                    }
+                },
+                onCopyParticipantNumber = { participant ->
+                    val number = participant.address.trim()
+                    handleDismissSheet()
+                    if (number.isNotEmpty()) {
+                        copyTextToClipboard(
+                            context = context,
+                            label = clipboardLabelPhone,
+                            text = number,
+                            isSensitive = false,
+                        )
+                        reportActionFeedback(phoneCopiedFeedbackText)
+                    }
+                },
             )
         }
 
@@ -4487,6 +4539,9 @@ private fun ConversationModalSheetOverlay(
     onMoveConversationToTrash: () -> Unit,
     onRemindMeForMessage: ((EvaluatedSmsMessage) -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit = {},
+    onCallParticipant: (GroupParticipantUiModel) -> Unit = {},
+    onOpenOrAddParticipantContact: (GroupParticipantUiModel) -> Unit = {},
+    onCopyParticipantNumber: (GroupParticipantUiModel) -> Unit = {},
 ) {
     var customEmojiPickerTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
     val onSendQuickReaction = resolveQuickReactionDispatcher(state = state, onDismissSheet = onDismissSheet)
@@ -4535,6 +4590,9 @@ private fun ConversationModalSheetOverlay(
                     customGroupName = effectiveCustomGroupName,
                     onRenameGroupClick = onOpenRenameGroup,
                     onMessageParticipant = onMessageParticipant,
+                    onCallParticipant = onCallParticipant,
+                    onOpenOrAddParticipantContact = onOpenOrAddParticipantContact,
+                    onCopyParticipantNumber = onCopyParticipantNumber,
                 )
             }
 
@@ -4888,6 +4946,9 @@ private fun GroupParticipantsBottomSheetContent(
     customGroupName: String? = null,
     onRenameGroupClick: (() -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit,
+    onCallParticipant: (GroupParticipantUiModel) -> Unit = {},
+    onOpenOrAddParticipantContact: (GroupParticipantUiModel) -> Unit = {},
+    onCopyParticipantNumber: (GroupParticipantUiModel) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val count = totalPeopleCount.coerceAtLeast(participants.size + 1)
@@ -4951,6 +5012,9 @@ private fun GroupParticipantsBottomSheetContent(
                 participant = participant,
                 index = index,
                 onMessageClick = { onMessageParticipant(participant) },
+                onCallClick = { onCallParticipant(participant) },
+                onOpenOrAddContactClick = { onOpenOrAddParticipantContact(participant) },
+                onCopyNumberClick = { onCopyParticipantNumber(participant) },
             )
         }
 
@@ -4992,57 +5056,208 @@ private fun GroupParticipantRow(
     participant: GroupParticipantUiModel,
     index: Int,
     onMessageClick: (() -> Unit)?,
+    onCallClick: (() -> Unit)? = null,
+    onOpenOrAddContactClick: (() -> Unit)? = null,
+    onCopyNumberClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(vertical = 8.dp)
-                .testTag("group_participant_row_$index"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        DecorativeInitialsCircle(
-            initials = participant.initials,
-            size = 40.dp,
-            containerColor = colors.secondaryContainer,
-            contentColor = colors.onSecondaryContainer,
-            textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        )
-        Column(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .mergedSemanticGroup(),
-        ) {
-            Text(
-                text = participant.primaryLabel,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = participant.secondaryLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
+    var menuExpanded by remember(participant.address, index) { mutableStateOf(false) }
+    val hasActionMenu =
+        !participant.isSelf &&
+            (onMessageClick != null || onCallClick != null || onOpenOrAddContactClick != null || onCopyNumberClick != null)
+    val rowClickLabel =
+        if (hasActionMenu) {
+            stringResource(R.string.inbox_group_participant_actions_cd, participant.primaryLabel)
+        } else {
+            null
         }
-        if (onMessageClick != null && !participant.isSelf) {
-            IconButton(
-                onClick = onMessageClick,
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .let { base ->
+                if (hasActionMenu) {
+                    base.clickable(onClickLabel = rowClickLabel) {
+                        menuExpanded = true
+                    }
+                } else {
+                    base
+                }
+            }.padding(vertical = 8.dp)
+            .testTag("group_participant_row_$index")
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            DecorativeInitialsCircle(
+                initials = participant.initials,
+                size = 40.dp,
+                containerColor = colors.secondaryContainer,
+                contentColor = colors.onSecondaryContainer,
+                textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
+            Column(
                 modifier =
                     Modifier
-                        .size(48.dp)
-                        .testTag("group_participant_message_$index"),
+                        .weight(1f)
+                        .mergedSemanticGroup(),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = stringResource(R.string.inbox_group_message_participant_cd, participant.primaryLabel),
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                Text(
+                    text = participant.primaryLabel,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = participant.secondaryLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
+            if (onMessageClick != null && !participant.isSelf) {
+                IconButton(
+                    onClick = onMessageClick,
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag("group_participant_message_$index"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = stringResource(R.string.inbox_group_message_participant_cd, participant.primaryLabel),
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+        if (hasActionMenu) {
+            GroupParticipantActionMenu(
+                participant = participant,
+                index = index,
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                onMessageClick = onMessageClick,
+                onCallClick = onCallClick,
+                onOpenOrAddContactClick = onOpenOrAddContactClick,
+                onCopyNumberClick = onCopyNumberClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupParticipantActionMenu(
+    participant: GroupParticipantUiModel,
+    index: Int,
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onMessageClick: (() -> Unit)?,
+    onCallClick: (() -> Unit)?,
+    onOpenOrAddContactClick: (() -> Unit)?,
+    onCopyNumberClick: (() -> Unit)?,
+) {
+    val trimmedAddress = participant.address.trim()
+    val canPhoneAction =
+        trimmedAddress.isNotEmpty() && AndroidContactsResolver.isPhoneLookupCandidate(trimmedAddress)
+    val hasSavedContact = !participant.contactLookupKey.isNullOrBlank()
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = Modifier.testTag("group_participant_action_menu_$index"),
+    ) {
+        if (onMessageClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_group_participant_action_message)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onMessageClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("group_participant_menu_message_$index"),
+            )
+        }
+        if (canPhoneAction && onCallClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_group_participant_action_call)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Call,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onCallClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("group_participant_menu_call_$index"),
+            )
+        }
+        if (canPhoneAction && onOpenOrAddContactClick != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(
+                            if (hasSavedContact) {
+                                R.string.inbox_top_bar_view_contact
+                            } else {
+                                R.string.inbox_top_bar_add_to_contacts
+                            },
+                        ),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector =
+                            if (hasSavedContact) {
+                                Icons.Outlined.Person
+                            } else {
+                                Icons.Outlined.PersonAdd
+                            },
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onOpenOrAddContactClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("group_participant_menu_contact_$index"),
+            )
+        }
+        if (trimmedAddress.isNotEmpty() && onCopyNumberClick != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_phone_safety_copy)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onDismissRequest()
+                    onCopyNumberClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("group_participant_menu_copy_$index"),
+            )
         }
     }
 }

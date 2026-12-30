@@ -2874,6 +2874,7 @@ class LiveConversationViewModel(
                     address = address,
                     displayName = displayName,
                     photoThumbnailUri = contact?.photoThumbnailUri,
+                    contactLookupKey = contact?.lookupKey,
                 )
             }
         populateMissingIncomingSenderNames(threadRecords, senderNames)
