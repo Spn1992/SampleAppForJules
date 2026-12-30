@@ -3473,15 +3473,17 @@ private fun PassbookTransactionDetailHost(
             },
         onShareSplitSummary =
             if (onShareIouSummary != null && linkedIouSummaries.isNotEmpty()) {
-                {
-                    onShareIouSummary(
-                        PassbookIouTextFormatter.formatBillSplitSummaryText(
-                            merchantName = selectedTxn.merchantDisplayName,
-                            totalAmountPaise = selectedTxn.amountPaise,
-                            currencyCode = selectedTxn.currencyCode,
-                            summaries = linkedIouSummaries,
-                        ),
-                    )
+                { isSheetRevealed ->
+                    if (!hideBalances || isSheetRevealed) {
+                        onShareIouSummary(
+                            PassbookIouTextFormatter.formatBillSplitSummaryText(
+                                merchantName = selectedTxn.merchantDisplayName,
+                                totalAmountPaise = selectedTxn.amountPaise,
+                                currencyCode = selectedTxn.currencyCode,
+                                summaries = linkedIouSummaries,
+                            ),
+                        )
+                    }
                 }
             } else {
                 null
@@ -5753,7 +5755,7 @@ private fun TransactionDetailOverlay(
     linkedIouSummaries: List<PassbookIouEntrySummary> = emptyList(),
     onMarkOrEditIou: (() -> Unit)? = null,
     onSplitBill: (() -> Unit)? = null,
-    onShareSplitSummary: (() -> Unit)? = null,
+    onShareSplitSummary: ((isSheetRevealed: Boolean) -> Unit)? = null,
     onOpenPairedTransaction: (String) -> Unit = {},
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
     onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
@@ -6554,7 +6556,12 @@ private fun TransactionDetailOverlay(
                     linkedIouSummaries = linkedIouSummaries,
                     onMarkOrEditIou = onMarkOrEditIou,
                     onSplitBill = onSplitBill,
-                    onShareSplitSummary = onShareSplitSummary,
+                    onShareSplitSummary =
+                        if (!isEffectivelyMasked && onShareSplitSummary != null) {
+                            { onShareSplitSummary(isSheetRevealed) }
+                        } else {
+                            null
+                        },
                     onOpenPairedTransaction = requestOpenPairedTransaction,
                     onSetSheetRevealed = { isSheetRevealed = it },
                     onRequestOpenSourceSms = requestOpenSourceSms,

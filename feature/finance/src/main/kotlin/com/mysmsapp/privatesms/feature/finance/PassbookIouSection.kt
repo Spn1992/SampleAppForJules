@@ -570,12 +570,16 @@ internal fun PassbookIouCounterpartySheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            if (onSettleAll != null || onRemindViaSms != null || onShareSummary != null) {
+            val hasVisibleAction =
+                onSettleAll != null ||
+                    (!hideBalances && (onRemindViaSms != null || onShareSummary != null))
+            if (hasVisibleAction) {
                 PassbookIouCounterpartyActionRow(
                     counterparty = counterparty,
+                    hideBalances = hideBalances,
                     onRequestSettleAll = if (onSettleAll != null) ({ showSettleAllConfirm = true }) else null,
-                    onRemindViaSms = onRemindViaSms,
-                    onShareSummary = onShareSummary,
+                    onRemindViaSms = if (!hideBalances) onRemindViaSms else null,
+                    onShareSummary = if (!hideBalances) onShareSummary else null,
                 )
             }
             counterparty.entries.forEach { entrySummary ->
@@ -1496,9 +1500,14 @@ internal fun PassbookTransactionIouSection(
                     )
                 }
             }
-            if (onShareSplitSummary != null && linkedIouSummaries.isNotEmpty()) {
+            if (onShareSplitSummary != null && linkedIouSummaries.isNotEmpty() && !isEffectivelyMasked) {
                 PrivateSmsOutlinedButton(
-                    onClick = onShareSplitSummary,
+                    onClick = {
+                        if (!isEffectivelyMasked) {
+                            onShareSplitSummary()
+                        }
+                    },
+                    enabled = !isEffectivelyMasked,
                     modifier =
                         Modifier
                             .fillMaxWidth()

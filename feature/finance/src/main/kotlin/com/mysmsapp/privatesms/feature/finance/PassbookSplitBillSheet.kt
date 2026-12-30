@@ -620,30 +620,33 @@ internal fun PassbookSplitBillSheet(
                 )
             }
 
-            if (onShareSplitSummary != null && calculationResult is PassbookSplitCalculationResult.Valid) {
+            if (onShareSplitSummary != null && !hideBalances && calculationResult is PassbookSplitCalculationResult.Valid) {
                 PrivateSmsOutlinedButton(
                     onClick = {
-                        val summaryItems =
-                            calculationResult.counterpartyAllocations.map { alloc ->
-                                PassbookSplitSummaryItem(
-                                    counterpartyName = alloc.counterpartyName,
-                                    amountPaise = alloc.amountPaise,
+                        if (!hideBalances) {
+                            val summaryItems =
+                                calculationResult.counterpartyAllocations.map { alloc ->
+                                    PassbookSplitSummaryItem(
+                                        counterpartyName = alloc.counterpartyName,
+                                        amountPaise = alloc.amountPaise,
+                                    )
+                                }
+                            val selfSharePaise =
+                                (totalAmountPaise - summaryItems.sumOf { it.amountPaise }).coerceAtLeast(0L)
+                            val shareText =
+                                PassbookIouTextFormatter.formatBillSplitDraftSummaryText(
+                                    merchantName = transaction.merchantDisplayName,
+                                    totalAmountPaise = totalAmountPaise,
+                                    currencyCode = currencyCode,
+                                    items = summaryItems,
+                                    selfSharePaise = selfSharePaise,
+                                    splitMode = splitMode,
+                                    note = noteInput.trim().takeIf { it.isNotEmpty() },
                                 )
-                            }
-                        val selfSharePaise =
-                            (totalAmountPaise - summaryItems.sumOf { it.amountPaise }).coerceAtLeast(0L)
-                        val shareText =
-                            PassbookIouTextFormatter.formatBillSplitDraftSummaryText(
-                                merchantName = transaction.merchantDisplayName,
-                                totalAmountPaise = totalAmountPaise,
-                                currencyCode = currencyCode,
-                                items = summaryItems,
-                                selfSharePaise = selfSharePaise,
-                                splitMode = splitMode,
-                                note = noteInput.trim().takeIf { it.isNotEmpty() },
-                            )
-                        onShareSplitSummary(shareText)
+                            onShareSplitSummary(shareText)
+                        }
                     },
+                    enabled = !hideBalances,
                     modifier =
                         Modifier
                             .fillMaxWidth()
