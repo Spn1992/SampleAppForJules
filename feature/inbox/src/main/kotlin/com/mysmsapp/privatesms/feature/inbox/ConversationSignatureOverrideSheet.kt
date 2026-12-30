@@ -12,7 +12,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -39,7 +38,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
-import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Suppress("LongParameterList")
@@ -160,7 +158,6 @@ internal fun formatConversationSignatureOverrideLabel(override: ConversationSign
         is ConversationSignatureOverride.Custom -> stringResource(R.string.inbox_signature_override_short_custom)
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationSignatureOverrideSheet(
     selectedOverride: ConversationSignatureOverride,
@@ -207,16 +204,18 @@ internal fun ConversationSignatureOverrideSheet(
     val requestDismiss: () -> Unit = {
         requestGuardedAction(PendingSignatureDiscardAction.DISMISS, onDismiss)
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedCustomText,
-            onRequestDiscardConfirm = { pendingDiscardAction = PendingSignatureDiscardAction.DISMISS },
-        )
     val inheritSubtitle = formatInheritDefaultSubtitle(resolvedDefaultSignature)
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (hasUnsavedCustomText) {
+                pendingDiscardAction = PendingSignatureDiscardAction.DISMISS
+                false
+            } else {
+                true
+            }
+        },
         testTag = "conversation_signature_sheet",
         scrollable = false,
     ) {

@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Savings
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -544,7 +543,6 @@ private fun PassbookSavingsGoalItemCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookSavingsGoalEditorDialog(
@@ -870,7 +868,6 @@ internal fun PassbookSavingsGoalEditorDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookSavingsGoalContributionSheet(

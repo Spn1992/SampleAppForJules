@@ -23,15 +23,12 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PauseCircleOutline
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -185,7 +182,6 @@ private const val ONE_HOUR_MILLIS = 60L * 60L * 1_000L
  * Material 3 bottom sheet for managing queued or needs-attention scheduled SMS messages,
  * matching approved Stitch mockup `0c27aba3f1de4cde903bbe187e7b63d4`.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("CyclomaticComplexMethod", "LongParameterList")
 @Composable
 fun ScheduledMessageActionSheet(
@@ -337,30 +333,6 @@ fun ScheduledMessageActionSheet(
         }
     }
 
-    val sheetState =
-        rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { targetValue ->
-                if (targetValue == SheetValue.Hidden) {
-                    if (latestHasInnerModal) {
-                        false
-                    } else if (latestMode == ActionSheetMode.EDIT && latestHasUnsavedEditChanges) {
-                        pendingDiscardTarget =
-                            if (openDirectlyInEditMode) {
-                                PendingEditDiscardTarget.DISMISS_SHEET
-                            } else {
-                                PendingEditDiscardTarget.BACK_TO_ACTIONS
-                            }
-                        false
-                    } else {
-                        true
-                    }
-                } else {
-                    true
-                }
-            },
-        )
-
     MySmsModalBottomSheet(
         onDismissRequest = {
             if (!latestHasInnerModal) {
@@ -377,7 +349,21 @@ fun ScheduledMessageActionSheet(
                 }
             }
         },
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (latestHasInnerModal) {
+                false
+            } else if (latestMode == ActionSheetMode.EDIT && latestHasUnsavedEditChanges) {
+                pendingDiscardTarget =
+                    if (openDirectlyInEditMode) {
+                        PendingEditDiscardTarget.DISMISS_SHEET
+                    } else {
+                        PendingEditDiscardTarget.BACK_TO_ACTIONS
+                    }
+                false
+            } else {
+                true
+            }
+        },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = ScheduledMessageActionSheetTestTags.SHEET,
         modifier = modifier,

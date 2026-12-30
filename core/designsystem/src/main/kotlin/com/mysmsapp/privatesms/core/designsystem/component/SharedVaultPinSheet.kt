@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -823,7 +822,6 @@ private fun SharedVaultPinKeypadSection(
  * with [SecureFlagPolicy.SecureOn] by default so PIN entry stays protected against screenshots
  * and background focus leakage.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SharedVaultPinModalSheet(
     isPinConfigured: Boolean,

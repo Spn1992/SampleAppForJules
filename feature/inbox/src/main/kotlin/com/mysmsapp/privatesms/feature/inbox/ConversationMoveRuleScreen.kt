@@ -98,7 +98,6 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -4660,7 +4659,6 @@ private fun ConversationModalSheetOverlay(
         ) ?: return
     val colors = MaterialTheme.colorScheme
     val activeSheetTag = resolveModalSheetTestTag(effectiveSheetMode)
-    @OptIn(ExperimentalMaterial3Api::class)
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
         allowScrimDismiss = true,

@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,7 +82,6 @@ object PassbookAccountBalanceHistoryTestTags {
     fun checkpointRow(transactionId: String): String = "passbook_account_history_checkpoint_$transactionId"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookAccountBalanceHistorySheet(
     account: FinancialAccountRef,

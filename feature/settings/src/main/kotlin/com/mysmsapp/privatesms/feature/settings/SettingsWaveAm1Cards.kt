@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -421,7 +420,6 @@ private data class RuleEditorSheetTestTags(
     val discardKeepButton: String,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 private fun DiscardGuardedRuleEditorSheet(
@@ -442,15 +440,16 @@ private fun DiscardGuardedRuleEditorSheet(
             onDismiss()
         }
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges,
-            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
-        )
-
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (hasUnsavedChanges) {
+                showDiscardConfirmDialog = true
+                false
+            } else {
+                true
+            }
+        },
         containerColor = MaterialTheme.colorScheme.surface,
         scrollable = false,
     ) {
@@ -612,7 +611,6 @@ internal fun handleEraseAllBiometricResult(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun SettingsEraseAllPinOverlay(

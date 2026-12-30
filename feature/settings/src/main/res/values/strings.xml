@@ -381,8 +381,6 @@
     </plurals>
 
     <!-- Wave AR6: Settings & blocking fixes -->
-    <string name="settings_notifications_hide_previews_title">Hide message previews on lock screen</string>
-    <string name="settings_notifications_hide_previews_subtitle">Show only sender or generic alert on the lock screen until unlocked.</string>
     <string name="settings_notifications_preview_privacy_title">Notification previews</string>
     <string name="settings_notifications_preview_privacy_subtitle">Choose how much message detail appears when your phone is unlocked. Lock-screen alerts stay private, and Whole-App Lock always hides sender and content.</string>
     <string name="settings_notifications_preview_mode_full_title">Full previews</string>
@@ -1554,27 +1552,13 @@
     <string name="settings_sms_parser_tester_body_label">SMS text</string>
     <string name="settings_sms_parser_tester_body_placeholder">Paste SMS text to test offline…</string>
     <string name="settings_sms_parser_tester_run_action">Run offline test</string>
-    <string name="settings_sms_parser_tester_verdict_built_in">Parsed by built-in rules</string>
-    <string name="settings_sms_parser_tester_verdict_custom">Parsed by custom rule</string>
-    <string name="settings_sms_parser_tester_verdict_rejected">Not captured</string>
     <string name="settings_sms_parser_tester_candidates_label">Detected numeric tokens</string>
-    <string name="settings_sms_parser_tester_guard_note">Blocked by offline safety guard (TRAI -P promotional header, phishing, or OTP). Custom rules cannot bypass this guard.</string>
     <string name="settings_sms_parser_tester_create_rule_action">Create custom rule</string>
     <string name="settings_sms_parser_tester_save_rule_action">Save custom rule</string>
     <string name="settings_sms_parser_tester_rule_saved_feedback">Custom rule saved and Passbook refreshed offline.</string>
     <string name="settings_sms_parser_tester_close_action">Close</string>
     <string name="settings_sms_parser_tester_debit_keywords_label">Debit keywords (comma-separated)</string>
     <string name="settings_sms_parser_tester_credit_keywords_label">Credit keywords (comma-separated)</string>
-    <string name="settings_sms_parser_tester_reason_trai_promo">Blocked: TRAI -P promotional header</string>
-    <string name="settings_sms_parser_tester_reason_phishing">Blocked: Flagged as phishing or scam</string>
-    <string name="settings_sms_parser_tester_reason_otp">Ignored: OTP or verification code</string>
-    <string name="settings_sms_parser_tester_reason_promo_copy">Ignored: Promotional or marketing copy</string>
-    <string name="settings_sms_parser_tester_reason_failed">Ignored: Failed or declined transaction</string>
-    <string name="settings_sms_parser_tester_reason_missing_currency">Missing recognized currency token</string>
-    <string name="settings_sms_parser_tester_reason_missing_verb">Missing debit or credit keyword</string>
-    <string name="settings_sms_parser_tester_reason_missing_amount">No valid transaction amount detected</string>
-    <string name="settings_sms_parser_tester_reason_scorer_excluded">Excluded as promotional or spam</string>
-    <string name="settings_sms_parser_tester_reason_empty">Empty SMS body</string>
 
     <!-- Wave N1076: Opted-out promotional senders management -->
     <string name="settings_promo_opt_outs_title">Opted-out promotional senders</string>

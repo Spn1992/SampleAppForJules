@@ -276,7 +276,8 @@ class PassbookPrivacyRatioMaskingTest {
                     SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
                     useUnmergedTree = true,
                 ).fetchSemanticsNodes()
-        assertEquals(3, visibleProgressBars.size)
+        // 1 category group rollup + 1 category + 1 merchant + 1 tag
+        assertEquals(4, visibleProgressBars.size)
 
         val visibleCategoryCd =
             composeRule

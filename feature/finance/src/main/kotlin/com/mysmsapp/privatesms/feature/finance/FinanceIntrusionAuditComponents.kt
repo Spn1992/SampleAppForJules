@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -62,7 +61,6 @@ internal fun FinanceIntrusionAlertBannerSection(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FinanceIntrusionHistorySheet(
     entries: List<PinIntrusionAuditEntry>,

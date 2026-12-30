@@ -158,7 +158,7 @@ class PassbookMerchantRulesUiTest {
             .onNodeWithTag(PassbookMerchantRulesTestTags.categoryChip(PassbookExpenseCategory.TRAVEL.name))
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES).performScrollTo().assertTextContains("2", substring = true)
+        assertPreviewMatchesContains("2")
         composeRule
             .onNodeWithTag(
                 PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS,
@@ -286,10 +286,7 @@ class PassbookMerchantRulesUiTest {
             .onNodeWithTag(PassbookMerchantRulesTestTags.categoryChip(PassbookExpenseCategory.TRAVEL.name))
             .performScrollTo()
             .performClick()
-        composeRule
-            .onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES)
-            .performScrollTo()
-            .assertTextContains("1", substring = true)
+        assertPreviewMatchesContains("1")
         composeRule
             .onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_CONFLICTS)
             .performScrollTo()
@@ -456,6 +453,24 @@ class PassbookMerchantRulesUiTest {
             val parent = interaction.fetchSemanticsNode().parent
             assertNotNull("Expected SelectableGroup parent for $tag", parent?.config?.getOrNull(SemanticsProperties.SelectableGroup))
         }
+    }
+
+    private fun assertPreviewMatchesContains(expectedSubstring: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodesWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES)
+                .fetchSemanticsNodes()
+                .any { node ->
+                    node.config
+                        .getOrNull(SemanticsProperties.Text)
+                        .orEmpty()
+                        .any { it.text.contains(expectedSubstring) }
+                }
+        }
+        composeRule
+            .onNodeWithTag(PassbookMerchantRulesTestTags.PREVIEW_MATCHES)
+            .performScrollTo()
+            .assertTextContains(expectedSubstring, substring = true)
     }
 
     private fun waitForApplyConfirmAndClick(until: () -> Boolean) {

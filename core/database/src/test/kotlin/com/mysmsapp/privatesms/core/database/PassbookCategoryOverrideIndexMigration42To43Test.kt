@@ -69,10 +69,10 @@ class PassbookCategoryOverrideIndexMigration42To43Test {
                     )
                 val joinedPlan = planLines.joinToString(" | ")
                 assertTrue(
-                    "Expected SEARCH ... USING INDEX $CATEGORY_NAME_INDEX, got: $joinedPlan",
+                    "Expected SEARCH ... USING [COVERING ]INDEX $CATEGORY_NAME_INDEX, got: $joinedPlan",
                     planLines.any { line ->
                         line.contains("SEARCH", ignoreCase = true) &&
-                            line.contains("USING INDEX $CATEGORY_NAME_INDEX", ignoreCase = true)
+                            line.contains(Regex("USING (COVERING )?INDEX $CATEGORY_NAME_INDEX", RegexOption.IGNORE_CASE))
                     },
                 )
                 assertFalse(
