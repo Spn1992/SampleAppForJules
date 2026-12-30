@@ -1,23 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
@@ -35,6 +22,10 @@ private val DRIVE_RESTORE_PICKER_TAGS =
         archiveListTag = "drive_restore_archive_list",
         continueBtnTag = "drive_restore_continue_btn",
         secondaryActionBtnTag = "drive_restore_local_instead_btn",
+        archiveRowTagPrefix = "drive_archive_row_",
+        archiveDeleteBtnTagPrefix = "drive_archive_delete_btn_",
+        deleteConfirmDialogTag = "drive_delete_single_confirm_dialog",
+        deleteConfirmBtnTag = "drive_delete_single_confirm_btn",
         viewBackupBtnTag = "drive_restore_view_backup_btn",
     )
 
@@ -51,16 +42,11 @@ internal fun DriveRestorePickerBottomSheet(
     onDeleteArchive: ((DriveRemoteArchive) -> Unit)? = null,
     onViewArchive: ((DriveRemoteArchive) -> Unit)? = null,
 ) {
-    var selectedFileId by remember(archives) {
-        mutableStateOf(archives.firstOrNull()?.fileId)
-    }
-    var pendingDeleteArchive by remember { mutableStateOf<DriveRemoteArchive?>(null) }
-    val selectedArchive = archives.firstOrNull { it.fileId == selectedFileId } ?: archives.firstOrNull()
     val locale = LocalLocale.current.platformLocale
     val visibleScopeLabel = stringResource(R.string.backup_drive_scope_visible_short)
     val hiddenScopeLabel = stringResource(R.string.backup_drive_scope_hidden_short)
 
-    BackupRestorePickerSheetShell(
+    BackupRestorePickerBottomSheet(
         tags = DRIVE_RESTORE_PICKER_TAGS,
         copy =
             BackupRestorePickerCopy(
@@ -73,83 +59,31 @@ internal fun DriveRestorePickerBottomSheet(
                 continueLabel = stringResource(R.string.backup_restore_picker_continue),
                 refreshLabel = stringResource(R.string.backup_restore_picker_refresh),
                 secondaryActionLabel = stringResource(R.string.backup_drive_restore_local_instead),
+                deleteButtonContentDescriptionRes = R.string.backup_drive_delete_single_cd,
+                deleteDialogTitle = stringResource(R.string.backup_drive_delete_single_title),
+                deleteDialogBodyRes = R.string.backup_drive_delete_single_body,
                 viewBackupLabel = stringResource(R.string.backup_view_backup_btn),
             ),
+        archives = archives,
+        archiveKey = { it.fileId },
+        archiveName = { it.name },
+        formatMetadata = { archive ->
+            formatDriveArchiveMetadata(
+                archive = archive,
+                locale = locale,
+                visibleScopeLabel = visibleScopeLabel,
+                hiddenScopeLabel = hiddenScopeLabel,
+            )
+        },
         isLoading = isLoading,
         errorMessage = errorMessage,
-        isEmpty = archives.isEmpty(),
-        canContinue = !isLoading && selectedArchive != null,
         onDismiss = onDismiss,
+        onContinueWithArchive = onContinueWithArchive,
         onRetry = onRetry,
-        onContinue = {
-            if (selectedArchive != null) {
-                onContinueWithArchive(selectedArchive)
-            }
-        },
         onSecondaryAction = onRestoreLocalInstead,
-        onViewBackup =
-            onViewArchive?.let { callback ->
-                {
-                    if (selectedArchive != null) {
-                        callback(selectedArchive)
-                    }
-                }
-            },
-    ) {
-        archives.forEachIndexed { index, archive ->
-            BackupRestoreArchiveRow(
-                archiveName = archive.name,
-                metadata =
-                    formatDriveArchiveMetadata(
-                        archive = archive,
-                        locale = locale,
-                        visibleScopeLabel = visibleScopeLabel,
-                        hiddenScopeLabel = hiddenScopeLabel,
-                    ),
-                isLatest = index == 0,
-                selected = archive.fileId == selectedArchive?.fileId,
-                rowTestTag = "drive_archive_row_${archive.fileId}",
-                onClick = { selectedFileId = archive.fileId },
-                trailingContent =
-                    if (onDeleteArchive != null) {
-                        {
-                            IconButton(
-                                onClick = { pendingDeleteArchive = archive },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("drive_archive_delete_btn_${archive.fileId}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(R.string.backup_drive_delete_single_cd, archive.name),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-            )
-        }
-    }
-
-    val archiveToDelete = pendingDeleteArchive
-    if (archiveToDelete != null && onDeleteArchive != null) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.backup_drive_delete_single_title),
-            impactSummary = stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name),
-            confirmLabel = stringResource(R.string.backup_delete),
-            cancelLabel = stringResource(R.string.backup_cancel),
-            onConfirm = {
-                pendingDeleteArchive = null
-                onDeleteArchive(archiveToDelete)
-            },
-            onDismiss = { pendingDeleteArchive = null },
-            dialogTestTag = "drive_delete_single_confirm_dialog",
-            confirmTestTag = "drive_delete_single_confirm_btn",
-        )
-    }
+        onDeleteArchive = onDeleteArchive,
+        onViewArchive = onViewArchive,
+    )
 }
 
 internal fun formatDriveArchiveMetadata(

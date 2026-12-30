@@ -1,23 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOff
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import java.time.ZoneId
@@ -34,6 +21,10 @@ private val SAF_RESTORE_PICKER_TAGS =
         archiveListTag = "saf_restore_archive_list",
         continueBtnTag = "saf_restore_continue_btn",
         secondaryActionBtnTag = "saf_restore_choose_other_folder_btn",
+        archiveRowTagPrefix = "saf_archive_row_",
+        archiveDeleteBtnTagPrefix = "saf_archive_delete_btn_",
+        deleteConfirmDialogTag = "saf_delete_single_confirm_dialog",
+        deleteConfirmBtnTag = "saf_delete_single_confirm_btn",
         viewBackupBtnTag = "saf_restore_view_backup_btn",
     )
 
@@ -50,14 +41,9 @@ internal fun SafRestorePickerBottomSheet(
     onDeleteArchive: ((SafArchiveEntry) -> Unit)? = null,
     onViewArchive: ((SafArchiveEntry) -> Unit)? = null,
 ) {
-    var selectedUriString by remember(archives) {
-        mutableStateOf(archives.firstOrNull()?.uriString)
-    }
-    var pendingDeleteArchive by remember { mutableStateOf<SafArchiveEntry?>(null) }
-    val selectedArchive = archives.firstOrNull { it.uriString == selectedUriString } ?: archives.firstOrNull()
     val locale = LocalLocale.current.platformLocale
 
-    BackupRestorePickerSheetShell(
+    BackupRestorePickerBottomSheet(
         tags = SAF_RESTORE_PICKER_TAGS,
         copy =
             BackupRestorePickerCopy(
@@ -70,77 +56,25 @@ internal fun SafRestorePickerBottomSheet(
                 continueLabel = stringResource(R.string.backup_restore_picker_continue),
                 refreshLabel = stringResource(R.string.backup_restore_picker_refresh),
                 secondaryActionLabel = stringResource(R.string.backup_saf_restore_choose_other_folder_btn),
+                deleteButtonContentDescriptionRes = R.string.backup_saf_delete_single_cd,
+                deleteDialogTitle = stringResource(R.string.backup_saf_delete_single_title),
+                deleteDialogBodyRes = R.string.backup_saf_delete_single_body,
                 viewBackupLabel = stringResource(R.string.backup_view_backup_btn),
             ),
+        archives = archives,
+        archiveKey = { it.uriString },
+        archiveName = { it.name },
+        formatMetadata = { archive -> formatSafArchiveMetadata(archive, locale = locale) },
         isLoading = isLoading,
         errorMessage = errorMessage,
-        isEmpty = archives.isEmpty(),
-        canContinue = !isLoading && selectedArchive != null,
         onDismiss = onDismiss,
+        onContinueWithArchive = onContinueWithArchive,
         onRetry = onRetry,
-        onContinue = {
-            if (selectedArchive != null) {
-                onContinueWithArchive(selectedArchive)
-            }
-        },
         onSecondaryAction = onChooseAnotherFolder,
-        onViewBackup =
-            onViewArchive?.let { callback ->
-                {
-                    if (selectedArchive != null) {
-                        callback(selectedArchive)
-                    }
-                }
-            },
-    ) {
-        archives.forEachIndexed { index, archive ->
-            BackupRestoreArchiveRow(
-                archiveName = archive.name,
-                metadata = formatSafArchiveMetadata(archive, locale = locale),
-                isLatest = index == 0,
-                selected = archive.uriString == selectedArchive?.uriString,
-                rowTestTag = "saf_archive_row_${archive.name}",
-                onClick = { selectedUriString = archive.uriString },
-                trailingContent =
-                    if (onDeleteArchive != null) {
-                        {
-                            IconButton(
-                                onClick = { pendingDeleteArchive = archive },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("saf_archive_delete_btn_${archive.name}"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = stringResource(R.string.backup_saf_delete_single_cd, archive.name),
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-            )
-        }
-    }
-
-    val archiveToDelete = pendingDeleteArchive
-    if (archiveToDelete != null && onDeleteArchive != null) {
-        DestructiveActionConfirmDialog(
-            title = stringResource(R.string.backup_saf_delete_single_title),
-            impactSummary = stringResource(R.string.backup_saf_delete_single_body, archiveToDelete.name),
-            confirmLabel = stringResource(R.string.backup_delete),
-            cancelLabel = stringResource(R.string.backup_cancel),
-            onConfirm = {
-                pendingDeleteArchive = null
-                onDeleteArchive(archiveToDelete)
-            },
-            onDismiss = { pendingDeleteArchive = null },
-            dialogTestTag = "saf_delete_single_confirm_dialog",
-            confirmTestTag = "saf_delete_single_confirm_btn",
-        )
-    }
+        archiveTestTagKey = { it.name },
+        onDeleteArchive = onDeleteArchive,
+        onViewArchive = onViewArchive,
+    )
 }
 
 internal fun formatSafArchiveMetadata(
