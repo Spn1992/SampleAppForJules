@@ -25,9 +25,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -756,4 +758,22 @@ class PassbookActivityCalendarTest {
                 db.close()
             }
         }
+
+    @Test
+    fun weekdayHeaderTag_usesLocaleRootUnderTurkishLocale() {
+        val originalLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals(
+                "passbook_calendar_weekday_friday",
+                PassbookActivityCalendarTestTags.weekdayHeaderTag(DayOfWeek.FRIDAY),
+            )
+            assertEquals(
+                "passbook_calendar_weekday_sunday",
+                PassbookActivityCalendarTestTags.weekdayHeaderTag(DayOfWeek.SUNDAY),
+            )
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
 }

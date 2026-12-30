@@ -1,6 +1,6 @@
 package com.mysmsapp.privatesms.feature.reminders
 
-import java.time.Instant
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -54,12 +54,10 @@ data class RemindersCalendarMonth(
 }
 
 object RemindersCalendarCalculator {
-    private const val DAYS_PER_WEEK = 7
-
     fun localDateOf(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): LocalDate = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
+    ): LocalDate = CalendarGridMath.localDateOf(epochMillis, zoneId)
 
     fun effectiveEpochMillis(reminder: ReminderCardUiModel): Long? =
         reminder.eventEpochMillis.takeIf { it > 0L }
@@ -130,7 +128,7 @@ object RemindersCalendarCalculator {
             } else {
                 monthReminders
             }
-        val leadingEmptyCellCount = targetMonth.atDay(1).dayOfWeek.value % DAYS_PER_WEEK
+        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(targetMonth)
         return RemindersCalendarMonth(
             displayedYearMonth = targetMonth,
             today = today,

@@ -7,28 +7,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,34 +29,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeOption
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeToggle
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarCardShell
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarDayCellShell
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarMonthGrid
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarMonthHeader
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarWeekdayHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
-import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.withTabularNumbers
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.TextStyle
+import java.util.Locale
 
 object PassbookActivityCalendarTestTags {
     const val MODE_TOGGLE = "passbook_activity_mode_toggle"
@@ -83,19 +74,8 @@ object PassbookActivityCalendarTestTags {
 
     fun billRowTag(billId: String): String = "passbook_calendar_bill_$billId"
 
-    fun weekdayHeaderTag(dayOfWeek: DayOfWeek): String = "passbook_calendar_weekday_${dayOfWeek.name.lowercase()}"
+    fun weekdayHeaderTag(dayOfWeek: DayOfWeek): String = "passbook_calendar_weekday_${dayOfWeek.name.lowercase(Locale.ROOT)}"
 }
-
-private val CALENDAR_WEEKDAYS: List<DayOfWeek> =
-    listOf(
-        DayOfWeek.SUNDAY,
-        DayOfWeek.MONDAY,
-        DayOfWeek.TUESDAY,
-        DayOfWeek.WEDNESDAY,
-        DayOfWeek.THURSDAY,
-        DayOfWeek.FRIDAY,
-        DayOfWeek.SATURDAY,
-    )
 
 private val ACTIVITY_HEADER_HORIZONTAL_PADDING = 16.dp
 private val VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH =
@@ -107,140 +87,33 @@ internal fun PassbookActivityViewModeToggle(
     onSelectMode: (PassbookActivityViewMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val toggleCd = stringResource(R.string.passbook_activity_view_mode_cd)
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = modifier) {
-        val stackSegments =
-            shouldReflowAdaptiveLayout(
-                maxWidth = maxWidth,
-                fontScale = fontScale,
-                minWidthForInline = VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH,
-                maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
-            )
-        val containerShape = if (stackSegments) RoundedCornerShape(20.dp) else CircleShape
-        val segmentShape = if (stackSegments) RoundedCornerShape(16.dp) else CircleShape
-        val surfaceModifier =
-            if (stackSegments) {
-                Modifier.fillMaxWidth()
-            } else {
-                Modifier
-            }
-        Surface(
-            shape = containerShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, extendedColors.controlBorder),
-            modifier =
-                surfaceModifier
-                    .semantics { contentDescription = toggleCd }
-                    .selectableGroup()
-                    .testTag(PassbookActivityCalendarTestTags.MODE_TOGGLE),
-        ) {
-            if (stackSegments) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ActivityViewModeSegment(
-                        label = stringResource(R.string.passbook_activity_mode_list),
-                        icon = Icons.AutoMirrored.Outlined.ViewList,
-                        isSelected = selectedMode == PassbookActivityViewMode.LIST,
-                        testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = true,
-                        onClick = { onSelectMode(PassbookActivityViewMode.LIST) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    ActivityViewModeSegment(
-                        label = stringResource(R.string.passbook_activity_mode_calendar),
-                        icon = Icons.Outlined.CalendarMonth,
-                        isSelected = selectedMode == PassbookActivityViewMode.CALENDAR,
-                        testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = true,
-                        onClick = { onSelectMode(PassbookActivityViewMode.CALENDAR) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ActivityViewModeSegment(
-                        label = stringResource(R.string.passbook_activity_mode_list),
-                        icon = Icons.AutoMirrored.Outlined.ViewList,
-                        isSelected = selectedMode == PassbookActivityViewMode.LIST,
-                        testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = false,
-                        onClick = { onSelectMode(PassbookActivityViewMode.LIST) },
-                    )
-                    ActivityViewModeSegment(
-                        label = stringResource(R.string.passbook_activity_mode_calendar),
-                        icon = Icons.Outlined.CalendarMonth,
-                        isSelected = selectedMode == PassbookActivityViewMode.CALENDAR,
-                        testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = false,
-                        onClick = { onSelectMode(PassbookActivityViewMode.CALENDAR) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActivityViewModeSegment(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isSelected: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = CircleShape,
-    allowWrap: Boolean = false,
-) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val containerColor = if (isSelected) extendedColors.primaryContainerSolid else Color.Transparent
-    val contentColor = if (isSelected) extendedColors.onPrimaryContainerSolid else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clip(shape)
-                .background(containerColor)
-                .selectable(
-                    selected = isSelected,
-                    onClick = onClick,
-                    role = Role.Tab,
-                ).padding(horizontal = 12.dp, vertical = 8.dp)
-                .testTag(testTag),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(16.dp),
+    val options =
+        listOf(
+            AdaptiveViewModeOption(
+                value = PassbookActivityViewMode.LIST,
+                label = stringResource(R.string.passbook_activity_mode_list),
+                icon = Icons.AutoMirrored.Outlined.ViewList,
+                testTag = PassbookActivityCalendarTestTags.LIST_MODE_BUTTON,
+            ),
+            AdaptiveViewModeOption(
+                value = PassbookActivityViewMode.CALENDAR,
+                label = stringResource(R.string.passbook_activity_mode_calendar),
+                icon = Icons.Outlined.CalendarMonth,
+                testTag = PassbookActivityCalendarTestTags.CALENDAR_MODE_BUTTON,
+            ),
         )
-        Text(
-            text = label,
-            style =
-                MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-            color = contentColor,
-            maxLines = if (allowWrap) Int.MAX_VALUE else 1,
-            softWrap = true,
-        )
-    }
+    AdaptiveViewModeToggle(
+        options = options,
+        selectedValue = selectedMode,
+        onSelect = onSelectMode,
+        contentDescription = stringResource(R.string.passbook_activity_view_mode_cd),
+        modifier = modifier,
+        toggleTestTag = PassbookActivityCalendarTestTags.MODE_TOGGLE,
+        minWidthForInline = VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH,
+        maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+        segmentHorizontalPadding = 12.dp,
+        segmentHorizontalArrangement = Arrangement.spacedBy(4.dp),
+    )
 }
 
 @Composable
@@ -252,248 +125,71 @@ internal fun PassbookActivityCalendarCard(
     onReturnToMonthScope: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
     val monthTitle =
         remember(calendarMonth.displayedYearMonth, locale) {
             val monthStartMillis = SmsDateFormatter.monthEpochBounds(calendarMonth.displayedYearMonth).first
             PassbookDateFormatters.formatMonthYear(monthStartMillis, locale = locale)
         }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, extendedColors.cardBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(PassbookActivityCalendarTestTags.CALENDAR_CARD),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CalendarCardHeader(
+    CalendarCardShell(
+        modifier = modifier.testTag(PassbookActivityCalendarTestTags.CALENDAR_CARD),
+        contentPadding = PaddingValues(12.dp),
+        header = {
+            CalendarMonthHeader(
                 monthTitle = monthTitle,
-                calendarMonth = calendarMonth,
-                onNavigateMonth = onNavigateMonth,
-                onReturnToMonthScope = onReturnToMonthScope,
-            )
-            CalendarWeekdayHeaderRow()
-            CalendarDaysGrid(
-                calendarMonth = calendarMonth,
-                hideBalances = hideBalances,
-                onSelectDate = onSelectDate,
-            )
-            CalendarLegendRow()
-        }
-    }
-}
-
-@Composable
-private fun CalendarCardHeader(
-    monthTitle: String,
-    calendarMonth: PassbookActivityCalendarMonth,
-    onNavigateMonth: (Int) -> Unit,
-    onReturnToMonthScope: () -> Unit,
-) {
-    val showMonthNav = calendarMonth.navigableYearMonths.size > 1
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (showMonthNav) {
-                IconButton(
-                    onClick = { onNavigateMonth(-1) },
-                    enabled = calendarMonth.canNavigatePreviousMonth,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(PassbookActivityCalendarTestTags.CALENDAR_PREV_MONTH_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.passbook_calendar_prev_month_cd),
-                    )
-                }
-            }
-            AccessibleInlineStatusText(
-                text = monthTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag(PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL),
-            )
-            if (showMonthNav) {
-                IconButton(
-                    onClick = { onNavigateMonth(1) },
-                    enabled = calendarMonth.canNavigateNextMonth,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(PassbookActivityCalendarTestTags.CALENDAR_NEXT_MONTH_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.passbook_calendar_next_month_cd),
-                    )
-                }
-            }
-        }
-        if (calendarMonth.isMultiMonthScope) {
-            TextButton(
-                onClick = onReturnToMonthScope,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookActivityCalendarTestTags.CALENDAR_RETURN_MONTH_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.passbook_calendar_return_month_scope),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
-    }
-}
-
-private const val CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD = 1.3f
-private val CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD = 300.dp
-
-private data class CalendarWeekdayHeaderLabel(
-    val dayOfWeek: DayOfWeek,
-    val visualLabel: String,
-    val fullLabel: String,
-)
-
-@Composable
-private fun CalendarWeekdayHeaderRow() {
-    val locale = LocalLocale.current.platformLocale
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val useNarrowLabels =
-            fontScale >= CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD ||
-                maxWidth < CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD
-        val visualTextStyle = if (useNarrowLabels) TextStyle.NARROW_STANDALONE else TextStyle.SHORT_STANDALONE
-        val weekdayHeaders =
-            remember(locale, visualTextStyle) {
-                CALENDAR_WEEKDAYS.map { dayOfWeek ->
-                    CalendarWeekdayHeaderLabel(
-                        dayOfWeek = dayOfWeek,
-                        visualLabel = dayOfWeek.getDisplayName(visualTextStyle, locale),
-                        fullLabel = dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, locale),
-                    )
-                }
-            }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            weekdayHeaders.forEach { header ->
-                Text(
-                    text = header.visualLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .semantics { contentDescription = header.fullLabel }
-                            .testTag(PassbookActivityCalendarTestTags.weekdayHeaderTag(header.dayOfWeek)),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarDaysGrid(
-    calendarMonth: PassbookActivityCalendarMonth,
-    hideBalances: Boolean,
-    onSelectDate: (LocalDate) -> Unit,
-) {
-    val totalSlots = calendarMonth.leadingEmptyCellCount + calendarMonth.days.size
-    val weekCount = (totalSlots + 6) / 7
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        for (weekIndex in 0 until weekCount) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                for (dayCol in 0 until 7) {
-                    val slotIndex = (weekIndex * 7) + dayCol
-                    val dayIndex = slotIndex - calendarMonth.leadingEmptyCellCount
-                    val day = calendarMonth.days.getOrNull(dayIndex)
-                    if (day == null) {
-                        Spacer(modifier = Modifier.weight(1f))
+                showNavigation = calendarMonth.navigableYearMonths.size > 1,
+                canNavigatePrevious = calendarMonth.canNavigatePreviousMonth,
+                canNavigateNext = calendarMonth.canNavigateNextMonth,
+                onNavigatePrevious = { onNavigateMonth(-1) },
+                onNavigateNext = { onNavigateMonth(1) },
+                previousMonthContentDescription = stringResource(R.string.passbook_calendar_prev_month_cd),
+                nextMonthContentDescription = stringResource(R.string.passbook_calendar_next_month_cd),
+                monthLabelTestTag = PassbookActivityCalendarTestTags.CALENDAR_MONTH_LABEL,
+                previousButtonTestTag = PassbookActivityCalendarTestTags.CALENDAR_PREV_MONTH_BUTTON,
+                nextButtonTestTag = PassbookActivityCalendarTestTags.CALENDAR_NEXT_MONTH_BUTTON,
+                trailingAction =
+                    if (calendarMonth.isMultiMonthScope) {
+                        {
+                            TextButton(
+                                onClick = onReturnToMonthScope,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookActivityCalendarTestTags.CALENDAR_RETURN_MONTH_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.passbook_calendar_return_month_scope),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
                     } else {
-                        CalendarDayCell(
-                            day = day,
-                            hideBalances = hideBalances,
-                            onClick = { onSelectDate(day.date) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                        null
+                    },
+            )
+        },
+        weekdayHeader = {
+            CalendarWeekdayHeaderRow(
+                horizontalSpacing = 2.dp,
+                weekdayTestTag = PassbookActivityCalendarTestTags::weekdayHeaderTag,
+            )
+        },
+        grid = {
+            CalendarMonthGrid(
+                leadingEmptyCellCount = calendarMonth.leadingEmptyCellCount,
+                days = calendarMonth.days,
+                horizontalSpacing = 2.dp,
+                verticalSpacing = 4.dp,
+            ) { day, cellModifier ->
+                CalendarDayCell(
+                    day = day,
+                    hideBalances = hideBalances,
+                    onClick = { onSelectDate(day.date) },
+                    modifier = cellModifier,
+                )
             }
-        }
-    }
-}
-
-private data class CalendarDayCellPalette(
-    val containerColor: Color,
-    val dayNumberColor: Color,
-    val spendColor: Color,
-    val borderStroke: BorderStroke?,
-)
-
-@Composable
-private fun rememberCalendarDayCellPalette(day: PassbookCalendarDayAggregate): CalendarDayCellPalette {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val containerColor =
-        when {
-            day.isSelected -> extendedColors.primaryContainerSolid
-            day.isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-            !day.isInActivePeriod -> MaterialTheme.colorScheme.surfaceContainerLow
-            else -> Color.Transparent
-        }
-    val dayNumberColor =
-        when {
-            day.isSelected -> extendedColors.onPrimaryContainerSolid
-            !day.isInActivePeriod -> extendedColors.subtleText
-            day.isToday -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.onSurface
-        }
-    val spendColor =
-        when {
-            day.isSelected -> extendedColors.onPrimaryContainerSolid
-            !day.isInActivePeriod -> extendedColors.subtleText
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    val borderStroke =
-        if (day.isToday && !day.isSelected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        }
-    return CalendarDayCellPalette(
-        containerColor = containerColor,
-        dayNumberColor = dayNumberColor,
-        spendColor = spendColor,
-        borderStroke = borderStroke,
+        },
+        footer = { CalendarLegendRow() },
     )
 }
 
@@ -525,62 +221,40 @@ private fun CalendarDayCell(
             }
         }
     val cellCd = buildCalendarDayContentDescription(day = day, spendSpokenText = spendDisplay?.spokenText)
-    val palette = rememberCalendarDayCellPalette(day)
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = palette.containerColor,
-        border = palette.borderStroke,
-        modifier =
-            modifier
-                .heightIn(min = 52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .testTag(PassbookActivityCalendarTestTags.dayCellTag(day.date))
-                .clickable(role = Role.Button, onClick = onClick)
-                .passbookMaskedContainerSemantics(
-                    contentDescription = cellCd,
-                    role = Role.Button,
-                    selected = day.isSelected,
-                ),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = day.date.dayOfMonth.toString(),
-                style =
-                    MaterialTheme.typography.labelMedium
-                        .withTabularNumbers()
-                        .copy(fontWeight = if (day.isSelected || day.isToday) FontWeight.Bold else FontWeight.Medium),
-                color = palette.dayNumberColor,
+    CalendarDayCellShell(
+        dayNumber = day.date.dayOfMonth,
+        isSelected = day.isSelected,
+        isToday = day.isToday,
+        isInActivePeriod = day.isInActivePeriod,
+        onClick = onClick,
+        modifier = modifier,
+        testTag = PassbookActivityCalendarTestTags.dayCellTag(day.date),
+        semanticsModifier =
+            Modifier.passbookMaskedContainerSemantics(
+                contentDescription = cellCd,
+                role = Role.Button,
+                selected = day.isSelected,
+            ),
+    ) { palette ->
+        if (spendDisplay != null) {
+            PassbookMaskedText(
+                visualText = spendDisplay.visualText,
+                spokenText = spendDisplay.spokenText,
+                isMasked = hideBalances,
+                style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
+                color = palette.secondaryContentColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (spendDisplay != null) {
-                PassbookMaskedText(
-                    visualText = spendDisplay.visualText,
-                    spokenText = spendDisplay.spokenText,
-                    isMasked = hideBalances,
-                    style = MaterialTheme.typography.labelSmall.withTabularNumbers(),
-                    color = palette.spendColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (day.hasCredit || day.hasBills) {
-                CalendarDayIndicatorRow(
-                    hasCredit = day.hasCredit,
-                    billCount = day.bills.size,
-                    isSelected = day.isSelected,
-                )
-            }
+        }
+        if (day.hasCredit || day.hasBills) {
+            CalendarDayIndicatorRow(
+                hasCredit = day.hasCredit,
+                billCount = day.bills.size,
+                isSelected = day.isSelected,
+            )
         }
     }
 }

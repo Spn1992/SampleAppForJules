@@ -3,30 +3,19 @@
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -35,27 +24,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeOption
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeToggle
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarCardShell
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarDayCellShell
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarMonthGrid
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarMonthHeader
+import com.mysmsapp.privatesms.core.designsystem.component.CalendarWeekdayHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -66,7 +56,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.time.format.TextStyle
 import java.util.Locale
 
 object RemindersCalendarTestTags {
@@ -94,20 +83,7 @@ internal enum class RemindersCalendarListContentType {
     CALENDAR_AGENDA_EMPTY,
 }
 
-private val REMINDERS_CALENDAR_WEEKDAYS: List<DayOfWeek> =
-    listOf(
-        DayOfWeek.SUNDAY,
-        DayOfWeek.MONDAY,
-        DayOfWeek.TUESDAY,
-        DayOfWeek.WEDNESDAY,
-        DayOfWeek.THURSDAY,
-        DayOfWeek.FRIDAY,
-        DayOfWeek.SATURDAY,
-    )
-
 private val VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH = AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH - 32.dp
-private const val CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD = 1.3f
-private val CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD = 300.dp
 
 @Composable
 internal fun RemindersSearchAndViewModeRow(
@@ -123,7 +99,7 @@ internal fun RemindersSearchAndViewModeRow(
                 maxWidth = maxWidth,
                 fontScale = fontScale,
                 minWidthForInline = VIEW_MODE_TOGGLE_MIN_INLINE_WIDTH,
-                maxFontScaleForInline = CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD,
+                maxFontScaleForInline = CalendarDefaults.NARROW_WEEKDAY_FONT_SCALE_THRESHOLD,
             )
         if (stackControls) {
             Column(
@@ -159,135 +135,33 @@ internal fun RemindersViewModeToggle(
     onSelectMode: (RemindersViewMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val toggleCd = stringResource(R.string.reminders_view_mode_cd)
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = modifier) {
-        val stackSegments =
-            shouldReflowAdaptiveLayout(
-                maxWidth = maxWidth,
-                fontScale = fontScale,
-                minWidthForInline = 140.dp,
-                maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
-            )
-        val containerShape = if (stackSegments) RoundedCornerShape(20.dp) else CircleShape
-        val segmentShape = if (stackSegments) RoundedCornerShape(16.dp) else CircleShape
-        val surfaceModifier = if (stackSegments) Modifier.fillMaxWidth() else Modifier
-        Surface(
-            shape = containerShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, extendedColors.controlBorder),
-            modifier =
-                surfaceModifier
-                    .semantics { contentDescription = toggleCd }
-                    .selectableGroup()
-                    .testTag(RemindersCalendarTestTags.MODE_TOGGLE),
-        ) {
-            if (stackSegments) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    RemindersViewModeSegment(
-                        label = stringResource(R.string.reminders_view_mode_list),
-                        icon = Icons.AutoMirrored.Outlined.ViewList,
-                        isSelected = selectedMode == RemindersViewMode.LIST,
-                        testTag = RemindersCalendarTestTags.LIST_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = true,
-                        onClick = { onSelectMode(RemindersViewMode.LIST) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    RemindersViewModeSegment(
-                        label = stringResource(R.string.reminders_view_mode_calendar),
-                        icon = Icons.Outlined.CalendarMonth,
-                        isSelected = selectedMode == RemindersViewMode.CALENDAR,
-                        testTag = RemindersCalendarTestTags.CALENDAR_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = true,
-                        onClick = { onSelectMode(RemindersViewMode.CALENDAR) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RemindersViewModeSegment(
-                        label = stringResource(R.string.reminders_view_mode_list),
-                        icon = Icons.AutoMirrored.Outlined.ViewList,
-                        isSelected = selectedMode == RemindersViewMode.LIST,
-                        testTag = RemindersCalendarTestTags.LIST_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = false,
-                        onClick = { onSelectMode(RemindersViewMode.LIST) },
-                    )
-                    RemindersViewModeSegment(
-                        label = stringResource(R.string.reminders_view_mode_calendar),
-                        icon = Icons.Outlined.CalendarMonth,
-                        isSelected = selectedMode == RemindersViewMode.CALENDAR,
-                        testTag = RemindersCalendarTestTags.CALENDAR_MODE_BUTTON,
-                        shape = segmentShape,
-                        allowWrap = false,
-                        onClick = { onSelectMode(RemindersViewMode.CALENDAR) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RemindersViewModeSegment(
-    label: String,
-    icon: ImageVector,
-    isSelected: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = CircleShape,
-    allowWrap: Boolean = false,
-) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val containerColor = if (isSelected) extendedColors.primaryContainerSolid else Color.Transparent
-    val contentColor = if (isSelected) extendedColors.onPrimaryContainerSolid else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clip(shape)
-                .background(containerColor)
-                .selectable(
-                    selected = isSelected,
-                    onClick = onClick,
-                    role = Role.Tab,
-                ).padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag(testTag),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(16.dp),
+    val options =
+        listOf(
+            AdaptiveViewModeOption(
+                value = RemindersViewMode.LIST,
+                label = stringResource(R.string.reminders_view_mode_list),
+                icon = Icons.AutoMirrored.Outlined.ViewList,
+                testTag = RemindersCalendarTestTags.LIST_MODE_BUTTON,
+            ),
+            AdaptiveViewModeOption(
+                value = RemindersViewMode.CALENDAR,
+                label = stringResource(R.string.reminders_view_mode_calendar),
+                icon = Icons.Outlined.CalendarMonth,
+                testTag = RemindersCalendarTestTags.CALENDAR_MODE_BUTTON,
+            ),
         )
-        Text(
-            text = label,
-            style =
-                MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-            color = contentColor,
-            maxLines = if (allowWrap) Int.MAX_VALUE else 1,
-            softWrap = true,
-        )
-    }
+    AdaptiveViewModeToggle(
+        options = options,
+        selectedValue = selectedMode,
+        onSelect = onSelectMode,
+        contentDescription = stringResource(R.string.reminders_view_mode_cd),
+        modifier = modifier,
+        toggleTestTag = RemindersCalendarTestTags.MODE_TOGGLE,
+        minWidthForInline = 140.dp,
+        maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+        segmentHorizontalPadding = 10.dp,
+        segmentHorizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    )
 }
 
 @Composable
@@ -298,229 +172,72 @@ internal fun RemindersCalendarCard(
     onJumpToToday: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
     val locale = LocalLocale.current.platformLocale
     val monthTitle =
         remember(calendarMonth.displayedYearMonth, locale) {
             formatCalendarMonthYear(calendarMonth.displayedYearMonth, locale)
         }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, extendedColors.cardBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(RemindersCalendarTestTags.CALENDAR_CARD),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RemindersCalendarHeader(
+    CalendarCardShell(
+        modifier = modifier.testTag(RemindersCalendarTestTags.CALENDAR_CARD),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
+        header = {
+            CalendarMonthHeader(
                 monthTitle = monthTitle,
-                showTodayButton = calendarMonth.showTodayButton,
-                onNavigateMonth = onNavigateMonth,
-                onJumpToToday = onJumpToToday,
+                modifier = Modifier.padding(horizontal = 4.dp),
+                showNavigation = true,
+                onNavigatePrevious = { onNavigateMonth(-1) },
+                onNavigateNext = { onNavigateMonth(1) },
+                previousMonthContentDescription = stringResource(R.string.reminders_calendar_prev_month_cd),
+                nextMonthContentDescription = stringResource(R.string.reminders_calendar_next_month_cd),
+                monthLabelTestTag = RemindersCalendarTestTags.CALENDAR_MONTH_LABEL,
+                previousButtonTestTag = RemindersCalendarTestTags.CALENDAR_PREV_MONTH_BUTTON,
+                nextButtonTestTag = RemindersCalendarTestTags.CALENDAR_NEXT_MONTH_BUTTON,
+                trailingAction =
+                    if (calendarMonth.showTodayButton) {
+                        {
+                            TextButton(
+                                onClick = onJumpToToday,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(RemindersCalendarTestTags.CALENDAR_TODAY_BUTTON),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.reminders_calendar_today_action),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
             )
-            RemindersCalendarWeekdayHeaderRow()
-            RemindersCalendarDaysGrid(
-                calendarMonth = calendarMonth,
-                onSelectDate = onSelectDate,
+        },
+        weekdayHeader = {
+            CalendarWeekdayHeaderRow(
+                horizontalSpacing = 1.dp,
+                weekdayTestTag = RemindersCalendarTestTags::weekdayHeaderTag,
             )
+        },
+        grid = {
+            CalendarMonthGrid(
+                leadingEmptyCellCount = calendarMonth.leadingEmptyCellCount,
+                days = calendarMonth.days,
+                horizontalSpacing = 1.dp,
+                verticalSpacing = 4.dp,
+            ) { day, cellModifier ->
+                RemindersCalendarDayCell(
+                    day = day,
+                    onClick = { onSelectDate(day.date) },
+                    modifier = cellModifier,
+                )
+            }
+        },
+        footer = {
             RemindersCalendarLegendRow(
                 modifier = Modifier.padding(horizontal = 6.dp),
             )
-        }
-    }
-}
-
-@Composable
-private fun RemindersCalendarHeader(
-    monthTitle: String,
-    showTodayButton: Boolean,
-    onNavigateMonth: (Int) -> Unit,
-    onJumpToToday: () -> Unit,
-) {
-    FlowRow(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(
-                onClick = { onNavigateMonth(-1) },
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(RemindersCalendarTestTags.CALENDAR_PREV_MONTH_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                    contentDescription = stringResource(R.string.reminders_calendar_prev_month_cd),
-                )
-            }
-            AccessibleInlineStatusText(
-                text = monthTitle,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag(RemindersCalendarTestTags.CALENDAR_MONTH_LABEL),
-            )
-            IconButton(
-                onClick = { onNavigateMonth(1) },
-                modifier =
-                    Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(RemindersCalendarTestTags.CALENDAR_NEXT_MONTH_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = stringResource(R.string.reminders_calendar_next_month_cd),
-                )
-            }
-        }
-        if (showTodayButton) {
-            TextButton(
-                onClick = onJumpToToday,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(RemindersCalendarTestTags.CALENDAR_TODAY_BUTTON),
-            ) {
-                Text(
-                    text = stringResource(R.string.reminders_calendar_today_action),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-        }
-    }
-}
-
-private data class RemindersCalendarWeekdayHeaderLabel(
-    val dayOfWeek: DayOfWeek,
-    val visualLabel: String,
-    val fullLabel: String,
-)
-
-@Composable
-private fun RemindersCalendarWeekdayHeaderRow() {
-    val locale = LocalLocale.current.platformLocale
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val useNarrowLabels =
-            fontScale >= CALENDAR_NARROW_WEEKDAY_FONT_SCALE_THRESHOLD ||
-                maxWidth < CALENDAR_NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD
-        val visualTextStyle = if (useNarrowLabels) TextStyle.NARROW_STANDALONE else TextStyle.SHORT_STANDALONE
-        val weekdayHeaders =
-            remember(locale, visualTextStyle) {
-                REMINDERS_CALENDAR_WEEKDAYS.map { dayOfWeek ->
-                    RemindersCalendarWeekdayHeaderLabel(
-                        dayOfWeek = dayOfWeek,
-                        visualLabel = dayOfWeek.getDisplayName(visualTextStyle, locale),
-                        fullLabel = dayOfWeek.getDisplayName(TextStyle.FULL_STANDALONE, locale),
-                    )
-                }
-            }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(1.dp),
-        ) {
-            weekdayHeaders.forEach { header ->
-                Text(
-                    text = header.visualLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .semantics { contentDescription = header.fullLabel }
-                            .testTag(RemindersCalendarTestTags.weekdayHeaderTag(header.dayOfWeek)),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RemindersCalendarDaysGrid(
-    calendarMonth: RemindersCalendarMonth,
-    onSelectDate: (LocalDate) -> Unit,
-) {
-    val totalSlots = calendarMonth.leadingEmptyCellCount + calendarMonth.days.size
-    val weekCount = (totalSlots + 6) / 7
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        for (weekIndex in 0 until weekCount) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                for (dayCol in 0 until 7) {
-                    val slotIndex = (weekIndex * 7) + dayCol
-                    val dayIndex = slotIndex - calendarMonth.leadingEmptyCellCount
-                    val day = calendarMonth.days.getOrNull(dayIndex)
-                    if (day == null) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    } else {
-                        RemindersCalendarDayCell(
-                            day = day,
-                            onClick = { onSelectDate(day.date) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class RemindersCalendarDayCellPalette(
-    val containerColor: Color,
-    val dayNumberColor: Color,
-    val borderStroke: BorderStroke?,
-)
-
-@Composable
-private fun rememberRemindersCalendarDayCellPalette(day: RemindersCalendarDaySummary): RemindersCalendarDayCellPalette {
-    val extendedColors = LocalPrivateSmsExtendedColors.current
-    val containerColor =
-        when {
-            day.isSelected -> extendedColors.primaryContainerSolid
-            day.isToday -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-            else -> Color.Transparent
-        }
-    val dayNumberColor =
-        when {
-            day.isSelected -> extendedColors.onPrimaryContainerSolid
-            day.isToday -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.onSurface
-        }
-    val borderStroke =
-        if (day.isToday && !day.isSelected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
-        } else {
-            null
-        }
-    return RemindersCalendarDayCellPalette(
-        containerColor = containerColor,
-        dayNumberColor = dayNumberColor,
-        borderStroke = borderStroke,
+        },
     )
 }
 
@@ -531,47 +248,24 @@ private fun RemindersCalendarDayCell(
     modifier: Modifier = Modifier,
 ) {
     val cellCd = buildRemindersCalendarDayCd(day)
-    val palette = rememberRemindersCalendarDayCellPalette(day)
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = palette.containerColor,
-        border = palette.borderStroke,
-        modifier =
-            modifier
-                .heightIn(min = 52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .testTag(RemindersCalendarTestTags.dayCellTag(day.date))
-                .clickable(role = Role.Button, onClick = onClick)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = cellCd
-                    selected = day.isSelected
-                },
+    CalendarDayCellShell(
+        dayNumber = day.date.dayOfMonth,
+        isSelected = day.isSelected,
+        isToday = day.isToday,
+        onClick = onClick,
+        modifier = modifier,
+        testTag = RemindersCalendarTestTags.dayCellTag(day.date),
+        semanticsModifier =
+            Modifier.semantics(mergeDescendants = true) {
+                contentDescription = cellCd
+                selected = day.isSelected
+            },
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = day.date.dayOfMonth.toString(),
-                style =
-                    MaterialTheme.typography.labelMedium
-                        .withTabularNumbers()
-                        .copy(fontWeight = if (day.isSelected || day.isToday) FontWeight.Bold else FontWeight.Medium),
-                color = palette.dayNumberColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+        if (day.hasReminders) {
+            RemindersCalendarDayIndicator(
+                day = day,
+                isSelected = day.isSelected,
             )
-            if (day.hasReminders) {
-                RemindersCalendarDayIndicator(
-                    day = day,
-                    isSelected = day.isSelected,
-                )
-            }
         }
     }
 }
