@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -162,7 +163,7 @@ internal fun InboxStarredMessageRow(
             parentAvatarInitials?.trim()?.takeIf { it.isNotEmpty() }
                 ?: computeStarredAvatarInitials(senderTitle)
         }
-    val resources = LocalContext.current.resources
+    val resources = LocalResources.current
     val nowLabel = stringResource(R.string.inbox_starred_timestamp_now)
     val yesterdayLabel = stringResource(R.string.inbox_starred_timestamp_yesterday)
     val nowMinuteBucket = nowEpochMs / ONE_MINUTE_MILLIS

@@ -3519,7 +3519,7 @@ private fun PassbookIouAndSplitModalsHost(
     refundLinks: List<RefundLink>,
     snackbarHostState: SnackbarHostState,
 ) {
-    val resources = LocalContext.current.resources
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
 
     when (val iouSheet = activeIouSheet) {
