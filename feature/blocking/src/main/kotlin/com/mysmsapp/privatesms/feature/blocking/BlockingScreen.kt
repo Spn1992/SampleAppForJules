@@ -238,6 +238,7 @@ fun BlockingRoute(
         onConfirmSendReport1909 = viewModel::confirmSendReport1909,
         onDismissStatusBanner = viewModel::dismissStatusBanner,
         onUndoSenderBlock = viewModel::undoLastSenderBlock,
+        onUndoBulkDeleteRules = viewModel::undoLastBulkDeleteRules,
         onSelectTab = viewModel::selectTab,
         onReviewQuarantinedMessage = viewModel::openQuarantinedReview,
         onDismissQuarantinedReview = viewModel::dismissQuarantinedReview,
@@ -307,6 +308,17 @@ fun BlockingRoute(
         onPickTrustedSenderContactClick = { launchContactPicker(BlockingContactPickTarget.TRUSTED_SENDER) },
         onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = viewModel::onDismissMultiNumberContactDialog,
+        onRuleSearchQueryChange = viewModel::updateRuleSearchQuery,
+        onClearRuleFilters = viewModel::clearRuleFilters,
+        onEnterRuleSelectionMode = viewModel::enterRuleSelectionMode,
+        onToggleRuleSelection = viewModel::toggleRuleSelection,
+        onSelectAllVisibleRules = viewModel::selectAllVisibleRules,
+        onClearRuleSelection = viewModel::clearRuleSelection,
+        onPauseSelectedRules = viewModel::pauseSelectedRules,
+        onResumeSelectedRules = viewModel::resumeSelectedRules,
+        onRequestDeleteSelectedRules = viewModel::requestDeleteSelectedRules,
+        onDismissBulkDeleteRules = viewModel::dismissBulkDeleteRulesConfirmation,
+        onConfirmBulkDeleteRules = viewModel::confirmBulkDeleteRules,
         modifier = modifier,
     )
 }
@@ -393,6 +405,18 @@ fun BlockingScreen(
     onPickTrustedSenderContactClick: () -> Unit = {},
     onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissMultiNumberContactDialog: () -> Unit = {},
+    onRuleSearchQueryChange: (String) -> Unit = {},
+    onClearRuleFilters: (() -> Unit)? = null,
+    onEnterRuleSelectionMode: () -> Unit = {},
+    onToggleRuleSelection: (String) -> Unit = {},
+    onSelectAllVisibleRules: () -> Unit = {},
+    onClearRuleSelection: () -> Unit = {},
+    onPauseSelectedRules: () -> Unit = {},
+    onResumeSelectedRules: () -> Unit = {},
+    onRequestDeleteSelectedRules: () -> Unit = {},
+    onDismissBulkDeleteRules: () -> Unit = {},
+    onConfirmBulkDeleteRules: () -> Unit = {},
+    onUndoBulkDeleteRules: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount =
@@ -404,6 +428,14 @@ fun BlockingScreen(
             onSelectRuleKindFilter(kind)
         } else {
             onSelectFilter(kind?.takeIf { !it.isExtended }?.legacyType)
+        }
+    }
+    val handleClearRuleFilters: () -> Unit = {
+        if (onClearRuleFilters != null) {
+            onClearRuleFilters()
+        } else {
+            onRuleSearchQueryChange("")
+            handleSelectRuleKindFilter(null)
         }
     }
     val handleDraftRuleKindSelected: (BlockingRuleKind) -> Unit = { kind ->
@@ -579,6 +611,7 @@ fun BlockingScreen(
                 BlockingStatusBannerHost(
                     state = state,
                     onUndoSenderBlock = onUndoSenderBlock,
+                    onUndoBulkDeleteRules = onUndoBulkDeleteRules,
                     onDismissStatusBanner = onDismissStatusBanner,
                 )
 
@@ -611,9 +644,20 @@ fun BlockingScreen(
                     }
 
                     BlockingTab.BLOCK_RULES -> {
+                        val selectedRuleIdsState = rememberUpdatedState(state.selectedRuleIds)
                         BlockRulesTabContent(
                             state = state,
+                            selectedRuleIdsState = selectedRuleIdsState,
                             onSelectRuleKindFilter = handleSelectRuleKindFilter,
+                            onRuleSearchQueryChange = onRuleSearchQueryChange,
+                            onClearRuleFilters = handleClearRuleFilters,
+                            onEnterRuleSelectionMode = onEnterRuleSelectionMode,
+                            onToggleRuleSelection = onToggleRuleSelection,
+                            onSelectAllVisibleRules = onSelectAllVisibleRules,
+                            onClearRuleSelection = onClearRuleSelection,
+                            onPauseSelectedRules = onPauseSelectedRules,
+                            onResumeSelectedRules = onResumeSelectedRules,
+                            onDeleteSelectedRules = onRequestDeleteSelectedRules,
                             onOpenAddRule = onOpenAddRule,
                             onToggleRuleEnabled = onToggleRuleEnabled,
                             onEditRule = onEditRule,
@@ -656,6 +700,8 @@ fun BlockingScreen(
             onDismissQuarantinedReview = onDismissQuarantinedReview,
             onConfirmDeleteRule = { rule -> onRemoveRule(rule.ruleId) },
             onDismissDeleteRule = onDismissRemoveRule,
+            onConfirmBulkDeleteRules = onConfirmBulkDeleteRules,
+            onDismissBulkDeleteRules = onDismissBulkDeleteRules,
             onConfirmDeleteQuarantined = onDeleteQuarantinedMessage,
             onRequestPermanentDeleteQuarantined = onRequestPermanentDeleteQuarantinedMessage,
             onConfirmPermanentDeleteQuarantined = onConfirmPermanentDeleteQuarantinedMessage,
@@ -719,6 +765,8 @@ private fun BlockingOverlays(
     onDismissQuarantinedReview: () -> Unit,
     onConfirmDeleteRule: (BlockRuleItem) -> Unit,
     onDismissDeleteRule: () -> Unit,
+    onConfirmBulkDeleteRules: () -> Unit,
+    onDismissBulkDeleteRules: () -> Unit,
     onConfirmDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onRequestPermanentDeleteQuarantined: () -> Unit,
     onConfirmPermanentDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
@@ -791,12 +839,15 @@ private fun BlockingOverlays(
             )
         }
 
-        is BlockingOverlayState.ConfirmDeleteRule -> {
-            val rule = activeOverlay.rule
-            ConfirmDeleteRuleDialog(
-                rule = rule,
-                onConfirm = { onConfirmDeleteRule(rule) },
-                onDismiss = onDismissDeleteRule,
+        is BlockingOverlayState.ConfirmDeleteRule,
+        is BlockingOverlayState.ConfirmBulkDeleteRules,
+        -> {
+            BlockRuleDeleteConfirmationOverlay(
+                activeOverlay = activeOverlay,
+                onConfirmDeleteRule = onConfirmDeleteRule,
+                onDismissDeleteRule = onDismissDeleteRule,
+                onConfirmBulkDeleteRules = onConfirmBulkDeleteRules,
+                onDismissBulkDeleteRules = onDismissBulkDeleteRules,
             )
         }
 
@@ -1272,9 +1323,12 @@ private fun QuarantinedMessageCard(
 private fun BlockingStatusBannerHost(
     state: BlockingUiState,
     onUndoSenderBlock: () -> Unit,
+    onUndoBulkDeleteRules: () -> Unit,
     onDismissStatusBanner: () -> Unit,
 ) {
     val resolvedBannerMessage = resolveStatusBannerMessage(state) ?: return
+    val hasSenderBlockUndo = state.activeSenderBlockUndo != null
+    val hasBulkDeleteRulesUndo = state.activeBulkDeleteRulesUndo != null
     AccessibleStatusBanner(
         message = resolvedBannerMessage,
         severity =
@@ -1289,10 +1343,15 @@ private fun BlockingStatusBannerHost(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .testTag("blocking_status_banner"),
         actionsContent = {
-            if (state.activeSenderBlockUndo != null) {
+            if (hasSenderBlockUndo || hasBulkDeleteRulesUndo) {
                 TextButton(
-                    onClick = onUndoSenderBlock,
-                    enabled = !state.isUndoingSenderBlock,
+                    onClick = if (hasBulkDeleteRulesUndo) onUndoBulkDeleteRules else onUndoSenderBlock,
+                    enabled =
+                        if (hasBulkDeleteRulesUndo) {
+                            !state.isUndoingBulkDeleteRules
+                        } else {
+                            !state.isUndoingSenderBlock
+                        },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -1485,11 +1544,21 @@ private fun QuarantinedMessageReviewModal(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun BlockRulesTabContent(
     state: BlockingUiState,
+    selectedRuleIdsState: State<Set<String>>,
     onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
+    onRuleSearchQueryChange: (String) -> Unit,
+    onClearRuleFilters: () -> Unit,
+    onEnterRuleSelectionMode: () -> Unit,
+    onToggleRuleSelection: (String) -> Unit,
+    onSelectAllVisibleRules: () -> Unit,
+    onClearRuleSelection: () -> Unit,
+    onPauseSelectedRules: () -> Unit,
+    onResumeSelectedRules: () -> Unit,
+    onDeleteSelectedRules: () -> Unit,
     onOpenAddRule: () -> Unit,
     onRemoveRule: (BlockRuleItem) -> Unit,
     onRetryLoad: () -> Unit,
@@ -1505,6 +1574,21 @@ private fun BlockRulesTabContent(
     onToggleSystemBlocklistSync: (Boolean) -> Unit = {},
     onSyncSystemBlocklistNow: () -> Unit = {},
 ) {
+    val selectionState = rememberSelectionStateHolder(selectedRuleIdsState)
+    val isSelectionMode by
+        remember(state.isRuleSelectionMode, selectedRuleIdsState) {
+            derivedStateOf { state.isRuleSelectionMode || selectedRuleIdsState.value.isNotEmpty() }
+        }
+    SearchFilterBackHandler(
+        hasActiveQuery = state.ruleSearchQuery.isNotBlank(),
+        hasActiveFilters = state.effectiveFilterKind != null,
+        onClearQuery = { onRuleSearchQueryChange("") },
+        onClearFilters = { onSelectRuleKindFilter(null) },
+    )
+    BackHandler(
+        enabled = isSelectionMode,
+        onBack = onClearRuleSelection,
+    )
     val resolvedTrustedSenderError =
         state.trustedSenderInputErrorRes?.resolve() ?: state.trustedSenderInputError
     val effectiveSpamStats =
@@ -1521,6 +1605,7 @@ private fun BlockRulesTabContent(
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
                 onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Loading,
@@ -1542,6 +1627,7 @@ private fun BlockRulesTabContent(
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
                 onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onSearchQueryChange = onRuleSearchQueryChange,
             ) {
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
@@ -1567,6 +1653,7 @@ private fun BlockRulesTabContent(
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                 onRequestContactsPermission = onRequestContactsPermission,
                 onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                onSearchQueryChange = onRuleSearchQueryChange,
                 bottomPadding = 96.dp,
             ) {
                 BlockRulesEmptyStateWithAllowlist(
@@ -1593,122 +1680,170 @@ private fun BlockRulesTabContent(
         }
 
         is BlockingContentState.FilteredEmpty -> {
-            val locale = LocalLocale.current.platformLocale
-            val filterLabel = stringResource(content.activeFilter.labelRes).lowercase(locale)
-            BlockRulesScrollableStateContainer(
+            BlockRulesFilteredEmptyContent(
                 state = state,
+                content = content,
                 effectiveSpamStats = effectiveSpamStats,
+                resolvedTrustedSenderError = resolvedTrustedSenderError,
                 onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onRuleSearchQueryChange = onRuleSearchQueryChange,
+                onClearRuleFilters = onClearRuleFilters,
+                onOpenAddRule = onOpenAddRule,
                 onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                onRequestContactsPermission = onRequestContactsPermission,
                 onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                bottomPadding = 96.dp,
-            ) {
-                BlockRulesEmptyStateWithAllowlist(
-                    state = state,
-                    title = stringResource(R.string.blocking_filtered_empty_rules_title, filterLabel),
-                    message = stringResource(R.string.blocking_filtered_empty_rules_body, filterLabel),
-                    emptyStateTestTag = "blocking_filtered_empty_state",
-                    resolvedTrustedSenderError = resolvedTrustedSenderError,
-                    onTrustedSenderInputChanged = onTrustedSenderInputChanged,
-                    onAddTrustedSender = onAddTrustedSender,
-                    onRemoveTrustedSender = onRemoveTrustedSender,
-                    onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
-                    onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
-                    onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { onSelectRuleKindFilter(null) },
-                            shape = CircleShape,
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("blocking_clear_filter_button"),
-                        ) {
-                            Text(stringResource(R.string.blocking_clear_filter_cta))
-                        }
-                        PrivateSmsOutlinedButton(
-                            onClick = onOpenAddRule,
-                            modifier = Modifier.testTag("blocking_filtered_empty_add_button"),
-                        ) {
-                            Text(stringResource(R.string.blocking_add_rule_cta))
-                        }
-                    }
-                }
-            }
+                onRequestContactsPermission = onRequestContactsPermission,
+                onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                onAddTrustedSender = onAddTrustedSender,
+                onRemoveTrustedSender = onRemoveTrustedSender,
+                onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
+                onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+                onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
+            )
         }
 
         is BlockingContentState.Populated -> {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("blocking_rules_list"),
-                contentPadding = PaddingValues(bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                item(
-                    key = "block_rules_header",
-                    contentType = BlockingListContentType.BLOCK_RULES_HEADER,
-                ) {
-                    BlockRulesHeaderSection(
-                        state = state,
-                        effectiveSpamStats = effectiveSpamStats,
-                        onSelectRuleKindFilter = onSelectRuleKindFilter,
-                        onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
-                        onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
-                        onRequestContactsPermission = onRequestContactsPermission,
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (isSelectionMode) {
+                    BlockRulesSelectionBarSlot(
+                        selectedRuleIdsState = selectedRuleIdsState,
+                        onSelectAllVisible = onSelectAllVisibleRules,
+                        onClearSelection = onClearRuleSelection,
+                        onPauseSelected = onPauseSelectedRules,
+                        onResumeSelected = onResumeSelectedRules,
+                        onDeleteSelected = onDeleteSelectedRules,
                     )
                 }
-                items(
-                    items = content.rules,
-                    key = { it.ruleId },
-                    contentType = { BlockingListContentType.BLOCK_RULE_CARD },
-                ) { rule ->
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        BlockRuleCard(
-                            rule = rule,
-                            hitCount = effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
-                            onToggleEnabled = { enabled -> onToggleRuleEnabled(rule.ruleId, enabled) },
-                            onEditClick = { onEditRule(rule) },
-                            onRemoveClick = { onRemoveRule(rule) },
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("blocking_rules_list"),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    item(
+                        key = "block_rules_header",
+                        contentType = BlockingListContentType.BLOCK_RULES_HEADER,
+                    ) {
+                        BlockRulesHeaderSection(
+                            state = state,
+                            effectiveSpamStats = effectiveSpamStats,
+                            onSelectRuleKindFilter = onSelectRuleKindFilter,
+                            onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                            onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+                            onRequestContactsPermission = onRequestContactsPermission,
+                            onSearchQueryChange = onRuleSearchQueryChange,
+                            isSelectionMode = isSelectionMode,
+                            showSelectAction = content.rules.isNotEmpty(),
+                            onToggleSelectionMode = {
+                                if (isSelectionMode) {
+                                    onClearRuleSelection()
+                                } else {
+                                    onEnterRuleSelectionMode()
+                                }
+                            },
                         )
                     }
-                }
-                item(
-                    key = "trusted_senders_allowlist",
-                    contentType = BlockingListContentType.TRUSTED_SENDERS_ALLOWLIST,
-                ) {
-                    TrustedSendersAllowlistCard(
-                        trustedSenders = state.trustedSenders,
-                        inputValue = state.trustedSenderInput,
-                        inputError = resolvedTrustedSenderError,
-                        onInputChanged = onTrustedSenderInputChanged,
-                        onAddClick = onAddTrustedSender,
-                        onRemoveClick = onRemoveTrustedSender,
-                        onPickContactClick = onPickTrustedSenderContactClick,
-                    )
-                }
-                item(
-                    key = "system_blocklist_sync",
-                    contentType = BlockingListContentType.SYSTEM_BLOCKLIST_SYNC,
-                ) {
-                    SystemBlocklistSyncCard(
-                        isSyncEnabled = state.isSystemBlocklistSyncEnabled,
-                        isAvailable = state.isSystemBlocklistAvailable,
-                        unavailableReason = state.systemBlocklistUnavailableReason,
-                        isSyncing = state.isSystemBlocklistSyncing,
-                        onToggleSync = onToggleSystemBlocklistSync,
-                        onSyncNow = onSyncSystemBlocklistNow,
-                    )
+                    items(
+                        items = content.rules,
+                        key = { it.ruleId },
+                        contentType = { BlockingListContentType.BLOCK_RULE_CARD },
+                    ) { rule ->
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            BlockRuleCardSelectionSlot(
+                                rule = rule,
+                                hitCount = effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
+                                isSelectionMode = isSelectionMode,
+                                selectionState = selectionState,
+                                onToggleSelection = onToggleRuleSelection,
+                                onToggleRuleEnabled = onToggleRuleEnabled,
+                                onEditRule = onEditRule,
+                                onRemoveRule = onRemoveRule,
+                            )
+                        }
+                    }
+                    item(
+                        key = "trusted_senders_allowlist",
+                        contentType = BlockingListContentType.TRUSTED_SENDERS_ALLOWLIST,
+                    ) {
+                        TrustedSendersAllowlistCard(
+                            trustedSenders = state.trustedSenders,
+                            inputValue = state.trustedSenderInput,
+                            inputError = resolvedTrustedSenderError,
+                            onInputChanged = onTrustedSenderInputChanged,
+                            onAddClick = onAddTrustedSender,
+                            onRemoveClick = onRemoveTrustedSender,
+                            onPickContactClick = onPickTrustedSenderContactClick,
+                        )
+                    }
+                    item(
+                        key = "system_blocklist_sync",
+                        contentType = BlockingListContentType.SYSTEM_BLOCKLIST_SYNC,
+                    ) {
+                        SystemBlocklistSyncCard(
+                            isSyncEnabled = state.isSystemBlocklistSyncEnabled,
+                            isAvailable = state.isSystemBlocklistAvailable,
+                            unavailableReason = state.systemBlocklistUnavailableReason,
+                            isSyncing = state.isSystemBlocklistSyncing,
+                            onToggleSync = onToggleSystemBlocklistSync,
+                            onSyncNow = onSyncSystemBlocklistNow,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun BlockRulesSelectionBarSlot(
+    selectedRuleIdsState: State<Set<String>>,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onPauseSelected: () -> Unit,
+    onResumeSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+) {
+    BlockRulesSelectionBar(
+        selectedCount = selectedRuleIdsState.value.size,
+        onSelectAllVisible = onSelectAllVisible,
+        onClearSelection = onClearSelection,
+        onPauseSelected = onPauseSelected,
+        onResumeSelected = onResumeSelected,
+        onDeleteSelected = onDeleteSelected,
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun BlockRuleCardSelectionSlot(
+    rule: BlockRuleItem,
+    hitCount: Int,
+    isSelectionMode: Boolean,
+    selectionState: SelectionStateHolder<String>,
+    onToggleSelection: (String) -> Unit,
+    onToggleRuleEnabled: (String, Boolean) -> Unit,
+    onEditRule: (BlockRuleItem) -> Unit,
+    onRemoveRule: (BlockRuleItem) -> Unit,
+) {
+    val isSelected = selectionState.isSelected(rule.ruleId)
+    val onToggleSelect = remember(rule.ruleId, onToggleSelection) { { onToggleSelection(rule.ruleId) } }
+    val onToggleEnabled =
+        remember(rule.ruleId, onToggleRuleEnabled) { { enabled: Boolean -> onToggleRuleEnabled(rule.ruleId, enabled) } }
+    val onEditClick = remember(rule, onEditRule) { { onEditRule(rule) } }
+    val onRemoveClick = remember(rule, onRemoveRule) { { onRemoveRule(rule) } }
+    BlockRuleCard(
+        rule = rule,
+        hitCount = hitCount,
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggleSelect,
+        onToggleEnabled = onToggleEnabled,
+        onEditClick = onEditClick,
+        onRemoveClick = onRemoveClick,
+    )
 }
 
 internal enum class BlockingListContentType {
@@ -1720,10 +1855,14 @@ internal enum class BlockingListContentType {
     SYSTEM_BLOCKLIST_SYNC,
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun BlockRuleCard(
     rule: BlockRuleItem,
     hitCount: Int,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
     onEditClick: () -> Unit,
     onRemoveClick: () -> Unit,
@@ -1737,140 +1876,152 @@ private fun BlockRuleCard(
         } else {
             stringResource(R.string.blocking_toggle_rule_resume_cd_format, displayPattern)
         }
-    Surface(
-        color = colors.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("block_rule_item_${rule.ruleId}"),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Surface(
-                        color = colors.secondaryContainer,
-                        shape = CircleShape,
+    val selectCd = stringResource(R.string.blocking_rules_select_rule_cd_format, displayPattern)
+    val deselectCd = stringResource(R.string.blocking_rules_deselect_rule_cd_format, displayPattern)
+    val editCd = stringResource(R.string.blocking_edit_rule_cd_format, displayPattern)
+
+    SelectableActionCard(
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggleSelect,
+        onPrimaryClick = onEditClick,
+        onLongClick = onToggleSelect,
+        primaryClickLabel = editCd,
+        selectionClickLabel = if (isSelected) deselectCd else selectCd,
+        showCheckbox = isSelectionMode,
+        checkboxModifier = Modifier.testTag("block_rule_select_${rule.ruleId}"),
+        containerColor = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
+        border =
+            if (isSelected) {
+                BorderStroke(1.5.dp, colors.primary)
+            } else {
+                BorderStroke(1.dp, controlBorder)
+            },
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        sectionSpacing = 4.dp,
+        contentVerticalSpacing = 4.dp,
+        contentRowAlignment = Alignment.CenterVertically,
+        modifier = Modifier.testTag("block_rule_item_${rule.ruleId}"),
+        contentModifier = Modifier.testTag("block_rule_content_${rule.ruleId}"),
+        trailingActions =
+            if (isSelectionMode) {
+                null
+            } else {
+                {
+                    Column(
+                        horizontalAlignment = Alignment.End,
                     ) {
-                        Text(
-                            text = stringResource(rule.kind.labelRes),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                    Surface(
-                        color =
-                            if (hitCount > 0) {
-                                colors.tertiaryContainer
-                            } else {
-                                colors.surfaceContainerHighest
-                            },
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .semantics(mergeDescendants = true) {}
-                                .testTag("block_rule_hit_badge_${rule.ruleId}"),
-                    ) {
-                        Text(
-                            text = pluralStringResource(R.plurals.blocking_rule_hits_format, hitCount, hitCount),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color =
-                                if (hitCount > 0) {
-                                    colors.onTertiaryContainer
-                                } else {
-                                    colors.onSurfaceVariant
-                                },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                    if (!rule.isEnabled) {
-                        Surface(
-                            color = colors.surfaceContainerHighest,
-                            shape = CircleShape,
+                        PrivateSmsSwitch(
+                            checked = rule.isEnabled,
+                            onCheckedChange = onToggleEnabled,
+                            contentDescription = toggleContentDescription,
                             modifier =
                                 Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("block_rule_paused_badge_${rule.ruleId}"),
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("toggle_block_rule_${rule.ruleId}"),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = stringResource(R.string.blocking_rule_paused_badge),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+                            IconButton(
+                                onClick = onEditClick,
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("edit_block_rule_${rule.ruleId}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = editCd,
+                                    tint = colors.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(
+                                onClick = onRemoveClick,
+                                modifier =
+                                    Modifier
+                                        .size(48.dp)
+                                        .testTag("remove_block_rule_${rule.ruleId}"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Delete,
+                                    contentDescription =
+                                        stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
+                                    tint = colors.error,
+                                )
+                            }
                         }
                     }
                 }
-                PrivateSmsSwitch(
-                    checked = rule.isEnabled,
-                    onCheckedChange = onToggleEnabled,
-                    contentDescription = toggleContentDescription,
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("toggle_block_rule_${rule.ruleId}"),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            },
+        actions = null,
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Surface(
+                color = colors.secondaryContainer,
+                shape = CircleShape,
             ) {
                 Text(
-                    text = displayPattern,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    color = if (rule.isEnabled) colors.onSurface else colors.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    text = stringResource(rule.kind.labelRes),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            }
+            Surface(
+                color =
+                    if (hitCount > 0) {
+                        colors.tertiaryContainer
+                    } else {
+                        colors.surfaceContainerHighest
+                    },
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("block_rule_hit_badge_${rule.ruleId}"),
+            ) {
+                Text(
+                    text = pluralStringResource(R.plurals.blocking_rule_hits_format, hitCount, hitCount),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color =
+                        if (hitCount > 0) {
+                            colors.onTertiaryContainer
+                        } else {
+                            colors.onSurfaceVariant
+                        },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            if (!rule.isEnabled) {
+                Surface(
+                    color = colors.surfaceContainerHighest,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("block_rule_paused_badge_${rule.ruleId}"),
                 ) {
-                    IconButton(
-                        onClick = onEditClick,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("edit_block_rule_${rule.ruleId}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = stringResource(R.string.blocking_edit_rule_cd_format, displayPattern),
-                            tint = colors.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(
-                        onClick = onRemoveClick,
-                        modifier =
-                            Modifier
-                                .size(48.dp)
-                                .testTag("remove_block_rule_${rule.ruleId}"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Delete,
-                            contentDescription = stringResource(R.string.blocking_remove_rule_cd_format, displayPattern),
-                            tint = colors.error,
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.blocking_rule_paused_badge),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
                 }
             }
         }
+        Text(
+            text = displayPattern,
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+            color = if (rule.isEnabled) colors.onSurface else colors.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -2302,6 +2453,126 @@ private fun Report1909ActionButtons(
                     stringResource(R.string.blocking_report_1909_send_cta)
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun BlockRuleDeleteConfirmationOverlay(
+    activeOverlay: BlockingOverlayState,
+    onConfirmDeleteRule: (BlockRuleItem) -> Unit,
+    onDismissDeleteRule: () -> Unit,
+    onConfirmBulkDeleteRules: () -> Unit,
+    onDismissBulkDeleteRules: () -> Unit,
+) {
+    when (activeOverlay) {
+        is BlockingOverlayState.ConfirmDeleteRule -> {
+            val rule = activeOverlay.rule
+            ConfirmDeleteRuleDialog(
+                rule = rule,
+                onConfirm = { onConfirmDeleteRule(rule) },
+                onDismiss = onDismissDeleteRule,
+            )
+        }
+
+        is BlockingOverlayState.ConfirmBulkDeleteRules -> {
+            ConfirmBulkDeleteRulesDialog(
+                ruleCount = activeOverlay.ruleIds.size,
+                onConfirm = onConfirmBulkDeleteRules,
+                onDismiss = onDismissBulkDeleteRules,
+            )
+        }
+
+        else -> Unit
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun BlockRulesFilteredEmptyContent(
+    state: BlockingUiState,
+    content: BlockingContentState.FilteredEmpty,
+    effectiveSpamStats: SpamProtectionStats,
+    resolvedTrustedSenderError: String?,
+    onSelectRuleKindFilter: (BlockingRuleKind?) -> Unit,
+    onRuleSearchQueryChange: (String) -> Unit,
+    onClearRuleFilters: () -> Unit,
+    onOpenAddRule: () -> Unit,
+    onToggleQuarantineUnknownSenders: (Boolean) -> Unit,
+    onSelectUnknownSenderQuarantineMode: ((UnknownSenderQuarantineMode) -> Unit)?,
+    onRequestContactsPermission: () -> Unit,
+    onTrustedSenderInputChanged: (String) -> Unit,
+    onAddTrustedSender: () -> Unit,
+    onRemoveTrustedSender: (String) -> Unit,
+    onPickTrustedSenderContactClick: () -> Unit,
+    onToggleSystemBlocklistSync: (Boolean) -> Unit,
+    onSyncSystemBlocklistNow: () -> Unit,
+) {
+    val locale = LocalLocale.current.platformLocale
+    val activeFilter = content.activeFilter
+    val hasSearchQuery = content.searchQuery.isNotBlank()
+    val useGenericCopy = hasSearchQuery || activeFilter == null
+    val filterLabel = activeFilter?.let { stringResource(it.labelRes).lowercase(locale) }.orEmpty()
+    val emptyTitle =
+        if (useGenericCopy) {
+            stringResource(R.string.blocking_rules_filtered_empty_title)
+        } else {
+            stringResource(R.string.blocking_filtered_empty_rules_title, filterLabel)
+        }
+    val emptyBody =
+        if (useGenericCopy) {
+            stringResource(R.string.blocking_rules_filtered_empty_body)
+        } else {
+            stringResource(R.string.blocking_filtered_empty_rules_body, filterLabel)
+        }
+    val clearCta =
+        stringResource(
+            if (hasSearchQuery) R.string.blocking_rules_clear_filters_cta else R.string.blocking_clear_filter_cta,
+        )
+    BlockRulesScrollableStateContainer(
+        state = state,
+        effectiveSpamStats = effectiveSpamStats,
+        onSelectRuleKindFilter = onSelectRuleKindFilter,
+        onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+        onRequestContactsPermission = onRequestContactsPermission,
+        onSelectUnknownSenderQuarantineMode = onSelectUnknownSenderQuarantineMode,
+        onSearchQueryChange = onRuleSearchQueryChange,
+        bottomPadding = 96.dp,
+    ) {
+        BlockRulesEmptyStateWithAllowlist(
+            state = state,
+            title = emptyTitle,
+            message = emptyBody,
+            emptyStateTestTag = "blocking_filtered_empty_state",
+            resolvedTrustedSenderError = resolvedTrustedSenderError,
+            onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+            onAddTrustedSender = onAddTrustedSender,
+            onRemoveTrustedSender = onRemoveTrustedSender,
+            onPickTrustedSenderContactClick = onPickTrustedSenderContactClick,
+            onToggleSystemBlocklistSync = onToggleSystemBlocklistSync,
+            onSyncSystemBlocklistNow = onSyncSystemBlocklistNow,
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onClearRuleFilters,
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_clear_filter_button"),
+                ) {
+                    Text(clearCta)
+                }
+                PrivateSmsOutlinedButton(
+                    onClick = onOpenAddRule,
+                    modifier = Modifier.testTag("blocking_filtered_empty_add_button"),
+                ) {
+                    Text(stringResource(R.string.blocking_add_rule_cta))
+                }
+            }
         }
     }
 }

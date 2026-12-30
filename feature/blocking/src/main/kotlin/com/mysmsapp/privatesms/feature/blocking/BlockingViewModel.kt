@@ -6,6 +6,7 @@ import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -83,6 +84,15 @@ data class PendingSenderBlockUndo(
         get() = createdRuleIds.size + reEnabledRuleIds.size
 }
 
+data class PendingBulkDeleteRulesUndo(
+    val deletedRules: List<BlockRuleEntity>,
+    val bannerMessage: String? = null,
+    val bannerRes: BlockingTextResource? = null,
+) {
+    val count: Int
+        get() = deletedRules.size
+}
+
 enum class BlockingTab {
     QUARANTINED,
     BLOCK_RULES,
@@ -99,7 +109,8 @@ sealed interface BlockingContentState {
     data object Empty : BlockingContentState
 
     data class FilteredEmpty(
-        val activeFilter: BlockingRuleKind,
+        val activeFilter: BlockingRuleKind? = null,
+        val searchQuery: String = "",
     ) : BlockingContentState
 
     data class Populated(
@@ -234,6 +245,10 @@ sealed interface BlockingOverlayState {
         val rule: BlockRuleItem,
     ) : BlockingOverlayState
 
+    data class ConfirmBulkDeleteRules(
+        val ruleIds: List<String>,
+    ) : BlockingOverlayState
+
     data class ConfirmDeleteQuarantined(
         val item: QuarantinedMessageItem,
     ) : BlockingOverlayState
@@ -306,11 +321,27 @@ data class BlockingUiState(
     val isSystemBlocklistSyncing: Boolean = false,
     val multiNumberContactChoices: List<ContactSummary> = emptyList(),
     val pendingContactsPermissionForContactPick: Boolean = false,
+    val ruleSearchQuery: String = "",
+    val selectedRuleIds: Set<String> = emptySet(),
+    val isRuleSelectionMode: Boolean = false,
+    val pendingBulkDeleteRulesUndo: PendingBulkDeleteRulesUndo? = null,
+    val isUndoingBulkDeleteRules: Boolean = false,
 ) {
     val activeSenderBlockUndo: PendingSenderBlockUndo?
         get() =
             pendingSenderBlockUndo?.takeIf { undo ->
                 statusBannerMessage != null &&
+                    !statusBannerIsError &&
+                    statusBannerTransfer == null &&
+                    (undo.bannerMessage == null || statusBannerMessage == undo.bannerMessage) &&
+                    (undo.bannerRes == null || statusBannerRes == undo.bannerRes)
+            }
+
+    val activeBulkDeleteRulesUndo: PendingBulkDeleteRulesUndo?
+        get() =
+            pendingBulkDeleteRulesUndo?.takeIf { undo ->
+                undo.deletedRules.isNotEmpty() &&
+                    statusBannerMessage != null &&
                     !statusBannerIsError &&
                     statusBannerTransfer == null &&
                     (undo.bannerMessage == null || statusBannerMessage == undo.bannerMessage) &&
@@ -345,6 +376,9 @@ data class BlockingUiState(
     val hasActiveQuarantineFilters: Boolean
         get() = quarantineSearchQuery.isNotBlank() || selectedQuarantineReasonFilter != QuarantineReasonFilter.ALL
 
+    val hasActiveRuleFilters: Boolean
+        get() = ruleSearchQuery.isNotBlank() || effectiveFilterKind != null
+
     val effectiveSpamStats: SpamProtectionStats by lazy(LazyThreadSafetyMode.PUBLICATION) {
         spamStats ?: computeSpamProtectionStats(
             rules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty(),
@@ -363,6 +397,7 @@ class BlockingViewModel(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val quarantineSearchDebounceMillis: Long = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
     private val nowMillisProvider: () -> Long = System::currentTimeMillis,
+    private val ruleSearchDebounceMillis: Long = DEFAULT_RULE_SEARCH_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -376,6 +411,7 @@ class BlockingViewModel(
         computeDispatcher = Dispatchers.Default,
         quarantineSearchDebounceMillis = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
         nowMillisProvider = System::currentTimeMillis,
+        ruleSearchDebounceMillis = DEFAULT_RULE_SEARCH_DEBOUNCE_MILLIS,
     )
 
     private val _uiState = MutableStateFlow(BlockingUiState())
@@ -393,6 +429,9 @@ class BlockingViewModel(
     private var quarantineFilterJob: Job? = null
     private var quarantineFilterGeneration: Long = 0L
     private var quarantineDatasetGeneration: Long = 0L
+    private var ruleFilterJob: Job? = null
+    private var ruleFilterGeneration: Long = 0L
+    private var ruleDatasetGeneration: Long = 0L
     internal val currentQuarantineDatasetGeneration: Long
         get() = quarantineDatasetGeneration
     private var activePreviewSnapshot: DraftRulePreviewSnapshot? = null
@@ -1352,6 +1391,18 @@ class BlockingViewModel(
                     } else {
                         current.isQuarantineSelectionMode
                     },
+                selectedRuleIds =
+                    if (tab != BlockingTab.BLOCK_RULES) {
+                        emptySet()
+                    } else {
+                        current.selectedRuleIds
+                    },
+                isRuleSelectionMode =
+                    if (tab != BlockingTab.BLOCK_RULES) {
+                        false
+                    } else {
+                        current.isRuleSelectionMode
+                    },
             )
         }
     }
@@ -1439,7 +1490,8 @@ class BlockingViewModel(
                         }
                     }.collect { rules ->
                         allRules = rules
-                        publishFilteredRules()
+                        ruleDatasetGeneration++
+                        scheduleRuleFiltering(debounce = false)
                     }
             }
     }
@@ -2416,7 +2468,7 @@ class BlockingViewModel(
                 selectedRuleKindFilter = type?.let(BlockingRuleKind::fromBlockRuleType),
             )
         }
-        publishFilteredRules()
+        scheduleRuleFiltering(debounce = false)
     }
 
     fun selectRuleKindFilter(kind: BlockingRuleKind?) {
@@ -2426,7 +2478,264 @@ class BlockingViewModel(
                 selectedFilter = kind?.takeIf { !it.isExtended }?.legacyType,
             )
         }
-        publishFilteredRules()
+        scheduleRuleFiltering(debounce = false)
+    }
+
+    fun updateRuleSearchQuery(query: String) {
+        _uiState.update { it.copy(ruleSearchQuery = query) }
+        scheduleRuleFiltering(debounce = true)
+    }
+
+    fun clearRuleFilters() {
+        _uiState.update {
+            it.copy(
+                ruleSearchQuery = "",
+                selectedRuleKindFilter = null,
+                selectedFilter = null,
+            )
+        }
+        scheduleRuleFiltering(debounce = false)
+    }
+
+    fun enterRuleSelectionMode() {
+        _uiState.update { current ->
+            val hasVisibleRules =
+                (current.contentState as? BlockingContentState.Populated)
+                    ?.rules
+                    ?.isNotEmpty() == true
+            if (!hasVisibleRules) return@update current
+            current.copy(isRuleSelectionMode = true)
+        }
+    }
+
+    fun toggleRuleSelection(ruleId: String) {
+        _uiState.update { current ->
+            val visibleIds =
+                (current.contentState as? BlockingContentState.Populated)
+                    ?.rules
+                    ?.mapTo(HashSet()) { it.ruleId }
+                    .orEmpty()
+            if (ruleId !in visibleIds) return@update current
+            val nextSelection =
+                if (ruleId in current.selectedRuleIds) {
+                    current.selectedRuleIds - ruleId
+                } else {
+                    current.selectedRuleIds + ruleId
+                }
+            current.copy(
+                selectedRuleIds = nextSelection,
+                isRuleSelectionMode = current.isRuleSelectionMode || nextSelection.isNotEmpty(),
+            )
+        }
+    }
+
+    fun selectAllVisibleRules() {
+        _uiState.update { current ->
+            val visibleIds =
+                (current.contentState as? BlockingContentState.Populated)
+                    ?.rules
+                    ?.map { it.ruleId }
+                    ?.toSet()
+                    .orEmpty()
+            current.copy(
+                selectedRuleIds = visibleIds,
+                isRuleSelectionMode = current.isRuleSelectionMode || visibleIds.isNotEmpty(),
+            )
+        }
+    }
+
+    fun clearRuleSelection() {
+        _uiState.update {
+            it.copy(
+                selectedRuleIds = emptySet(),
+                isRuleSelectionMode = false,
+            )
+        }
+    }
+
+    fun pauseSelectedRules() {
+        setSelectedRulesEnabled(enabled = false)
+    }
+
+    fun resumeSelectedRules() {
+        setSelectedRulesEnabled(enabled = true)
+    }
+
+    private fun setSelectedRulesEnabled(enabled: Boolean) {
+        val current = _uiState.value
+        val visibleRules = (current.contentState as? BlockingContentState.Populated)?.rules.orEmpty()
+        val selectedIds = visibleRules.filter { it.ruleId in current.selectedRuleIds }.map { it.ruleId }
+        if (selectedIds.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.setRulesEnabled(
+                        ruleIds = selectedIds,
+                        enabled = enabled,
+                        nowEpochMillis = nowMillisProvider(),
+                    )
+                }
+            }.onSuccess { result ->
+                val count = result.updatedCount.takeIf { it > 0 } ?: selectedIds.size
+                val bannerText =
+                    if (enabled) {
+                        if (count == 1) "Resumed 1 block rule." else "Resumed $count block rules."
+                    } else {
+                        if (count == 1) "Paused 1 block rule." else "Paused $count block rules."
+                    }
+                val resId =
+                    if (enabled) {
+                        R.plurals.blocking_status_bulk_rules_resumed
+                    } else {
+                        R.plurals.blocking_status_bulk_rules_paused
+                    }
+                _uiState.update { state ->
+                    state.copy(
+                        selectedRuleIds = emptySet(),
+                        isRuleSelectionMode = false,
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = BlockingTextResource.Plural(resId = resId, quantity = count),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingSenderBlockUndo = null,
+                        pendingBulkDeleteRulesUndo = null,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update { state ->
+                    state.copy(
+                        statusBannerMessage = "Could not update selected block rules. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_bulk_toggle_rules),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = true,
+                        pendingSenderBlockUndo = null,
+                        pendingBulkDeleteRulesUndo = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun requestDeleteSelectedRules() {
+        val current = _uiState.value
+        val visibleRules = (current.contentState as? BlockingContentState.Populated)?.rules.orEmpty()
+        val selectedIds = visibleRules.filter { it.ruleId in current.selectedRuleIds }.map { it.ruleId }
+        if (selectedIds.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                activeOverlay = BlockingOverlayState.ConfirmBulkDeleteRules(ruleIds = selectedIds),
+            )
+        }
+    }
+
+    fun dismissBulkDeleteRulesConfirmation() {
+        _uiState.update { current ->
+            if (current.activeOverlay is BlockingOverlayState.ConfirmBulkDeleteRules) {
+                current.copy(activeOverlay = BlockingOverlayState.None)
+            } else {
+                current
+            }
+        }
+    }
+
+    fun confirmBulkDeleteRules() {
+        val overlay = _uiState.value.activeOverlay as? BlockingOverlayState.ConfirmBulkDeleteRules ?: return
+        val ruleIds = overlay.ruleIds.distinct()
+        _uiState.update { it.copy(activeOverlay = BlockingOverlayState.None) }
+        if (ruleIds.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.removeRules(ruleIds)
+                }
+            }.onSuccess { result ->
+                val count = result.deletedCount
+                if (count == 0) return@onSuccess
+                val bannerText = if (count == 1) "Removed 1 block rule." else "Removed $count block rules."
+                val bannerRes =
+                    BlockingTextResource.Plural(
+                        resId = R.plurals.blocking_status_bulk_rules_removed,
+                        quantity = count,
+                    )
+                _uiState.update { state ->
+                    state.copy(
+                        selectedRuleIds = emptySet(),
+                        isRuleSelectionMode = false,
+                        statusBannerMessage = bannerText,
+                        statusBannerRes = bannerRes,
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingSenderBlockUndo = null,
+                        pendingBulkDeleteRulesUndo =
+                            PendingBulkDeleteRulesUndo(
+                                deletedRules = result.deletedRules,
+                                bannerMessage = bannerText,
+                                bannerRes = bannerRes,
+                            ),
+                        isUndoingBulkDeleteRules = false,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update { state ->
+                    state.copy(
+                        statusBannerMessage = "Could not remove selected block rules. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_bulk_delete_rules),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = true,
+                        pendingSenderBlockUndo = null,
+                        pendingBulkDeleteRulesUndo = null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun undoLastBulkDeleteRules() {
+        val current = _uiState.value
+        val pending = current.activeBulkDeleteRulesUndo ?: return
+        if (current.isUndoingBulkDeleteRules) return
+        _uiState.update { it.copy(isUndoingBulkDeleteRules = true) }
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.restoreDeletedRules(
+                        rules = pending.deletedRules,
+                        nowEpochMillis = nowMillisProvider(),
+                    )
+                }
+            }.onSuccess { result ->
+                val count = result.restoredCount.takeIf { it > 0 } ?: pending.count
+                val bannerText = if (count == 1) "Restored 1 block rule." else "Restored $count block rules."
+                _uiState.update { state ->
+                    state.copy(
+                        statusBannerMessage = bannerText,
+                        statusBannerRes =
+                            BlockingTextResource.Plural(
+                                resId = R.plurals.blocking_status_bulk_rules_restored,
+                                quantity = count,
+                            ),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = false,
+                        pendingBulkDeleteRulesUndo = null,
+                        isUndoingBulkDeleteRules = false,
+                    )
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _uiState.update { state ->
+                    state.copy(
+                        statusBannerMessage = "Could not restore deleted block rules. Please try again.",
+                        statusBannerRes = BlockingTextResource.Plain(R.string.blocking_error_undo_bulk_delete_rules),
+                        statusBannerTransfer = null,
+                        statusBannerIsError = true,
+                        pendingBulkDeleteRulesUndo = null,
+                        isUndoingBulkDeleteRules = false,
+                    )
+                }
+            }
+        }
     }
 
     fun openAddRuleOverlay(
@@ -3098,6 +3407,8 @@ class BlockingViewModel(
                 statusBannerIsError = false,
                 pendingSenderBlockUndo = null,
                 isUndoingSenderBlock = false,
+                pendingBulkDeleteRulesUndo = null,
+                isUndoingBulkDeleteRules = false,
             )
         }
     }
@@ -3359,52 +3670,137 @@ class BlockingViewModel(
                 "Could not import blocklist. Your existing rules were not changed."
         }
 
-    private fun publishFilteredRules() {
-        val filter = _uiState.value.effectiveFilterKind
-        val filtered =
-            if (filter == null) {
-                allRules
-            } else {
-                allRules.filter { it.kind == filter }
+    private fun scheduleRuleFiltering(debounce: Boolean) {
+        ruleFilterJob?.cancel()
+        val filterGeneration = ++ruleFilterGeneration
+        val shouldDebounce = debounce && ruleSearchDebounceMillis > 0L
+        if (!shouldDebounce) {
+            val snapshot = _uiState.value
+            val expectedQuery = snapshot.ruleSearchQuery
+            val expectedFilterKind = snapshot.effectiveFilterKind
+            val filtered =
+                filterBlockRules(
+                    rules = allRules,
+                    query = expectedQuery,
+                    kindFilter = expectedFilterKind,
+                )
+            publishFilteredRules(
+                filtered = filtered,
+                expectedQuery = expectedQuery,
+                expectedFilterKind = expectedFilterKind,
+                sourceRules = allRules,
+            )
+            return
+        }
+        ruleFilterJob =
+            viewModelScope.launch {
+                delay(ruleSearchDebounceMillis)
+                val snapshot = _uiState.value
+                val expectedQuery = snapshot.ruleSearchQuery
+                val expectedFilterKind = snapshot.effectiveFilterKind
+                val expectedRules = allRules
+                val expectedDatasetGeneration = ruleDatasetGeneration
+                val filtered =
+                    withContext(computeDispatcher) {
+                        filterBlockRules(
+                            rules = expectedRules,
+                            query = expectedQuery,
+                            kindFilter = expectedFilterKind,
+                        )
+                    }
+                if (filterGeneration != ruleFilterGeneration ||
+                    expectedDatasetGeneration != ruleDatasetGeneration
+                ) {
+                    return@launch
+                }
+                publishFilteredRules(
+                    filtered = filtered,
+                    expectedQuery = expectedQuery,
+                    expectedFilterKind = expectedFilterKind,
+                    sourceRules = expectedRules,
+                )
             }
-        val nextContent =
-            when {
-                allRules.isEmpty() -> BlockingContentState.Empty
-                filtered.isEmpty() && filter != null -> BlockingContentState.FilteredEmpty(activeFilter = filter)
-                filtered.isEmpty() -> BlockingContentState.Empty
-                else -> BlockingContentState.Populated(filtered)
-            }
-        val nextStats = computeSpamProtectionStats(allRules, allQuarantinedMessages)
+    }
+
+    private fun publishFilteredRules(
+        filtered: List<BlockRuleItem>,
+        expectedQuery: String,
+        expectedFilterKind: BlockingRuleKind?,
+        sourceRules: List<BlockRuleItem>,
+    ) {
+        val nextContent = resolveBlockRulesContentState(sourceRules, filtered, expectedQuery, expectedFilterKind)
+        val nextStats = computeSpamProtectionStats(sourceRules, allQuarantinedMessages)
         val enabledSenderPatterns =
-            allRules
+            sourceRules
                 .asSequence()
                 .filter { it.isEnabled && it.kind == BlockingRuleKind.SENDER }
                 .map { BlockRuleMatcher.normalizePattern(BlockRuleType.SENDER, it.pattern) }
                 .filter { it.isNotBlank() }
                 .toSet()
+        val sourceRuleIds = sourceRules.mapTo(HashSet(sourceRules.size)) { it.ruleId }
         _uiState.update { current ->
-            val reconciledOverlay =
-                when (val overlay = current.activeOverlay) {
-                    is BlockingOverlayState.ConfirmDeleteRule ->
-                        if (allRules.any { it.ruleId == overlay.rule.ruleId }) {
-                            overlay
-                        } else {
-                            BlockingOverlayState.None
-                        }
-
-                    else -> overlay
-                }
+            if (current.ruleSearchQuery != expectedQuery ||
+                current.effectiveFilterKind != expectedFilterKind
+            ) {
+                return@update current
+            }
             current.copy(
                 contentState = nextContent,
-                activeOverlay = reconciledOverlay,
+                activeOverlay = reconcileOverlayAfterRulesUpdate(current.activeOverlay, sourceRuleIds),
                 spamStats = nextStats,
                 enabledBlockedSenderPatterns = enabledSenderPatterns,
+                selectedRuleIds = pruneSelectedRuleIds(current.selectedRuleIds, filtered),
+                isRuleSelectionMode = if (sourceRules.isEmpty()) false else current.isRuleSelectionMode,
             )
         }
+    }
+
+    private fun resolveBlockRulesContentState(
+        sourceRules: List<BlockRuleItem>,
+        filtered: List<BlockRuleItem>,
+        expectedQuery: String,
+        expectedFilterKind: BlockingRuleKind?,
+    ): BlockingContentState =
+        when {
+            sourceRules.isEmpty() -> BlockingContentState.Empty
+            filtered.isEmpty() && (expectedFilterKind != null || expectedQuery.isNotBlank()) ->
+                BlockingContentState.FilteredEmpty(
+                    activeFilter = expectedFilterKind,
+                    searchQuery = expectedQuery,
+                )
+
+            filtered.isEmpty() -> BlockingContentState.Empty
+            else -> BlockingContentState.Populated(filtered)
+        }
+
+    private fun reconcileOverlayAfterRulesUpdate(
+        overlay: BlockingOverlayState,
+        sourceRuleIds: Set<String>,
+    ): BlockingOverlayState =
+        when (overlay) {
+            is BlockingOverlayState.ConfirmDeleteRule ->
+                if (overlay.rule.ruleId in sourceRuleIds) overlay else BlockingOverlayState.None
+
+            is BlockingOverlayState.ConfirmBulkDeleteRules -> {
+                val remaining = overlay.ruleIds.filter { it in sourceRuleIds }
+                if (remaining.isEmpty()) BlockingOverlayState.None else overlay.copy(ruleIds = remaining)
+            }
+
+            else -> overlay
+        }
+
+    private fun pruneSelectedRuleIds(
+        selectedRuleIds: Set<String>,
+        visibleRules: List<BlockRuleItem>,
+    ): Set<String> {
+        if (selectedRuleIds.isEmpty()) return emptySet()
+        val visibleIds = visibleRules.mapTo(HashSet(visibleRules.size)) { it.ruleId }
+        return selectedRuleIds.filterTo(LinkedHashSet()) { it in visibleIds }
     }
 
     companion object {
         const val DEFAULT_PREVIEW_DEBOUNCE_MILLIS = 250L
         const val DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS = 200L
+        const val DEFAULT_RULE_SEARCH_DEBOUNCE_MILLIS = 200L
     }
 }
