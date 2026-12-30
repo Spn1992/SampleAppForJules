@@ -105,8 +105,6 @@ object PassbookCategoryVisualTestTags {
     fun groupRenameSaveButton(groupId: String): String = "passbook_category_group_rename_save_$groupId"
 
     fun groupDeleteButton(groupId: String): String = "passbook_category_group_delete_$groupId"
-
-    fun iconBadge(categoryKey: PassbookCategoryKey): String = "passbook_category_icon_badge_${categoryKey.rawKey}"
 }
 
 /**

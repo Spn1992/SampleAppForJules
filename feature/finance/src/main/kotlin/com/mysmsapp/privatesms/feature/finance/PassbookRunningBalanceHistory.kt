@@ -61,7 +61,6 @@ internal data class AccountBalanceCheckpoint(
 internal data class AccountBalanceHistorySummary(
     val accountId: String,
     val range: AccountBalanceHistoryRange,
-    val primaryBalanceKind: PostTransactionBalanceKind,
     val checkpoints: List<AccountBalanceCheckpoint>,
     val latestBalancePaise: Long?,
     val periodDeltaPaise: Long?,
@@ -87,12 +86,6 @@ internal object PassbookAccountBalanceHistoryCalculator {
         range: AccountBalanceHistoryRange,
         referenceTimeMillis: Long,
     ): AccountBalanceHistorySummary {
-        val defaultKind =
-            if (account.accountKind.isCreditCard) {
-                PostTransactionBalanceKind.AVAILABLE_CREDIT_LIMIT
-            } else {
-                PostTransactionBalanceKind.REPORTED_BALANCE
-            }
         val allAccountCandidates =
             transactions
                 .asSequence()
@@ -128,7 +121,6 @@ internal object PassbookAccountBalanceHistoryCalculator {
         return AccountBalanceHistorySummary(
             accountId = account.accountId,
             range = range,
-            primaryBalanceKind = latest?.balanceKind ?: defaultKind,
             checkpoints = checkpoints,
             latestBalancePaise = latest?.balancePaise,
             periodDeltaPaise = periodDelta,

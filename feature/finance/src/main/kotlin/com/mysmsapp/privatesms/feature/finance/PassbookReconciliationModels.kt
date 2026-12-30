@@ -78,7 +78,6 @@ data class AccountReconciliationCandidate(
 data class AccountReconciliationSummary(
     val account: FinancialAccountRef,
     val checkpoint: AccountReconciliationCheckpoint?,
-    val baseBalancePaise: Long,
     val clearedBalancePaise: Long,
     val clearedCount: Int,
     val unclearedCount: Int,
@@ -188,8 +187,8 @@ object PassbookReconciliationCalculator {
             }
         }
 
-        val (baseBalancePaise, clearedBalancePaise) =
-            computeBaseAndClearedBalance(
+        val clearedBalancePaise =
+            computeClearedBalance(
                 inputs =
                     ReconciliationBalanceInputs(
                         account = account,
@@ -205,7 +204,6 @@ object PassbookReconciliationCalculator {
         return AccountReconciliationSummary(
             account = account,
             checkpoint = checkpoint,
-            baseBalancePaise = baseBalancePaise,
             clearedBalancePaise = clearedBalancePaise,
             clearedCount = clearedCount,
             unclearedCount = unclearedCount,
@@ -222,19 +220,18 @@ object PassbookReconciliationCalculator {
         val cashWalletOpeningBalance: CashWalletOpeningBalance?,
     )
 
-    private fun computeBaseAndClearedBalance(
+    private fun computeClearedBalance(
         inputs: ReconciliationBalanceInputs,
         clearedUnlockedDeltaPaise: Long,
         clearedAndReconciledDeltaPaise: Long,
-    ): Pair<Long, Long> {
+    ): Long {
         val account = inputs.account
         val accountTransactions = inputs.accountTransactions
         val annotations = inputs.annotations
         val checkpoint = inputs.checkpoint
         val cashWalletOpeningBalance = inputs.cashWalletOpeningBalance
         if (checkpoint != null) {
-            val base = checkpoint.lastReconciledBalancePaise
-            return base to (base + clearedUnlockedDeltaPaise)
+            return checkpoint.lastReconciledBalancePaise + clearedUnlockedDeltaPaise
         }
         if (account.accountId == MANUAL_CASH_ACCOUNT_ID) {
             val opening = cashWalletOpeningBalance?.openingBalancePaise ?: 0L
@@ -255,7 +252,7 @@ object PassbookReconciliationCalculator {
                         0L
                     }
                 }
-            return opening to (opening + clearedSinceOpening)
+            return opening + clearedSinceOpening
         }
         val reported = account.reportedBalancePaise
         if (reported != null) {
@@ -269,9 +266,9 @@ object PassbookReconciliationCalculator {
                     }
                 }
             val inferredOpening = reported - smsDeltaUpToReport
-            return inferredOpening to (inferredOpening + clearedAndReconciledDeltaPaise)
+            return inferredOpening + clearedAndReconciledDeltaPaise
         }
-        return 0L to clearedAndReconciledDeltaPaise
+        return clearedAndReconciledDeltaPaise
     }
 
     fun computeDifferencePaise(
