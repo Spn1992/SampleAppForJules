@@ -1135,6 +1135,11 @@ class BackupOrchestrator
                                             ndjsonWriter = ndjsonWriter,
                                             scopeFilter = scopeFilter,
                                         )
+                                        CustomSmsParserRuleBackupEmitter.writeRecords(
+                                            dataSource = dataSource,
+                                            ndjsonWriter = ndjsonWriter,
+                                            scopeFilter = scopeFilter,
+                                        )
                                         for (smartReminder in passbookSmartReminders) {
                                             val enriched =
                                                 enrichSmartReminderRecord(
@@ -2108,6 +2113,23 @@ private object PassbookReceiptBackupEmitter {
                     attachment
                 }
             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookReceiptAttachment(enriched))
+        }
+    }
+}
+
+private object CustomSmsParserRuleBackupEmitter {
+    suspend fun writeRecords(
+        dataSource: StreamingBackupDataSource,
+        ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
+        scopeFilter: BackupScopeFilter,
+    ) {
+        if (scopeFilter.hasThreadFilter) return
+        dataSource.customSmsParserRules().collect { rule ->
+            currentCoroutineContext().ensureActive()
+            if (!matchesScopedStandaloneRecord(rule.updatedAtEpochMillis, scopeFilter)) {
+                return@collect
+            }
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.CustomSmsParserRule(rule))
         }
     }
 }

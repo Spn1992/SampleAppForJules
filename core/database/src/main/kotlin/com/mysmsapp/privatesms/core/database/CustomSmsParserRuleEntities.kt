@@ -16,7 +16,9 @@ import dagger.Lazy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.util.Collections
 import java.util.UUID
+import java.util.WeakHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -204,8 +206,14 @@ interface CustomSmsParserRuleDao {
     @Query("SELECT * FROM custom_sms_parser_rules WHERE rule_id = :ruleId LIMIT 1")
     suspend fun getById(ruleId: String): CustomSmsParserRuleEntity?
 
+    @Query("SELECT * FROM custom_sms_parser_rules WHERE rule_id IN (:ruleIds)")
+    suspend fun getByIds(ruleIds: List<String>): List<CustomSmsParserRuleEntity>
+
     @Upsert
     suspend fun upsert(entity: CustomSmsParserRuleEntity)
+
+    @Upsert
+    suspend fun upsertAll(entities: List<CustomSmsParserRuleEntity>)
 
     @Query(
         """
@@ -256,6 +264,7 @@ class CustomSmsParserRuleRepository {
         this.dao = dao
         this.ledgerEngine = ledgerEngine
         this.scopedInboxRepositoryProvider = { scopedInboxRepository.get() }
+        registerEngineForErasure(ledgerEngine)
     }
 
     constructor(
@@ -266,6 +275,7 @@ class CustomSmsParserRuleRepository {
         this.dao = dao
         this.ledgerEngine = ledgerEngine
         this.scopedInboxRepositoryProvider = scopedInboxRepository?.let { repo -> { repo } }
+        registerEngineForErasure(ledgerEngine)
     }
 
     fun observeAllRules(): Flow<List<CustomSmsParserRule>> =
@@ -337,6 +347,34 @@ class CustomSmsParserRuleRepository {
                 nowEpochMs = nowMillis,
                 preSyncedEnabledRules = enabledRules,
             )
+        }
+    }
+
+    companion object {
+        private val trackedEnginesLock = Any()
+        private val trackedEngines: MutableSet<PassbookLedgerEngine> =
+            Collections.newSetFromMap(WeakHashMap())
+
+        init {
+            DatabaseDataErasureNotifier.registerListener {
+                clearTrackedEnginesForErasure()
+            }
+        }
+
+        private fun registerEngineForErasure(engine: PassbookLedgerEngine) {
+            synchronized(trackedEnginesLock) {
+                trackedEngines.add(engine)
+            }
+        }
+
+        private fun clearTrackedEnginesForErasure() {
+            val snapshot =
+                synchronized(trackedEnginesLock) {
+                    trackedEngines.toList()
+                }
+            for (engine in snapshot) {
+                runCatching { engine.clearAllForErasure() }
+            }
         }
     }
 }

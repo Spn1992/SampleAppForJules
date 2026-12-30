@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CustomSmsParserRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MAX_LEGACY_PSMSBAK1_ARCHIVE_BYTES
 import com.mysmsapp.privatesms.feature.backup.MmsAddressRole
@@ -93,6 +94,7 @@ import com.mysmsapp.privatesms.feature.backup.readBytesBounded
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -734,6 +736,10 @@ interface SmsRestoreStore {
         resolveSmsProviderId: (String) -> Long? = { null },
     ): Int = 0
 
+    suspend fun restoreCustomSmsParserRulesBatch(rules: List<CustomSmsParserRuleBackupRecord>): Int = 0
+
+    suspend fun rebuildPassbookForRestoredCustomRules(): Unit = Unit
+
     suspend fun restorePassbookSmartRemindersBatch(
         reminders: List<PassbookSmartReminderBackupRecord>,
         resolveSmsProviderId: (String) -> Long? = { null },
@@ -1182,61 +1188,86 @@ class BackupRestoreManager(
         val scan = preparedRestore.scanResult
         val streamingMms = store.supportsStreamingMmsPersistence()
         val targetSimSnapshot = loadTargetSimSubscriptionsSnapshot()
-        return preparedRestore.executePass2Suspend(transactionRunner = store.asTransactionRunner()) { verifiedStream, metadata ->
-            val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
-            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSimSnapshot.activeSims)
-            BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
-                processStreamingRecord(
-                    record,
-                    acc,
-                    conflictPolicy,
-                    blobSource,
-                    session,
-                    scan.blobTable,
-                    streamingMms,
-                    contentSelection,
-                )
-            }
-            val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
-            if (contentSelection.includeSms) {
-                flushStreamingMessagesAndVault(
-                    store = store,
+        val completed =
+            preparedRestore.executePass2Suspend(transactionRunner = store.asTransactionRunner()) { verifiedStream, metadata ->
+                val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
+                val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSimSnapshot.activeSims)
+                BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
+                    processStreamingRecord(
+                        record,
+                        acc,
+                        conflictPolicy,
+                        blobSource,
+                        session,
+                        scan.blobTable,
+                        streamingMms,
+                        contentSelection,
+                    )
+                }
+                val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
+                if (contentSelection.includeSms) {
+                    val filterTombstones = contentSelection.hasMessageFilter || !contentSelection.includeProtectedVault
+                    flushStreamingMessagesAndVault(
+                        store = store,
+                        acc = acc,
+                        session = session,
+                        conflictPolicy = conflictPolicy,
+                        blobTable = scan.blobTable,
+                        blobSource = effectiveMmsBlobSource,
+                        streamingMms = streamingMms,
+                        filterTombstonesToIncludedMetaIds = filterTombstones,
+                        flushPendingMms = { flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms) },
+                    )
+                }
+                finalizeStreamingPass2(
                     acc = acc,
+                    scan = scan,
                     session = session,
+                    contentSelection = contentSelection,
                     conflictPolicy = conflictPolicy,
-                    blobTable = scan.blobTable,
-                    blobSource = effectiveMmsBlobSource,
-                    streamingMms = streamingMms,
-                    filterTombstonesToIncludedMetaIds =
-                        contentSelection.hasMessageFilter || !contentSelection.includeProtectedVault,
-                    flushPendingMms = { flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms) },
+                    effectiveMmsBlobSource = effectiveMmsBlobSource,
+                    targetSimSnapshot = targetSimSnapshot,
+                    plaintextSha256Hex = metadata.plaintextSha256Hex,
                 )
             }
+        if (completed.organizationCounts.customSmsParserRulesRestored > 0) runPostRestoreCustomRuleBackfill(store, logger)
+        return completed
+    }
 
-            val auxCounts =
-                mergeAuxiliaryRecords(
-                    store = store,
-                    incomingRules = if (contentSelection.includeRules) acc.incomingRules else emptyList(),
-                    incomingScopedRules = if (contentSelection.includeRules) acc.incomingScopedRules else emptyList(),
-                    incomingReminders = if (contentSelection.includeReminders) acc.incomingReminders else emptyList(),
-                    incomingFinance = if (contentSelection.includeFinance) acc.incomingFinance else emptyList(),
-                    resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
-                )
-            val orgCounts =
-                flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy, scan.blobTable, effectiveMmsBlobSource)
-            val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
-            logStreamingRestoreCompleted(logger, acc, orgCounts, scan.schemaVersion, simRemappingReport)
-            buildStreamingRestoreOutcome(
-                acc,
-                auxCounts.rulesAdded,
-                auxCounts.remindersAdded,
-                auxCounts.financeAdded,
-                orgCounts,
-                scan,
-                metadata.plaintextSha256Hex,
-                simRemappingReport,
+    @Suppress("LongParameterList")
+    private suspend fun finalizeStreamingPass2(
+        acc: StreamingApplyAccumulator,
+        scan: StreamingScanResult,
+        session: SmsRestoreSession,
+        contentSelection: RestoreContentSelection,
+        conflictPolicy: ConflictResolutionPolicy,
+        effectiveMmsBlobSource: SidecarBlobSource?,
+        targetSimSnapshot: BackupSimSubscriptionsSnapshot,
+        plaintextSha256Hex: String,
+    ): RestoreOutcome.Completed {
+        val auxCounts =
+            mergeAuxiliaryRecords(
+                store = store,
+                incomingRules = if (contentSelection.includeRules) acc.incomingRules else emptyList(),
+                incomingScopedRules = if (contentSelection.includeRules) acc.incomingScopedRules else emptyList(),
+                incomingReminders = if (contentSelection.includeReminders) acc.incomingReminders else emptyList(),
+                incomingFinance = if (contentSelection.includeFinance) acc.incomingFinance else emptyList(),
+                resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
             )
-        }
+        val orgCounts =
+            flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy, scan.blobTable, effectiveMmsBlobSource)
+        val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
+        logStreamingRestoreCompleted(logger, acc, orgCounts, scan.schemaVersion, simRemappingReport)
+        return buildStreamingRestoreOutcome(
+            acc,
+            auxCounts.rulesAdded,
+            auxCounts.remindersAdded,
+            auxCounts.financeAdded,
+            orgCounts,
+            scan,
+            plaintextSha256Hex,
+            simRemappingReport,
+        )
     }
 
     /**
@@ -1606,6 +1637,8 @@ private fun logStreamingRestoreCompleted(
                     orgCounts.passbookCsvImportedTransactionsRestored.toString(),
                 "passbookReceiptAttachmentsRestored" to
                     orgCounts.passbookReceiptAttachmentsRestored.toString(),
+                "customSmsParserRulesRestored" to
+                    orgCounts.customSmsParserRulesRestored.toString(),
                 "passbookSmartRemindersRestored" to orgCounts.passbookSmartRemindersRestored.toString(),
                 "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
                 "simRemappingState" to simRemappingReport.state.name,
@@ -2282,6 +2315,8 @@ private fun bufferPassbookGoalOrIouRecord(
             acc.passbookCsvImportedTransactionBuffer.add(record.record)
         is NdjsonArchiveRecord.PassbookReceiptAttachment ->
             acc.passbookReceiptAttachmentBuffer.add(record.record)
+        is NdjsonArchiveRecord.CustomSmsParserRule ->
+            acc.customSmsParserRuleBuffer.add(record.record)
         else -> false
     }
 
@@ -2310,6 +2345,7 @@ private fun NdjsonArchiveRecord.isExtendedPassbookRecord(): Boolean =
         this is NdjsonArchiveRecord.PassbookCsvImportBatch ||
         this is NdjsonArchiveRecord.PassbookCsvImportedTransaction ||
         this is NdjsonArchiveRecord.PassbookReceiptAttachment ||
+        this is NdjsonArchiveRecord.CustomSmsParserRule ||
         this is NdjsonArchiveRecord.PassbookSmartReminder
 
 private class StreamingPass1Counter(
@@ -2596,6 +2632,7 @@ private class StreamingApplyAccumulator(
     val passbookCsvImportBatchBuffer = ArrayList<PassbookCsvImportBatchBackupRecord>()
     val passbookCsvImportedTransactionBuffer = ArrayList<PassbookCsvImportedTransactionBackupRecord>()
     val passbookReceiptAttachmentBuffer = ArrayList<PassbookReceiptAttachmentBackupRecord>()
+    val customSmsParserRuleBuffer = ArrayList<CustomSmsParserRuleBackupRecord>()
     val passbookSmartReminderBuffer = ArrayList<PassbookSmartReminderBackupRecord>()
 
     var blockRulesRestored = 0
@@ -2631,6 +2668,7 @@ private class StreamingApplyAccumulator(
     var passbookCsvImportBatchesRestored = 0
     var passbookCsvImportedTransactionsRestored = 0
     var passbookReceiptAttachmentsRestored = 0
+    var customSmsParserRulesRestored = 0
     var passbookSmartRemindersRestored = 0
     var savedOfferBookmarksRestored = 0
 
@@ -2771,6 +2809,7 @@ private suspend fun flushOrganizationRecords(
         passbookCsvImportBatchesRestored = acc.passbookCsvImportBatchesRestored,
         passbookCsvImportedTransactionsRestored = acc.passbookCsvImportedTransactionsRestored,
         passbookReceiptAttachmentsRestored = acc.passbookReceiptAttachmentsRestored,
+        customSmsParserRulesRestored = acc.customSmsParserRulesRestored,
         passbookSmartRemindersRestored = acc.passbookSmartRemindersRestored,
     )
 }
@@ -3089,6 +3128,7 @@ private suspend fun flushPassbookOverrideBuffers(
     flushPassbookNetWorthBuffers(store, acc)
     flushPassbookCsvImportBuffers(store, acc)
     flushPassbookReceiptAttachmentBuffers(store, acc, session)
+    flushCustomSmsParserRuleBuffers(store, acc)
     acc.passbookSmartRemindersRestored +=
         flushChunkedOrgBuffer(acc.passbookSmartReminderBuffer) { chunk ->
             store.restorePassbookSmartRemindersBatch(chunk, session::resolveSmsProviderIdByFingerprint)
@@ -3101,6 +3141,16 @@ private suspend fun flushPassbookOverrideBuffers(
     acc.savedOfferBookmarksRestored +=
         flushChunkedOrgBuffer(acc.savedOfferBookmarkBuffer) { chunk ->
             store.restoreSavedOfferBookmarksBatch(chunk, session::resolveSmsProviderIdByFingerprint)
+        }
+}
+
+private suspend fun flushCustomSmsParserRuleBuffers(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+) {
+    acc.customSmsParserRulesRestored +=
+        flushChunkedOrgBuffer(acc.customSmsParserRuleBuffer) { chunk ->
+            store.restoreCustomSmsParserRulesBatch(chunk)
         }
 }
 
@@ -3181,6 +3231,23 @@ private suspend fun flushPassbookCsvImportBuffers(
         flushChunkedOrgBuffer(acc.passbookCsvImportedTransactionBuffer) { chunk ->
             store.restorePassbookCsvImportedTransactionsBatch(chunk)
         }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun runPostRestoreCustomRuleBackfill(
+    store: SmsRestoreStore,
+    logger: PrivacySafeLogger,
+) {
+    try {
+        store.rebuildPassbookForRestoredCustomRules()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        logger.warn(
+            event = "post_restore_custom_sms_rule_backfill_failed",
+            attributes = mapOf("errorType" to (t::class.simpleName ?: "Throwable")),
+        )
+    }
 }
 
 private suspend fun flushPassbookReceiptAttachmentBuffers(

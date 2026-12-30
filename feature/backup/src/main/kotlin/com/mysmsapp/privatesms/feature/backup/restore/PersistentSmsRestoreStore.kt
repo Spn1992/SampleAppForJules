@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
@@ -53,6 +54,7 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
@@ -71,6 +73,8 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
+import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
 import com.mysmsapp.privatesms.core.model.DeliveryStage
 import com.mysmsapp.privatesms.core.model.DeliveryTitleNormalizer
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
@@ -124,6 +128,7 @@ import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CustomSmsParserRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
@@ -199,6 +204,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
     private val passbookDaoProvider: () -> PassbookDao
     private val receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto
+    private val scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>?
     private val cachedReceiptVaultCrypto: PassbookReceiptVaultCrypto by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         receiptVaultCryptoProvider()
     }
@@ -214,6 +220,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         dispatcherProvider: DispatcherProvider,
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
+        scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>,
     ) : this(
         context = context,
         databaseProvider = databaseProvider,
@@ -224,6 +231,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         providerGateway = providerGateway,
         attachmentCrypto = attachmentCrypto,
         externalPreferencesContributors = emptySet(),
+        scopedInboxRepositoryProvider = scopedInboxRepositoryProvider,
     )
 
     @Suppress("LongParameterList")
@@ -244,6 +252,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         receiptVaultCryptoProvider: () -> PassbookReceiptVaultCrypto = {
             PassbookReceiptVaultCrypto(context)
         },
+        scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>? = null,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -256,6 +265,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.externalPreferencesContributors = externalPreferencesContributors
         this.passbookDaoProvider = passbookDaoProvider
         this.receiptVaultCryptoProvider = receiptVaultCryptoProvider
+        this.scopedInboxRepositoryProvider = scopedInboxRepositoryProvider
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -3938,6 +3948,77 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restored
         }
+    }
+
+    override suspend fun restoreCustomSmsParserRulesBatch(rules: List<CustomSmsParserRuleBackupRecord>): Int {
+        if (rules.isEmpty()) return 0
+        return withRestoreIoContext {
+            val nonBlankIdRules = rules.filter { it.ruleId.trim().isNotEmpty() }
+            if (nonBlankIdRules.isEmpty()) return@withRestoreIoContext 0
+            val dao = databaseProvider.get().customSmsParserRuleDao()
+            val existingById =
+                nonBlankIdRules
+                    .map { it.ruleId.trim() }
+                    .distinct()
+                    .chunked(DB_BATCH_CHUNK_SIZE)
+                    .flatMap { idChunk -> dao.getByIds(idChunk) }
+                    .associateByTo(mutableMapOf()) { it.ruleId }
+            val pendingById = LinkedHashMap<String, CustomSmsParserRuleEntity>()
+            var restored = 0
+            for (record in nonBlankIdRules) {
+                val entity = toSanitizedCustomSmsParserRuleEntity(record, existingById) ?: continue
+                existingById[entity.ruleId] = entity
+                pendingById[entity.ruleId] = entity
+                restored++
+            }
+            for (chunk in pendingById.values.toList().chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
+            restored
+        }
+    }
+
+    override suspend fun rebuildPassbookForRestoredCustomRules() {
+        val repository = scopedInboxRepositoryProvider?.get() ?: return
+        withRestoreIoContext {
+            repository.rebuildPassbookForCustomRules(nowEpochMs = clockMillis())
+        }
+    }
+
+    private fun toSanitizedCustomSmsParserRuleEntity(
+        record: CustomSmsParserRuleBackupRecord,
+        existingById: Map<String, CustomSmsParserRuleEntity>,
+    ): CustomSmsParserRuleEntity? {
+        val ruleId = record.ruleId.trim()
+        if (ruleId.isEmpty()) return null
+        val matchMode =
+            CustomSmsSenderMatchMode.entries.firstOrNull { it.name == record.senderMatchMode.trim() }
+                ?: return null
+        val accountKind =
+            record.accountKind
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?.let { candidate -> AccountKind.entries.firstOrNull { it.name == candidate } }
+        val createdAt = record.createdAtEpochMillis.coerceAtLeast(0L)
+        val updatedAt = record.updatedAtEpochMillis.coerceAtLeast(0L)
+        val existing = existingById[ruleId]
+        if (existing != null && existing.updatedAtEpochMillis > updatedAt) return null
+        val sanitized =
+            CustomSmsParserRule(
+                ruleId = ruleId,
+                senderPattern = record.senderPattern,
+                senderMatchMode = matchMode,
+                debitKeywords = record.debitKeywords,
+                creditKeywords = record.creditKeywords,
+                customCurrencyTokens = record.customCurrencyTokens,
+                amountTokenIndex = record.amountTokenIndex,
+                accountKind = accountKind,
+                enabled = record.enabled,
+                createdAtEpochMillis = createdAt,
+                updatedAtEpochMillis = updatedAt,
+            ).sanitized()
+        if (sanitized.validate() != null) return null
+        return CustomSmsParserRuleEntity.fromDomain(sanitized)
     }
 
     override suspend fun restorePassbookReceiptAttachmentsBatch(

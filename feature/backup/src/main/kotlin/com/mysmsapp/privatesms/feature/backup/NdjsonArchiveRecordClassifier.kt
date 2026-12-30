@@ -71,6 +71,7 @@ object NdjsonArchiveRecordClassifier {
             is NdjsonArchiveRecord.PassbookCsvImportBatch,
             is NdjsonArchiveRecord.PassbookCsvImportedTransaction,
             is NdjsonArchiveRecord.PassbookReceiptAttachment,
+            is NdjsonArchiveRecord.CustomSmsParserRule,
             is NdjsonArchiveRecord.PassbookSmartReminder,
             -> RestoreDatasetBucket.FINANCE
 

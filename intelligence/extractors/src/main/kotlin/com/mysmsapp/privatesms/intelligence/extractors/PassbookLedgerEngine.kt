@@ -104,6 +104,13 @@ open class PassbookLedgerEngine(
         }
     }
 
+    open fun clearAllForErasure() {
+        synchronized(customRulesLock) {
+            compiledCustomRules = CompiledCustomSmsRuleIndex.EMPTY
+        }
+        clearExtractionCache()
+    }
+
     private data class ParsedSenderHeaders(
         val traiHeaderInfo: TraiHeaderInfo,
         val senderHeader: TraiSenderHeader,

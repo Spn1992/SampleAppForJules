@@ -819,6 +819,7 @@ internal object PassbookBackupWatermarkHasher {
         } else {
             digest.hashSerializedFlow("passbookReceiptAttachments", dataSource.passbookReceiptAttachments(), json)
         }
+        digest.hashSerializedFlow("customSmsParserRules", dataSource.customSmsParserRules(), json)
         digest.hashSerializedFlow("passbookSmartReminders", dataSource.passbookSmartReminders(), json)
     }
 

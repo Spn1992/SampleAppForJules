@@ -194,8 +194,8 @@ class WaveN671ArchivePreviewClassifierTest {
                     assertEquals(6, restorePreview.rulesCount)
                     // 1 reminder type: Reminder
                     assertEquals(1, restorePreview.remindersCount)
-                    // 22 finance types (Finance + 21 Passbook*) + 2 Passbook header keys
-                    assertEquals(24, restorePreview.financeCount)
+                    // 23 finance types (Finance + 21 Passbook* + CustomSmsParserRule) + 2 Passbook header keys
+                    assertEquals(25, restorePreview.financeCount)
                     // 3 thread preference types + 2 allowlisted non-Passbook header keys
                     assertEquals(5, restorePreview.settingsCount)
 
@@ -624,6 +624,17 @@ private fun allSubtypeFixturesWithExpectedBuckets(
                 createdAtEpochMillis = 1_000L,
                 updatedAtEpochMillis = 1_000L,
                 payloadBase64 = "AQIDBA==",
+            ),
+        ) to RestoreDatasetBucket.FINANCE,
+        NdjsonArchiveRecord.CustomSmsParserRule(
+            CustomSmsParserRuleBackupRecord(
+                ruleId = "custom-rule-1",
+                senderPattern = "COOPBK",
+                senderMatchMode = "PRINCIPAL_CODE",
+                debitKeywords = listOf("withdrawn"),
+                creditKeywords = listOf("deposited"),
+                createdAtEpochMillis = 1_000L,
+                updatedAtEpochMillis = 1_000L,
             ),
         ) to RestoreDatasetBucket.FINANCE,
         NdjsonArchiveRecord.PassbookSmartReminder(
