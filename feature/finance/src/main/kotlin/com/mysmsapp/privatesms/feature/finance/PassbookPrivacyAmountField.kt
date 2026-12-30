@@ -40,11 +40,13 @@ internal class PassbookPrivacyAmountState(
     private val hideBalances: Boolean,
     private val allowZero: Boolean = false,
     currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    initialTextOverride: String? = null,
 ) {
     val currencyCode: String = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
     val isZeroDecimalCurrency: Boolean = InrCurrencyFormatter.isZeroDecimalCurrency(this.currencyCode)
     private val formattedSavedValue: String? = savedPaise?.let(::formatPaise)
-    private val initialText: String = if (hideBalances && savedPaise != null) "" else formattedSavedValue.orEmpty()
+    private val initialText: String =
+        initialTextOverride ?: if (hideBalances && savedPaise != null) "" else formattedSavedValue.orEmpty()
 
     var pendingMaskedPaise: Long? by mutableStateOf(null)
         private set
@@ -188,6 +190,7 @@ internal class PassbookPrivacyAmountState(
         }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun rememberPassbookPrivacyAmountState(
     savedPaise: Long?,
@@ -195,6 +198,7 @@ internal fun rememberPassbookPrivacyAmountState(
     vararg resetKeys: Any?,
     allowZero: Boolean = false,
     currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    initialTextOverride: String? = null,
 ): PassbookPrivacyAmountState {
     val normalizedCurrencyCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
     return remember(savedPaise, hideBalances, allowZero, normalizedCurrencyCode, *resetKeys) {
@@ -203,6 +207,7 @@ internal fun rememberPassbookPrivacyAmountState(
             hideBalances = hideBalances,
             allowZero = allowZero,
             currencyCode = normalizedCurrencyCode,
+            initialTextOverride = initialTextOverride,
         )
     }
 }

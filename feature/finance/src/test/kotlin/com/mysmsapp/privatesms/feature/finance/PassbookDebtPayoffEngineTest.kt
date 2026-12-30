@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -395,5 +396,46 @@ class PassbookDebtPayoffEngineTest {
         assertEquals(100_000L, usdResult.totalPrincipalPaise)
         assertEquals(listOf("usd-1"), usdResult.accountSchedules.map { it.accountId })
         assertEquals(listOf("USD"), usdResult.accountSchedules.map { it.currencyCode })
+    }
+
+    @Test
+    fun `negative amortization leaves hitMaxMonthsCap false while 600-month cap leaves hasNegativeAmortization false`() {
+        val negativeAmortDebt =
+            liability(
+                id = "neg-only",
+                name = "High APR Loan",
+                balancePaise = 10_000_000L, // Rs 1,00,000
+                aprBps = 3_600, // 36% APR -> Rs 3,000/month interest
+                minPaymentPaise = 100_000L, // Rs 1,000/month (< interest)
+            )
+        val negResult =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(negativeAmortDebt),
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+            )
+        assertTrue(negResult.avalanche.hasNegativeAmortization)
+        assertFalse(negResult.avalanche.hitMaxMonthsCap)
+        assertNull(negResult.avalanche.monthsToDebtFree)
+        assertTrue("neg-only" in negResult.avalanche.negativeAmortizationAccountIds)
+
+        val slowAmortDebt =
+            liability(
+                id = "cap-only",
+                name = "Slow Payoff Loan",
+                balancePaise = 100_000_000L, // Rs 10,00,000
+                aprBps = 0,
+                minPaymentPaise = 100_000L, // Rs 1,000/month -> 1,000 months
+            )
+        val capResult =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = listOf(slowAmortDebt),
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+            )
+        assertFalse(capResult.avalanche.hasNegativeAmortization)
+        assertTrue(capResult.avalanche.hitMaxMonthsCap)
+        assertNull(capResult.avalanche.monthsToDebtFree)
+        assertTrue(capResult.avalanche.negativeAmortizationAccountIds.isEmpty())
     }
 }

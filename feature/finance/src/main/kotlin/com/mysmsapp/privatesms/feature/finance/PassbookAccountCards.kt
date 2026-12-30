@@ -1225,6 +1225,7 @@ internal fun PassbookManageAccountsSheet(
     onSetManualAccountHidden: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteManualAccount: (String) -> Unit = {},
     initialAddManualAccount: Boolean = false,
+    initialManualAccountSide: PassbookManualAccountSide = PassbookManualAccountSide.ASSET,
     initialEditManualAccountId: String? = null,
     onCreateManualAccountWithTerms: (
         (
@@ -1301,7 +1302,9 @@ internal fun PassbookManageAccountsSheet(
                 manualAccounts.firstOrNull { it.accountId == targetId }
             }
         }
-    var manualAccountDraft by remember(initialEditingManualAccount?.accountId) {
+    val initialManualAccountCategory =
+        PassbookManualAccountCategory.defaultFor(initialManualAccountSide)
+    var manualAccountDraft by remember(initialEditingManualAccount?.accountId, initialManualAccountSide) {
         mutableStateOf(
             initialEditingManualAccount?.let { account ->
                 ManualAccountEditorDraft(
@@ -1314,10 +1317,13 @@ internal fun PassbookManageAccountsSheet(
                     aprInput = account.aprBps?.let(::formatAprPercentFromBps).orEmpty(),
                     savedMinMonthlyPaymentPaise = account.minimumMonthlyPaymentPaise,
                 )
-            } ?: ManualAccountEditorDraft(),
+            } ?: ManualAccountEditorDraft(
+                side = initialManualAccountSide,
+                category = initialManualAccountCategory,
+            ),
         )
     }
-    var manualAccountBaseline by remember(initialEditingManualAccount?.accountId) {
+    var manualAccountBaseline by remember(initialEditingManualAccount?.accountId, initialManualAccountSide) {
         mutableStateOf(
             initialEditingManualAccount?.let { account ->
                 ManualAccountEditorBaseline(
@@ -1327,7 +1333,10 @@ internal fun PassbookManageAccountsSheet(
                     note = account.note.orEmpty(),
                     aprInput = account.aprBps?.let(::formatAprPercentFromBps).orEmpty(),
                 )
-            } ?: ManualAccountEditorBaseline(),
+            } ?: ManualAccountEditorBaseline(
+                side = initialManualAccountSide,
+                category = initialManualAccountCategory,
+            ),
         )
     }
     var pendingDeleteManualAccount by remember { mutableStateOf<PassbookManualAccount?>(null) }

@@ -844,8 +844,11 @@ fun PassbookScreen(
     var showManageAccountsSheet by remember { mutableStateOf(false) }
     var openManageAccountsInCashEditMode by remember { mutableStateOf(false) }
     var openManageAccountsInManualAddMode by remember { mutableStateOf(false) }
+    var openManageAccountsInitialSide by remember { mutableStateOf(PassbookManualAccountSide.ASSET) }
     var openManageAccountsEditManualAccountId by remember { mutableStateOf<String?>(null) }
     var showDebtPayoffPlannerSheet by remember { mutableStateOf(false) }
+    var debtPlannerDraftState by remember { mutableStateOf(PassbookDebtPlannerDraftState()) }
+    var returnToDebtPlannerOnManageAccountsDismiss by remember { mutableStateOf(false) }
     var showOfflineFxRatesSheet by remember { mutableStateOf(false) }
     var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
     var showMerchantRulesSheet by remember { mutableStateOf(false) }
@@ -2086,12 +2089,16 @@ fun PassbookScreen(
                                                     onOpenManageAccounts = {
                                                         openManageAccountsInCashEditMode = false
                                                         openManageAccountsInManualAddMode = false
+                                                        openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
+                                                        returnToDebtPlannerOnManageAccountsDismiss = false
                                                         showManageAccountsSheet = true
                                                     },
                                                     onOpenCashOpeningBalanceSetup = {
                                                         if (!state.isFinanceLocked) {
                                                             openManageAccountsInCashEditMode = true
                                                             openManageAccountsInManualAddMode = false
+                                                            openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
+                                                            returnToDebtPlannerOnManageAccountsDismiss = false
                                                             showManageAccountsSheet = true
                                                         }
                                                     },
@@ -2540,7 +2547,9 @@ fun PassbookScreen(
                                                     if (!state.isFinanceLocked) {
                                                         openManageAccountsInCashEditMode = false
                                                         openManageAccountsInManualAddMode = true
+                                                        openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                                                         openManageAccountsEditManualAccountId = null
+                                                        returnToDebtPlannerOnManageAccountsDismiss = false
                                                         showManageAccountsSheet = true
                                                     }
                                                 },
@@ -2715,6 +2724,8 @@ fun PassbookScreen(
                 editingSavingsGoal = editingSavingsGoal,
                 contributingGoalId = contributingGoalId,
                 showDebtPayoffPlannerSheet = showDebtPayoffPlannerSheet,
+                debtPlannerDraftState = debtPlannerDraftState,
+                onDebtPlannerDraftStateChange = { debtPlannerDraftState = it },
                 onDismissSavingsGoalEditor = {
                     showSavingsGoalEditor = false
                     editingSavingsGoal = null
@@ -2735,14 +2746,18 @@ fun PassbookScreen(
                     showDebtPayoffPlannerSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = true
+                    openManageAccountsInitialSide = PassbookManualAccountSide.LIABILITY
                     openManageAccountsEditManualAccountId = null
+                    returnToDebtPlannerOnManageAccountsDismiss = true
                     showManageAccountsSheet = true
                 },
                 onEditLiabilityClick = { account ->
                     showDebtPayoffPlannerSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
+                    openManageAccountsInitialSide = PassbookManualAccountSide.LIABILITY
                     openManageAccountsEditManualAccountId = account.accountId
+                    returnToDebtPlannerOnManageAccountsDismiss = true
                     showManageAccountsSheet = true
                 },
             )
@@ -2954,6 +2969,7 @@ fun PassbookScreen(
                 showManageAccountsSheet = showManageAccountsSheet,
                 openInCashEditMode = openManageAccountsInCashEditMode,
                 openInManualAddMode = openManageAccountsInManualAddMode,
+                initialManualAccountSide = openManageAccountsInitialSide,
                 editManualAccountId = openManageAccountsEditManualAccountId,
                 showOfflineFxRatesSheet = showOfflineFxRatesSheet,
                 offlineFxInitialCurrencyCode = offlineFxInitialCurrencyCode,
@@ -2961,13 +2977,20 @@ fun PassbookScreen(
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
+                    openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                     openManageAccountsEditManualAccountId = null
+                    if (returnToDebtPlannerOnManageAccountsDismiss) {
+                        returnToDebtPlannerOnManageAccountsDismiss = false
+                        showDebtPayoffPlannerSheet = true
+                    }
                 },
                 onOpenOfflineFxRates = {
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
+                    openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                     openManageAccountsEditManualAccountId = null
+                    returnToDebtPlannerOnManageAccountsDismiss = false
                     offlineFxInitialCurrencyCode = null
                     showOfflineFxRatesSheet = true
                 },
@@ -8353,6 +8376,8 @@ private fun PassbookGoalAndDebtModalsHost(
     editingSavingsGoal: PassbookSavingsGoal?,
     contributingGoalId: String?,
     showDebtPayoffPlannerSheet: Boolean,
+    debtPlannerDraftState: PassbookDebtPlannerDraftState,
+    onDebtPlannerDraftStateChange: (PassbookDebtPlannerDraftState) -> Unit,
     onDismissSavingsGoalEditor: () -> Unit,
     onDismissContributionSheet: () -> Unit,
     onDismissDebtPayoffPlannerSheet: () -> Unit,
@@ -8448,6 +8473,8 @@ private fun PassbookGoalAndDebtModalsHost(
             onDismiss = onDismissDebtPayoffPlannerSheet,
             onAddLiabilityClick = onAddLiabilityClick,
             onEditLiabilityClick = onEditLiabilityClick,
+            draftState = debtPlannerDraftState,
+            onDraftStateChange = onDebtPlannerDraftStateChange,
         )
     }
 }
@@ -8564,6 +8591,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     showManageAccountsSheet: Boolean,
     openInCashEditMode: Boolean,
     openInManualAddMode: Boolean,
+    initialManualAccountSide: PassbookManualAccountSide,
     editManualAccountId: String?,
     showOfflineFxRatesSheet: Boolean,
     offlineFxInitialCurrencyCode: String?,
@@ -8634,6 +8662,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
             onSetManualAccountHidden = onSetManualAccountHidden,
             onDeleteManualAccount = onDeleteManualAccount,
             initialAddManualAccount = openInManualAddMode,
+            initialManualAccountSide = initialManualAccountSide,
             initialEditManualAccountId = editManualAccountId,
             onCreateManualAccountWithTerms = { name, side, category, balancePaise, note, aprBps, minPaymentPaise ->
                 saveManualAccountWithOptionalTerms(

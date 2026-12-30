@@ -59,6 +59,7 @@ object PassbookDebtPayoffPlannerTestTags {
     const val STRATEGY_SNOWBALL = "passbook_debt_planner_strategy_snowball"
     const val STRATEGY_AVALANCHE = "passbook_debt_planner_strategy_avalanche"
     const val EXTRA_PAYMENT_INPUT = "passbook_debt_planner_extra_payment_input"
+    const val EXTRA_PAYMENT_ERROR = "passbook_debt_planner_extra_payment_error"
     const val EXTRA_PAYMENT_REVEAL = "passbook_debt_planner_extra_payment_reveal"
     const val INCLUDE_CARDS_SWITCH = "passbook_debt_planner_include_cards_switch"
     const val CARD_APR_INPUT = "passbook_debt_planner_card_apr_input"
@@ -81,7 +82,32 @@ object PassbookDebtPayoffPlannerTestTags {
     fun incompleteEditButton(accountId: String): String = "passbook_debt_planner_incomplete_edit_$accountId"
 }
 
+internal data class PassbookDebtPlannerDraftState(
+    val selectedStrategy: DebtPayoffStrategy = DebtPayoffStrategy.AVALANCHE,
+    val selectedCurrencyCode: String? = null,
+    val extraPaymentInput: String = "",
+    val includeCardDues: Boolean = false,
+    val cardAprInput: String = "36",
+)
+
 private val MONTH_YEAR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+
+@Composable
+private fun resolveDebtPlannerDraftHolder(
+    draftState: PassbookDebtPlannerDraftState?,
+    onDraftStateChange: ((PassbookDebtPlannerDraftState) -> Unit)?,
+): Pair<PassbookDebtPlannerDraftState, (PassbookDebtPlannerDraftState) -> Unit> {
+    var localDraftState by remember { mutableStateOf(draftState ?: PassbookDebtPlannerDraftState()) }
+    val currentDraftState = draftState ?: localDraftState
+    val updateDraftState: (PassbookDebtPlannerDraftState) -> Unit = { updated ->
+        if (onDraftStateChange != null) {
+            onDraftStateChange(updated)
+        } else {
+            localDraftState = updated
+        }
+    }
+    return currentDraftState to updateDraftState
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod")
@@ -94,6 +120,8 @@ internal fun PassbookDebtPayoffPlannerSheet(
     onDismiss: () -> Unit,
     onAddLiabilityClick: () -> Unit,
     onEditLiabilityClick: (PassbookManualAccount) -> Unit,
+    draftState: PassbookDebtPlannerDraftState? = null,
+    onDraftStateChange: ((PassbookDebtPlannerDraftState) -> Unit)? = null,
 ) {
     val availableCurrencyCodes =
         remember(manualAccounts, cardBillDues) {
@@ -102,21 +130,41 @@ internal fun PassbookDebtPayoffPlannerSheet(
                 cardBillDues = cardBillDues,
             )
         }
-    val (activeCurrencyCode, setSelectedCurrencyCode) = rememberDebtPlannerCurrencySelection(availableCurrencyCodes)
+    val (currentDraftState, updateDraftState) =
+        resolveDebtPlannerDraftHolder(
+            draftState = draftState,
+            onDraftStateChange = onDraftStateChange,
+        )
+    val activeCurrencyCode =
+        rememberDebtPlannerCurrencySelection(
+            availableCurrencyCodes = availableCurrencyCodes,
+            selectedCurrencyCode = currentDraftState.selectedCurrencyCode,
+            onSyncSelectedCurrencyCode = { synced ->
+                updateDraftState(currentDraftState.copy(selectedCurrencyCode = synced))
+            },
+        )
 
-    var selectedStrategy by remember { mutableStateOf(DebtPayoffStrategy.AVALANCHE) }
-    var includeCardDues by remember { mutableStateOf(false) }
-    var cardAprInput by remember { mutableStateOf("36") }
+    val selectedStrategy = currentDraftState.selectedStrategy
+    val includeCardDues = currentDraftState.includeCardDues
+    val cardAprInput = currentDraftState.cardAprInput
     val extraPaymentState =
         rememberPassbookPrivacyAmountState(
             savedPaise = null,
             hideBalances = hideBalances,
             allowZero = true,
             currencyCode = activeCurrencyCode,
+            initialTextOverride = currentDraftState.extraPaymentInput,
         )
+    LaunchedEffect(extraPaymentState, currentDraftState.extraPaymentInput) {
+        if (extraPaymentState.text != currentDraftState.extraPaymentInput) {
+            extraPaymentState.onValueChange(currentDraftState.extraPaymentInput)
+        }
+    }
 
+    val extraPaymentResolution = extraPaymentState.resolveOptionalPaise()
+    val extraPaymentHasError = extraPaymentResolution is PassbookOptionalAmountResolution.Invalid
     val extraPaymentPaise =
-        (extraPaymentState.resolveOptionalPaise() as? PassbookOptionalAmountResolution.Valid)
+        (extraPaymentResolution as? PassbookOptionalAmountResolution.Valid)
             ?.paise
             ?.coerceAtLeast(0L)
             ?: 0L
@@ -195,17 +243,29 @@ internal fun PassbookDebtPayoffPlannerSheet(
             DebtPlannerControlsSection(
                 availableCurrencyCodes = availableCurrencyCodes,
                 selectedCurrencyCode = activeCurrencyCode,
-                onSelectCurrencyCode = setSelectedCurrencyCode,
+                onSelectCurrencyCode = { code ->
+                    updateDraftState(currentDraftState.copy(selectedCurrencyCode = code))
+                },
                 selectedStrategy = selectedStrategy,
-                onSelectStrategy = { selectedStrategy = it },
+                onSelectStrategy = { strategy ->
+                    updateDraftState(currentDraftState.copy(selectedStrategy = strategy))
+                },
                 extraPaymentState = extraPaymentState,
+                extraPaymentHasError = extraPaymentHasError,
+                onExtraPaymentUserValueChange = {
+                    updateDraftState(currentDraftState.copy(extraPaymentInput = extraPaymentState.text))
+                },
                 showCardDuesToggle = showCardDuesToggle,
                 activeCardDuesCount = activeCardDuesCount,
                 includeCardDues = includeCardDues,
-                onIncludeCardDuesChange = { includeCardDues = it },
+                onIncludeCardDuesChange = { include ->
+                    updateDraftState(currentDraftState.copy(includeCardDues = include))
+                },
                 cardAprInput = cardAprInput,
                 cardAprHasError = cardAprHasError,
-                onCardAprInputChange = { cardAprInput = it },
+                onCardAprInputChange = { apr ->
+                    updateDraftState(currentDraftState.copy(cardAprInput = apr))
+                },
             )
 
             if (comparison.simulatedAccounts.isEmpty()) {
@@ -264,22 +324,23 @@ internal fun PassbookDebtPayoffPlannerSheet(
 }
 
 @Composable
-private fun rememberDebtPlannerCurrencySelection(availableCurrencyCodes: List<String>): Pair<String, (String) -> Unit> {
-    val defaultCurrencyCode =
-        availableCurrencyCodes.firstOrNull() ?: InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
-    var selectedCurrencyCode by remember { mutableStateOf(defaultCurrencyCode) }
+private fun rememberDebtPlannerCurrencySelection(
+    availableCurrencyCodes: List<String>,
+    selectedCurrencyCode: String?,
+    onSyncSelectedCurrencyCode: (String) -> Unit,
+): String {
     val activeCurrencyCode =
         when {
             availableCurrencyCodes.isEmpty() -> InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
-            selectedCurrencyCode in availableCurrencyCodes -> selectedCurrencyCode
+            selectedCurrencyCode != null && selectedCurrencyCode in availableCurrencyCodes -> selectedCurrencyCode
             else -> availableCurrencyCodes.first()
         }
-    LaunchedEffect(activeCurrencyCode) {
+    LaunchedEffect(activeCurrencyCode, selectedCurrencyCode) {
         if (selectedCurrencyCode != activeCurrencyCode) {
-            selectedCurrencyCode = activeCurrencyCode
+            onSyncSelectedCurrencyCode(activeCurrencyCode)
         }
     }
-    return activeCurrencyCode to { selectedCurrencyCode = it }
+    return activeCurrencyCode
 }
 
 @Suppress("LongParameterList")
@@ -291,6 +352,8 @@ private fun DebtPlannerControlsSection(
     selectedStrategy: DebtPayoffStrategy,
     onSelectStrategy: (DebtPayoffStrategy) -> Unit,
     extraPaymentState: PassbookPrivacyAmountState,
+    extraPaymentHasError: Boolean,
+    onExtraPaymentUserValueChange: () -> Unit,
     showCardDuesToggle: Boolean,
     activeCardDuesCount: Int,
     includeCardDues: Boolean,
@@ -338,7 +401,15 @@ private fun DebtPlannerControlsSection(
         privacyHint = stringResource(R.string.passbook_debt_planner_extra_payment_privacy_hint),
         revealContentDescription = stringResource(R.string.passbook_debt_planner_extra_payment_reveal_cd),
         hideContentDescription = stringResource(R.string.passbook_debt_planner_extra_payment_hide_cd),
+        errorMessage =
+            if (extraPaymentHasError) {
+                stringResource(R.string.passbook_debt_planner_extra_payment_error)
+            } else {
+                null
+            },
+        onUserValueChange = onExtraPaymentUserValueChange,
         inputTestTag = PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT,
+        errorTestTag = PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR,
         revealButtonTestTag = PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_REVEAL,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -416,6 +487,29 @@ private fun DebtPlannerCurrencySelector(
     }
 }
 
+@Composable
+private fun resolveDebtPlannerDebtFreeText(
+    schedule: DebtPayoffPlanResult,
+    isUnpayableNegativeAmortization: Boolean,
+): String {
+    val formattedMonth =
+        schedule.debtFreeMonthKey?.let { key ->
+            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
+        }
+    return when {
+        isUnpayableNegativeAmortization ->
+            stringResource(R.string.passbook_debt_planner_debt_free_negative_amortization)
+        schedule.hitMaxMonthsCap || schedule.monthsToDebtFree == null || formattedMonth == null ->
+            stringResource(R.string.passbook_debt_planner_debt_free_capped)
+        else ->
+            stringResource(
+                R.string.passbook_debt_planner_debt_free_months,
+                schedule.monthsToDebtFree,
+                formattedMonth,
+            )
+    }
+}
+
 @Suppress("LongMethod")
 @Composable
 private fun DebtPlannerProjectionSummaryCard(
@@ -423,20 +517,9 @@ private fun DebtPlannerProjectionSummaryCard(
     comparison: DebtPayoffComparison,
     hideBalances: Boolean,
 ) {
-    val formattedMonth =
-        schedule.debtFreeMonthKey?.let { key ->
-            runCatching { YearMonth.parse(key).format(MONTH_YEAR_FORMATTER) }.getOrDefault(key)
-        }
-    val debtFreeText =
-        if (schedule.hitMaxMonthsCap || schedule.monthsToDebtFree == null || formattedMonth == null) {
-            stringResource(R.string.passbook_debt_planner_debt_free_capped)
-        } else {
-            stringResource(
-                R.string.passbook_debt_planner_debt_free_months,
-                schedule.monthsToDebtFree,
-                formattedMonth,
-            )
-        }
+    val isUnpayableNegativeAmortization =
+        schedule.hasNegativeAmortization && schedule.monthsToDebtFree == null && !schedule.hitMaxMonthsCap
+    val debtFreeText = resolveDebtPlannerDebtFreeText(schedule, isUnpayableNegativeAmortization)
     val totalInterestDisplay =
         passbookMaskedAmountDisplay(
             paise = schedule.totalInterestPaidPaise,
@@ -450,12 +533,16 @@ private fun DebtPlannerProjectionSummaryCard(
             currencyCode = schedule.currencyCode,
         )
     val liveProjectionSummary =
-        stringResource(
-            R.string.passbook_debt_planner_projection_announcement,
-            debtFreeText,
-            totalInterestDisplay.spokenText,
-            interestSavedDisplay.spokenText,
-        )
+        if (isUnpayableNegativeAmortization) {
+            stringResource(R.string.passbook_debt_planner_projection_announcement_negative_amortization)
+        } else {
+            stringResource(
+                R.string.passbook_debt_planner_projection_announcement,
+                debtFreeText,
+                totalInterestDisplay.spokenText,
+                interestSavedDisplay.spokenText,
+            )
+        }
     val initialProjectionSummary = remember { liveProjectionSummary }
     var announcedProjectionSummary by remember { mutableStateOf("") }
     LaunchedEffect(liveProjectionSummary) {
@@ -543,15 +630,25 @@ private fun DebtPlannerProjectionSummaryCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    PassbookMaskedAmountText(
-                        paise = schedule.totalInterestPaidPaise,
-                        hideBalances = hideBalances,
-                        currencyCode = schedule.currencyCode,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color =
-                            if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE),
-                    )
+                    if (isUnpayableNegativeAmortization) {
+                        Text(
+                            text = stringResource(R.string.passbook_debt_planner_total_interest_negative_amortization),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE),
+                        )
+                    } else {
+                        PassbookMaskedAmountText(
+                            paise = schedule.totalInterestPaidPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = schedule.currencyCode,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color =
+                                if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE),
+                        )
+                    }
                 }
 
                 Column(
@@ -657,17 +754,23 @@ private fun DebtPlannerPayoffOrderSection(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         val aprText = formatAprPercentFromBps(item.aprBps)
+        val isRowNegativeAmortization =
+            item.accountId in schedule.negativeAmortizationAccountIds && item.payoffMonthIndex == null
         val metaText =
-            if (item.payoffMonthIndex != null) {
-                val payoffMonthLabel = startMonth.plusMonths(item.payoffMonthIndex.toLong()).format(MONTH_YEAR_FORMATTER)
-                stringResource(
-                    R.string.passbook_debt_planner_debt_row_meta,
-                    item.payoffMonthIndex,
-                    payoffMonthLabel,
-                    aprText,
-                )
-            } else {
-                stringResource(R.string.passbook_debt_planner_debt_row_capped, aprText)
+            when {
+                item.payoffMonthIndex != null -> {
+                    val payoffMonthLabel = startMonth.plusMonths(item.payoffMonthIndex.toLong()).format(MONTH_YEAR_FORMATTER)
+                    stringResource(
+                        R.string.passbook_debt_planner_debt_row_meta,
+                        item.payoffMonthIndex,
+                        payoffMonthLabel,
+                        aprText,
+                    )
+                }
+                isRowNegativeAmortization ->
+                    stringResource(R.string.passbook_debt_planner_debt_row_negative_amortization, aprText)
+                else ->
+                    stringResource(R.string.passbook_debt_planner_debt_row_capped, aprText)
             }
         val interestDisplay =
             passbookMaskedAmountDisplay(
@@ -694,21 +797,29 @@ private fun DebtPlannerPayoffOrderSection(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    PassbookMaskedText(
-                        visualText =
-                            stringResource(
-                                R.string.passbook_debt_planner_debt_row_interest,
-                                interestDisplay.visualText,
-                            ),
-                        spokenText =
-                            stringResource(
-                                R.string.passbook_debt_planner_debt_row_interest,
-                                interestDisplay.spokenText,
-                            ),
-                        isMasked = hideBalances,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (isRowNegativeAmortization) {
+                        Text(
+                            text = stringResource(R.string.passbook_debt_planner_debt_row_interest_negative_amortization),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        PassbookMaskedText(
+                            visualText =
+                                stringResource(
+                                    R.string.passbook_debt_planner_debt_row_interest,
+                                    interestDisplay.visualText,
+                                ),
+                            spokenText =
+                                stringResource(
+                                    R.string.passbook_debt_planner_debt_row_interest,
+                                    interestDisplay.spokenText,
+                                ),
+                            isMasked = hideBalances,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             valueContent = {
