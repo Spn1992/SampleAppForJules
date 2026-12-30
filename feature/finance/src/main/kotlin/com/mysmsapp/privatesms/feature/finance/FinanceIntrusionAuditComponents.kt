@@ -36,7 +36,6 @@ private val financeIntrusionTestTags =
         alertDismissButton = FinanceIntrusionTestTags.ALERT_DISMISS_BUTTON,
         alertReviewLogButton = FinanceIntrusionTestTags.ALERT_REVIEW_LOG_BUTTON,
         historyCard = FinanceIntrusionTestTags.HISTORY_CARD,
-        historySheet = FinanceIntrusionTestTags.HISTORY_SHEET,
         historySheetCloseButton = FinanceIntrusionTestTags.HISTORY_SHEET_CLOSE_BUTTON,
         historyItemPrefix = FinanceIntrusionTestTags.HISTORY_ITEM_PREFIX,
         historyClearButton = FinanceIntrusionTestTags.HISTORY_CLEAR_BUTTON,

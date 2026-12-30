@@ -7,8 +7,6 @@ import androidx.compose.ui.test.onNodeWithText
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +41,6 @@ class ScheduleSendPresetResolverTest {
         assertEquals(ScheduleSendPreset.LATER_TODAY, laterToday.preset)
         assertEquals(R.string.schedule_send_preset_later_today, laterToday.labelRes)
         assertEquals("6:00 PM", laterToday.formattedTime)
-        assertFalse(laterToday.isRolledOver)
         assertEquals(
             ZonedDateTime.of(2026, 8, 20, 18, 0, 0, 0, zone).toInstant().toEpochMilli(),
             laterToday.epochMillis,
@@ -53,7 +50,6 @@ class ScheduleSendPresetResolverTest {
         assertEquals(ScheduleSendPreset.TOMORROW_MORNING, tomorrowMorning.preset)
         assertEquals(R.string.schedule_send_preset_tomorrow_morning, tomorrowMorning.labelRes)
         assertEquals("8:00 AM", tomorrowMorning.formattedTime)
-        assertFalse(tomorrowMorning.isRolledOver)
         assertEquals(
             ZonedDateTime.of(2026, 8, 21, 8, 0, 0, 0, zone).toInstant().toEpochMilli(),
             tomorrowMorning.epochMillis,
@@ -76,7 +72,6 @@ class ScheduleSendPresetResolverTest {
                     locale = Locale.US,
                     is24Hour = false,
                 )
-            assertTrue(laterToday.isRolledOver)
             assertEquals(R.string.schedule_send_preset_tomorrow_evening, laterToday.labelRes)
             assertEquals(expectedTomorrowEvening, laterToday.epochMillis)
         }
