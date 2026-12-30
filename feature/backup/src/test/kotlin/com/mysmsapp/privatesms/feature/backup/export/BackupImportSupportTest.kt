@@ -18,9 +18,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.Base64
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class BackupImportSupportTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -174,4 +180,131 @@ class BackupImportSupportTest {
         assertEquals(fp1, fp2)
         assertTrue(fp1.isNotBlank())
     }
+
+    @Test
+    fun backupPreviewMmsPartAccumulator_ignoresSmilAndTreatsBinaryTextPlainAsAttachment() {
+        val parts = BackupPreviewMmsPartAccumulator()
+        parts.recordPart(contentType = "   ", text = "ignored", hasBinaryData = false)
+        parts.recordPart(contentType = "APPLICATION/SMIL", text = "<smil/>", hasBinaryData = false)
+        assertFalse(parts.hasAnyPart)
+        assertEquals(0, parts.binaryPartCount)
+        assertNull(parts.textSnippet)
+
+        // Binary text/plain part aligns with Pass 2 semantics: counted as attachment, not inline snippet.
+        parts.recordPart(contentType = "text/plain; charset=utf-8", text = "Attached note", hasBinaryData = true)
+        assertTrue(parts.hasAnyPart)
+        assertEquals(1, parts.binaryPartCount)
+        assertNull(parts.textSnippet)
+
+        // First non-blank inline text/plain part populates the snippet; subsequent ones do not overwrite it.
+        parts.recordPart(contentType = "text/plain", text = "   ", hasBinaryData = false)
+        parts.recordPart(contentType = "text/plain", text = "First inline snippet", hasBinaryData = false)
+        parts.recordPart(contentType = "text/plain", text = "Second inline snippet", hasBinaryData = false)
+        parts.recordPart(contentType = "image/jpeg", text = null, hasBinaryData = true)
+        assertEquals(2, parts.binaryPartCount)
+        assertEquals("First inline snippet", parts.textSnippet)
+    }
+
+    @Test
+    fun previewScanners_haveJsonAndXmlParityAcrossSmsMmsTimestampsSmilAndBinaryTextParts() =
+        runBlocking {
+            val binaryTextPayload = Base64.getEncoder().encodeToString("attached-text-file".toByteArray(Charsets.UTF_8))
+            val imagePayload = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4))
+
+            val json = buildParitySampleJson(imagePayload = imagePayload, binaryTextPayload = binaryTextPayload)
+            val xml = buildParitySampleXml(imagePayload = imagePayload, binaryTextPayload = binaryTextPayload)
+
+            val jsonPreview = scanUnifiedMessageBackupPreview(ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)))
+            val xmlPreview = scanUnifiedMessageBackupPreview(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+
+            assertEquals(xmlPreview, jsonPreview)
+            assertEquals(1, jsonPreview.smsCount)
+            assertEquals(2, jsonPreview.mmsCount)
+            assertEquals(2, jsonPreview.attachmentCount)
+            assertEquals(1_765_000_100_000L, jsonPreview.earliestTimestampEpochMs)
+            assertEquals(1_765_000_300_456L, jsonPreview.latestTimestampEpochMs)
+            assertEquals(3, jsonPreview.conversations.size)
+
+            val byLabel = jsonPreview.conversations.associateBy { it.displayLabel }
+            assertEquals("Plain SMS message", byLabel.getValue("+15551112222").latestSnippet)
+            assertEquals("Inline MMS caption", byLabel.getValue("+15553334444").latestSnippet)
+            assertEquals(1_765_000_200_000L, byLabel.getValue("+15553334444").latestTimestampEpochMs)
+            assertEquals("Fallback subject", byLabel.getValue("+15555556666").latestSnippet)
+            assertEquals(1_765_000_300_456L, byLabel.getValue("+15555556666").latestTimestampEpochMs)
+        }
+
+    private fun buildParitySampleJson(
+        imagePayload: String,
+        binaryTextPayload: String,
+    ): String =
+        """
+        [
+          {
+            "backup_type": "SMS",
+            "address": "+15551112222",
+            "date": 1765000100000,
+            "type": 1,
+            "body": "Plain SMS message"
+          },
+          {
+            "backup_type": "MMS",
+            "date": 1765000200,
+            "msg_box": 1,
+            "sub": "Ignored because plain text exists",
+            "addresses": [
+              { "address": "+15553334444", "type": 137 }
+            ],
+            "parts": [
+              { "ct": "application/smil", "text": "<smil/>" },
+              { "ct": "text/plain", "text": "Inline MMS caption" },
+              { "ct": "text/plain", "text": "Second caption ignored" },
+              { "ct": "image/jpeg", "data": "$imagePayload" }
+            ]
+          },
+          {
+            "backup_type": "MMS",
+            "date": 1765000300456,
+            "msg_box": 1,
+            "sub": "Fallback subject",
+            "addresses": [
+              { "address": "+15555556666", "type": 137 }
+            ],
+            "parts": [
+              { "ct": "application/smil", "text": "<smil/>" },
+              { "ct": "text/plain", "text": "Should not become snippet when binary data is present", "data": "$binaryTextPayload" }
+            ]
+          }
+        ]
+        """.trimIndent()
+
+    private fun buildParitySampleXml(
+        imagePayload: String,
+        binaryTextPayload: String,
+    ): String =
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <smses count="3">
+          <sms address="+15551112222" date="1765000100000" type="1" body="Plain SMS message" />
+          <mms date="1765000200" msg_box="1" sub="Ignored because plain text exists">
+            <parts>
+              <part seq="-1" ct="application/smil" text="&lt;smil/&gt;" />
+              <part seq="0" ct="text/plain" text="Inline MMS caption" />
+              <part seq="1" ct="text/plain" text="Second caption ignored" />
+              <part seq="2" ct="image/jpeg" data="$imagePayload" />
+            </parts>
+            <addrs>
+              <addr address="+15553334444" type="137" />
+            </addrs>
+          </mms>
+          <mms date="1765000300456" msg_box="1" sub="Fallback subject">
+            <parts>
+              <part seq="-1" ct="application/smil" text="&lt;smil/&gt;" />
+              <part seq="0" ct="text/plain" text="Should not become snippet when binary data is present" data="$binaryTextPayload" />
+            </parts>
+            <addrs>
+              <addr address="+15555556666" type="137" />
+            </addrs>
+          </mms>
+        </smses>
+        """.trimIndent()
 }
