@@ -127,6 +127,7 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -6477,6 +6478,7 @@ fun InboxHomeScreen(
             }
         val uniqueSenderCount = blockSelection.uniqueSenderAddresses.size
         if (uniqueSenderCount > 0) {
+            val resources = LocalResources.current
             val effectiveTrustedSenders = trustedSenders.ifEmpty { blockedSenderFilter.trustedSenders }
             val trustedSenderCount =
                 remember(blockSelection.uniqueSenderAddresses, effectiveTrustedSenders) {
@@ -6487,13 +6489,13 @@ fun InboxHomeScreen(
                 }
             val confirmBody =
                 remember(
-                    inboxContext.resources,
+                    resources,
                     uniqueSenderCount,
                     trustedSenderCount,
                     blockSelection.skippedNonBlockableCount,
                 ) {
                     InboxBulkBlockHelper.formatBlockConfirmBody(
-                        resources = inboxContext.resources,
+                        resources = resources,
                         uniqueSenderCount = uniqueSenderCount,
                         trustedSenderCount = trustedSenderCount,
                         skippedNonBlockableCount = blockSelection.skippedNonBlockableCount,

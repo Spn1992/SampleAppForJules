@@ -23,8 +23,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -382,7 +382,7 @@ internal fun VaultDecoyPinSheet(
     onConfigureDecoyPin: (CharArray) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val locale = LocalLocale.current.platformLocale
     val dotsFormat = stringResource(R.string.vault_pin_dots_cd)
     SharedVaultPinSheet(
@@ -417,7 +417,7 @@ internal fun VaultDecoyPinSheet(
                 mismatchError = stringResource(R.string.vault_pin_error_mismatch),
                 throttledFormat = { seconds ->
                     val quantity = seconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-                    context.resources.getQuantityString(
+                    resources.getQuantityString(
                         R.plurals.vault_pin_error_throttled_seconds,
                         quantity,
                         seconds,
