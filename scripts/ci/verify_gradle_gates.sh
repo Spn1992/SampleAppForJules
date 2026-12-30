@@ -61,7 +61,7 @@ Stages:
                  `:app:testStandardReleaseUnitTest` in --pr mode, full root `test` otherwise),
                  and verify committed Roborazzi golden screenshots (unless --skip-roborazzi is
                  passed). When --shard / UNIT_TEST_SHARD is set, runs only that shard's module
-                 test tasks (and `:build-logic:convention:check` only on `telephony-and-messaging`).
+                 test tasks (and `:build-logic:convention:check` only on `app-standard`).
   roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
@@ -265,7 +265,7 @@ PR_UNIT_TEST_TASKS=(
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
 # Heavy modules (:app and :feature:backup split across standard/offline flavor shards,
 # :feature:settings, :feature:finance, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
-# runs only on telephony-and-messaging.
+# runs only on app-standard.
 UNIT_TEST_SHARD_NAMES=(
   app-standard
   app-offline-and-features
@@ -282,6 +282,7 @@ UNIT_TEST_SHARD_APP_STANDARD_MODULES=(
   :core:logging
   :core:model
   :domain
+  :core:notifications
 )
 
 UNIT_TEST_SHARD_APP_OFFLINE_AND_FEATURES_MODULES=(
@@ -315,12 +316,11 @@ UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
 UNIT_TEST_SHARD_FINANCE_AND_DESIGN_MODULES=(
   :feature:finance
   :core:designsystem
+  :feature:compose
 )
 
 UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
   :core:telephony
-  :feature:compose
-  :core:notifications
   :feature:inbox
 )
 
@@ -454,7 +454,7 @@ run_sharded_test_stage() {
   local shard="$1"
   resolve_shard_unit_test_tasks "$shard"
 
-  if [[ "$shard" == "telephony-and-messaging" ]]; then
+  if [[ "$shard" == "app-standard" ]]; then
     run_gradle \
       :build-logic:convention:check
   fi
