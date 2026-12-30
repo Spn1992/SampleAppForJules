@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -88,13 +89,19 @@ internal fun OfflineSearchEmptyAndHistoryContent(
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecentQueries: () -> Unit,
     modifier: Modifier = Modifier,
+    suggestedContacts: List<SearchContactSuggestion> = emptyList(),
+    onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
     val shortcuts = buildQuickBrowseShortcuts(filterCallbacks)
+    val showSuggestedContacts = suggestedContacts.isNotEmpty() && onSelectContactSuggestion != null
     val hasStructuredSections =
-        shortcuts.isNotEmpty() ||
-            savedSearches.isNotEmpty() ||
-            recentQueries.isNotEmpty() ||
-            onToggleSearchHistoryEnabled != null
+        hasStructuredEmptyStateSections(
+            showSuggestedContacts = showSuggestedContacts,
+            shortcuts = shortcuts,
+            savedSearches = savedSearches,
+            recentQueries = recentQueries,
+            onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
+        )
 
     if (!hasStructuredSections) {
         OfflineSearchZeroStatePrompt(modifier = modifier)
@@ -110,6 +117,18 @@ internal fun OfflineSearchEmptyAndHistoryContent(
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (showSuggestedContacts) {
+            item(
+                key = "suggested_contacts",
+                contentType = OfflineSearchEmptyStateContentType.SUGGESTED_CONTACTS,
+            ) {
+                SuggestedContactsStrip(
+                    contacts = suggestedContacts,
+                    onSelectContact = onSelectContactSuggestion,
+                )
+            }
+        }
+
         if (shortcuts.isNotEmpty()) {
             item(
                 key = "quick_browse_shortcuts",
@@ -119,34 +138,11 @@ internal fun OfflineSearchEmptyAndHistoryContent(
             }
         }
 
-        if (savedSearches.isNotEmpty()) {
-            item(
-                key = "saved_searches_header",
-                contentType = OfflineSearchEmptyStateContentType.SAVED_SEARCHES_HEADER,
-            ) {
-                Text(
-                    text = stringResource(R.string.offline_search_saved_header),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .semantics { heading() }
-                            .testTag("saved_searches_section"),
-                )
-            }
-            itemsIndexed(
-                items = savedSearches,
-                key = { _, preset -> "saved_${preset.id}" },
-                contentType = { _, _ -> OfflineSearchEmptyStateContentType.SAVED_SEARCH_ROW },
-            ) { idx, preset ->
-                SavedSearchPresetRow(
-                    index = idx,
-                    preset = preset,
-                    onApply = { onApplySavedSearch?.invoke(preset) },
-                    onDelete = onDeleteSavedSearch?.let { delete -> { delete(preset.id) } },
-                )
-            }
-        }
+        savedSearchesSection(
+            savedSearches = savedSearches,
+            onApplySavedSearch = onApplySavedSearch,
+            onDeleteSavedSearch = onDeleteSavedSearch,
+        )
 
         if (onToggleSearchHistoryEnabled != null) {
             item(
@@ -160,37 +156,108 @@ internal fun OfflineSearchEmptyAndHistoryContent(
             }
         }
 
-        if (recentQueries.isNotEmpty()) {
-            item(
-                key = "recent_searches_header",
-                contentType = OfflineSearchEmptyStateContentType.RECENT_SEARCHES_HEADER,
-            ) {
-                RecentSearchesHeaderRow(onClearAllRecentQueries = onClearAllRecentQueries)
-            }
-            itemsIndexed(
-                items = recentQueries,
-                key = { _, recent -> "recent_$recent" },
-                contentType = { _, _ -> OfflineSearchEmptyStateContentType.RECENT_SEARCH_ROW },
-            ) { idx, recent ->
-                RecentSearchQueryRow(
-                    index = idx,
-                    recent = recent,
-                    onSelect = { onSelectRecentQuery(recent) },
-                    onDelete = { onDeleteRecentQuery(recent) },
-                )
-            }
-        } else if (savedSearches.isEmpty()) {
-            item(
-                key = "empty_recent_prompt",
-                contentType = OfflineSearchEmptyStateContentType.EMPTY_RECENT_PROMPT,
-            ) {
-                OfflineSearchZeroStatePrompt(modifier = Modifier.fillMaxWidth())
-            }
+        recentQueriesOrPromptSection(
+            recentQueries = recentQueries,
+            hasSavedSearches = savedSearches.isNotEmpty(),
+            onSelectRecentQuery = onSelectRecentQuery,
+            onDeleteRecentQuery = onDeleteRecentQuery,
+            onClearAllRecentQueries = onClearAllRecentQueries,
+        )
+    }
+}
+
+private fun hasStructuredEmptyStateSections(
+    showSuggestedContacts: Boolean,
+    shortcuts: List<QuickBrowseShortcutItem>,
+    savedSearches: List<SavedSearchPreset>,
+    recentQueries: List<String>,
+    onToggleSearchHistoryEnabled: ((Boolean) -> Unit)?,
+): Boolean =
+    showSuggestedContacts ||
+        shortcuts.isNotEmpty() ||
+        hasHistoryOrSavedSections(savedSearches, recentQueries, onToggleSearchHistoryEnabled)
+
+private fun hasHistoryOrSavedSections(
+    savedSearches: List<SavedSearchPreset>,
+    recentQueries: List<String>,
+    onToggleSearchHistoryEnabled: ((Boolean) -> Unit)?,
+): Boolean =
+    savedSearches.isNotEmpty() ||
+        recentQueries.isNotEmpty() ||
+        onToggleSearchHistoryEnabled != null
+
+private fun LazyListScope.savedSearchesSection(
+    savedSearches: List<SavedSearchPreset>,
+    onApplySavedSearch: ((SavedSearchPreset) -> Unit)?,
+    onDeleteSavedSearch: ((String) -> Unit)?,
+) {
+    if (savedSearches.isEmpty()) return
+    item(
+        key = "saved_searches_header",
+        contentType = OfflineSearchEmptyStateContentType.SAVED_SEARCHES_HEADER,
+    ) {
+        Text(
+            text = stringResource(R.string.offline_search_saved_header),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { heading() }
+                    .testTag("saved_searches_section"),
+        )
+    }
+    itemsIndexed(
+        items = savedSearches,
+        key = { _, preset -> "saved_${preset.id}" },
+        contentType = { _, _ -> OfflineSearchEmptyStateContentType.SAVED_SEARCH_ROW },
+    ) { idx, preset ->
+        SavedSearchPresetRow(
+            index = idx,
+            preset = preset,
+            onApply = { onApplySavedSearch?.invoke(preset) },
+            onDelete = onDeleteSavedSearch?.let { delete -> { delete(preset.id) } },
+        )
+    }
+}
+
+private fun LazyListScope.recentQueriesOrPromptSection(
+    recentQueries: List<String>,
+    hasSavedSearches: Boolean,
+    onSelectRecentQuery: (String) -> Unit,
+    onDeleteRecentQuery: (String) -> Unit,
+    onClearAllRecentQueries: () -> Unit,
+) {
+    if (recentQueries.isNotEmpty()) {
+        item(
+            key = "recent_searches_header",
+            contentType = OfflineSearchEmptyStateContentType.RECENT_SEARCHES_HEADER,
+        ) {
+            RecentSearchesHeaderRow(onClearAllRecentQueries = onClearAllRecentQueries)
+        }
+        itemsIndexed(
+            items = recentQueries,
+            key = { _, recent -> "recent_$recent" },
+            contentType = { _, _ -> OfflineSearchEmptyStateContentType.RECENT_SEARCH_ROW },
+        ) { idx, recent ->
+            RecentSearchQueryRow(
+                index = idx,
+                recent = recent,
+                onSelect = { onSelectRecentQuery(recent) },
+                onDelete = { onDeleteRecentQuery(recent) },
+            )
+        }
+    } else if (!hasSavedSearches) {
+        item(
+            key = "empty_recent_prompt",
+            contentType = OfflineSearchEmptyStateContentType.EMPTY_RECENT_PROMPT,
+        ) {
+            OfflineSearchZeroStatePrompt(modifier = Modifier.fillMaxWidth())
         }
     }
 }
 
 internal enum class OfflineSearchEmptyStateContentType {
+    SUGGESTED_CONTACTS,
     QUICK_BROWSE_SHORTCUTS,
     SAVED_SEARCHES_HEADER,
     SAVED_SEARCH_ROW,

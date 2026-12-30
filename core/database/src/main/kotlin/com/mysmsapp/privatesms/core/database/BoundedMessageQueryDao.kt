@@ -48,6 +48,19 @@ data class ProviderBackedAddressIdProjection(
     val address: String,
 )
 
+data class ProviderBackedRecentSenderProjection(
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
+    @ColumnInfo(name = "normalized_address")
+    val normalizedAddress: String,
+    @ColumnInfo(name = "display_title")
+    val displayTitle: String,
+    @ColumnInfo(name = "latest_timestamp_millis")
+    val latestTimestampMillis: Long,
+)
+
 data class ProviderBackedMmsReconciliationUpdate(
     val messageMetaId: Long,
     val attachmentCount: Int,
@@ -69,6 +82,16 @@ data class ProviderBackedMmsReconciliationUpdate(
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface BoundedMessageQueryDao {
+    @Query(QUERY_RECENT_PROVIDER_BACKED_SENDERS_SQL)
+    @Suppress("LongParameterList")
+    suspend fun getRecentProviderBackedSenders(
+        contactLikePattern: String? = null,
+        hasExcludedVaultAddresses: Boolean = false,
+        excludedVaultAddresses: List<String> = EMPTY_VAULT_ADDRESS_SENTINEL,
+        scanLimit: Int = DEFAULT_RECENT_SENDER_SCAN_LIMIT,
+        limit: Int = DEFAULT_RECENT_SENDER_LIMIT,
+    ): List<ProviderBackedRecentSenderProjection>
+
     @Query(SEARCH_PROVIDER_BACKED_FILTERED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFilteredSubstringForThreadIdPage(
@@ -2089,6 +2112,54 @@ $PROVIDER_BACKED_SEARCH_TAIL_FILTERS_SQL
               WHERE s.smsId = 'sms:' || m.provider_message_id
           )
         ORDER BY m.message_meta_id ASC
+        LIMIT :limit
+        """
+
+        const val DEFAULT_RECENT_SENDER_SCAN_LIMIT = 250
+        const val DEFAULT_RECENT_SENDER_LIMIT = 20
+
+        internal const val QUERY_RECENT_PROVIDER_BACKED_SENDERS_SQL =
+            """
+        SELECT
+            recent.thread_id AS thread_id,
+            recent.address AS address,
+            recent.normalized_address AS normalized_address,
+            recent.display_title AS display_title,
+            MAX(recent.timestamp_millis) AS latest_timestamp_millis
+        FROM (
+            SELECT
+                m.thread_id,
+                m.address,
+                m.normalized_address,
+                m.display_title,
+                m.timestamp_millis
+            FROM message_meta AS m
+            WHERE m.storage_state = 'PROVIDER_BACKED'
+              AND TRIM(m.address) != ''
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM vaulted_thread_rule AS v
+                  WHERE v.thread_id = m.thread_id
+                     OR (m.normalized_address != '' AND v.normalized_address_key = m.normalized_address)
+              )
+              AND (
+                  :hasExcludedVaultAddresses = 0
+                  OR m.normalized_address NOT IN (:excludedVaultAddresses)
+              )
+              AND (
+                  :contactLikePattern IS NULL
+                  OR m.display_title LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+                  OR m.address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+                  OR m.normalized_address LIKE :contactLikePattern ESCAPE '\' COLLATE NOCASE
+              )
+            ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+            LIMIT :scanLimit
+        ) AS recent
+        GROUP BY CASE
+            WHEN recent.normalized_address != '' THEN recent.normalized_address
+            ELSE LOWER(TRIM(recent.address))
+        END
+        ORDER BY latest_timestamp_millis DESC
         LIMIT :limit
         """
     }
