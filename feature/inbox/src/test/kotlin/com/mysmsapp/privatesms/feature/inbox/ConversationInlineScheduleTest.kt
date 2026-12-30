@@ -35,6 +35,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -48,7 +50,13 @@ class ConversationInlineScheduleTest {
     fun `ConversationMoveRuleScreen opens Stitch ScheduleSendBottomSheet, validates 48dp targets, and captures screenshot`() {
         var confirmClicks = 0
 
-        val now = System.currentTimeMillis()
+        val now =
+            LocalDate
+                .of(2026, 11, 1)
+                .atTime(10, 0)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
         val tomorrowMillis =
             ScheduleSendTimeCalculator.computePresetEpochMillis(
                 preset = ScheduleSendPreset.TOMORROW_MORNING,
@@ -175,6 +183,7 @@ class ConversationInlineScheduleTest {
                     onDeleteActiveRule = {},
                     onDismissSheet = {},
                     onConfirmScheduleReply = { confirmClicks++ },
+                    scheduleNowProvider = { now },
                 )
             }
         }
@@ -192,6 +201,7 @@ class ConversationInlineScheduleTest {
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).assertIsDisplayed()
         composeRule.onNodeWithText("Schedule send").assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.presetLaterToday).assertIsDisplayed()
+        composeRule.onNodeWithText("Later today").assertIsDisplayed()
         composeRule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing enabled · Works after reboot").assertIsDisplayed()
@@ -208,6 +218,48 @@ class ConversationInlineScheduleTest {
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.confirmButton).performClick()
         composeRule.waitForIdle()
         assertEquals(1, confirmClicks)
+    }
+
+    @Test
+    fun `ConversationMoveRuleScreen displays Tomorrow evening preset when schedule clock is after 18 00`() {
+        val postCutoffNow =
+            LocalDate
+                .of(2026, 11, 1)
+                .atTime(18, 30)
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        val tomorrowMillis =
+            ScheduleSendTimeCalculator.computePresetEpochMillis(
+                preset = ScheduleSendPreset.TOMORROW_MORNING,
+                nowEpochMillis = postCutoffNow,
+            )
+        val state =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("Rohan Sharma"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                replyDraft = "See you tomorrow evening!",
+                showScheduleSheet = true,
+                selectedSchedulePreset = ScheduleSendPreset.TOMORROW_MORNING,
+                customScheduledEpochMillis = tomorrowMillis,
+                canScheduleExactAlarms = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state = state,
+                    scheduleNowProvider = { postCutoffNow },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).assertIsDisplayed()
+        composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.presetLaterToday).assertIsDisplayed()
+        composeRule.onNodeWithText("Tomorrow evening").assertIsDisplayed()
     }
 
     @Test

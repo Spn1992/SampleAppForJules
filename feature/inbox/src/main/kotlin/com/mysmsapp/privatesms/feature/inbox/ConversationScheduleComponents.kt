@@ -116,6 +116,7 @@ internal fun InboxScheduleSendModalSheet(
     onSelectRecurrenceEndEpochMillis: (Long?) -> Unit = {},
     selectedRecurrenceMaxOccurrences: Int? = null,
     onSelectRecurrenceMaxOccurrences: (Int?) -> Unit = {},
+    nowEpochMillis: Long = System.currentTimeMillis(),
 ) {
     ScheduleSendModalBottomSheet(
         selectedPreset = selectedPreset,
@@ -136,6 +137,7 @@ internal fun InboxScheduleSendModalSheet(
         onSelectRecurrenceEndEpochMillis = onSelectRecurrenceEndEpochMillis,
         selectedRecurrenceMaxOccurrences = selectedRecurrenceMaxOccurrences,
         onSelectRecurrenceMaxOccurrences = onSelectRecurrenceMaxOccurrences,
+        nowEpochMillis = nowEpochMillis,
     )
 }
 
