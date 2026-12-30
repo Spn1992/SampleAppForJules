@@ -239,13 +239,13 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
                 allocationCapPaise = 500_000L,
                 allocationPercentBps = 5_000,
             )
-        val uneditedDraft = link.toDraft().copy(capRupeesInput = "", hasEditedCap = false)
-        val preserved = validateSavingsGoalLinkDrafts(listOf(uneditedDraft))
+        val uneditedDraft = link.toDraft(currencyCode = "INR").copy(capRupeesInput = "", hasEditedCap = false)
+        val preserved = validateSavingsGoalLinkDrafts(listOf(uneditedDraft), currencyCode = "INR")
         assertTrue(preserved.isValid)
         assertEquals(500_000L, preserved.inputs.single().allocationCapPaise)
 
-        val clearedDraft = link.toDraft().copy(capRupeesInput = "", hasEditedCap = true)
-        val cleared = validateSavingsGoalLinkDrafts(listOf(clearedDraft))
+        val clearedDraft = link.toDraft(currencyCode = "INR").copy(capRupeesInput = "", hasEditedCap = true)
+        val cleared = validateSavingsGoalLinkDrafts(listOf(clearedDraft), currencyCode = "INR")
         assertTrue(cleared.isValid)
         assertNull(cleared.inputs.single().allocationCapPaise)
 
@@ -267,7 +267,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
 
     @Test
     fun `savings goal links expose masked privacy semantics, account headings, scoped labels, and non-dirty reveal`() {
-        val initialDrafts = listOf(sampleSmsAccountLink().toDraft())
+        val initialDrafts = listOf(sampleSmsAccountLink().toDraft(currencyCode = "INR"))
         var drafts by mutableStateOf(initialDrafts)
         var draftUpdateCount = 0
 
@@ -324,7 +324,69 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.onNodeWithTag(PassbookSavingsGoalLinksTestTags.capInput("acct-hdfc")).performTextClearance()
         composeRule.waitForIdle()
         assertTrue(drafts.single().hasEditedCap)
-        assertNull(validateSavingsGoalLinkDrafts(drafts).inputs.single().allocationCapPaise)
+        assertNull(validateSavingsGoalLinkDrafts(drafts, currencyCode = "INR").inputs.single().allocationCapPaise)
+    }
+
+    @Test
+    fun `savings goal editor formats and validates JPY link cap without 100x scaling`() {
+        var savedLinks: List<PassbookSavingsGoalLinkInput> = emptyList()
+        val jpyGoal =
+            PassbookSavingsGoal(
+                goalId = "goal-jpy",
+                name = "Tokyo Trip",
+                targetAmountPaise = 100_000L,
+                currencyCode = "JPY",
+            )
+        val jpyManualAsset =
+            PassbookManualAccount(
+                accountId = "man-jpy",
+                name = "Japan Savings",
+                side = PassbookManualAccountSide.ASSET,
+                category = PassbookManualAccountCategory.EPF_PPF,
+                currentBalancePaise = 50_000L,
+                currencyCode = "JPY",
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        val existingLink =
+            PassbookSavingsGoalLink(
+                linkId = "link-jpy",
+                goalId = "goal-jpy",
+                linkType = PassbookSavingsGoalLinkType.MANUAL_ACCOUNT,
+                targetId = "man-jpy",
+                allocationCapPaise = 10_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookSavingsGoalEditorDialog(
+                    existingGoal = jpyGoal,
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onSave = { _, _, _, _ -> },
+                    existingLinks = listOf(existingLink),
+                    manualAccounts = listOf(jpyManualAsset),
+                    onSaveWithLinks = { _, _, _, _, links -> savedLinks = links },
+                )
+            }
+        }
+
+        val capNode = composeRule.onNodeWithTag(PassbookSavingsGoalLinksTestTags.capInput("man-jpy"))
+        capNode.performScrollTo().assert(
+            SemanticsMatcher("displays exact JPY cap 10000") { node ->
+                node.config.getOrNull(SemanticsProperties.EditableText)?.text == "10000"
+            },
+        )
+        capNode.performTextClearance()
+        capNode.performTextInput("25000")
+        composeRule.onNodeWithTag(PassbookSavingsGoalsTestTags.EDITOR_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, savedLinks.size)
+        assertEquals(PassbookSavingsGoalLinkType.MANUAL_ACCOUNT, savedLinks.single().linkType)
+        assertEquals("man-jpy", savedLinks.single().targetId)
+        assertEquals(25_000L, savedLinks.single().allocationCapPaise)
     }
 
     @Test
