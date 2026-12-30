@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -27,9 +26,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BrokenImage
@@ -63,7 +60,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -76,7 +72,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -85,13 +80,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipFlowRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsGalleryTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
@@ -1288,123 +1284,44 @@ internal fun ThreadGalleryTopBar(
     onClearSearchQuery: () -> Unit,
     onEnterSelection: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-        ) {
-            AdaptiveHeaderRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                titleContent = { titleModifier ->
-                    Row(
-                        modifier = titleModifier,
-                        verticalAlignment = Alignment.CenterVertically,
+    PrivateSmsGalleryTopBar(
+        title = stringResource(R.string.inbox_menu_media_links_files),
+        subtitle = threadTitle,
+        isLoading = isLoading,
+        isSearchExpanded = isSearchExpanded,
+        searchQuery = searchQuery,
+        searchFocusRequester = searchFocusRequester,
+        onBackClick = onBackClick,
+        onToggleSearch = onToggleSearch,
+        onSearchQueryChange = onSearchQueryChange,
+        onClearSearchQuery = onClearSearchQuery,
+        backContentDescription = stringResource(R.string.inbox_gallery_close_cd),
+        closeSearchContentDescription = "Close search",
+        openSearchContentDescription = "Search gallery",
+        searchLabel = "Search gallery",
+        searchPlaceholder = "Filter items in this tab",
+        clearSearchContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
+        backButtonTestTag = "thread_gallery_close",
+        searchToggleTestTag = "thread_gallery_search_toggle",
+        searchFieldTestTag = "thread_gallery_search_field",
+        searchClearTestTag = "thread_gallery_search_clear",
+        extraTrailingActions =
+            if (canSelectOnCurrentTab) {
+                {
+                    TextButton(
+                        onClick = onEnterSelection,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("thread_gallery_enter_selection"),
                     ) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier =
-                                Modifier
-                                    .size(48.dp)
-                                    .testTag("thread_gallery_close"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription =
-                                    if (isSearchExpanded) {
-                                        "Close search"
-                                    } else {
-                                        stringResource(R.string.inbox_gallery_close_cd)
-                                    },
-                                tint = colors.onSurface,
-                            )
-                        }
-                        Column(
-                            modifier =
-                                Modifier
-                                    .weight(1f, fill = false)
-                                    .padding(horizontal = 8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.inbox_menu_media_links_files),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            if (threadTitle.isNotBlank()) {
-                                Text(
-                                    text = threadTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        Text(text = stringResource(R.string.inbox_gallery_select_action))
                     }
-                },
-                trailingContent = {
-                    if (!isLoading) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onToggleSearch,
-                                modifier =
-                                    Modifier
-                                        .size(48.dp)
-                                        .testTag("thread_gallery_search_toggle"),
-                            ) {
-                                Icon(
-                                    imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Outlined.Search,
-                                    contentDescription =
-                                        if (isSearchExpanded) {
-                                            "Close search"
-                                        } else {
-                                            "Search gallery"
-                                        },
-                                    tint = colors.onSurface,
-                                )
-                            }
-                            if (canSelectOnCurrentTab) {
-                                TextButton(
-                                    onClick = onEnterSelection,
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("thread_gallery_enter_selection"),
-                                ) {
-                                    Text(text = stringResource(R.string.inbox_gallery_select_action))
-                                }
-                            }
-                        }
-                    }
-                },
-            )
-            if (!isLoading && isSearchExpanded) {
-                PrivateSmsSearchField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    label = "Search gallery",
-                    placeholder = "Filter items in this tab",
-                    clearButtonContentDescription = stringResource(R.string.inbox_thread_search_clear_cd),
-                    clearButtonTestTag = "thread_gallery_search_clear",
-                    onClear = onClearSearchQuery,
-                    singleLineLabelAndPlaceholder = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .focusRequester(searchFocusRequester)
-                            .testTag("thread_gallery_search_field"),
-                )
-            }
-        }
-    }
+                }
+            } else {
+                null
+            },
+    )
 }
 
 @Composable
@@ -1556,12 +1473,14 @@ private fun ThreadGalleryMediaTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+            InboxGalleryFilteredEmptyState(onClearFilters = onClearFilters)
         } else {
-            ThreadGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.Image,
                 message = stringResource(R.string.inbox_gallery_empty_media),
-                testTag = "thread_gallery_empty_media",
+                iconSize = 40.dp,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize().testTag("thread_gallery_empty_media"),
             )
         }
         return
@@ -1858,12 +1777,14 @@ private fun ThreadGalleryLinksTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+            InboxGalleryFilteredEmptyState(onClearFilters = onClearFilters)
         } else {
-            ThreadGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.Link,
                 message = stringResource(R.string.inbox_gallery_empty_links),
-                testTag = "thread_gallery_empty_links",
+                iconSize = 40.dp,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize().testTag("thread_gallery_empty_links"),
             )
         }
         return
@@ -1970,12 +1891,14 @@ private fun ThreadGalleryFilesTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+            InboxGalleryFilteredEmptyState(onClearFilters = onClearFilters)
         } else {
-            ThreadGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.AttachFile,
                 message = stringResource(R.string.inbox_gallery_empty_files),
-                testTag = "thread_gallery_empty_files",
+                iconSize = 40.dp,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize().testTag("thread_gallery_empty_files"),
             )
         }
         return
@@ -2145,12 +2068,14 @@ internal fun ThreadGalleryStarredTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            ThreadGalleryFilteredEmptyState(onClearFilters = onClearFilters)
+            InboxGalleryFilteredEmptyState(onClearFilters = onClearFilters)
         } else {
-            ThreadGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.StarOutline,
                 message = stringResource(R.string.inbox_gallery_empty_starred),
-                testTag = "thread_gallery_empty_starred",
+                iconSize = 40.dp,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize().testTag("thread_gallery_empty_starred"),
             )
         }
         return
@@ -2281,75 +2206,22 @@ internal fun ThreadGalleryStarredTab(
 }
 
 @Composable
-private fun ThreadGalleryFilteredEmptyState(onClearFilters: () -> Unit) {
-    ThreadGalleryEmptyState(
+private fun InboxGalleryFilteredEmptyState(onClearFilters: () -> Unit) {
+    AccessibleListEmptyState(
         icon = Icons.Outlined.Search,
         message = "No matching items for the current search or filter.",
-        testTag = "thread_gallery_empty_filtered",
-        actionLabel = "Clear filters",
-        actionTestTag = "thread_gallery_clear_filters",
-        onAction = onClearFilters,
-    )
-}
-
-@Composable
-private fun ThreadGalleryEmptyState(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    message: String,
-    testTag: String,
-    actionLabel: String? = null,
-    actionTestTag: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier.testTag(testTag),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier =
-                    Modifier.semantics(mergeDescendants = true) {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        iconSize = 40.dp,
+        messageStyle = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.fillMaxSize().testTag("thread_gallery_empty_filtered"),
+        actionContent = {
+            PrivateSmsOutlinedButton(
+                onClick = onClearFilters,
+                modifier = Modifier.testTag("thread_gallery_clear_filters"),
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
+                Text(text = "Clear filters")
             }
-            if (actionLabel != null && onAction != null) {
-                PrivateSmsOutlinedButton(
-                    onClick = onAction,
-                    modifier =
-                        if (actionTestTag != null) {
-                            Modifier.testTag(actionTestTag)
-                        } else {
-                            Modifier
-                        },
-                ) {
-                    Text(text = actionLabel)
-                }
-            }
-        }
-    }
+        },
+    )
 }
 
 internal const val THREAD_GALLERY_THUMBNAIL_MAX_DIMENSION_PX = 360

@@ -21,18 +21,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.BrokenImage
@@ -42,9 +37,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
@@ -65,10 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -77,7 +68,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -86,11 +76,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
-import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsGalleryTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -317,8 +308,9 @@ internal fun PrivateVaultThreadGalleryDialog(
                     .background(colors.surface)
                     .navigationBarsPadding(),
         ) {
-            VaultGalleryTopBar(
-                threadTitle = threadTitle,
+            PrivateSmsGalleryTopBar(
+                title = stringResource(R.string.private_vault_gallery_title),
+                subtitle = threadTitle,
                 isSearchExpanded = isSearchExpanded,
                 searchQuery = searchQuery,
                 searchFocusRequester = searchFocusRequester,
@@ -333,6 +325,18 @@ internal fun PrivateVaultThreadGalleryDialog(
                     searchQuery = updated
                 },
                 onClearSearchQuery = clearSearchQuery,
+                subtitleMaxLines = adaptiveMaxLines(standardMaxLines = 1),
+                subtitleOverflow = adaptiveTextOverflow(),
+                backContentDescription = stringResource(R.string.private_vault_gallery_close_cd),
+                closeSearchContentDescription = stringResource(R.string.private_vault_thread_search_close_cd),
+                openSearchContentDescription = stringResource(R.string.private_vault_gallery_search_open_cd),
+                searchLabel = stringResource(R.string.private_vault_gallery_search_label),
+                searchPlaceholder = stringResource(R.string.private_vault_gallery_search_placeholder),
+                clearSearchContentDescription = stringResource(R.string.private_vault_thread_search_clear_cd),
+                backButtonTestTag = "vault_gallery_close_btn",
+                searchToggleTestTag = "vault_gallery_search_toggle_btn",
+                searchFieldTestTag = "vault_gallery_search_field",
+                searchClearTestTag = "vault_gallery_search_clear_btn",
             )
 
             VaultGalleryTabRow(
@@ -601,123 +605,6 @@ private fun VaultGalleryTabItem(
 }
 
 @Composable
-private fun VaultGalleryTopBar(
-    threadTitle: String,
-    isSearchExpanded: Boolean,
-    searchQuery: String,
-    searchFocusRequester: FocusRequester,
-    onBackClick: () -> Unit,
-    onToggleSearch: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onClearSearchQuery: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        color = colors.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding(),
-        ) {
-            AdaptiveHeaderRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                titleContent = { titleModifier ->
-                    Row(
-                        modifier = titleModifier,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("vault_gallery_close_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription =
-                                    if (isSearchExpanded) {
-                                        stringResource(R.string.private_vault_thread_search_close_cd)
-                                    } else {
-                                        stringResource(R.string.private_vault_gallery_close_cd)
-                                    },
-                                tint = colors.onSurface,
-                            )
-                        }
-                        Column(
-                            modifier =
-                                Modifier
-                                    .weight(1f, fill = false)
-                                    .padding(horizontal = 8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.private_vault_gallery_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            if (threadTitle.isNotBlank()) {
-                                Text(
-                                    text = threadTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = adaptiveMaxLines(standardMaxLines = 1),
-                                    overflow = adaptiveTextOverflow(),
-                                )
-                            }
-                        }
-                    }
-                },
-                trailingContent = {
-                    IconButton(
-                        onClick = onToggleSearch,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("vault_gallery_search_toggle_btn"),
-                    ) {
-                        Icon(
-                            imageVector = if (isSearchExpanded) Icons.Filled.Close else Icons.Outlined.Search,
-                            contentDescription =
-                                if (isSearchExpanded) {
-                                    stringResource(R.string.private_vault_thread_search_close_cd)
-                                } else {
-                                    stringResource(R.string.private_vault_gallery_search_open_cd)
-                                },
-                            tint = colors.onSurface,
-                        )
-                    }
-                },
-            )
-            if (isSearchExpanded) {
-                PrivateSmsSearchField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    label = stringResource(R.string.private_vault_gallery_search_label),
-                    placeholder = stringResource(R.string.private_vault_gallery_search_placeholder),
-                    clearButtonContentDescription = stringResource(R.string.private_vault_thread_search_clear_cd),
-                    clearButtonTestTag = "vault_gallery_search_clear_btn",
-                    onClear = onClearSearchQuery,
-                    singleLineLabelAndPlaceholder = true,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .focusRequester(searchFocusRequester)
-                            .testTag("vault_gallery_search_field"),
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun VaultGalleryMediaTab(
     items: List<PrivateVaultGalleryMediaItem>,
     hasActiveFilter: Boolean,
@@ -730,13 +617,18 @@ private fun VaultGalleryMediaTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            VaultGalleryFilteredEmptyState(onClearSearch = onClearSearch)
+            VaultGalleryNoMatchState(onClearSearch = onClearSearch)
         } else {
-            VaultGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.Image,
                 title = stringResource(R.string.private_vault_gallery_empty_media_title),
                 message = stringResource(R.string.private_vault_gallery_empty_media_body),
-                testTag = "vault_gallery_empty_media",
+                iconSize = 40.dp,
+                titleStyle = MaterialTheme.typography.titleMedium,
+                titleIsHeading = false,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize(),
+                statusModifier = Modifier.testTag("vault_gallery_empty_media"),
             )
         }
         return
@@ -1126,13 +1018,18 @@ private fun VaultGalleryFilesTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            VaultGalleryFilteredEmptyState(onClearSearch = onClearSearch)
+            VaultGalleryNoMatchState(onClearSearch = onClearSearch)
         } else {
-            VaultGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.AttachFile,
                 title = stringResource(R.string.private_vault_gallery_empty_files_title),
                 message = stringResource(R.string.private_vault_gallery_empty_files_body),
-                testTag = "vault_gallery_empty_files",
+                iconSize = 40.dp,
+                titleStyle = MaterialTheme.typography.titleMedium,
+                titleIsHeading = false,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize(),
+                statusModifier = Modifier.testTag("vault_gallery_empty_files"),
             )
         }
         return
@@ -1239,13 +1136,18 @@ private fun VaultGalleryLinksTab(
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
-            VaultGalleryFilteredEmptyState(onClearSearch = onClearSearch)
+            VaultGalleryNoMatchState(onClearSearch = onClearSearch)
         } else {
-            VaultGalleryEmptyState(
+            AccessibleListEmptyState(
                 icon = Icons.Outlined.Link,
                 title = stringResource(R.string.private_vault_gallery_empty_links_title),
                 message = stringResource(R.string.private_vault_gallery_empty_links_body),
-                testTag = "vault_gallery_empty_links",
+                iconSize = 40.dp,
+                titleStyle = MaterialTheme.typography.titleMedium,
+                titleIsHeading = false,
+                messageStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxSize(),
+                statusModifier = Modifier.testTag("vault_gallery_empty_links"),
             )
         }
         return
@@ -1348,88 +1250,23 @@ private fun VaultGalleryLinksTab(
 }
 
 @Composable
-private fun VaultGalleryEmptyState(
-    icon: ImageVector,
-    title: String,
-    message: String,
-    testTag: String,
-) {
-    AccessibleStatePlaceholder(
-        kind = AccessibleStatePlaceholderKind.Empty,
-        title = title,
-        message = message,
-        icon = icon,
-        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .testTag(testTag),
-    )
-}
-
-@Composable
-private fun VaultGalleryFilteredEmptyState(onClearSearch: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    BoxWithConstraints(
-        contentAlignment = Alignment.Center,
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .testTag("vault_gallery_filtered_empty"),
-    ) {
-        val scrollModifier =
-            if (constraints.hasBoundedHeight) {
-                Modifier.verticalScroll(rememberScrollState())
-            } else {
-                Modifier
-            }
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .then(scrollModifier)
-                    .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Column(
-                modifier =
-                    Modifier.semantics(mergeDescendants = true) {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Search,
-                    contentDescription = null,
-                    tint = colors.onSurfaceVariant,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(
-                    text = stringResource(R.string.private_vault_gallery_filtered_empty_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-                Text(
-                    text = stringResource(R.string.private_vault_gallery_filtered_empty_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
-                )
-            }
-            OutlinedButton(
+private fun VaultGalleryNoMatchState(onClearSearch: () -> Unit) {
+    AccessibleListEmptyState(
+        icon = Icons.Outlined.Search,
+        title = stringResource(R.string.private_vault_gallery_filtered_empty_title),
+        message = stringResource(R.string.private_vault_gallery_filtered_empty_body),
+        iconSize = 40.dp,
+        titleStyle = MaterialTheme.typography.titleMedium,
+        titleIsHeading = false,
+        messageStyle = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.fillMaxSize().testTag("vault_gallery_filtered_empty"),
+        actionContent = {
+            PrivateSmsOutlinedButton(
                 onClick = onClearSearch,
-                shape = CircleShape,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("vault_gallery_clear_search_btn"),
+                modifier = Modifier.testTag("vault_gallery_clear_search_btn"),
             ) {
                 Text(text = stringResource(R.string.private_vault_clear_search_cta))
             }
-        }
-    }
+        },
+    )
 }

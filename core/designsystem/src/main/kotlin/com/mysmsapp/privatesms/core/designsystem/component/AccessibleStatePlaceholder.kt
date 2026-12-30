@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -200,9 +199,9 @@ private fun Modifier.verticalScrollIfBounded(hasBoundedHeight: Boolean): Modifie
     }
 
 /**
- * Shared accessible list empty-state primitive rendering a centered `42.dp` icon,
- * a [FontWeight.SemiBold] `titleMedium` heading with [heading] semantics, and a
- * centered `bodySmall` message inside a [LiveRegionMode.Polite] merged column.
+ * Shared accessible list empty-state primitive rendering a centered icon, optional [title]
+ * (with [heading] semantics by default), and centered [message] inside a
+ * [LiveRegionMode.Polite] merged column.
  *
  * Optional [actionContent] is rendered outside the merged semantics column so
  * recovery buttons and follow-up cards remain independently focusable in TalkBack.
@@ -210,19 +209,25 @@ private fun Modifier.verticalScrollIfBounded(hasBoundedHeight: Boolean): Modifie
 @Composable
 fun AccessibleListEmptyState(
     icon: ImageVector,
-    title: String,
+    title: String? = null,
     message: String,
     modifier: Modifier = Modifier,
     iconContentDescription: String? = null,
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconSize: Dp = 42.dp,
+    titleStyle: TextStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+    titleIsHeading: Boolean = true,
+    messageStyle: TextStyle = MaterialTheme.typography.bodySmall,
+    statusModifier: Modifier = Modifier,
     actionContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    Box(
+    BoxWithConstraints(
         modifier = modifier.padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
+            modifier = Modifier.verticalScrollIfBounded(constraints.hasBoundedHeight),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -230,7 +235,7 @@ fun AccessibleListEmptyState(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier =
-                    Modifier.semantics(mergeDescendants = true) {
+                    statusModifier.semantics(mergeDescendants = true) {
                         liveRegion = LiveRegionMode.Polite
                     },
             ) {
@@ -238,18 +243,25 @@ fun AccessibleListEmptyState(
                     imageVector = icon,
                     contentDescription = iconContentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(iconSize),
                 )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { heading() },
-                )
+                if (!title.isNullOrBlank()) {
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                        color = colors.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier =
+                            if (titleIsHeading) {
+                                Modifier.semantics { heading() }
+                            } else {
+                                Modifier
+                            },
+                    )
+                }
                 Text(
                     text = message,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = messageStyle,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
