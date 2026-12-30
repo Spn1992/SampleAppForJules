@@ -211,8 +211,10 @@
     <string name="passbook_budget_autofill_section_label">Quick fill from history</string>
     <string name="passbook_budget_autofill_last_month">Last Month · %1$s</string>
     <string name="passbook_budget_autofill_three_month_avg">3-Month Avg · %1$s</string>
-    <string name="passbook_budget_autofill_last_month_cd">Fill with last month spend, %1$s</string>
-    <string name="passbook_budget_autofill_three_month_avg_cd">Fill with 3-month average spend, %1$s</string>
+    <string name="passbook_budget_autofill_last_month_cd">Last Month, %1$s. Fill budget amount</string>
+    <string name="passbook_budget_autofill_three_month_avg_cd">3-Month Avg, %1$s. Fill budget amount</string>
+    <string name="passbook_budget_autofill_applied_status">Budget amount filled with %1$s</string>
+    <string name="passbook_budget_autofill_applied_masked_status">Budget amount filled with hidden amount</string>
     <string name="passbook_budget_warning_threshold_section_label">Early warning alert</string>
     <string name="passbook_budget_warning_threshold_chip">%1$d%%</string>
     <string name="passbook_budget_warning_threshold_chip_default">%1$d%% (Default)</string>

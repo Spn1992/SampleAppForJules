@@ -945,6 +945,18 @@ class QuoteAndInteractiveChipGuardrailTest {
     }
 
     @Test
+    fun `raw AssistChip detector catches raw AssistChip calls and allows PrivateSmsActionChip`() {
+        assertTrue(
+            findRawAssistChipCalls("AssistChip(onClick = {}, label = {})").isNotEmpty(),
+            "Expected detector to catch raw AssistChip(",
+        )
+        assertTrue(
+            findRawAssistChipCalls("PrivateSmsActionChip(onClick = {}, label = {})").isEmpty(),
+            "Expected detector to allow PrivateSmsActionChip(",
+        )
+    }
+
+    @Test
     fun `ui sources outside core designsystem do not call raw FilterChip`() {
         val root = repoRoot()
         val violations = mutableListOf<String>()
@@ -960,6 +972,26 @@ class QuoteAndInteractiveChipGuardrailTest {
             violations.isEmpty(),
             "Raw FilterChip() calls outside :core:designsystem are forbidden; " +
                 "use PrivateSmsFilterChip or PrivateSmsSingleSelectChipGroup:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `ui sources outside core designsystem do not call raw AssistChip`() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+        mainUiKotlinFiles(root).forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            if (!relativePath.startsWith("core/designsystem/")) {
+                findRawAssistChipCalls(file.readText()).forEach { match ->
+                    violations += "$relativePath: $match"
+                }
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Raw AssistChip() calls outside :core:designsystem are forbidden; " +
+                "use PrivateSmsActionChip:\n" +
                 violations.joinToString("\n"),
         )
     }
@@ -1035,6 +1067,12 @@ class QuoteAndInteractiveChipGuardrailTest {
 
     private fun findRawFilterChipCalls(source: String): List<String> =
         Regex("""(?<![A-Za-z0-9_])FilterChip\s*\(""")
+            .findAll(source)
+            .map { it.value.trim() }
+            .toList()
+
+    private fun findRawAssistChipCalls(source: String): List<String> =
+        Regex("""(?<![A-Za-z0-9_])AssistChip\s*\(""")
             .findAll(source)
             .map { it.value.trim() }
             .toList()

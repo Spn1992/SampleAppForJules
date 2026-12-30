@@ -445,11 +445,24 @@ class WaveN1089LeftToBudgetAndAutoFillTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_ROW).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Quick fill from history")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        val lastMonthCd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP)
+        assertTrue("Last Month chip must start with visible label: $lastMonthCd", lastMonthCd.startsWith("Last Month"))
+        assertTrue("Last Month chip must include amount: $lastMonthCd", lastMonthCd.contains("4,500"))
+        val threeMonthCd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP)
+        assertTrue("3-Month Avg chip must start with visible label: $threeMonthCd", threeMonthCd.startsWith("3-Month Avg"))
+        assertTrue("3-Month Avg chip must include amount: $threeMonthCd", threeMonthCd.contains("6,000"))
+
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP).performClick()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("4500")
+        assertAutoFillPoliteStatus(expectedSubstring = "4,500")
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP).performClick()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("6000")
+        assertAutoFillPoliteStatus(expectedSubstring = "6,000")
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.warningThresholdChip(80)).performScrollTo().assertIsSelected()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.warningThresholdChip(70)).performScrollTo().performClick()
@@ -488,18 +501,49 @@ class WaveN1089LeftToBudgetAndAutoFillTest {
         }
         composeRule.waitForIdle()
 
-        val lastMonthNode =
+        composeRule
+            .onNodeWithText("Quick fill from history")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val cd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP)
+        assertTrue("Masked chip must start with visible label: $cd", cd.startsWith("Last Month"))
+        assertFalse("Masked chip must not leak amount digits: $cd", cd.contains("4,500") || cd.contains("4500"))
+        assertTrue("Masked chip must announce hidden amount: $cd", cd.contains("hidden", ignoreCase = true))
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP).performClick()
+        composeRule.waitForIdle()
+        val maskedStatus = assertAutoFillPoliteStatus(expectedSubstring = "hidden")
+        assertFalse(
+            "Masked status must not leak amount digits: $maskedStatus",
+            maskedStatus.contains("4,500") || maskedStatus.contains("4500"),
+        )
+    }
+
+    private fun nodeContentDescription(testTag: String): String =
+        composeRule
+            .onNodeWithTag(testTag)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.ContentDescription)
+            ?.joinToString(" ")
+            .orEmpty()
+
+    private fun assertAutoFillPoliteStatus(expectedSubstring: String): String {
+        val statusNode =
             composeRule
-                .onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP)
-                .assertIsDisplayed()
+                .onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_STATUS_ANNOUNCEMENT)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
                 .fetchSemanticsNode()
-        val cd =
-            lastMonthNode.config
+        val statusCd =
+            statusNode.config
                 .getOrNull(SemanticsProperties.ContentDescription)
                 ?.joinToString(" ")
                 .orEmpty()
-        assertFalse("Masked chip must not leak amount digits: $cd", cd.contains("4,500") || cd.contains("4500"))
-        assertTrue("Masked chip must announce hidden amount: $cd", cd.contains("hidden", ignoreCase = true))
+        assertTrue(
+            "Expected auto-fill status to contain '$expectedSubstring', got: $statusCd",
+            statusCd.contains(expectedSubstring, ignoreCase = true),
+        )
+        return statusCd
     }
 
     private fun sampleThreeMonthSnapshots(): Map<String, PassbookMonthlySpendSnapshot> {
