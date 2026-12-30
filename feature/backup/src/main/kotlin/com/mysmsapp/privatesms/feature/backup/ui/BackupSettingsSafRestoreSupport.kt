@@ -329,6 +329,12 @@ internal object RestoreStatusFormatter {
                 "receipt",
                 "receipts",
             ),
+            RestoredPluralSpec(
+                counts.customSmsParserRulesRestored,
+                R.plurals.backup_restore_org_custom_sms_parser_rules,
+                "custom SMS rule",
+                "custom SMS rules",
+            ),
         )
 }
 

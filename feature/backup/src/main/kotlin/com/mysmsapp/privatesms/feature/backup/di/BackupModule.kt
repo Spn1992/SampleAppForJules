@@ -5,6 +5,7 @@ import androidx.core.net.toUri
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupHealthProvider
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
@@ -216,6 +217,7 @@ object BackupModule {
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
         externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
+        scopedInboxRepositoryProvider: Provider<ScopedInboxRepository>,
     ): SmsRestoreStore =
         PersistentSmsRestoreStore(
             context = context,
@@ -227,6 +229,7 @@ object BackupModule {
             providerGateway = providerGateway,
             attachmentCrypto = attachmentCrypto,
             externalPreferencesContributors = externalPreferencesContributors,
+            scopedInboxRepositoryProvider = scopedInboxRepositoryProvider,
         )
 
     @Provides

@@ -1161,6 +1161,21 @@ data class PassbookReceiptAttachmentBackupRecord(
     val payloadBase64: String,
 )
 
+@Serializable
+data class CustomSmsParserRuleBackupRecord(
+    val ruleId: String,
+    val senderPattern: String,
+    val senderMatchMode: String,
+    val debitKeywords: List<String> = emptyList(),
+    val creditKeywords: List<String> = emptyList(),
+    val customCurrencyTokens: List<String> = emptyList(),
+    val amountTokenIndex: Int? = null,
+    val accountKind: String? = null,
+    val enabled: Boolean = true,
+    val createdAtEpochMillis: Long = 0L,
+    val updatedAtEpochMillis: Long = 0L,
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -1196,6 +1211,7 @@ data class RestoredOrganizationCounts(
     val passbookCsvImportBatchesRestored: Int = 0,
     val passbookCsvImportedTransactionsRestored: Int = 0,
     val passbookReceiptAttachmentsRestored: Int = 0,
+    val customSmsParserRulesRestored: Int = 0,
     val trai1909ReportsRestored: Int = 0,
 ) {
     val totalItems: Int
@@ -1234,6 +1250,7 @@ data class RestoredOrganizationCounts(
                 passbookCsvImportBatchesRestored +
                 passbookCsvImportedTransactionsRestored +
                 passbookReceiptAttachmentsRestored +
+                customSmsParserRulesRestored +
                 trai1909ReportsRestored
 }
 

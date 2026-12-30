@@ -290,6 +290,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("custom_sms_parser_rule")
+    data class CustomSmsParserRule(
+        val record: CustomSmsParserRuleBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("passbook_smart_reminder")
     data class PassbookSmartReminder(
         val record: PassbookSmartReminderBackupRecord,

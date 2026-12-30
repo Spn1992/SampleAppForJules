@@ -201,6 +201,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun passbookReceiptAttachments(): Flow<PassbookReceiptAttachmentBackupRecord> = emptyFlow()
 
+    fun customSmsParserRules(): Flow<CustomSmsParserRuleBackupRecord> = emptyFlow()
+
     fun passbookSmartReminders(): Flow<PassbookSmartReminderBackupRecord> = emptyFlow()
 
     fun savedOfferBookmarks(): Flow<SavedOfferBookmarkBackupRecord> = emptyFlow()

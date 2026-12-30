@@ -51,6 +51,7 @@ import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CustomSmsParserRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
@@ -1191,6 +1192,29 @@ internal class StreamingDeviceBackupDataSource(
                         manualLiabilitiesPaise = entity.manualLiabilitiesPaise,
                         netWorthPaise = entity.netWorthPaise,
                         capturedAtEpochMillis = entity.capturedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun customSmsParserRules(): Flow<CustomSmsParserRuleBackupRecord> =
+        flow {
+            for (entity in database.customSmsParserRuleDao().getAllSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                val rule = entity.toDomain()
+                emit(
+                    CustomSmsParserRuleBackupRecord(
+                        ruleId = rule.ruleId,
+                        senderPattern = rule.senderPattern,
+                        senderMatchMode = rule.senderMatchMode.name,
+                        debitKeywords = rule.debitKeywords,
+                        creditKeywords = rule.creditKeywords,
+                        customCurrencyTokens = rule.customCurrencyTokens,
+                        amountTokenIndex = rule.amountTokenIndex,
+                        accountKind = rule.accountKind?.name,
+                        enabled = rule.enabled,
+                        createdAtEpochMillis = rule.createdAtEpochMillis,
+                        updatedAtEpochMillis = rule.updatedAtEpochMillis,
                     ),
                 )
             }

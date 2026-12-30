@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.blocking.BlockRuleItem
 import com.mysmsapp.privatesms.feature.blocking.BlockingRepository
 import com.mysmsapp.privatesms.feature.blocking.BlockingRuleKind
+import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CancellationException
@@ -96,6 +97,9 @@ class PrivateSmsApplication :
 
     @Inject
     lateinit var blockingRepository: Lazy<BlockingRepository>
+
+    @Inject
+    lateinit var passbookLedgerEngine: Lazy<PassbookLedgerEngine>
 
     override val workManagerConfiguration: Configuration
         get() {
@@ -240,6 +244,9 @@ class PrivateSmsApplication :
             ConversationShortcutManager.clearAllShortcuts(this)
             if (::launcherAliasManager.isInitialized) {
                 runCatching { launcherAliasManager.get().resetToDefaultForErasure() }
+            }
+            if (::passbookLedgerEngine.isInitialized) {
+                runCatching { passbookLedgerEngine.get().clearAllForErasure() }
             }
         }
     }
