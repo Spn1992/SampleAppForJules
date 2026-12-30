@@ -166,22 +166,49 @@ object SmsTapbackParser {
     private val CLOSE_QUOTES = charArrayOf('"', '\u201D', '\u201C', '\u00BB')
 
     fun parse(rawBody: String): ParsedSmsTapback? {
+        val firstChar = firstNonWhitespaceChar(rawBody) ?: return null
+        val isRemoveOrCustom = firstChar == 'R' || firstChar == 'r'
+        if (!isRemoveOrCustom && !isStandardAddFirstChar(firstChar)) return null
         val body = rawBody.trim()
         if (body.length < 6) return null
+        return if (isRemoveOrCustom) {
+            parseRemoveOrCustom(body)
+        } else {
+            parseStandardAdd(body)
+        }
+    }
 
-        for ((prefix, emoji) in STANDARD_REMOVE_PREFIXES) {
-            if (body.startsWith(prefix, ignoreCase = true)) {
-                val remainder = body.substring(prefix.length).trim()
-                val target = parseTarget(remainder) ?: return null
-                return ParsedSmsTapback(TapbackAction.REMOVE, emoji, target)
-            }
+    private fun firstNonWhitespaceChar(text: String): Char? {
+        for (i in text.indices) {
+            val ch = text[i]
+            if (!ch.isWhitespace()) return ch
+        }
+        return null
+    }
+
+    private fun isStandardAddFirstChar(ch: Char): Boolean =
+        when (ch) {
+            'L', 'l', 'D', 'd', 'E', 'e', 'Q', 'q' -> true
+            else -> false
         }
 
+    private fun parseStandardAdd(body: String): ParsedSmsTapback? {
         for ((prefix, emoji) in STANDARD_ADD_PREFIXES) {
             if (body.startsWith(prefix, ignoreCase = true)) {
                 val remainder = body.substring(prefix.length).trim()
                 val target = parseTarget(remainder) ?: return null
                 return ParsedSmsTapback(TapbackAction.ADD, emoji, target)
+            }
+        }
+        return null
+    }
+
+    private fun parseRemoveOrCustom(body: String): ParsedSmsTapback? {
+        for ((prefix, emoji) in STANDARD_REMOVE_PREFIXES) {
+            if (body.startsWith(prefix, ignoreCase = true)) {
+                val remainder = body.substring(prefix.length).trim()
+                val target = parseTarget(remainder) ?: return null
+                return ParsedSmsTapback(TapbackAction.REMOVE, emoji, target)
             }
         }
 
@@ -243,8 +270,6 @@ object SmsTapbackParser {
     }
 }
 
-private val WHITESPACE_RUN_REGEX = Regex("\\s+")
-
 /**
  * Non-destructively folds parsed iOS tapback messages onto the nearest earlier matching target
  * bubble in the presentation layer. Never mutates or deletes stored SMS rows; unmatched or
@@ -285,28 +310,41 @@ private object TapbackTimelineFolder {
         val visibleMessages = ArrayList<EvaluatedSmsMessage>(messages.size)
         val visibleNormalizedBodies = ArrayList<String>(messages.size)
         val latestByNormalizedBody = HashMap<String, EvaluatedSmsMessage>()
+        var truncatedPrefixIndex: TruncatedPrefixIndex? = null
         var latestAttachmentMessage: EvaluatedSmsMessage? = null
         val activeReactionsByTarget =
             LinkedHashMap<String, LinkedHashMap<Pair<String, String>, SmsReactionRecord>>()
 
         for (message in messages) {
             val parsed = SmsTapbackParser.parse(message.sms.body)
+            val target = parsed?.target
+            if (target is TapbackTarget.QuotedText && target.isTruncated && truncatedPrefixIndex == null) {
+                truncatedPrefixIndex =
+                    TruncatedPrefixIndex(MIN_TRUNCATED_PREFIX_FOR_MULTI_MATCH).apply {
+                        backfill(visibleNormalizedBodies)
+                    }
+            }
             val targetMessage =
-                parsed?.let {
+                if (target != null) {
                     findTargetMessage(
                         visibleMessages = visibleMessages,
                         visibleNormalizedBodies = visibleNormalizedBodies,
                         latestByNormalizedBody = latestByNormalizedBody,
+                        truncatedPrefixIndex = truncatedPrefixIndex,
                         latestAttachmentMessage = latestAttachmentMessage,
-                        target = it.target,
+                        target = target,
                     )
+                } else {
+                    null
                 }
             if (parsed == null || targetMessage == null) {
                 val normalizedBody = normalizeQuoteForMatching(message.sms.body)
+                val visibleIndex = visibleMessages.size
                 visibleMessages += message
                 visibleNormalizedBodies += normalizedBody
                 if (normalizedBody.isNotEmpty()) {
                     latestByNormalizedBody[normalizedBody] = message
+                    truncatedPrefixIndex?.add(visibleIndex, normalizedBody)
                 }
                 if (isAttachmentCandidate(message, mmsMetaByMessageId[message.sms.messageId])) {
                     latestAttachmentMessage = message
@@ -398,14 +436,39 @@ private object TapbackTimelineFolder {
         )
     }
 
-    private fun normalizeQuoteForMatching(text: String): String =
-        text
-            .trim()
-            .replace('\u201C', '"')
-            .replace('\u201D', '"')
-            .replace('\u2018', '\'')
-            .replace('\u2019', '\'')
-            .replace(WHITESPACE_RUN_REGEX, " ")
+    private fun normalizeQuoteForMatching(text: String): String {
+        var start = 0
+        var end = text.lastIndex
+        while (start <= end && text[start].isWhitespace()) start++
+        while (end >= start && text[end].isWhitespace()) end--
+        if (start > end) return ""
+
+        val sb = StringBuilder(end - start + 1)
+        var inWhitespace = false
+        for (i in start..end) {
+            val ch = text[i]
+            if (isRegexWhitespace(ch)) {
+                if (!inWhitespace) {
+                    sb.append(' ')
+                    inWhitespace = true
+                }
+            } else {
+                inWhitespace = false
+                sb.append(normalizeQuoteChar(ch))
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun isRegexWhitespace(ch: Char): Boolean =
+        ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000B' || ch == '\u000C'
+
+    private fun normalizeQuoteChar(ch: Char): Char =
+        when (ch) {
+            '\u201C', '\u201D' -> '"'
+            '\u2018', '\u2019' -> '\''
+            else -> ch
+        }
 
     private fun isAttachmentCandidate(
         message: EvaluatedSmsMessage,
@@ -415,10 +478,12 @@ private object TapbackTimelineFolder {
         return message.sms.body.isBlank() && mmsMeta != null
     }
 
+    @Suppress("LongParameterList")
     private fun findTargetMessage(
         visibleMessages: List<EvaluatedSmsMessage>,
         visibleNormalizedBodies: List<String>,
         latestByNormalizedBody: Map<String, EvaluatedSmsMessage>,
+        truncatedPrefixIndex: TruncatedPrefixIndex?,
         latestAttachmentMessage: EvaluatedSmsMessage?,
         target: TapbackTarget,
     ): EvaluatedSmsMessage? {
@@ -435,6 +500,7 @@ private object TapbackTimelineFolder {
                     findTruncatedQuotedTarget(
                         visibleMessages = visibleMessages,
                         visibleNormalizedBodies = visibleNormalizedBodies,
+                        truncatedPrefixIndex = truncatedPrefixIndex,
                         normalizedTarget = normalizedTarget,
                     )
                 }
@@ -445,14 +511,17 @@ private object TapbackTimelineFolder {
     private fun findTruncatedQuotedTarget(
         visibleMessages: List<EvaluatedSmsMessage>,
         visibleNormalizedBodies: List<String>,
+        truncatedPrefixIndex: TruncatedPrefixIndex?,
         normalizedTarget: String,
     ): EvaluatedSmsMessage? {
         val requireSingleDistinctBody = normalizedTarget.length < MIN_TRUNCATED_PREFIX_FOR_MULTI_MATCH
+        val candidateIndices = truncatedPrefixIndex?.candidatesFor(normalizedTarget) ?: return null
         var latestMatch: EvaluatedSmsMessage? = null
         var matchedBody: String? = null
-        for (index in visibleNormalizedBodies.lastIndex downTo 0) {
+        for (i in candidateIndices.lastIndex downTo 0) {
+            val index = candidateIndices[i]
             val candidateBody = visibleNormalizedBodies[index]
-            if (candidateBody.isEmpty() || !candidateBody.startsWith(normalizedTarget, ignoreCase = false)) {
+            if (!candidateBody.startsWith(normalizedTarget, ignoreCase = false)) {
                 continue
             }
             if (!requireSingleDistinctBody) {
@@ -467,6 +536,38 @@ private object TapbackTimelineFolder {
         }
         return latestMatch
     }
+}
+
+private class TruncatedPrefixIndex(
+    private val prefixLength: Int,
+) {
+    private val indicesByPrefix = HashMap<String, MutableList<Int>>()
+    private val indicesByFirstChar = HashMap<Char, MutableList<Int>>()
+
+    fun backfill(normalizedBodies: List<String>) {
+        for (index in normalizedBodies.indices) {
+            add(index, normalizedBodies[index])
+        }
+    }
+
+    fun add(
+        index: Int,
+        normalizedBody: String,
+    ) {
+        if (normalizedBody.isEmpty()) return
+        indicesByFirstChar.getOrPut(normalizedBody[0]) { ArrayList() }.add(index)
+        if (normalizedBody.length >= prefixLength) {
+            val prefix = normalizedBody.substring(0, prefixLength)
+            indicesByPrefix.getOrPut(prefix) { ArrayList() }.add(index)
+        }
+    }
+
+    fun candidatesFor(normalizedTarget: String): List<Int>? =
+        if (normalizedTarget.length >= prefixLength) {
+            indicesByPrefix[normalizedTarget.substring(0, prefixLength)]
+        } else {
+            indicesByFirstChar[normalizedTarget[0]]
+        }
 }
 
 /**

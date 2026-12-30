@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -306,6 +307,94 @@ class WaveN458ConversationRowRecompositionTest {
             "LazyColumn MessageItem lambda must not call ActiveSimProvider.normalizePhoneKey()",
             messageItemBlock.contains("normalizePhoneKey"),
         )
+    }
+
+    @Test
+    fun buildConversationMessageEntries_computesMultiDaySeparatorsAndUnreadDividerInSinglePass() {
+        val nowMs = System.currentTimeMillis()
+        val oneDayMs = 86_400_000L
+        val messages =
+            listOf(
+                sampleMessage("m1", "+15551000001", "Two days ago", nowMs - (2 * oneDayMs)),
+                sampleMessage("m2", "+15551000001", "Yesterday first", nowMs - oneDayMs),
+                sampleMessage("m3", "+15551000001", "No timestamp", 0L),
+                sampleMessage("m4", "+15551000001", "Today unread 1", nowMs - 60_000L),
+                sampleMessage("m5", "+15551000001", "Today unread 2", nowMs),
+            )
+        val state =
+            baseUiState(messages = messages).copy(
+                firstUnreadMessageId = "m4",
+                unreadMessageCount = 2,
+            )
+
+        val listState = buildConversationMessageEntries(state)
+
+        assertTrue("Multi-day thread must enable per-day separators", listState.usePerDaySeparators)
+        val dayHeaders = listState.timelineItems.filterIsInstance<ConversationTimelineItem.DayHeader>()
+        assertEquals(3, dayHeaders.size)
+        assertTrue(dayHeaders[0].isFirst)
+        assertEquals("Yesterday", dayHeaders[1].label)
+        assertEquals("Today", dayHeaders[2].label)
+
+        val unreadIndex =
+            listState.timelineItems.indexOfFirst { it is ConversationTimelineItem.UnreadDivider }
+        assertTrue("Expected unread divider in timeline", unreadIndex >= 0)
+        val unreadDivider = listState.timelineItems[unreadIndex] as ConversationTimelineItem.UnreadDivider
+        assertEquals(2, unreadDivider.unreadCount)
+        val nextItem = listState.timelineItems[unreadIndex + 1] as ConversationTimelineItem.MessageItem
+        assertEquals("m4", nextItem.entry.item.sms.messageId)
+        assertTrue(nextItem.entry.isFirstInGroup)
+    }
+
+    @Test
+    fun conversationScreen_offloadsLargeThreadAndResetsOnThreadSwitch() {
+        val largeMessages =
+            (1..72).map { index ->
+                sampleMessage(
+                    id = "large-$index",
+                    sender = "+15551000001",
+                    body = "Large thread message $index",
+                    timestampMs = 1_760_000_000_000L + (index * 1_000L),
+                )
+            }
+        var uiState by mutableStateOf(baseUiState(messages = largeMessages))
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = uiState)
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeRule.onNodeWithText("Large thread message 72").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithText("Large thread message 72").assertIsDisplayed()
+
+        composeRule.runOnIdle {
+            uiState = uiState.copy(firstUnreadMessageId = "large-72", unreadMessageCount = 1)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Large thread message 72").assertIsDisplayed()
+
+        val threadBMessages =
+            listOf(
+                sampleMessage("thread-b-1", "+15552000002", "Fresh thread B message", 1_760_100_000_000L),
+            )
+        composeRule.runOnIdle {
+            uiState =
+                uiState.copy(
+                    threadHeader = TraiHeaderParser.parse("+15552000002"),
+                    contactDisplayName = "Bob",
+                    messages = threadBMessages,
+                    firstUnreadMessageId = null,
+                    unreadMessageCount = 0,
+                )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Fresh thread B message").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Large thread message 72").fetchSemanticsNodes().isEmpty())
     }
 
     private fun sampleMessage(
