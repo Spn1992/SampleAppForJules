@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -309,5 +310,93 @@ class PassbookLocalMetadataStoreAnnotationParityTest {
             pair.assertParity()
             assertNull(pair.inMemory.annotations.value[plain.id])
             assertTrue(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES in pair.dao.writtenKeys.single())
+        }
+
+    @Test
+    fun setExcludeFromSpendOverrides_batchesRoomWritePreservesFieldsAndMatchesInMemory() =
+        runBlocking {
+            val pair = createStorePair()
+            val splits =
+                listOf(TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL), 15_000L, "Cab"))
+            pair.applyBoth {
+                it.setAnnotation("sms-excl-1", "Client cab", listOf("work"), false, 15_000L, splits)
+                it.setBilledInrOverride("sms-excl-1", 42_000L)
+                it.setExcludeFromSpendOverride("sms-excl-1", false)
+                it.setExcludeFromSpendOverride("sms-excl-2", false)
+                it.setAnnotation("sms-excl-3", "Airport", emptyList())
+                it.setExcludeFromSpendOverride("sms-excl-3", true)
+            }
+            pair.assertParity()
+
+            pair.dao.writtenKeys.clear()
+            pair.applyBoth {
+                it.setExcludeFromSpendOverrides(listOf("sms-excl-1", "sms-excl-2", "sms-excl-3", "", "   "), null)
+            }
+            pair.assertParity()
+            assertEquals(listOf(setOf(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)), pair.dao.writtenKeys)
+
+            val preserved = pair.room.annotations.value["sms-excl-1"]
+            assertEquals("Client cab", preserved?.note)
+            assertEquals(listOf("work"), preserved?.tags)
+            assertEquals(15_000L, preserved?.personalSharePaise)
+            assertEquals(splits, preserved?.categorySplits)
+            assertEquals(42_000L, preserved?.billedInrOverridePaise)
+            assertNull(preserved?.excludeFromSpendOverride)
+            assertNull(pair.room.annotations.value["sms-excl-2"])
+            assertEquals(
+                "Airport",
+                pair.room.annotations.value["sms-excl-3"]
+                    ?.note,
+            )
+            assertNull(
+                pair.room.annotations.value["sms-excl-3"]
+                    ?.excludeFromSpendOverride,
+            )
+
+            pair.dao.writtenKeys.clear()
+            pair.applyBoth {
+                it.setExcludeFromSpendOverrides(emptyList(), null)
+                it.setExcludeFromSpendOverrides(listOf("", "   "), true)
+                it.setExcludeFromSpendOverrides(listOf("sms-excl-1", "sms-missing"), null)
+            }
+            pair.assertParity()
+            assertTrue(pair.dao.writtenKeys.isEmpty())
+        }
+
+    @Test
+    fun setExcludeFromSpendOverrides_preHydrationBatchReplaysWithoutTouchingManualExpenses() =
+        runBlocking {
+            val pair = createStorePair()
+            val cash =
+                ManualCashExpense(
+                    id = "${MANUAL_CASH_ID_PREFIX}excl_replay",
+                    merchantName = "Auto",
+                    amountPaise = 10_000L,
+                    occurredAtEpochMillis = 1_750_000_000_000L,
+                    note = "Ride",
+                )
+            pair.room.upsertManualCashExpense(cash)
+            pair.room.setExcludeFromSpendOverride("sms-pre-1", false)
+            pair.room.setExcludeFromSpendOverride("sms-pre-2", false)
+            pair.room.awaitPendingWrites()
+
+            val delayedDispatcher = StandardTestDispatcher()
+            val replayDao = RecordingAppMetadataDao(database.appMetadataDao())
+            val replayingRoom =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = replayDao,
+                    ioDispatcher = delayedDispatcher,
+                    clockMillis = pair.clock::get,
+                    legacyPrefsName = "n1147_prehydration_${System.nanoTime()}",
+                )
+            replayingRoom.setExcludeFromSpendOverrides(listOf("sms-pre-1", "sms-pre-2"), null)
+            delayedDispatcher.scheduler.advanceUntilIdle()
+            replayingRoom.awaitPendingWrites()
+
+            assertNull(replayingRoom.annotations.value["sms-pre-1"])
+            assertNull(replayingRoom.annotations.value["sms-pre-2"])
+            assertEquals("Ride", replayingRoom.annotations.value[cash.id]?.note)
+            assertEquals(listOf(setOf(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)), replayDao.writtenKeys)
         }
 }

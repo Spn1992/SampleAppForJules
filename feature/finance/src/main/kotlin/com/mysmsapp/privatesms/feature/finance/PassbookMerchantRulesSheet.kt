@@ -25,10 +25,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,8 +57,12 @@ import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayou
 import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -274,6 +280,14 @@ internal fun PassbookMerchantRulesSheet(
     var pendingRetroactiveApply by remember { mutableStateOf<PendingRetroactiveApply?>(null) }
     var pendingDiscardAction by remember { mutableStateOf<MerchantRulePendingDiscardAction?>(null) }
     var appliedFeedbackCount by remember { mutableStateOf<Int?>(null) }
+    val coroutineScope = rememberCoroutineScope()
+    val asyncJobs = remember { MerchantRuleAsyncJobController() }
+
+    DisposableEffect(asyncJobs) {
+        onDispose {
+            asyncJobs.markDismissedAndCancelAll()
+        }
+    }
 
     val hasUnsavedChanges =
         hasUnsavedMerchantRuleChanges(
@@ -303,7 +317,10 @@ internal fun PassbookMerchantRulesSheet(
 
     fun executeDiscardAction(action: MerchantRulePendingDiscardAction) {
         when (action) {
-            MerchantRulePendingDiscardAction.DismissSheet -> onDismiss()
+            MerchantRulePendingDiscardAction.DismissSheet -> {
+                asyncJobs.markDismissedAndCancelAll()
+                onDismiss()
+            }
             MerchantRulePendingDiscardAction.CancelEditor -> {
                 resetEditorDraftToDefaults()
                 isEditorOpen = false
@@ -522,32 +539,47 @@ internal fun PassbookMerchantRulesSheet(
                                     isEditorOpen = false
                                     pendingDiscardAction = null
                                     val savedEntry = result.rule
-                                    val conflictCount =
-                                        computeSavedRuleConflictCount(
-                                            preparedTransactions = previewState.preparedTransactions,
-                                            compiledRuleIndex = previewState.compiledRuleIndex,
-                                            allTransactions = allTransactions,
-                                            exactRules = exactRules,
-                                            exactRuleActions = exactRuleActions,
-                                            patternRules = patternRules,
-                                            categoryKeyOverrides = categoryKeyOverrides,
-                                            transactionAnnotations = transactionAnnotations,
-                                            savedEntry = savedEntry,
-                                            replacingOriginal = original,
+                                    val preparedSnapshot = previewState.preparedTransactions
+                                    val compiledSnapshot = previewState.compiledRuleIndex
+                                    val transactionsSnapshot = allTransactions
+                                    val exactRulesSnapshot = exactRules
+                                    val exactRuleActionsSnapshot = exactRuleActions
+                                    val patternRulesSnapshot = patternRules
+                                    val overridesSnapshot = categoryKeyOverrides
+                                    val annotationsSnapshot = transactionAnnotations
+                                    val categoryLabel =
+                                        resolveLocalizedCategoryLabel(
+                                            savedEntry.categoryKey,
+                                            customCategoriesById,
+                                            resources,
                                         )
-                                    if (conflictCount > 0) {
-                                        pendingRetroactiveApply =
-                                            PendingRetroactiveApply(
-                                                entry = savedEntry,
-                                                categoryLabel =
-                                                    resolveLocalizedCategoryLabel(
-                                                        savedEntry.categoryKey,
-                                                        customCategoriesById,
-                                                        resources,
-                                                    ),
-                                                conflictCount = conflictCount,
+                                    asyncJobs.launchConflictPreview(
+                                        scope = coroutineScope,
+                                        compute = {
+                                            computeSavedRuleConflictCount(
+                                                preparedTransactions = preparedSnapshot,
+                                                compiledRuleIndex = compiledSnapshot,
+                                                allTransactions = transactionsSnapshot,
+                                                exactRules = exactRulesSnapshot,
+                                                exactRuleActions = exactRuleActionsSnapshot,
+                                                patternRules = patternRulesSnapshot,
+                                                categoryKeyOverrides = overridesSnapshot,
+                                                transactionAnnotations = annotationsSnapshot,
+                                                savedEntry = savedEntry,
+                                                replacingOriginal = original,
                                             )
-                                    }
+                                        },
+                                        onResult = { conflictCount ->
+                                            if (conflictCount > 0) {
+                                                pendingRetroactiveApply =
+                                                    PendingRetroactiveApply(
+                                                        entry = savedEntry,
+                                                        categoryLabel = categoryLabel,
+                                                        conflictCount = conflictCount,
+                                                    )
+                                            }
+                                        },
+                                    )
                                 }
 
                                 is PassbookMerchantRuleSaveResult.Invalid -> {
@@ -640,23 +672,31 @@ internal fun PassbookMerchantRulesSheet(
         onDismissDelete = { pendingDeleteRule = null },
         onConfirmApply = { pending ->
             pendingRetroactiveApply = null
-            val cleared =
-                if (onApplyMultiActionRuleRetroactively != null) {
-                    onApplyMultiActionRuleRetroactively(
-                        pending.entry.pattern,
-                        pending.entry.matchMode,
-                        pending.entry.actions,
-                    )
-                } else {
-                    onApplyRuleRetroactively(
-                        pending.entry.pattern,
-                        pending.entry.matchMode,
-                        pending.entry.categoryKey,
-                    )
-                }
-            if (cleared > 0) {
-                appliedFeedbackCount = cleared
-            }
+            val multiActionCallback = onApplyMultiActionRuleRetroactively
+            val singleActionCallback = onApplyRuleRetroactively
+            asyncJobs.launchRetroactiveApply(
+                scope = coroutineScope,
+                compute = {
+                    if (multiActionCallback != null) {
+                        multiActionCallback(
+                            pending.entry.pattern,
+                            pending.entry.matchMode,
+                            pending.entry.actions,
+                        )
+                    } else {
+                        singleActionCallback(
+                            pending.entry.pattern,
+                            pending.entry.matchMode,
+                            pending.entry.categoryKey,
+                        )
+                    }
+                },
+                onResult = { cleared ->
+                    if (cleared > 0) {
+                        appliedFeedbackCount = cleared
+                    }
+                },
+            )
         },
         onDismissApply = { pendingRetroactiveApply = null },
     )
@@ -857,6 +897,52 @@ private fun rememberDraftRuleMatchPreview(
             }
     }
     return draftPreview
+}
+
+private class MerchantRuleAsyncJobController {
+    private var conflictPreviewJob: Job? = null
+    private var retroactiveApplyJob: Job? = null
+    private var isDismissed: Boolean = false
+
+    fun <T> launchConflictPreview(
+        scope: CoroutineScope,
+        compute: () -> T,
+        onResult: (T) -> Unit,
+    ) {
+        if (isDismissed) return
+        conflictPreviewJob?.cancel()
+        conflictPreviewJob =
+            scope.launch {
+                val result = withContext(Dispatchers.Default) { compute() }
+                if (isActive && !isDismissed) {
+                    onResult(result)
+                }
+            }
+    }
+
+    fun <T> launchRetroactiveApply(
+        scope: CoroutineScope,
+        compute: () -> T,
+        onResult: (T) -> Unit,
+    ) {
+        if (isDismissed) return
+        retroactiveApplyJob?.cancel()
+        retroactiveApplyJob =
+            scope.launch {
+                val result = withContext(Dispatchers.Default) { compute() }
+                if (isActive && !isDismissed) {
+                    onResult(result)
+                }
+            }
+    }
+
+    fun markDismissedAndCancelAll() {
+        isDismissed = true
+        conflictPreviewJob?.cancel()
+        conflictPreviewJob = null
+        retroactiveApplyJob?.cancel()
+        retroactiveApplyJob = null
+    }
 }
 
 @Suppress("LongParameterList")

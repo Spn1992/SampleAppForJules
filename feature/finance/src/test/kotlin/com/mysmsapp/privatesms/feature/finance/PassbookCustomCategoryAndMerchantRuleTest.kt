@@ -32,6 +32,8 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1086,9 +1088,74 @@ class PassbookCustomCategoryAndMerchantRuleTest {
             .assertTextContains("Exclude", substring = true)
     }
 
+    @Test
+    fun applyMerchantRuleRetroactively_clearsExclusionOverridesInSingleEmissionAndPreservesFields() =
+        runBlocking {
+            val nov14 = 1_794_652_800_000L
+            val smsRecords =
+                (1..3).map { index ->
+                    PassbookSmsRecord(
+                        smsId = "sms-batch-uber-$index",
+                        senderAddress = "AD-HDFCBK",
+                        body =
+                            "Spent Rs.${200 + index * 50}.00 on HDFC Bank A/c XX4821 " +
+                                "at UBER TRIP $index on 14-11-2026 via UPI Ref 77770$index.",
+                        timestampEpochMillis = nov14 + index * 60_000L,
+                        category = "TRANSACTIONS",
+                    )
+                }
+            val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+            val vm = createSeededViewModel(smsRecords, nov14 + 86_400_000L, localMetadataStore)
+            val txns =
+                vm.uiState.value.summary.allTransactions
+                    .sortedBy { it.sourceSmsId }
+            val splits =
+                listOf(TransactionCategorySplit(PassbookCategoryKey.of(PassbookExpenseCategory.TRAVEL), 10_000L, "Cab"))
+            localMetadataStore.setAnnotation(txns[0].id, "Client ride", listOf("work"), false, 12_000L, splits)
+            localMetadataStore.setBilledInrOverride(txns[0].id, 26_000L)
+            localMetadataStore.setExcludeFromSpendOverride(txns[0].id, false)
+            localMetadataStore.setExcludeFromSpendOverride(txns[1].id, false)
+            localMetadataStore.setAnnotation(txns[2].id, "Airport", emptyList())
+            localMetadataStore.setExcludeFromSpendOverride(txns[2].id, false)
+
+            val ruleActions = PassbookMerchantRuleActions(excludeFromSpend = true)
+            val saveResult = vm.saveMerchantRule("uber", PassbookMerchantRuleMatchMode.CONTAINS, ruleActions)
+            assertTrue(saveResult is PassbookMerchantRuleSaveResult.Saved)
+
+            val emissions = mutableListOf<Map<String, TransactionAnnotation>>()
+            val collectJob =
+                launch(Dispatchers.Unconfined) {
+                    localMetadataStore.annotations.drop(1).collect { emissions.add(it) }
+                }
+            val cleared = vm.applyMerchantRuleRetroactively("uber", PassbookMerchantRuleMatchMode.CONTAINS, ruleActions)
+            val repeatCleared = vm.applyMerchantRuleRetroactively("uber", PassbookMerchantRuleMatchMode.CONTAINS, ruleActions)
+            collectJob.cancel()
+
+            assertEquals(3, cleared)
+            assertEquals(0, repeatCleared)
+            assertEquals(1, emissions.size)
+            assertEquals(
+                1,
+                vm.uiState.value.derivedCache.preparedMerchantRuleTransactionsComputeCount
+                    .get(),
+            )
+
+            val firstAnnotation = localMetadataStore.annotations.value[txns[0].id]
+            assertEquals("Client ride", firstAnnotation?.note)
+            assertEquals(listOf("work"), firstAnnotation?.tags)
+            assertEquals(12_000L, firstAnnotation?.personalSharePaise)
+            assertEquals(splits, firstAnnotation?.categorySplits)
+            assertEquals(26_000L, firstAnnotation?.billedInrOverridePaise)
+            assertNull(firstAnnotation?.excludeFromSpendOverride)
+            assertNull(localMetadataStore.annotations.value[txns[1].id])
+            assertEquals("Airport", localMetadataStore.annotations.value[txns[2].id]?.note)
+            assertNull(localMetadataStore.annotations.value[txns[2].id]?.excludeFromSpendOverride)
+        }
+
     private fun createSeededViewModel(
         smsRecords: List<PassbookSmsRecord>,
         referenceTimeMillis: Long,
+        localMetadataStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
     ): PassbookViewModel {
         val vm =
             PassbookViewModel(
@@ -1098,7 +1165,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
                 categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
                 customCategoryStore = InMemoryPassbookCustomCategoryStore(),
                 budgetStore = InMemoryPassbookBudgetStore(),
-                localMetadataStore = InMemoryPassbookLocalMetadataStore(),
+                localMetadataStore = localMetadataStore,
                 defaultDispatcher = Dispatchers.Unconfined,
             ).also(viewModelTeardown::track)
         runBlocking {

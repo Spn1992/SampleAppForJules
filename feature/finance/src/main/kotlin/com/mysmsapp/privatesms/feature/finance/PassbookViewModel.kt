@@ -261,6 +261,11 @@ class PassbookDerivedCache {
         val index: CompiledMerchantRuleIndex,
     )
 
+    private data class PreparedMerchantRuleTransactionsEntry(
+        val transactions: List<FinancialTransaction>,
+        val prepared: PreparedMerchantRuleTransactions,
+    )
+
     private data class SettledLedgerRuleOverlayKey(
         val summary: MonthlyPassbookSummary,
         val transactionAnnotations: Map<String, TransactionAnnotation>,
@@ -683,11 +688,15 @@ class PassbookDerivedCache {
     internal val calendarMonthProjectionComputeCount = AtomicInteger(0)
     internal val calendarMonthProjectionCacheHitCount = AtomicInteger(0)
     internal val compiledRuleIndexComputeCount = AtomicInteger(0)
+    internal val preparedMerchantRuleTransactionsComputeCount = AtomicInteger(0)
     internal val settledLedgerRuleOverlayComputeCount = AtomicInteger(0)
     internal val filterOverlayResolveCount = AtomicInteger(0)
 
     @Volatile
     private var cachedCompiledRuleIndex: CompiledMerchantRuleIndexEntry? = null
+
+    @Volatile
+    private var cachedPreparedMerchantRuleTransactions: PreparedMerchantRuleTransactionsEntry? = null
 
     @Volatile
     private var cachedSettledLedgerRuleOverlay: SettledLedgerRuleOverlayResult? = null
@@ -1763,6 +1772,20 @@ class PassbookDerivedCache {
             )
         cachedCompiledRuleIndex = CompiledMerchantRuleIndexEntry(key = key, index = compiled)
         return compiled
+    }
+
+    internal fun preparedMerchantRuleTransactions(transactions: List<FinancialTransaction>): PreparedMerchantRuleTransactions {
+        if (transactions.isEmpty()) {
+            return PreparedMerchantRuleTransactions.EMPTY
+        }
+        cachedPreparedMerchantRuleTransactions
+            ?.takeIf { it.transactions === transactions || it.transactions == transactions }
+            ?.let { return it.prepared }
+        preparedMerchantRuleTransactionsComputeCount.incrementAndGet()
+        val prepared = PreparedMerchantRuleTransactions.from(transactions)
+        cachedPreparedMerchantRuleTransactions =
+            PreparedMerchantRuleTransactionsEntry(transactions = transactions, prepared = prepared)
+        return prepared
     }
 
     private fun hasOverlayActions(state: PassbookUiState): Boolean =
@@ -6101,7 +6124,10 @@ class PassbookViewModel(
         val currentState = _uiState.value
         val preview =
             PassbookMerchantRuleEngine.computeMatchPreview(
-                preparedTransactions = PreparedMerchantRuleTransactions.from(currentState.summary.allTransactions),
+                preparedTransactions =
+                    currentState.derivedCache.preparedMerchantRuleTransactions(
+                        currentState.summary.allTransactions,
+                    ),
                 categoryKeyOverrides = currentState.effectiveCategoryKeyOverrides,
                 compiledRuleIndex =
                     currentState.derivedCache.compiledMerchantRuleIndex(
@@ -6124,9 +6150,7 @@ class PassbookViewModel(
             )
         }
         if (preview.conflictingExclusionTransactionIds.isNotEmpty()) {
-            preview.conflictingExclusionTransactionIds.forEach { txnId ->
-                localMetadataStore.setExcludeFromSpendOverride(txnId, null)
-            }
+            localMetadataStore.setExcludeFromSpendOverrides(preview.conflictingExclusionTransactionIds, null)
         }
         val latestOverrides = categoryOverrideStore.overrides.value
         val latestKeyOverrides = categoryOverrideStore.keyOverrides.value

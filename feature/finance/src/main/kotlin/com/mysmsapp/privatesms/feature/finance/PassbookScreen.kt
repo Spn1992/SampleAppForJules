@@ -8330,13 +8330,14 @@ private fun PassbookMerchantRulesSheetHost(
             } else {
                 val preview =
                     PassbookMerchantRuleEngine.computeMatchPreview(
-                        preparedTransactions = PreparedMerchantRuleTransactions.from(summary.allTransactions),
+                        preparedTransactions =
+                            state.derivedCache.preparedMerchantRuleTransactions(summary.allTransactions),
                         categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                         compiledRuleIndex =
-                            CompiledMerchantRuleIndex.compile(
-                                exactRules = state.merchantCategoryRules,
-                                patternRules = state.merchantPatternRules,
-                                exactRuleActions = state.exactMerchantRuleActions,
+                            state.derivedCache.compiledMerchantRuleIndex(
+                                merchantCategoryRules = state.merchantCategoryRules,
+                                merchantPatternRules = state.merchantPatternRules,
+                                exactMerchantRuleActions = state.exactMerchantRuleActions,
                             ),
                         pattern = pattern,
                         matchMode = matchMode,
@@ -8352,10 +8353,9 @@ private fun PassbookMerchantRulesSheetHost(
                         )
                 }
                 if (preview.conflictingExclusionTransactionIds.isNotEmpty()) {
-                    val localStore = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
-                    preview.conflictingExclusionTransactionIds.forEach { txnId ->
-                        localStore.setExcludeFromSpendOverride(txnId, null)
-                    }
+                    PassbookLocalMetadataStoreRegistry
+                        .getOrCreate(context)
+                        .setExcludeFromSpendOverrides(preview.conflictingExclusionTransactionIds, null)
                 }
                 preview.allConflictingTransactionIds.size
             }
