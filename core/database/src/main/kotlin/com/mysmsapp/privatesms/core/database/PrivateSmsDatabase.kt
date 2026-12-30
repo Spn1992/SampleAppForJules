@@ -71,7 +71,7 @@ fun computeMetadataPrefixUpperBound(prefix: String): String {
         val code = prefix[index].code
         if (code < Char.MAX_VALUE.code) {
             val nextCode = if (code == 0xD7FF) 0xE000 else code + 1
-            return prefix.substring(0, index) + nextCode.toChar()
+            return prefix.substring(0, index) + Char(nextCode)
         }
     }
     throw IllegalArgumentException("Cannot compute exclusive upper bound for prefix consisting solely of U+FFFF.")

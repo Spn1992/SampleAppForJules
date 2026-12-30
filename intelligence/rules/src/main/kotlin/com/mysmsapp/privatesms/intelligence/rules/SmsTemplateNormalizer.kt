@@ -597,5 +597,5 @@ object SmsTemplateNormalizer {
             else -> false
         }
 
-    private fun lowerAscii(c: Char): Char = if (c in 'A'..'Z') (c.code + 32).toChar() else c
+    private fun lowerAscii(c: Char): Char = if (c in 'A'..'Z') Char(c.code + 32) else c
 }

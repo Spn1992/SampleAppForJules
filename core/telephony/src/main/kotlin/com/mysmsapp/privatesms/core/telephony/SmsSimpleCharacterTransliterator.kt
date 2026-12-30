@@ -208,7 +208,7 @@ object SmsSimpleCharacterTransliterator {
     ): CharArray {
         val table = CharArray(maxCode - minCode + 1)
         for (code in minCode..maxCode) {
-            val ch = code.toChar()
+            val ch = Char(code)
             if (isGsm7Char(ch) || directReplacement(ch) != null) continue
             val decomposed = Normalizer.normalize(ch.toString(), Normalizer.Form.NFD)
             var singleChar = NO_REPLACEMENT

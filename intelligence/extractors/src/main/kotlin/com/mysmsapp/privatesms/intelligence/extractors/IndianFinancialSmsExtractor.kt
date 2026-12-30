@@ -1162,7 +1162,7 @@ class IndianFinancialSmsExtractor(
         var inNonAlnum = false
         for (i in institution.indices) {
             val raw = institution[i]
-            val c = if (raw in 'A'..'Z') (raw.code + ASCII_CASE_DELTA).toChar() else raw.lowercaseChar()
+            val c = if (raw in 'A'..'Z') Char(raw.code + ASCII_CASE_DELTA) else raw.lowercaseChar()
             if ((c in 'a'..'z') || (c in '0'..'9')) {
                 if (inNonAlnum) {
                     sb.append('_')

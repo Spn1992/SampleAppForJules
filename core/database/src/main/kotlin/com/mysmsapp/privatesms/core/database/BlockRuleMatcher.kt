@@ -941,7 +941,7 @@ class BlockRuleMatcher private constructor(
                     hasNonAscii = true
                     sb.append(ch)
                 } else if (ch in 'a'..'z') {
-                    sb.append((ch.code - ASCII_CASE_OFFSET).toChar())
+                    sb.append(Char(ch.code - ASCII_CASE_OFFSET))
                 } else {
                     sb.append(ch)
                 }
