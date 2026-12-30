@@ -25,8 +25,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
+import kotlin.system.measureTimeMillis
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PassbookDuplicateMergeUnitTest {
@@ -527,6 +531,147 @@ class PassbookDuplicateMergeUnitTest {
             assertTrue(metadataStore.dismissedDuplicatePairKeys.value.isEmpty())
             assertTrue(metadataStore.manualCashExpenses.value.any { it.id == manual.id })
         }
+
+    @Test
+    fun findMergeCandidates_matchesExactRrnBeyondSevenDaysAndNormalizesCurrency() {
+        val zone = ZoneOffset.UTC
+        val baseTime = LocalDateTime.of(2026, 11, 20, 12, 0).toInstant(zone).toEpochMilli()
+        val dayMs = 24L * 60L * 60L * 1000L
+        val target =
+            sampleTxn(
+                id = "${MANUAL_CASH_ID_PREFIX}rrn_target",
+                sourceSmsId = "manual_rrn_target",
+                merchant = "Swiggy",
+                amountPaise = 50_000L,
+                occurredAt = baseTime,
+                rrn = " 431234567890 ",
+            )
+        val rrnBeyond7Days =
+            sampleTxn("sms_rrn_old", "sms_3001", "Unrelated Merchant", 50_000L, baseTime - 14L * dayMs, "4321", "431234567890", " inr ")
+        val rrnWrongCurrency =
+            sampleTxn("sms_rrn_usd", "sms_3002", "Swiggy", 50_000L, baseTime - 10L * dayMs, "4321", "431234567890", "USD")
+        val rrnWrongAmount =
+            sampleTxn("sms_rrn_wrong_amt", "sms_3003", "Swiggy", 50_001L, baseTime - 10L * dayMs, "4321", "431234567890")
+        val beyond7DaysNoRrn =
+            sampleTxn("sms_too_old", "sms_3004", "Swiggy", 50_000L, baseTime - 8L * dayMs, "4321")
+
+        val candidates =
+            PassbookDuplicateMatcher.findMergeCandidatesForTransaction(
+                target = target,
+                allTransactions = listOf(target, rrnBeyond7Days, rrnWrongCurrency, rrnWrongAmount, beyond7DaysNoRrn),
+                zoneId = zone,
+            )
+
+        assertEquals(1, candidates.size)
+        assertEquals(rrnBeyond7Days.id, candidates.single().transaction.id)
+        assertTrue(candidates.single().isFuzzyMatch)
+        assertEquals(PassbookDuplicateMatchReason.RRN_MATCH, candidates.single().matchReason)
+    }
+
+    @Test
+    fun findMergeCandidates_matchesFuzzyAcrossMidnightAndSevenDaySameAmountAndExcludesMergedLinks() {
+        val zone = ZoneOffset.UTC
+        val targetTime = LocalDateTime.of(2026, 11, 20, 23, 30).toInstant(zone).toEpochMilli()
+        val afterMidnight = LocalDateTime.of(2026, 11, 21, 0, 30).toInstant(zone).toEpochMilli()
+        val fiveDaysEarlier = targetTime - 5L * 24L * 60L * 60L * 1000L
+
+        val target =
+            sampleTxn("${MANUAL_CASH_ID_PREFIX}midnight_target", "manual_midnight", "Zomato", 75_000L, targetTime, currencyCode = " inr ")
+        val fuzzyAcrossMidnight = sampleTxn("sms_midnight_fuzzy", "sms_4001", "Zomato India Pvt Ltd", 75_000L, afterMidnight, "9876")
+        val sameAmountWithin7Days =
+            sampleTxn("sms_5d_same_amt", "sms_4002", "Different Store", 75_000L, fiveDaysEarlier, "9876", currencyCode = "inr")
+        val alreadyDropped = sampleTxn("sms_already_merged", "sms_4003", "Zomato", 75_000L, afterMidnight + 60_000L, "9876")
+        val wrongDirection =
+            sampleTxn("sms_credit_same_amt", "sms_4004", "Zomato", 75_000L, afterMidnight, "9876", direction = TransactionDirection.CREDIT)
+
+        val candidates =
+            PassbookDuplicateMatcher.findMergeCandidatesForTransaction(
+                target = target,
+                allTransactions = listOf(target, sameAmountWithin7Days, fuzzyAcrossMidnight, alreadyDropped, wrongDirection),
+                mergedLinks = listOf(PassbookDuplicateMergeLink("sms_other", alreadyDropped.id, targetTime)),
+                zoneId = zone,
+            )
+
+        assertEquals(listOf(fuzzyAcrossMidnight.id, sameAmountWithin7Days.id), candidates.map { it.transaction.id })
+        assertTrue(candidates[0].isFuzzyMatch)
+        assertEquals(PassbookDuplicateMatchReason.FUZZY_MATCH, candidates[0].matchReason)
+        assertFalse(candidates[1].isFuzzyMatch)
+        assertNull(candidates[1].matchReason)
+    }
+
+    @Test
+    fun findMergeCandidates_enforcesTwentyCandidateLimitAndDeterministicSortOrder() {
+        val zone = ZoneOffset.UTC
+        val baseTime = LocalDateTime.of(2026, 11, 20, 12, 0).toInstant(zone).toEpochMilli()
+        val target =
+            sampleTxn("${MANUAL_CASH_ID_PREFIX}sort_target", "manual_sort", "Uber", 25_000L, baseTime, rrn = "999888777666")
+
+        val allTxns = mutableListOf(target)
+        for (i in 1..25) {
+            allTxns.add(sampleTxn("sms_window_%02d".format(i), "sms_w_$i", "Other Merchant $i", 25_000L, baseTime + i * 60_000L, "1234"))
+        }
+        val manualFuzzy = sampleTxn("${MANUAL_CASH_ID_PREFIX}fuzzy_manual", "manual_fuzzy", "Uber Trip", 25_000L, baseTime + 5_000L)
+        val smsRrn =
+            sampleTxn(
+                id = "sms_rrn_first",
+                sourceSmsId = "sms_rrn_1",
+                merchant = "Card Settlement",
+                amountPaise = 25_000L,
+                occurredAt = baseTime - 30L * 24L * 60L * 60L * 1000L,
+                last4 = "1234",
+                rrn = "999888777666",
+            )
+        allTxns.add(manualFuzzy)
+        allTxns.add(smsRrn)
+
+        val candidates = PassbookDuplicateMatcher.findMergeCandidatesForTransaction(target, allTxns, zoneId = zone)
+
+        assertEquals(20, candidates.size)
+        assertEquals(smsRrn.id, candidates[0].transaction.id)
+        assertEquals(PassbookDuplicateMatchReason.RRN_MATCH, candidates[0].matchReason)
+        assertEquals(manualFuzzy.id, candidates[1].transaction.id)
+        assertEquals(PassbookDuplicateMatchReason.FUZZY_MATCH, candidates[1].matchReason)
+        for (idx in 2 until 20) {
+            assertEquals("sms_window_%02d".format(idx - 1), candidates[idx].transaction.id)
+            assertFalse(candidates[idx].isFuzzyMatch)
+        }
+    }
+
+    @Test
+    fun findMergeCandidates_tenThousandTransactionScan_isAccurateAndFast() {
+        val zone = ZoneOffset.UTC
+        val baseTime = LocalDateTime.of(2026, 11, 20, 12, 0).toInstant(zone).toEpochMilli()
+        val dayMs = 24L * 60L * 60L * 1000L
+        val target =
+            sampleTxn("${MANUAL_CASH_ID_PREFIX}perf_target", "manual_perf", "BigBasket", 123_456L, baseTime, rrn = "777666555444")
+
+        val history = ArrayList<FinancialTransaction>(10_004)
+        history.add(target)
+        for (i in 0 until 10_000) {
+            val amount = if (i % 50 == 0) 123_456L else 10_000L + i * 17L
+            val direction = if (i % 7 == 0) TransactionDirection.CREDIT else TransactionDirection.DEBIT
+            val occurredAt = baseTime - (10L + (i % 365)) * dayMs
+            history.add(sampleTxn("hist_$i", "sms_hist_$i", "Historical Merchant $i", amount, occurredAt, "4321", direction = direction))
+        }
+        val expectedRrn =
+            sampleTxn("sms_perf_rrn", "sms_perf_1", "Online Groceries", 123_456L, baseTime - 20L * dayMs, "4321", "777666555444")
+        val expectedFuzzy = sampleTxn("sms_perf_fuzzy", "sms_perf_2", "BigBasket Instant", 123_456L, baseTime + 30 * 60 * 1000L, "4321")
+        val expectedWindow = sampleTxn("sms_perf_window", "sms_perf_3", "Unrelated Shop", 123_456L, baseTime - 3L * dayMs, "4321")
+        history.addAll(listOf(expectedWindow, expectedRrn, expectedFuzzy))
+
+        PassbookDuplicateMatcher.findMergeCandidatesForTransaction(target, history, zoneId = zone)
+        var result: List<PassbookDetailMergeCandidate> = emptyList()
+        val elapsedMillis =
+            measureTimeMillis {
+                result = PassbookDuplicateMatcher.findMergeCandidatesForTransaction(target, history, zoneId = zone)
+            }
+
+        assertEquals(listOf(expectedFuzzy.id, expectedRrn.id, expectedWindow.id), result.map { it.transaction.id })
+        assertEquals(PassbookDuplicateMatchReason.FUZZY_MATCH, result[0].matchReason)
+        assertEquals(PassbookDuplicateMatchReason.RRN_MATCH, result[1].matchReason)
+        assertNull(result[2].matchReason)
+        assertTrue("Expected 10k scan under 2000ms, took ${elapsedMillis}ms", elapsedMillis < 2_000L)
+    }
 
     @Suppress("LongParameterList")
     private fun sampleTxn(

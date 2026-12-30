@@ -27,6 +27,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -43,6 +45,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun PassbookDuplicateReviewBanner(
@@ -376,7 +380,7 @@ private fun DuplicateTransactionSideCard(
 
 @Composable
 internal fun PassbookDetailMergeCandidateSheet(
-    candidates: List<PassbookDetailMergeCandidate>,
+    candidates: List<PassbookDetailMergeCandidate>?,
     hideBalances: Boolean,
     onSelectCandidate: (FinancialTransaction) -> Unit,
     onDismiss: () -> Unit,
@@ -409,79 +413,83 @@ internal fun PassbookDetailMergeCandidateSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (candidates.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.passbook_detail_merge_no_candidates),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                candidates.forEachIndexed { index, candidate ->
-                    val txn = candidate.transaction
-                    val amountDisplay =
-                        passbookMaskedAmountDisplay(
-                            paise = txn.amountPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = txn.currencyCode,
-                        ).visualText
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            when {
+                candidates == null -> Unit
+                candidates.isEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.passbook_detail_merge_no_candidates),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    candidates.forEachIndexed { index, candidate ->
+                        val txn = candidate.transaction
+                        val amountDisplay =
+                            passbookMaskedAmountDisplay(
+                                paise = txn.amountPaise,
+                                hideBalances = hideBalances,
+                                currencyCode = txn.currencyCode,
+                            ).visualText
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = txn.merchantDisplayName.ifBlank { txn.merchantRaw },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text =
-                                        "$amountDisplay · ${PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                val sourceText = resolveDuplicateSourceLabel(txn)
-                                val matchText =
-                                    if (candidate.isFuzzyMatch) {
-                                        "$sourceText · ${stringResource(R.string.passbook_detail_merge_fuzzy_match_badge)}"
-                                    } else {
-                                        sourceText
-                                    }
-                                Text(
-                                    text = matchText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            Button(
-                                onClick = { onSelectCandidate(txn) },
-                                shape = CircleShape,
+                            Row(
                                 modifier =
                                     Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(stringResource(R.string.passbook_duplicate_merge_cta))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = txn.merchantDisplayName.ifBlank { txn.merchantRaw },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text =
+                                            "$amountDisplay · ${PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val sourceText = resolveDuplicateSourceLabel(txn)
+                                    val matchText =
+                                        if (candidate.isFuzzyMatch) {
+                                            "$sourceText · ${stringResource(R.string.passbook_detail_merge_fuzzy_match_badge)}"
+                                        } else {
+                                            sourceText
+                                        }
+                                    Text(
+                                        text = matchText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Button(
+                                    onClick = { onSelectCandidate(txn) },
+                                    shape = CircleShape,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag(PassbookBulkSelectionTestTags.detailMergeCandidateTag(txn.id)),
+                                ) {
+                                    Text(stringResource(R.string.passbook_duplicate_merge_cta))
+                                }
                             }
                         }
-                    }
-                    if (index < candidates.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        if (index < candidates.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        }
                     }
                 }
             }
@@ -791,13 +799,19 @@ internal fun PassbookDuplicateModalsHost(
     }
 
     if (detailMergeTargetTransaction != null) {
-        val mergeCandidates =
-            androidx.compose.runtime.remember(detailMergeTargetTransaction, allTransactions) {
-                PassbookDuplicateMatcher.findMergeCandidatesForTransaction(
-                    target = detailMergeTargetTransaction,
-                    allTransactions = allTransactions,
-                )
-            }
+        val mergeCandidates by produceState<List<PassbookDetailMergeCandidate>?>(
+            initialValue = null,
+            key1 = detailMergeTargetTransaction,
+            key2 = allTransactions,
+        ) {
+            value =
+                withContext(Dispatchers.Default) {
+                    PassbookDuplicateMatcher.findMergeCandidatesForTransaction(
+                        target = detailMergeTargetTransaction,
+                        allTransactions = allTransactions,
+                    )
+                }
+        }
         PassbookDetailMergeCandidateSheet(
             candidates = mergeCandidates,
             hideBalances = hideBalances,

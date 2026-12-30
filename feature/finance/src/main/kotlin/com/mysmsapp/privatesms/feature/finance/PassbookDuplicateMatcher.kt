@@ -497,24 +497,30 @@ object PassbookDuplicateMatcher {
         other: FinancialTransaction,
         zoneId: ZoneId,
     ): PassbookDetailMergeCandidate? {
-        if (other.direction != target.direction) return null
+        if (other.direction != target.direction || other.amountPaise != target.amountPaise) return null
+
+        val hasRrnMatch = targetFp.rrn != null && other.rrn?.trim() == targetFp.rrn
+        val withinWindow =
+            abs(other.occurredAtEpochMillis - target.occurredAtEpochMillis) <= DETAIL_CANDIDATE_WINDOW_MILLIS
+        if (!hasRrnMatch && !withinWindow) return null
+
         if (InrCurrencyFormatter.normalizeCurrencyCode(other.currencyCode) != targetFp.currencyCode) return null
 
+        if (hasRrnMatch) {
+            return PassbookDetailMergeCandidate(
+                transaction = other,
+                isFuzzyMatch = true,
+                matchReason = PassbookDuplicateMatchReason.RRN_MATCH,
+            )
+        }
+
         val otherFp = DuplicateFingerprint.fromTransaction(other, zoneId)
-        val rrnMatch =
-            targetFp.rrn != null &&
-                otherFp.rrn == targetFp.rrn &&
-                otherFp.amountPaise == targetFp.amountPaise
         val reason =
-            when {
-                rrnMatch -> PassbookDuplicateMatchReason.RRN_MATCH
-                isFuzzyMatch(targetFp, otherFp) -> PassbookDuplicateMatchReason.FUZZY_MATCH
-                else -> null
+            if (isFuzzyMatch(targetFp, otherFp)) {
+                PassbookDuplicateMatchReason.FUZZY_MATCH
+            } else {
+                null
             }
-        val withinWindowSameAmount =
-            other.amountPaise == target.amountPaise &&
-                abs(other.occurredAtEpochMillis - target.occurredAtEpochMillis) <= DETAIL_CANDIDATE_WINDOW_MILLIS
-        if (reason == null && !withinWindowSameAmount) return null
         return PassbookDetailMergeCandidate(
             transaction = other,
             isFuzzyMatch = reason != null,
