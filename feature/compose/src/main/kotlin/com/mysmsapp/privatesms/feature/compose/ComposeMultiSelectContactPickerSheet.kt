@@ -2,12 +2,12 @@ package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -230,53 +231,84 @@ internal fun ComposeMultiSelectContactPickerSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.compose_contact_picker_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            PrivateSmsSearchField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = stringResource(R.string.compose_contact_picker_search_label),
-                placeholder = stringResource(R.string.compose_contact_picker_search_placeholder),
-                clearButtonTestTag = ComposeTestTags.CONTACT_PICKER_SEARCH_CLEAR,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ComposeTestTags.CONTACT_PICKER_SEARCH_INPUT),
-            )
-
-            Box(
+            LazyColumn(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .heightIn(min = 160.dp, max = 420.dp),
+                        .testTag(ComposeTestTags.CONTACT_PICKER_LIST),
             ) {
-                ContactPickerListContent(
-                    isLoading = isLoading,
-                    searchQuery = searchQuery,
-                    filteredGroups = filteredGroups,
-                    selectedByKey = selectedByKey,
-                    expandedGroupIds = expandedGroupIds,
-                    onTogglePhone = { contact ->
-                        selectedByKey = MultiSelectContactPickerHelpers.toggleContactSelection(selectedByKey, contact)
-                    },
-                    onToggleExpandGroup = { groupId ->
-                        expandedGroupIds =
-                            if (groupId in expandedGroupIds) {
-                                expandedGroupIds - groupId
-                            } else {
-                                expandedGroupIds + groupId
-                            }
-                    },
-                )
+                item(key = "contact_picker_title") {
+                    Text(
+                        text = stringResource(R.string.compose_contact_picker_title),
+                        modifier =
+                            Modifier
+                                .padding(bottom = 12.dp)
+                                .semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                item(key = "contact_picker_search") {
+                    PrivateSmsSearchField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = stringResource(R.string.compose_contact_picker_search_label),
+                        placeholder = stringResource(R.string.compose_contact_picker_search_placeholder),
+                        clearButtonTestTag = ComposeTestTags.CONTACT_PICKER_SEARCH_CLEAR,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .testTag(ComposeTestTags.CONTACT_PICKER_SEARCH_INPUT),
+                    )
+                }
+
+                when {
+                    isLoading -> {
+                        item(key = "contact_picker_loading") {
+                            ContactPickerLoadingState()
+                        }
+                    }
+                    filteredGroups.isEmpty() -> {
+                        item(key = "contact_picker_empty") {
+                            ContactPickerEmptyState(searchQuery = searchQuery)
+                        }
+                    }
+                    else -> {
+                        items(
+                            items = filteredGroups,
+                            key = { it.id },
+                        ) { group ->
+                            ContactPickerGroupRow(
+                                group = group,
+                                selectedByKey = selectedByKey,
+                                expandedGroupIds = expandedGroupIds,
+                                onTogglePhone = { contact ->
+                                    selectedByKey =
+                                        MultiSelectContactPickerHelpers.toggleContactSelection(
+                                            selectedByKey,
+                                            contact,
+                                        )
+                                },
+                                onToggleExpandGroup = { groupId ->
+                                    expandedGroupIds =
+                                        if (groupId in expandedGroupIds) {
+                                            expandedGroupIds - groupId
+                                        } else {
+                                            expandedGroupIds + groupId
+                                        }
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -292,92 +324,78 @@ internal fun ComposeMultiSelectContactPickerSheet(
 }
 
 @Composable
-private fun ContactPickerListContent(
-    isLoading: Boolean,
-    searchQuery: String,
-    filteredGroups: List<MultiSelectContactGroup>,
+private fun ContactPickerLoadingState() {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.compose_contact_picker_loading_cd),
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier = Modifier.size(32.dp),
+        )
+        Text(
+            text = stringResource(R.string.compose_contact_picker_loading),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ContactPickerEmptyState(searchQuery: String) {
+    val emptyMessage =
+        if (searchQuery.isBlank()) {
+            stringResource(R.string.compose_contact_picker_empty)
+        } else {
+            stringResource(R.string.compose_contact_picker_no_matches, searchQuery.trim())
+        }
+    Text(
+        text = emptyMessage,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 20.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag(ComposeTestTags.CONTACT_PICKER_EMPTY_STATE),
+    )
+}
+
+@Composable
+private fun ContactPickerGroupRow(
+    group: MultiSelectContactGroup,
     selectedByKey: Map<String, SelectedRecipientChip>,
     expandedGroupIds: Set<String>,
     onTogglePhone: (ContactSummary) -> Unit,
     onToggleExpandGroup: (String) -> Unit,
 ) {
-    when {
-        isLoading -> {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AccessibleProgressIndicator(
-                    contentDescription = stringResource(R.string.compose_contact_picker_loading_cd),
-                    variant = AccessibleProgressIndicatorVariant.Circular,
-                    modifier = Modifier.size(32.dp),
-                )
-                Text(
-                    text = stringResource(R.string.compose_contact_picker_loading),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        filteredGroups.isEmpty() -> {
-            val emptyMessage =
-                if (searchQuery.isBlank()) {
-                    stringResource(R.string.compose_contact_picker_empty)
-                } else {
-                    stringResource(R.string.compose_contact_picker_no_matches, searchQuery.trim())
-                }
-            Text(
-                text = emptyMessage,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
-                        .testTag(ComposeTestTags.CONTACT_PICKER_EMPTY_STATE),
-            )
-        }
-        else -> {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(ComposeTestTags.CONTACT_PICKER_LIST),
-            ) {
-                items(
-                    items = filteredGroups,
-                    key = { it.id },
-                ) { group ->
-                    if (!group.hasMultipleNumbers) {
-                        val entry = group.phoneEntries.first()
-                        val isChecked =
-                            ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) in selectedByKey
-                        SingleNumberContactRow(
-                            group = group,
-                            entry = entry,
-                            checked = isChecked,
-                            onToggle = { onTogglePhone(entry) },
-                        )
-                    } else {
-                        val isExpanded = group.id in expandedGroupIds
-                        MultiNumberContactRow(
-                            group = group,
-                            selectedByKey = selectedByKey,
-                            expanded = isExpanded,
-                            onToggleExpand = { onToggleExpandGroup(group.id) },
-                            onTogglePhone = onTogglePhone,
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                }
-            }
-        }
+    if (!group.hasMultipleNumbers) {
+        val entry = group.phoneEntries.first()
+        val isChecked =
+            ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) in selectedByKey
+        SingleNumberContactRow(
+            group = group,
+            entry = entry,
+            checked = isChecked,
+            onToggle = { onTogglePhone(entry) },
+        )
+    } else {
+        val isExpanded = group.id in expandedGroupIds
+        MultiNumberContactRow(
+            group = group,
+            selectedByKey = selectedByKey,
+            expanded = isExpanded,
+            onToggleExpand = { onToggleExpandGroup(group.id) },
+            onTogglePhone = onTogglePhone,
+        )
     }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 }
 
 @Composable
@@ -566,25 +584,19 @@ private fun ContactPickerStickyFooter(
             selectedCount,
             selectedCount,
         )
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = selectedSummary,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier =
-                Modifier
-                    .semantics { liveRegion = LiveRegionMode.Polite }
-                    .testTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT),
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    AdaptiveActionRow(
+        leadingContent = {
+            Text(
+                text = selectedSummary,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT),
+            )
+        },
+        trailingContent = {
             TextButton(
                 onClick = onCancel,
                 modifier =
@@ -604,6 +616,6 @@ private fun ContactPickerStickyFooter(
             ) {
                 Text(text = stringResource(R.string.compose_contact_picker_add_cta, selectedCount))
             }
-        }
-    }
+        },
+    )
 }

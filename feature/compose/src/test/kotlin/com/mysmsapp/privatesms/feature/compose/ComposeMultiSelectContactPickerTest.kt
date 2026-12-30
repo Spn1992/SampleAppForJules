@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.compose
 
 import android.app.Activity
@@ -15,6 +17,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,9 +33,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -597,5 +606,190 @@ class ComposeMultiSelectContactPickerTest {
             contactsResolver = resolver,
             ioDispatcher = Dispatchers.Unconfined,
         )
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class ComposeMultiSelectContactPickerReflowTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    @Config(qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun contactPickerFooter_reflowsWithinSheetBoundsAt320dpAnd200PercentScale() {
+        val contacts =
+            listOf(
+                ContactSummary("Aarav Sharma", "+91 98201 10001", phoneTypeLabel = "Mobile", lookupKey = "k-aarav"),
+                ContactSummary("Bhavna Rao", "+91 98201 10002", phoneTypeLabel = "Work", lookupKey = "k-bhavna"),
+            )
+        val existing = listOf(SelectedRecipientChip(phoneNumber = "+91 98201 10001", displayName = "Aarav Sharma"))
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeMultiSelectContactPickerSheet(
+                    contacts = contacts,
+                    isLoading = false,
+                    existingRecipients = existing,
+                    onConfirmSelection = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val sheetRootBounds = fetchSheetRootBounds()
+        val selectedBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SELECTED_COUNT)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Footer selectedCount exceeded root bounds ($selectedBounds vs $sheetRootBounds)",
+            selectedBounds.left >= sheetRootBounds.left - 1f && selectedBounds.right <= sheetRootBounds.right + 1f,
+        )
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON).assertIsEnabled()
+        val (cancelBounds, addBounds) = assertPinnedFooterVisibleWithin(sheetRootBounds)
+        val nonOverlapping =
+            addBounds.left >= cancelBounds.right - 1f || addBounds.top >= cancelBounds.bottom - 1f
+        assertTrue("Cancel and Add buttons overlapped ($cancelBounds vs $addBounds)", nonOverlapping)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun recipientChips_keep48dpRemoveTargetsWithinRootAt320dpAnd200PercentScale() {
+        val chips =
+            listOf(
+                SelectedRecipientChip(
+                    phoneNumber = "+91 98201 12345",
+                    displayName = "Alexandria Bartholomew-Montgomery",
+                ),
+                SelectedRecipientChip(
+                    phoneNumber = "+91 98201 12345 67890",
+                    displayName = null,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeRecipientChipsField(
+                    selectedRecipients = chips,
+                    queryText = "",
+                    isEditingScheduledSms = false,
+                    isError = false,
+                    onQueryChange = {},
+                    onCommitQuery = {},
+                    onRemoveRecipient = {},
+                    onPickContactClick = {},
+                    onOpenGroupsClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rootBounds = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
+        chips.indices.forEach { index ->
+            val chipBounds =
+                composeRule
+                    .onNodeWithTag(ComposeTestTags.recipientChip(index))
+                    .assertIsDisplayed()
+                    .assertHeightIsAtLeast(48.dp)
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            val removeBounds =
+                composeRule
+                    .onNodeWithTag(ComposeTestTags.recipientChipRemove(index))
+                    .assertIsDisplayed()
+                    .assertWidthIsAtLeast(48.dp)
+                    .assertHeightIsAtLeast(48.dp)
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+            assertTrue(
+                "Chip $index exceeded root horizontal bounds ($chipBounds vs $rootBounds)",
+                chipBounds.left >= rootBounds.left - 1f && chipBounds.right <= rootBounds.right + 1f,
+            )
+            assertTrue(
+                "Chip $index remove button exceeded root horizontal bounds ($removeBounds vs $rootBounds)",
+                removeBounds.left >= rootBounds.left - 1f && removeBounds.right <= rootBounds.right + 1f,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-xxhdpi")
+    fun contactPickerSheet_compactLandscape_scrollsLoadingAndEmptyStatesWithPinnedFooter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val loadingLabel = context.getString(R.string.compose_contact_picker_loading)
+        var isLoading by mutableStateOf(true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                ComposeMultiSelectContactPickerSheet(
+                    contacts = emptyList(),
+                    isLoading = isLoading,
+                    existingRecipients = emptyList(),
+                    onConfirmSelection = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val sheetRootBounds = fetchSheetRootBounds()
+
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_LIST).performScrollToKey("contact_picker_loading")
+        composeRule.onNodeWithText(loadingLabel).assertIsDisplayed()
+        assertPinnedFooterVisibleWithin(sheetRootBounds)
+
+        isLoading = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(ComposeTestTags.CONTACT_PICKER_LIST).performScrollToKey("contact_picker_empty")
+        composeRule
+            .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_EMPTY_STATE)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        assertPinnedFooterVisibleWithin(sheetRootBounds)
+    }
+
+    private fun fetchSheetRootBounds(): Rect {
+        val sheetNode =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_SHEET)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+        return generateSequence(sheetNode) { it.parent }.last().boundsInRoot
+    }
+
+    private fun assertPinnedFooterVisibleWithin(sheetBounds: Rect): Pair<Rect, Rect> {
+        val cancelBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_CANCEL_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val addBounds =
+            composeRule
+                .onNodeWithTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON)
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(
+            "Cancel button exceeded sheet bounds ($cancelBounds vs $sheetBounds)",
+            cancelBounds.left >= sheetBounds.left - 1f &&
+                cancelBounds.right <= sheetBounds.right + 1f &&
+                cancelBounds.bottom <= sheetBounds.bottom + 1f,
+        )
+        assertTrue(
+            "Add button exceeded sheet bounds ($addBounds vs $sheetBounds)",
+            addBounds.left >= sheetBounds.left - 1f &&
+                addBounds.right <= sheetBounds.right + 1f &&
+                addBounds.bottom <= sheetBounds.bottom + 1f,
+        )
+        return cancelBounds to addBounds
     }
 }
