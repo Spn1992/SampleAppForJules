@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookCategoryRadioSelector(
     sectionTitle: String,
@@ -31,31 +32,33 @@ internal fun PassbookCategoryRadioSelector(
     builtInCategoryTestTag: (PassbookExpenseCategory) -> String,
     customCategoryTestTag: (PassbookCategoryKey) -> String,
     modifier: Modifier = Modifier,
+    customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
 ) {
+    val groupedSections = groupPassbookCategoriesByParent(customCategories, customCategoryGroups)
     Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SectionHeader(
             title = sectionTitle,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (nullOptionLabel != null) {
-                val nullChipModifier =
-                    if (nullOptionTestTag != null) {
-                        Modifier.testTag(nullOptionTestTag)
-                    } else {
-                        Modifier
-                    }
+        if (nullOptionLabel != null) {
+            val nullChipModifier =
+                if (nullOptionTestTag != null) {
+                    Modifier.testTag(nullOptionTestTag)
+                } else {
+                    Modifier
+                }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 PrivateSmsFilterChip(
                     selected = selectedCategoryKey == null,
                     onClick = { onSelectCategoryKey(null) },
@@ -64,24 +67,44 @@ internal fun PassbookCategoryRadioSelector(
                     modifier = nullChipModifier,
                 )
             }
-            PassbookExpenseCategory.entries.forEach { category ->
-                val builtInKey = PassbookCategoryKey.of(category)
-                PrivateSmsFilterChip(
-                    selected = selectedCategoryKey == builtInKey,
-                    onClick = { onSelectCategoryKey(builtInKey) },
-                    label = { Text(stringResource(category.labelResId)) },
-                    role = Role.RadioButton,
-                    modifier = Modifier.testTag(builtInCategoryTestTag(category)),
-                )
-            }
-            customCategories.forEach { custom ->
-                PrivateSmsFilterChip(
-                    selected = selectedCategoryKey == custom.key,
-                    onClick = { onSelectCategoryKey(custom.key) },
-                    label = { Text(custom.label) },
-                    role = Role.RadioButton,
-                    modifier = Modifier.testTag(customCategoryTestTag(custom.key)),
-                )
+        }
+        groupedSections.forEach { section ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PassbookCategoryGroupSectionHeader(group = section.group)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    section.categories.forEach { resolved ->
+                        val builtIn = resolved.builtIn
+                        val chipLabel = builtIn?.let { stringResource(it.labelResId) } ?: resolved.label
+                        val chipTag =
+                            if (builtIn != null) {
+                                builtInCategoryTestTag(builtIn)
+                            } else {
+                                customCategoryTestTag(resolved.key)
+                            }
+                        PrivateSmsFilterChip(
+                            selected = selectedCategoryKey == resolved.key,
+                            onClick = { onSelectCategoryKey(resolved.key) },
+                            label = { Text(chipLabel) },
+                            leadingIcon = {
+                                PassbookCategoryIconBadge(
+                                    iconKey = resolved.iconKey,
+                                    colorToken = resolved.colorToken,
+                                    badgeSize = 18.dp,
+                                    iconSize = 12.dp,
+                                )
+                            },
+                            role = Role.RadioButton,
+                            modifier = Modifier.testTag(chipTag),
+                        )
+                    }
+                }
             }
         }
     }

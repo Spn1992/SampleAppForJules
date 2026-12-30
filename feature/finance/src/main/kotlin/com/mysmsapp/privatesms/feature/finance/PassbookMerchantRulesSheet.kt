@@ -1471,6 +1471,14 @@ private fun MerchantRuleCategorySelector(
                 selected = selectedCategoryKey == key,
                 onClick = { onSelectCategoryKey(key) },
                 label = { Text(stringResource(category.labelResId)) },
+                leadingIcon = {
+                    PassbookCategoryIconBadge(
+                        iconKey = category.defaultIconKey,
+                        colorToken = category.defaultColorToken,
+                        badgeSize = 18.dp,
+                        iconSize = 12.dp,
+                    )
+                },
                 modifier = Modifier.testTag(PassbookMerchantRulesTestTags.categoryChip(key.rawKey)),
             )
         }
@@ -1479,6 +1487,14 @@ private fun MerchantRuleCategorySelector(
                 selected = selectedCategoryKey == custom.key,
                 onClick = { onSelectCategoryKey(custom.key) },
                 label = { Text(custom.label) },
+                leadingIcon = {
+                    PassbookCategoryIconBadge(
+                        iconKey = custom.effectiveIconKey,
+                        colorToken = custom.effectiveColorToken,
+                        badgeSize = 18.dp,
+                        iconSize = 12.dp,
+                    )
+                },
                 modifier = Modifier.testTag(PassbookMerchantRulesTestTags.categoryChip(custom.key.rawKey)),
             )
         }

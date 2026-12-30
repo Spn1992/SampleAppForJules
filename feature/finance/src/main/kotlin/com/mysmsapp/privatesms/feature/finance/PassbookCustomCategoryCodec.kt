@@ -14,16 +14,23 @@ internal data class PersistedPassbookCustomCategoryMetadata(
     val merchantRuleLabels: Map<String, String> = emptyMap(),
     val needsExactRuleMigration: Boolean = false,
     val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+    val customGroups: List<PassbookCategoryGroup> = emptyList(),
+)
+
+internal data class DecodedCustomCategoriesAndGroups(
+    val categories: List<PassbookCustomCategory> = emptyList(),
+    val groups: List<PassbookCategoryGroup> = emptyList(),
 )
 
 /**
- * Dedicated versioned JSON codec for custom Passbook expense categories, exact
- * `merchantNormalized` rules (category, rename, tags, spend exclusion), and `CONTAINS`
- * pattern rules persisted in encrypted SQLCipher `app_metadata`.
+ * Dedicated versioned JSON codec for custom Passbook expense categories, custom parent category
+ * groups, exact `merchantNormalized` rules (category, rename, tags, spend exclusion), and
+ * `CONTAINS` pattern rules persisted in encrypted SQLCipher `app_metadata`.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 internal object PassbookCustomCategoryCodec {
-    internal const val SCHEMA_VERSION: Int = 1
+    internal const val SCHEMA_VERSION: Int = 2
+    private const val LEGACY_MERCHANT_RULES_SCHEMA_VERSION: Int = 1
     internal const val MERCHANT_RULES_SCHEMA_VERSION: Int = 2
     internal const val METADATA_KEY_CUSTOM_CATEGORIES: String = "passbook_custom_categories_json"
     internal const val METADATA_KEY_MERCHANT_CATEGORY_RULES: String = "passbook_merchant_category_rules_json"
@@ -40,10 +47,11 @@ internal object PassbookCustomCategoryCodec {
         decodeFromValues(entities.associate { it.metadataKey to it.metadataValue })
 
     fun decodeFromValues(valuesByKey: Map<String, String>): PersistedPassbookCustomCategoryMetadata {
-        val categories =
-            decodeCustomCategories(
+        val decodedCategoriesAndGroups =
+            decodeCustomCategoriesWithGroups(
                 valuesByKey[METADATA_KEY_CUSTOM_CATEGORIES],
             )
+        val categories = decodedCategoriesAndGroups.categories
         val validCustomIds = categories.mapTo(HashSet(categories.size)) { it.id }
         val rulesJson = valuesByKey[METADATA_KEY_MERCHANT_CATEGORY_RULES]
         val decodedExact =
@@ -65,15 +73,18 @@ internal object PassbookCustomCategoryCodec {
             merchantRuleLabels = decodedExact.labels,
             needsExactRuleMigration = decodedExact.needsMigration,
             exactMerchantRuleActions = decodedExact.exactActions,
+            customGroups = decodedCategoriesAndGroups.groups,
         )
     }
 
+    @Suppress("LongParameterList")
     suspend fun writeSnapshot(
         appMetadataDao: AppMetadataDao,
         customCategories: List<PassbookCustomCategory>,
         merchantRules: Map<String, PassbookCategoryKey>,
         merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
         nowMillis: Long = System.currentTimeMillis(),
+        customGroups: List<PassbookCategoryGroup> = emptyList(),
     ) {
         writeSnapshot(
             appMetadataDao = appMetadataDao,
@@ -82,6 +93,7 @@ internal object PassbookCustomCategoryCodec {
                     customCategories = customCategories,
                     merchantRules = merchantRules,
                     merchantPatternRules = merchantPatternRules,
+                    customGroups = customGroups,
                 ),
             nowMillis = nowMillis,
         )
@@ -98,7 +110,11 @@ internal object PassbookCustomCategoryCodec {
             listOf(
                 AppMetadataEntity(
                     metadataKey = METADATA_KEY_CUSTOM_CATEGORIES,
-                    metadataValue = encodeCustomCategories(snapshot.customCategories),
+                    metadataValue =
+                        encodeCustomCategories(
+                            categories = snapshot.customCategories,
+                            groups = snapshot.customGroups,
+                        ),
                     createdAtEpochMillis = existingCategories?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
                 ),
@@ -123,58 +139,162 @@ internal object PassbookCustomCategoryCodec {
         appMetadataDao.deleteByKey(METADATA_KEY_MERCHANT_CATEGORY_RULES)
     }
 
-    fun encodeCustomCategories(categories: List<PassbookCustomCategory>): String {
+    fun encodeCustomCategories(
+        categories: List<PassbookCustomCategory>,
+        groups: List<PassbookCategoryGroup> = emptyList(),
+    ): String {
+        val groupItems = JSONArray()
+        val encodedGroupIds = LinkedHashSet<String>(PassbookDefaultCategoryGroups.BUILT_IN_IDS)
+        groups
+            .asSequence()
+            .filter { !it.isBuiltIn && !PassbookDefaultCategoryGroups.isBuiltInId(it.id) }
+            .take(MAX_CUSTOM_CATEGORY_GROUPS)
+            .forEachIndexed { index, group ->
+                val id = normalizeCategoryGroupId(group.id).orEmpty()
+                val label = normalizeCategoryGroupLabel(group.label)
+                if (id.isEmpty() || label.isEmpty() || !encodedGroupIds.add(id)) return@forEachIndexed
+                groupItems.put(
+                    JSONObject()
+                        .put("id", id)
+                        .put("label", label)
+                        .put("iconKey", group.effectiveIconKey)
+                        .put("colorToken", group.effectiveColorToken)
+                        .put("sortOrder", group.sortOrder.coerceAtLeast(0))
+                        .put("createdAtEpochMillis", group.createdAtEpochMillis)
+                        .put("updatedAtEpochMillis", group.updatedAtEpochMillis),
+                )
+            }
         val items = JSONArray()
-        categories.take(MAX_CUSTOM_CATEGORIES).forEach { category ->
+        categories.take(MAX_CUSTOM_CATEGORIES).forEachIndexed { index, category ->
             val id = category.id.trim()
             val label = normalizeCustomCategoryLabel(category.label)
-            if (id.isEmpty() || label.isEmpty()) return@forEach
+            if (id.isEmpty() || label.isEmpty()) return@forEachIndexed
+            val resolvedGroupId =
+                category.effectiveGroupId.takeIf { it in encodedGroupIds }
+                    ?: PassbookDefaultCategoryGroups.OTHER_ID
             items.put(
                 JSONObject()
                     .put("id", id)
                     .put("label", label)
+                    .put("groupId", resolvedGroupId)
+                    .put("iconKey", category.effectiveIconKey)
+                    .put("colorToken", category.effectiveColorToken)
+                    .put("sortOrder", if (category.sortOrder >= 0) category.sortOrder else index)
                     .put("createdAtEpochMillis", category.createdAtEpochMillis)
                     .put("updatedAtEpochMillis", category.updatedAtEpochMillis),
             )
         }
         return JSONObject()
             .put("version", SCHEMA_VERSION)
+            .put("groups", groupItems)
             .put("categories", items)
             .toString()
     }
 
+    fun decodeCustomCategories(rawJson: String?): List<PassbookCustomCategory> = decodeCustomCategoriesWithGroups(rawJson).categories
+
     @Suppress("CyclomaticComplexMethod")
-    fun decodeCustomCategories(rawJson: String?): List<PassbookCustomCategory> {
+    fun decodeCustomCategoriesWithGroups(rawJson: String?): DecodedCustomCategoriesAndGroups {
         val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptyList()
+        if (raw.isBlank()) return DecodedCustomCategoriesAndGroups()
         return try {
             val root = JSONObject(raw)
-            val array = root.optJSONArray("categories") ?: return emptyList()
-            val seenIds = HashSet<String>()
-            val seenLabels = HashSet<String>()
-            buildList {
-                for (i in 0 until array.length()) {
-                    if (size >= MAX_CUSTOM_CATEGORIES) break
-                    val obj = array.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val label = normalizeCustomCategoryLabel(obj.optString("label"))
-                    if (id.isEmpty() || label.isEmpty()) continue
-                    val labelLower = label.lowercase(Locale.ROOT)
-                    if (!seenIds.add(id) || !seenLabels.add(labelLower)) continue
-                    val createdAt = obj.optLong("createdAtEpochMillis", 0L)
-                    val updatedAt = obj.optLong("updatedAtEpochMillis", createdAt)
-                    add(
-                        PassbookCustomCategory(
-                            id = id,
-                            label = label,
-                            createdAtEpochMillis = createdAt,
-                            updatedAtEpochMillis = updatedAt,
-                        ),
-                    )
-                }
-            }
+            val groups = decodeCustomGroupsArray(root.optJSONArray("groups"))
+            val validGroupIds = HashSet<String>(PassbookDefaultCategoryGroups.BUILT_IN_IDS)
+            groups.forEach { validGroupIds.add(it.id) }
+            val categories = decodeCustomCategoriesArray(root.optJSONArray("categories"), validGroupIds)
+            DecodedCustomCategoriesAndGroups(
+                categories = categories,
+                groups = groups,
+            )
         } catch (_: JSONException) {
-            emptyList()
+            DecodedCustomCategoriesAndGroups()
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun decodeCustomGroupsArray(array: JSONArray?): List<PassbookCategoryGroup> {
+        if (array == null || array.length() == 0) return emptyList()
+        val seenIds = HashSet<String>(PassbookDefaultCategoryGroups.BUILT_IN_IDS)
+        val seenLabels =
+            PassbookDefaultCategoryGroups.ALL.mapTo(HashSet()) { it.label.lowercase(Locale.ROOT) }
+        return buildList {
+            for (i in 0 until array.length()) {
+                if (size >= MAX_CUSTOM_CATEGORY_GROUPS) break
+                val obj = array.optJSONObject(i) ?: continue
+                val id = normalizeCategoryGroupId(obj.optString("id")).orEmpty()
+                val label = normalizeCategoryGroupLabel(obj.optString("label"))
+                if (id.isEmpty() || label.isEmpty()) continue
+                val labelLower = label.lowercase(Locale.ROOT)
+                if (!seenIds.add(id) || !seenLabels.add(labelLower)) continue
+                val iconKey = normalizeCategoryVisualToken(obj.optString("iconKey")) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                val colorToken =
+                    normalizeCategoryVisualToken(obj.optString("colorToken")) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
+                val sortOrder =
+                    if (obj.has("sortOrder")) obj.optInt("sortOrder", size) else size
+                val createdAt = obj.optLong("createdAtEpochMillis", 0L)
+                val updatedAt = obj.optLong("updatedAtEpochMillis", createdAt)
+                add(
+                    PassbookCategoryGroup(
+                        id = id,
+                        label = label,
+                        iconKey = iconKey,
+                        colorToken = colorToken,
+                        sortOrder = sortOrder.coerceAtLeast(0),
+                        isBuiltIn = false,
+                        createdAtEpochMillis = createdAt,
+                        updatedAtEpochMillis = updatedAt,
+                    ),
+                )
+            }
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun decodeCustomCategoriesArray(
+        array: JSONArray?,
+        validGroupIds: Set<String>,
+    ): List<PassbookCustomCategory> {
+        if (array == null || array.length() == 0) return emptyList()
+        val seenIds = HashSet<String>()
+        val seenLabels = HashSet<String>()
+        return buildList {
+            for (i in 0 until array.length()) {
+                if (size >= MAX_CUSTOM_CATEGORIES) break
+                val obj = array.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val label = normalizeCustomCategoryLabel(obj.optString("label"))
+                if (id.isEmpty() || label.isEmpty()) continue
+                val labelLower = label.lowercase(Locale.ROOT)
+                if (!seenIds.add(id) || !seenLabels.add(labelLower)) continue
+                val createdAt = obj.optLong("createdAtEpochMillis", 0L)
+                val updatedAt = obj.optLong("updatedAtEpochMillis", createdAt)
+                val parsedGroupId = normalizeCategoryGroupId(obj.optString("groupId"))
+                val resolvedGroupId =
+                    if (parsedGroupId != null && parsedGroupId in validGroupIds) {
+                        parsedGroupId
+                    } else {
+                        PassbookDefaultCategoryGroups.OTHER_ID
+                    }
+                val iconKey =
+                    normalizeCategoryVisualToken(obj.optString("iconKey")) ?: DEFAULT_CUSTOM_CATEGORY_ICON_KEY
+                val colorToken =
+                    normalizeCategoryVisualToken(obj.optString("colorToken")) ?: DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN
+                val sortOrder =
+                    if (obj.has("sortOrder")) obj.optInt("sortOrder", size) else size
+                add(
+                    PassbookCustomCategory(
+                        id = id,
+                        label = label,
+                        createdAtEpochMillis = createdAt,
+                        updatedAtEpochMillis = updatedAt,
+                        groupId = resolvedGroupId,
+                        iconKey = iconKey,
+                        colorToken = colorToken,
+                        sortOrder = sortOrder.coerceAtLeast(0),
+                    ),
+                )
+            }
         }
     }
 
@@ -213,8 +333,10 @@ internal object PassbookCustomCategoryCodec {
                 patternRules.any { !it.actions.isCategoryOnly && it.hasAnyAction }
         val root =
             JSONObject()
-                .put("version", if (hasMultiActionPayload) MERCHANT_RULES_SCHEMA_VERSION else SCHEMA_VERSION)
-                .put("rules", rulesObj)
+                .put(
+                    "version",
+                    if (hasMultiActionPayload) MERCHANT_RULES_SCHEMA_VERSION else LEGACY_MERCHANT_RULES_SCHEMA_VERSION,
+                ).put("rules", rulesObj)
         if (exactActionsObj.length() > 0) {
             root.put("exactRuleActions", exactActionsObj)
         }
@@ -619,13 +741,18 @@ internal suspend fun PassbookCustomCategoryCodec.writeCustomCategories(
     appMetadataDao: AppMetadataDao,
     customCategories: List<PassbookCustomCategory>,
     nowMillis: Long,
+    customGroups: List<PassbookCategoryGroup> = emptyList(),
 ) {
     val existingCategories = appMetadataDao.getByKey(PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES)
     appMetadataDao.upsertAll(
         listOf(
             AppMetadataEntity(
                 metadataKey = PassbookCustomCategoryCodec.METADATA_KEY_CUSTOM_CATEGORIES,
-                metadataValue = encodeCustomCategories(customCategories),
+                metadataValue =
+                    encodeCustomCategories(
+                        categories = customCategories,
+                        groups = customGroups,
+                    ),
                 createdAtEpochMillis = existingCategories?.createdAtEpochMillis ?: nowMillis,
                 updatedAtEpochMillis = nowMillis,
             ),

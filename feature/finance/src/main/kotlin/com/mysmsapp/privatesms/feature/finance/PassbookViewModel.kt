@@ -3171,6 +3171,7 @@ data class PassbookUiState(
     val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     val categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
     val customCategories: List<PassbookCustomCategory> = emptyList(),
+    val customCategoryGroups: List<PassbookCategoryGroup> = emptyList(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
     val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
@@ -3893,6 +3894,7 @@ class PassbookViewModel(
                     categoryOverrides = categoryOverrideStore.overrides.value,
                     categoryKeyOverrides = categoryOverrideStore.keyOverrides.value,
                     customCategories = customCategoryStore.customCategories.value,
+                    customCategoryGroups = customCategoryStore.customCategoryGroups.value,
                     merchantCategoryRules = customCategoryStore.merchantRules.value,
                     merchantPatternRules = customCategoryStore.merchantPatternRules.value,
                     exactMerchantRuleActions = customCategoryStore.exactMerchantRuleActions.value,
@@ -4279,6 +4281,7 @@ class PassbookViewModel(
         }
     }
 
+    @Suppress("LongMethod")
     private fun observeCustomCategoryStore() {
         viewModelScope.launch {
             customCategoryStore.customCategories.collect { customCategories ->
@@ -4287,6 +4290,17 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(customCategories = customCategories)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            customCategoryStore.customCategoryGroups.collect { customCategoryGroups ->
+                _uiState.update { current ->
+                    if (current.customCategoryGroups == customCategoryGroups) {
+                        current
+                    } else {
+                        current.copy(customCategoryGroups = customCategoryGroups)
                     }
                 }
             }
@@ -6919,8 +6933,27 @@ class PassbookViewModel(
         }
     }
 
-    fun addCustomCategory(label: String): PassbookCustomCategoryCreateResult {
-        val result = customCategoryStore.addCustomCategory(label)
+    fun addCustomCategory(label: String): PassbookCustomCategoryCreateResult =
+        addCustomCategory(
+            label = label,
+            groupId = PassbookDefaultCategoryGroups.OTHER_ID,
+            iconKey = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+            colorToken = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+        )
+
+    fun addCustomCategory(
+        label: String,
+        groupId: String,
+        iconKey: String = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+        colorToken: String = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+    ): PassbookCustomCategoryCreateResult {
+        val result =
+            customCategoryStore.addCustomCategory(
+                rawLabel = label,
+                groupId = groupId,
+                iconKey = iconKey,
+                colorToken = colorToken,
+            )
         val latestCategories = customCategoryStore.customCategories.value
         _uiState.update { current ->
             if (current.customCategories == latestCategories) {
@@ -6930,6 +6963,69 @@ class PassbookViewModel(
             }
         }
         return result
+    }
+
+    fun addCategoryGroup(
+        label: String,
+        iconKey: String = DEFAULT_CUSTOM_CATEGORY_ICON_KEY,
+        colorToken: String = DEFAULT_CUSTOM_CATEGORY_COLOR_TOKEN,
+    ): PassbookCategoryGroupSaveResult {
+        val result =
+            customCategoryStore.addCategoryGroup(
+                rawLabel = label,
+                iconKey = iconKey,
+                colorToken = colorToken,
+            )
+        val latestGroups = customCategoryStore.customCategoryGroups.value
+        _uiState.update { current ->
+            if (current.customCategoryGroups == latestGroups) {
+                current
+            } else {
+                current.copy(customCategoryGroups = latestGroups)
+            }
+        }
+        return result
+    }
+
+    fun renameCategoryGroup(
+        groupId: String,
+        label: String,
+        iconKey: String? = null,
+        colorToken: String? = null,
+    ): PassbookCategoryGroupSaveResult {
+        val result =
+            customCategoryStore.renameCategoryGroup(
+                groupId = groupId,
+                rawLabel = label,
+                iconKey = iconKey,
+                colorToken = colorToken,
+            )
+        val latestGroups = customCategoryStore.customCategoryGroups.value
+        _uiState.update { current ->
+            if (current.customCategoryGroups == latestGroups) {
+                current
+            } else {
+                current.copy(customCategoryGroups = latestGroups)
+            }
+        }
+        return result
+    }
+
+    fun deleteCategoryGroup(groupId: String): Boolean {
+        val deleted = customCategoryStore.deleteCategoryGroup(groupId)
+        val latestGroups = customCategoryStore.customCategoryGroups.value
+        val latestCategories = customCategoryStore.customCategories.value
+        _uiState.update { current ->
+            if (current.customCategoryGroups == latestGroups && current.customCategories == latestCategories) {
+                current
+            } else {
+                current.copy(
+                    customCategoryGroups = latestGroups,
+                    customCategories = latestCategories,
+                )
+            }
+        }
+        return deleted
     }
 
     fun deleteCustomCategory(categoryId: String) {
