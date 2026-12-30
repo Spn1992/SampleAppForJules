@@ -16,7 +16,6 @@ data class ResolvedSchedulePreset(
     @param:StringRes val labelRes: Int,
     val formattedTime: String,
     val epochMillis: Long,
-    val isRolledOver: Boolean,
 )
 
 /**
@@ -72,7 +71,6 @@ object ScheduleSendPresetResolver {
                     labelRes = R.string.schedule_send_pick_date_time,
                     formattedTime = "",
                     epochMillis = epochMillis,
-                    isRolledOver = false,
                 )
             }
         }
@@ -102,7 +100,6 @@ object ScheduleSendPresetResolver {
             labelRes = if (isRolledOver) R.string.schedule_send_preset_tomorrow_evening else R.string.schedule_send_preset_later_today,
             formattedTime = formatPresetTime(epochMillis, zoneId, locale, is24Hour),
             epochMillis = epochMillis,
-            isRolledOver = isRolledOver,
         )
     }
 
@@ -125,7 +122,6 @@ object ScheduleSendPresetResolver {
             labelRes = R.string.schedule_send_preset_tomorrow_morning,
             formattedTime = formatPresetTime(epochMillis, zoneId, locale, is24Hour),
             epochMillis = epochMillis,
-            isRolledOver = false,
         )
     }
 

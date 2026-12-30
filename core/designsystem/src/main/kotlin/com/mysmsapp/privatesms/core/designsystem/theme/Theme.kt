@@ -81,7 +81,6 @@ data class PrivateSmsExtendedColors(
     val primaryAction: ColorPair,
     val prominentContainer: ColorPair,
     val accentForeground: Color,
-    val solidAction: ColorPair,
     val outboundAttachment: ColorPair,
     val controlBorder: Color,
     val starAccent: Color,
@@ -253,11 +252,6 @@ val LightExtendedColors =
                 content = LightColors.onPrimaryContainer,
             ),
         accentForeground = LightColors.primary,
-        solidAction =
-            ColorPair(
-                container = StitchPrimaryContainerSolid,
-                content = Color.White,
-            ),
         outboundAttachment = LightOutboundAttachment,
         controlBorder = LightColors.outline,
         starAccent = Color(0xFF9A5B00),
@@ -303,11 +297,6 @@ val DarkExtendedColors =
                 content = DarkColors.onPrimaryContainer,
             ),
         accentForeground = DarkColors.primary,
-        solidAction =
-            ColorPair(
-                container = StitchPrimaryContainerSolid,
-                content = Color.White,
-            ),
         outboundAttachment = DarkOutboundAttachment,
         controlBorder = Color(0xFF8E9998),
         starAccent = Color(0xFFFFB95F),

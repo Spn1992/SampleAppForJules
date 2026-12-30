@@ -54,7 +54,6 @@ data class PinIntrusionAuditTestTags(
     val alertDismissButton: String = DEFAULT_ALERT_DISMISS_BUTTON,
     val alertReviewLogButton: String = DEFAULT_ALERT_REVIEW_LOG_BUTTON,
     val historyCard: String = DEFAULT_HISTORY_CARD,
-    val historySheet: String = DEFAULT_HISTORY_SHEET,
     val historySheetCloseButton: String = DEFAULT_HISTORY_SHEET_CLOSE_BUTTON,
     val historyItemPrefix: String = DEFAULT_HISTORY_ITEM_PREFIX,
     val historyClearButton: String = DEFAULT_HISTORY_CLEAR_BUTTON,
@@ -67,7 +66,6 @@ data class PinIntrusionAuditTestTags(
         const val DEFAULT_ALERT_DISMISS_BUTTON = "vault_intrusion_alert_dismiss"
         const val DEFAULT_ALERT_REVIEW_LOG_BUTTON = "vault_intrusion_alert_review_log"
         const val DEFAULT_HISTORY_CARD = "vault_intrusion_history_card"
-        const val DEFAULT_HISTORY_SHEET = "vault_intrusion_history_sheet"
         const val DEFAULT_HISTORY_SHEET_CLOSE_BUTTON = "vault_intrusion_history_sheet_close"
         const val DEFAULT_HISTORY_ITEM_PREFIX = "vault_intrusion_history_item_"
         const val DEFAULT_HISTORY_CLEAR_BUTTON = "vault_intrusion_history_clear_button"
