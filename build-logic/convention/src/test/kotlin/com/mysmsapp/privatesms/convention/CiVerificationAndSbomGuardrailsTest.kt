@@ -977,6 +977,78 @@ class CiVerificationAndSbomGuardrailsTest {
             Regex("""\blintOfflineRelease\b""").containsMatchIn(fullBranch),
             "verify_gradle_gates.sh static stage full mode must invoke lintOfflineRelease",
         )
+        assertTrue(
+            staticStageBody.contains("run_static_track_stage"),
+            "run_static_stage() must delegate to run_static_track_stage when STATIC_TRACK is set",
+        )
+
+        assertParallelStaticTracks(script)
+        assertParallelStaticWorkflowJobs()
+    }
+
+    private fun assertParallelStaticTracks(script: String) {
+        val lintTasksBody = extractShellFunctionBody(script, "run_static_lint_tasks")
+        val lintPrBranch = lintTasksBody.substringBefore("else")
+        val lintFullBranch = lintTasksBody.substringAfter("else")
+        assertTrue(
+            Regex("""\blintRelease\b""").containsMatchIn(lintPrBranch) &&
+                Regex("""\blintStandardRelease\b""").containsMatchIn(lintPrBranch) &&
+                !Regex("""\blintOfflineRelease\b""").containsMatchIn(lintPrBranch),
+            "run_static_lint_tasks() PR branch must run lintRelease and lintStandardRelease without lintOfflineRelease",
+        )
+        assertTrue(
+            Regex("""\blintRelease\b""").containsMatchIn(lintFullBranch) &&
+                Regex("""\blintStandardRelease\b""").containsMatchIn(lintFullBranch) &&
+                Regex("""\blintOfflineRelease\b""").containsMatchIn(lintFullBranch),
+            "run_static_lint_tasks() full branch must run lintRelease, lintStandardRelease, and lintOfflineRelease",
+        )
+
+        val staticTrackBody = extractShellFunctionBody(script, "run_static_track_stage")
+        assertTrue(
+            staticTrackBody.contains("lint)") && staticTrackBody.contains("run_static_lint_tasks"),
+            "run_static_track_stage() lint track must invoke run_static_lint_tasks",
+        )
+        assertTrue(
+            staticTrackBody.contains("quality-and-sbom)") &&
+                staticTrackBody.contains("run_static_quality_and_sbom_phases") &&
+                staticTrackBody.contains("detekt") &&
+                staticTrackBody.contains("verifyDetektBaseline") &&
+                staticTrackBody.contains("spotlessCheck"),
+            "run_static_track_stage() quality-and-sbom track must run Detekt, baseline, Spotless, and supply-chain phases",
+        )
+    }
+
+    private fun assertParallelStaticWorkflowJobs() {
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
+        val ciLintJob = extractWorkflowJobBlock(ciWorkflow, "android-lint")
+        val ciStaticJob = extractWorkflowJobBlock(ciWorkflow, "static-analysis-and-sbom")
+        assertTrue(
+            ciLintJob.contains("timeout-minutes: 40") &&
+                ciLintJob.contains("STATIC_TRACK: lint") &&
+                ciLintJob.contains("name: android-lint-reports"),
+            "ci.yml android-lint must run STATIC_TRACK: lint with timeout-minutes: 40 and upload android-lint-reports",
+        )
+        assertTrue(
+            ciStaticJob.contains("STATIC_TRACK: quality-and-sbom") &&
+                ciStaticJob.contains("name: static-analysis-reports"),
+            "ci.yml static-analysis-and-sbom must run STATIC_TRACK: quality-and-sbom and upload static-analysis-reports",
+        )
+
+        val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
+        val releaseLintJob = extractWorkflowJobBlock(releaseWorkflow, "verify-android-lint")
+        val releaseStaticJob = extractWorkflowJobBlock(releaseWorkflow, "verify-static-and-sbom")
+        assertTrue(
+            releaseLintJob.contains("timeout-minutes: 40") &&
+                releaseLintJob.contains("STATIC_TRACK: lint") &&
+                releaseLintJob.contains("name: android-lint-reports"),
+            "release.yml verify-android-lint must run STATIC_TRACK: lint with timeout-minutes: 40 and upload android-lint-reports",
+        )
+        assertTrue(
+            releaseStaticJob.contains("STATIC_TRACK: quality-and-sbom") &&
+                releaseStaticJob.contains("name: static-analysis-reports") &&
+                releaseStaticJob.contains("name: release-sboms"),
+            "release.yml verify-static-and-sbom must run STATIC_TRACK: quality-and-sbom and upload static-analysis-reports and release-sboms",
+        )
     }
 
     @Test
