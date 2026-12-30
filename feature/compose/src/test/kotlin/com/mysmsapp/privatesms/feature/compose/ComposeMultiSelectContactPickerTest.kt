@@ -311,6 +311,7 @@ class ComposeMultiSelectContactPickerTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Aarav")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS + 50L))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(ComposeTestTags.OPEN_SYSTEM_CONTACTS_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
