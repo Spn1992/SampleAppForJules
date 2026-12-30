@@ -1471,11 +1471,11 @@
     <string name="passbook_custom_sms_rules_tester_create_rule_action">Create custom rule for this SMS</string>
     <string name="passbook_custom_sms_rules_tester_candidates_label">Detected numbers</string>
     <string name="passbook_custom_sms_rules_tester_guard_note">Protected by offline safety guard (TRAI -P promotional header, phishing, or OTP). Custom rules cannot override this guard.</string>
-    <string name="passbook_custom_sms_rules_error_empty_sender">Enter a sender pattern.</string>
-    <string name="passbook_custom_sms_rules_error_sender_too_short">Enter at least 2 characters for contains or wildcard sender rules.</string>
-    <string name="passbook_custom_sms_rules_error_sender_too_long">Sender pattern is too long (max 64 characters).</string>
-    <string name="passbook_custom_sms_rules_error_no_keywords">Add at least one debit or credit keyword.</string>
-    <string name="passbook_custom_sms_rules_error_invalid_amount_index">Choose a valid numeric token position.</string>
+    <string name="passbook_custom_sms_rules_saved_feedback">Custom rule saved. Passbook is refreshing recent SMS matches.</string>
+    <string name="passbook_custom_sms_rules_diagnostics_loading">Refreshing recent SMS matches…</string>
+    <string name="passbook_custom_sms_rules_builder_sample_label">Sample SMS for live preview (optional)</string>
+    <string name="passbook_custom_sms_rules_builder_sample_placeholder">Paste or pick a sample SMS to preview extraction and amount positions…</string>
+    <string name="passbook_custom_sms_rules_builder_sample_pick_recent">Matching recent SMS</string>
     <string name="passbook_custom_sms_rules_reason_trai_promo">Blocked: TRAI -P promotional header</string>
     <string name="passbook_custom_sms_rules_reason_phishing">Blocked: Flagged as phishing or scam</string>
     <string name="passbook_custom_sms_rules_reason_otp">Ignored: OTP or verification code</string>

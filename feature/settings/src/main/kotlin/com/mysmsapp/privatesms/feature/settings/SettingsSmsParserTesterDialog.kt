@@ -45,6 +45,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatu
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.formatCustomSmsRuleValidationError
+import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionDirectionLabel
+import com.mysmsapp.privatesms.core.designsystem.component.formatTransactionStateLabel
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRule
 import com.mysmsapp.privatesms.core.model.CustomSmsParserRuleValidationError
 import com.mysmsapp.privatesms.core.model.CustomSmsSenderMatchMode
@@ -67,6 +70,7 @@ object SettingsSmsParserTesterTestTags {
     const val RESULT_CARD = "settings_sms_parser_tester_result_card"
     const val CREATE_RULE_BUTTON = "settings_sms_parser_tester_create_rule_button"
     const val SAVE_RULE_BUTTON = "settings_sms_parser_tester_save_rule_button"
+    const val RULE_ERROR = "settings_sms_parser_tester_rule_error"
     const val SAVED_FEEDBACK = "settings_sms_parser_tester_saved_feedback"
     const val CLOSE_BUTTON = "settings_sms_parser_tester_close_button"
 
@@ -306,13 +310,15 @@ internal fun SettingsSmsParserTesterSheet(
                                 if (txn != null) {
                                     val formattedAmount =
                                         InrCurrencyFormatter.formatAmount(txn.amountPaise, txn.currencyCode)
+                                    val directionLabel = formatTransactionDirectionLabel(txn.direction)
+                                    val stateLabel = formatTransactionStateLabel(txn.state)
                                     Text(
-                                        text = "${txn.direction.name} • $formattedAmount • ${txn.institution} ••••${txn.last4}",
+                                        text = "$directionLabel • $formattedAmount • ${txn.institution} ••••${txn.last4}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Text(
-                                        text = "Merchant: ${txn.merchantDisplayName} • State: ${txn.state.name}",
+                                        text = "Merchant: ${txn.merchantDisplayName} • State: $stateLabel",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -387,8 +393,9 @@ internal fun SettingsSmsParserTesterSheet(
                                         )
                                         ruleError?.let { err ->
                                             AccessibleInlineStatusText(
-                                                text = err.name.replace('_', ' ').lowercase(),
+                                                text = formatCustomSmsRuleValidationError(err),
                                                 tone = AccessibleInlineStatusTone.Error,
+                                                modifier = Modifier.testTag(SettingsSmsParserTesterTestTags.RULE_ERROR),
                                             )
                                         }
                                         Button(

@@ -408,4 +408,27 @@
         <item quantity="one">%1$d new unread message</item>
         <item quantity="other">%1$d new unread messages</item>
     </plurals>
+
+    <!-- CustomSmsRuleCopyFormatters -->
+    <string name="custom_sms_rule_error_empty_sender">Enter a sender pattern.</string>
+    <string name="custom_sms_rule_error_sender_too_long">Sender pattern is too long (max %1$d characters).</string>
+    <string name="custom_sms_rule_error_invalid_sender_control_chars">Sender pattern cannot contain control characters or line breaks.</string>
+    <string name="custom_sms_rule_error_wildcard_only">Wildcard sender pattern must include at least one non-wildcard character.</string>
+    <string name="custom_sms_rule_error_no_direction_keywords">Add at least one debit or credit keyword.</string>
+    <string name="custom_sms_rule_error_too_many_keywords">Too many keywords (max %1$d per direction).</string>
+    <string name="custom_sms_rule_error_keyword_too_long">Each keyword must be %1$d characters or fewer without control characters.</string>
+    <string name="custom_sms_rule_error_too_many_currency_tokens">Too many currency tokens (max %1$d).</string>
+    <string name="custom_sms_rule_error_currency_token_too_long">Each currency token must be %1$d characters or fewer without control characters.</string>
+    <string name="custom_sms_rule_error_invalid_amount_index">Choose a valid amount number position (1 to %1$d).</string>
+
+    <string name="custom_sms_rule_direction_debit">Debit</string>
+    <string name="custom_sms_rule_direction_credit">Credit</string>
+    <string name="custom_sms_rule_direction_neutral">Neutral</string>
+    <string name="custom_sms_rule_direction_notice">Notice</string>
+
+    <string name="custom_sms_rule_state_posted_expense">Posted Expense</string>
+    <string name="custom_sms_rule_state_upcoming_mandate">Upcoming AutoPay</string>
+    <string name="custom_sms_rule_state_mandate_registration">Mandate Cap</string>
+    <string name="custom_sms_rule_state_credit_card_upi_spend">RuPay Credit UPI</string>
+    <string name="custom_sms_rule_state_internal_transfer">Internal Transfer</string>
 </resources>
