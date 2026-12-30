@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
@@ -276,10 +277,10 @@ class StagedPhotoPreviewEditDialogTest {
 
     private fun assertCropPresetTalkBackLabels() {
         composeRule.onNodeWithContentDescription("Crop selection area").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Free crop aspect ratio").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("1 to 1 square crop aspect ratio").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("4 to 3 crop aspect ratio").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("16 to 9 crop aspect ratio").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Free, crop aspect ratio").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("1:1, square crop aspect ratio").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("4:3, crop aspect ratio").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("16:9, crop aspect ratio").assertIsDisplayed()
     }
 
     @Test
