@@ -1,12 +1,13 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,8 +17,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -37,8 +39,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -52,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -69,6 +78,7 @@ import kotlin.math.abs
 
 object PassbookAccountBalanceHistoryTestTags {
     const val SHEET = "passbook_account_balance_history_sheet"
+    const val LIST = "passbook_account_balance_history_list"
     const val CLOSE_BUTTON = "passbook_account_balance_history_close"
     const val RANGE_GROUP = "passbook_account_balance_history_range_group"
     const val RANGE_30D = "passbook_account_balance_history_range_30d"
@@ -143,64 +153,98 @@ internal fun PassbookAccountBalanceHistorySheet(
                 onDismiss = onDismiss,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Column(
+            val checkpointsNewestFirst = remember(history.checkpoints) { history.checkpoints.asReversed() }
+            val checkpointCardColor = MaterialTheme.colorScheme.surfaceContainerLowest
+            val checkpointCardBorderColor = LocalPrivateSmsExtendedColors.current.controlBorder
+            val checkpointDividerColor = MaterialTheme.colorScheme.outlineVariant
+
+            LazyColumn(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .testTag(PassbookAccountBalanceHistoryTestTags.LIST),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             ) {
-                AccountBalanceHistoryRangeSelector(
-                    selectedRange = selectedRange,
-                    onSelectRange = { selectedRange = it },
-                )
+                item(key = "range_selector") {
+                    Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                        AccountBalanceHistoryRangeSelector(
+                            selectedRange = selectedRange,
+                            onSelectRange = { selectedRange = it },
+                        )
+                    }
+                }
 
                 if (history.isEmpty) {
-                    AccountBalanceHistoryEmptyCard(
-                        hasCheckpointsInAllTime = history.totalAccountCheckpointCount > 0,
-                        onShowAllTime = { selectedRange = AccountBalanceHistoryRange.ALL_TIME },
-                    )
+                    item(key = "empty_card") {
+                        AccountBalanceHistoryEmptyCard(
+                            hasCheckpointsInAllTime = history.totalAccountCheckpointCount > 0,
+                            onShowAllTime = { selectedRange = AccountBalanceHistoryRange.ALL_TIME },
+                        )
+                    }
                 } else {
-                    AccountBalanceHistorySummaryStrip(
-                        history = history,
-                        hideBalances = hideBalances,
-                    )
-                    AccountBalanceHistoryChartCard(
-                        title = sheetTitle,
-                        history = history,
-                        hideBalances = hideBalances,
-                        onSelectCheckpoint = { checkpoint ->
-                            onSelectTransaction(checkpoint.transactionId)
-                        },
-                    )
-                    SectionHeader(
-                        title = stringResource(R.string.passbook_account_history_checkpoints_heading, history.checkpoints.size),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            val checkpointsNewestFirst = remember(history.checkpoints) { history.checkpoints.asReversed() }
-                            checkpointsNewestFirst.forEachIndexed { index, checkpoint ->
-                                if (index > 0) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                        thickness = 1.dp,
-                                    )
-                                }
-                                AccountBalanceCheckpointRow(
-                                    checkpoint = checkpoint,
-                                    hideBalances = hideBalances,
-                                    onClick = { onSelectTransaction(checkpoint.transactionId) },
+                    item(key = "summary_strip") {
+                        Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                            AccountBalanceHistorySummaryStrip(
+                                history = history,
+                                hideBalances = hideBalances,
+                            )
+                        }
+                    }
+                    item(key = "chart_card") {
+                        Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                            AccountBalanceHistoryChartCard(
+                                title = sheetTitle,
+                                history = history,
+                                hideBalances = hideBalances,
+                                onSelectCheckpoint = { checkpoint ->
+                                    onSelectTransaction(checkpoint.transactionId)
+                                },
+                            )
+                        }
+                    }
+                    item(key = "checkpoints_header") {
+                        Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                            SectionHeader(
+                                title =
+                                    stringResource(
+                                        R.string.passbook_account_history_checkpoints_heading,
+                                        history.checkpoints.size,
+                                    ),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = checkpointsNewestFirst,
+                        key = { _, checkpoint -> checkpoint.transactionId },
+                    ) { index, checkpoint ->
+                        val isFirst = index == 0
+                        val isLast = index == checkpointsNewestFirst.lastIndex
+                        Column(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .checkpointCardItemFrame(
+                                        isFirst = isFirst,
+                                        isLast = isLast,
+                                        containerColor = checkpointCardColor,
+                                        borderColor = checkpointCardBorderColor,
+                                        cornerRadius = 12.dp,
+                                    ),
+                        ) {
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    color = checkpointDividerColor,
+                                    thickness = 1.dp,
                                 )
                             }
+                            AccountBalanceCheckpointRow(
+                                checkpoint = checkpoint,
+                                hideBalances = hideBalances,
+                                onClick = { onSelectTransaction(checkpoint.transactionId) },
+                            )
                         }
                     }
                 }
@@ -459,7 +503,7 @@ private fun AccountBalanceHistoryChartCard(
                     )
                 }
             } else {
-                Canvas(
+                Spacer(
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -474,76 +518,52 @@ private fun AccountBalanceHistoryChartCard(
                                         )
                                     checkpoints.getOrNull(idx)?.let(onSelectCheckpoint)
                                 }
+                            }.drawWithCache {
+                                val padPx = 12.dp.toPx()
+                                val gridStrokeWidth = 1.dp.toPx()
+                                val dotOutlineRadius = 6.dp.toPx()
+                                val dotFillRadius = 4.dp.toPx()
+                                val lineStroke =
+                                    Stroke(
+                                        width = 2.5.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round,
+                                    )
+                                val fillBrush =
+                                    Brush.verticalGradient(colors = listOf(fillStartColor, fillEndColor))
+                                val geometry =
+                                    buildAccountBalanceChartGeometry(
+                                        checkpoints = checkpoints,
+                                        minPaise = minPaise,
+                                        maxPaise = maxPaise,
+                                        canvasSize = size,
+                                        paddingPx = padPx,
+                                    )
+
+                                onDrawBehind {
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(padPx, padPx),
+                                        end = Offset(size.width - padPx, padPx),
+                                        strokeWidth = gridStrokeWidth,
+                                    )
+                                    drawLine(
+                                        color = gridColor,
+                                        start = Offset(padPx, size.height - padPx),
+                                        end = Offset(size.width - padPx, size.height - padPx),
+                                        strokeWidth = gridStrokeWidth,
+                                    )
+                                    if (geometry.linePath != null && geometry.fillPath != null) {
+                                        drawPath(path = geometry.fillPath, brush = fillBrush)
+                                        drawPath(path = geometry.linePath, color = lineColor, style = lineStroke)
+                                    }
+                                    geometry.markerPoints.forEach { pt ->
+                                        drawCircle(color = dotOutlineColor, radius = dotOutlineRadius, center = pt)
+                                        drawCircle(color = lineColor, radius = dotFillRadius, center = pt)
+                                    }
+                                }
                             },
-                ) {
-                    val horizontalPad = 12.dp.toPx()
-                    val verticalPad = 12.dp.toPx()
-                    val plotWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
-                    val plotHeight = (size.height - verticalPad * 2f).coerceAtLeast(1f)
-                    val span = (maxPaise - minPaise).coerceAtLeast(1L)
-
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(horizontalPad, verticalPad),
-                        end = Offset(size.width - horizontalPad, verticalPad),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(horizontalPad, size.height - verticalPad),
-                        end = Offset(size.width - horizontalPad, size.height - verticalPad),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-
-                    val points =
-                        checkpoints.mapIndexed { index, cp ->
-                            val x =
-                                if (checkpoints.size == 1) {
-                                    horizontalPad + plotWidth / 2f
-                                } else {
-                                    horizontalPad + (plotWidth * index.toFloat() / (checkpoints.size - 1).toFloat())
-                                }
-                            val yFraction =
-                                if (maxPaise == minPaise) {
-                                    0.5f
-                                } else {
-                                    ((cp.balancePaise - minPaise).toDouble() / span.toDouble()).toFloat().coerceIn(0f, 1f)
-                                }
-                            val y = size.height - verticalPad - (plotHeight * yFraction)
-                            Offset(x, y)
-                        }
-
-                    if (points.size >= 2) {
-                        val linePath =
-                            Path().apply {
-                                moveTo(points.first().x, points.first().y)
-                                for (i in 1 until points.size) {
-                                    lineTo(points[i].x, points[i].y)
-                                }
-                            }
-                        val fillPath =
-                            Path().apply {
-                                addPath(linePath)
-                                lineTo(points.last().x, size.height - verticalPad)
-                                lineTo(points.first().x, size.height - verticalPad)
-                                close()
-                            }
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(colors = listOf(fillStartColor, fillEndColor)),
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = lineColor,
-                            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                        )
-                    }
-
-                    points.forEach { pt ->
-                        drawCircle(color = dotOutlineColor, radius = 6.dp.toPx(), center = pt)
-                        drawCircle(color = lineColor, radius = 4.dp.toPx(), center = pt)
-                    }
-                }
+                )
 
                 val firstDate = PassbookDateFormatters.formatDayMonth(checkpoints.first().occurredAtEpochMillis)
                 val lastDate = PassbookDateFormatters.formatDayMonth(checkpoints.last().occurredAtEpochMillis)
@@ -573,6 +593,157 @@ private fun AccountBalanceHistoryChartCard(
             }
         }
     }
+}
+
+internal const val CHART_MARKER_DENSE_THRESHOLD: Int = 24
+
+internal data class AccountBalanceChartGeometry(
+    val points: List<Offset>,
+    val markerPoints: List<Offset>,
+    val linePath: Path?,
+    val fillPath: Path?,
+)
+
+internal fun buildAccountBalanceChartGeometry(
+    checkpoints: List<AccountBalanceCheckpoint>,
+    minPaise: Long,
+    maxPaise: Long,
+    canvasSize: Size,
+    paddingPx: Float,
+): AccountBalanceChartGeometry {
+    if (checkpoints.isEmpty()) {
+        return AccountBalanceChartGeometry(emptyList(), emptyList(), null, null)
+    }
+    val plotWidth = (canvasSize.width - paddingPx * 2f).coerceAtLeast(1f)
+    val plotHeight = (canvasSize.height - paddingPx * 2f).coerceAtLeast(1f)
+    val span = (maxPaise - minPaise).coerceAtLeast(1L)
+    val points =
+        checkpoints.mapIndexed { index, cp ->
+            val x =
+                if (checkpoints.size == 1) {
+                    paddingPx + plotWidth / 2f
+                } else {
+                    paddingPx + (plotWidth * index.toFloat() / (checkpoints.size - 1).toFloat())
+                }
+            val yFraction =
+                if (maxPaise == minPaise) {
+                    0.5f
+                } else {
+                    ((cp.balancePaise - minPaise).toDouble() / span.toDouble()).toFloat().coerceIn(0f, 1f)
+                }
+            Offset(x, canvasSize.height - paddingPx - (plotHeight * yFraction))
+        }
+
+    val linePath =
+        points.takeIf { it.size >= 2 }?.let { pts ->
+            Path().apply {
+                moveTo(pts.first().x, pts.first().y)
+                for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
+            }
+        }
+    val fillPath =
+        linePath?.let { line ->
+            Path().apply {
+                addPath(line)
+                lineTo(points.last().x, canvasSize.height - paddingPx)
+                lineTo(points.first().x, canvasSize.height - paddingPx)
+                close()
+            }
+        }
+    val markerPoints =
+        if (points.size <= CHART_MARKER_DENSE_THRESHOLD) points else listOf(points.first(), points.last())
+    return AccountBalanceChartGeometry(points, markerPoints, linePath, fillPath)
+}
+
+private object CheckpointCardBorderPaths {
+    fun topCapPath(
+        size: Size,
+        halfStroke: Float,
+        radiusPx: Float,
+    ): Path =
+        Path().apply {
+            val d = radiusPx * 2f
+            moveTo(halfStroke, size.height)
+            lineTo(halfStroke, halfStroke + radiusPx)
+            arcTo(Rect(halfStroke, halfStroke, halfStroke + d, halfStroke + d), 180f, 90f, false)
+            lineTo(size.width - halfStroke - radiusPx, halfStroke)
+            arcTo(Rect(size.width - halfStroke - d, halfStroke, size.width - halfStroke, halfStroke + d), 270f, 90f, false)
+            lineTo(size.width - halfStroke, size.height)
+        }
+
+    fun bottomCapPath(
+        size: Size,
+        halfStroke: Float,
+        radiusPx: Float,
+    ): Path =
+        Path().apply {
+            val d = radiusPx * 2f
+            moveTo(halfStroke, 0f)
+            lineTo(halfStroke, size.height - halfStroke - radiusPx)
+            arcTo(Rect(halfStroke, size.height - halfStroke - d, halfStroke + d, size.height - halfStroke), 180f, -90f, false)
+            lineTo(size.width - halfStroke - radiusPx, size.height - halfStroke)
+            arcTo(
+                Rect(size.width - halfStroke - d, size.height - halfStroke - d, size.width - halfStroke, size.height - halfStroke),
+                90f,
+                -90f,
+                false,
+            )
+            lineTo(size.width - halfStroke, 0f)
+        }
+}
+
+private fun Modifier.checkpointCardItemFrame(
+    isFirst: Boolean,
+    isLast: Boolean,
+    containerColor: Color,
+    borderColor: Color,
+    cornerRadius: Dp,
+): Modifier {
+    val shape =
+        RoundedCornerShape(
+            topStart = if (isFirst) cornerRadius else 0.dp,
+            topEnd = if (isFirst) cornerRadius else 0.dp,
+            bottomStart = if (isLast) cornerRadius else 0.dp,
+            bottomEnd = if (isLast) cornerRadius else 0.dp,
+        )
+    return this
+        .clip(shape)
+        .background(containerColor)
+        .drawWithCache {
+            val strokePx = 1.dp.toPx()
+            val halfStroke = strokePx / 2f
+            val radiusPx = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+            val stroke = Stroke(width = strokePx)
+            val capPath =
+                when {
+                    isFirst && !isLast -> CheckpointCardBorderPaths.topCapPath(size, halfStroke, radiusPx)
+                    isLast && !isFirst -> CheckpointCardBorderPaths.bottomCapPath(size, halfStroke, radiusPx)
+                    else -> null
+                }
+            onDrawWithContent {
+                drawContent()
+                when {
+                    isFirst && isLast -> {
+                        drawRoundRect(
+                            color = borderColor,
+                            topLeft = Offset(halfStroke, halfStroke),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = stroke,
+                        )
+                    }
+
+                    capPath != null -> {
+                        drawPath(path = capPath, color = borderColor, style = stroke)
+                    }
+
+                    else -> {
+                        drawLine(borderColor, Offset(halfStroke, 0f), Offset(halfStroke, size.height), strokePx)
+                        drawLine(borderColor, Offset(size.width - halfStroke, 0f), Offset(size.width - halfStroke, size.height), strokePx)
+                    }
+                }
+            }
+        }
 }
 
 internal fun resolveChartTapCheckpointIndex(

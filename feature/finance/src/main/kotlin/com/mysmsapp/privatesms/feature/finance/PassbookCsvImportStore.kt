@@ -50,6 +50,8 @@ interface PassbookCsvImportStore {
 
     suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord>
 
+    suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord>
+
     suspend fun getTransactionsByBatchId(batchId: String): List<ImportedCsvTransactionRecord>
 
     @Suppress("LongParameterList")
@@ -107,6 +109,18 @@ class InMemoryPassbookCsvImportStore(
             }.distinctUntilChanged()
 
     override suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord> = allRecordsState.value
+
+    override suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord> =
+        if (accountId.isBlank()) {
+            emptyList()
+        } else {
+            allRecordsState.value
+                .filter { it.transaction.accountId == accountId }
+                .sortedWith(
+                    compareByDescending<ImportedCsvTransactionRecord> { it.transaction.occurredAtEpochMillis }
+                        .thenByDescending { it.transaction.id },
+                )
+        }
 
     override suspend fun getTransactionsByBatchId(batchId: String): List<ImportedCsvTransactionRecord> =
         allRecordsState.value.filter { it.batchId == batchId }
@@ -223,6 +237,15 @@ class RoomPassbookCsvImportStore(
     override suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord> =
         withContext(ioDispatcher) {
             dao.getAllTransactionsSnapshot().map { it.toRecord() }
+        }
+
+    override suspend fun getTransactionsByAccountId(accountId: String): List<ImportedCsvTransactionRecord> =
+        if (accountId.isBlank()) {
+            emptyList()
+        } else {
+            withContext(ioDispatcher) {
+                dao.getTransactionsByAccountId(accountId).map { it.toRecord() }
+            }
         }
 
     override suspend fun getTransactionsByBatchId(batchId: String): List<ImportedCsvTransactionRecord> =

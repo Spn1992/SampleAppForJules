@@ -236,6 +236,13 @@ interface PassbookCsvImportDao {
     @Query("SELECT * FROM imported_financial_transactions ORDER BY occurred_at_epoch_millis DESC, id DESC")
     suspend fun getAllTransactionsSnapshot(): List<ImportedFinancialTransactionEntity>
 
+    @Query(
+        "SELECT * FROM imported_financial_transactions " +
+            "WHERE account_id = :accountId " +
+            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
+    )
+    suspend fun getTransactionsByAccountId(accountId: String): List<ImportedFinancialTransactionEntity>
+
     suspend fun getTransactionsByIds(transactionIds: List<String>): List<ImportedFinancialTransactionEntity> {
         if (transactionIds.isEmpty()) return emptyList()
         val targets = transactionIds.toSet()
