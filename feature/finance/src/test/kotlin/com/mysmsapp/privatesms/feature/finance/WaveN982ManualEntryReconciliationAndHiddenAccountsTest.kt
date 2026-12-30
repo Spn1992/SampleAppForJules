@@ -12,7 +12,6 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -183,10 +182,9 @@ class WaveN982ManualEntryReconciliationAndHiddenAccountsTest {
         lockedVm.upsertManualCashExpense(lockedCredit)
         ShadowLooper.idleMainLooper()
         assertEquals(0L, balanceOf(netWorthStore, smallAsset.accountId))
-        assertFalse(
+        assertTrue(
             localStore.manualCashExpenses.value
-                .first { it.id == lockedCredit.id }
-                .adjustsManualNetWorthBalance,
+                .none { it.id == lockedCredit.id },
         )
 
         // Deleting previously adjusted entry while locked does not modify balance
