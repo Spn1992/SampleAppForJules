@@ -41,7 +41,7 @@ object PartPayloadHasher {
             }
         }
         return PartPayloadDigest(
-            sha256Hex = digest.digest().toLowercaseHex(),
+            sha256Hex = digest.digest().toHexString(),
             byteSize = totalBytes,
         )
     }
@@ -65,7 +65,7 @@ object PartPayloadHasher {
      */
     fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        return digest.digest(bytes).toLowercaseHex()
+        return digest.digest(bytes).toHexString()
     }
 
     /**
@@ -86,33 +86,3 @@ object PartPayloadHasher {
      */
     fun sha256TextNfcHex(text: String): String = hashTextNfc(text).sha256Hex
 }
-
-internal fun ByteArray.toLowercaseHex(): String {
-    val chars = CharArray(size * 2)
-    for (i in indices) {
-        val v = this[i].toInt() and 0xFF
-        chars[i * 2] = HEX_DIGITS[v ushr 4]
-        chars[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
-    }
-    return String(chars)
-}
-
-private val HEX_DIGITS =
-    charArrayOf(
-        '0',
-        '1',
-        '2',
-        '3',
-        '4',
-        '5',
-        '6',
-        '7',
-        '8',
-        '9',
-        'a',
-        'b',
-        'c',
-        'd',
-        'e',
-        'f',
-    )
