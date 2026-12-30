@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Telephony
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.component.PromoReenableDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.PromoOptOutMode
@@ -167,6 +169,45 @@ class WaveN1076PromoOptOutUxAndErrorTest {
 
         assertEquals(1, undoInvocations)
         assertEquals(0, composeRule.onAllNodesWithTag(PromoReenableDialogTestTags.DIALOG).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun conversationOptionsSheet_busyOptOutAndNullMetadata_usesGenericLocalMuteCopyAndDisablesActions() {
+        var undoInvocations = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationOptionsSheet(
+                    isGroupMmsThread = false,
+                    canSelectMessages = false,
+                    triageActions =
+                        ConversationTopBarTriageActions(
+                            showPromoUnsubscribe = true,
+                            isPromoOptedOut = true,
+                            isPromoOptOutBusy = true,
+                            onUndoPromoOptOut = { undoInvocations += 1 },
+                        ),
+                    onDismiss = {},
+                    onOpenThreadGallery = {},
+                    onRenameGroup = {},
+                    onSelectMessages = {},
+                    onOpenDetailsAndPrivacy = {},
+                    onMoveConversationToTrash = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_menu_unsubscribe").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PromoReenableDialogTestTags.BODY)
+            .assertTextContains("muted locally", substring = true)
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CANCEL_BUTTON).assertIsNotEnabled()
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CONFIRM_BUTTON).assertIsNotEnabled()
+        assertEquals(0, undoInvocations)
     }
 
     @Test

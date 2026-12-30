@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PromoReenableConfirmationDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.PromoOptOutMode
 import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
@@ -152,8 +153,9 @@ internal fun ConversationOptionsSheet(
 
     if (showReenablePromoDialog && triageActions.isPromoOptedOut) {
         PromoReenableConfirmationDialog(
-            senderAddress = promoOptOutSender,
-            mode = promoOptOutMode,
+            senderAddress = promoOptOutSender.orEmpty(),
+            mode = promoOptOutMode ?: PromoOptOutMode.LOCAL_PROMO_MUTE,
+            isBusy = triageActions.isPromoOptOutBusy,
             onConfirm = {
                 showReenablePromoDialog = false
                 onDismiss()
@@ -288,8 +290,9 @@ internal fun ConversationDetailsAndPrivacySheet(
 
     if (showReenablePromoDialog && triageActions.isPromoOptedOut) {
         PromoReenableConfirmationDialog(
-            senderAddress = promoOptOutSender,
-            mode = promoOptOutMode,
+            senderAddress = promoOptOutSender.orEmpty(),
+            mode = promoOptOutMode ?: PromoOptOutMode.LOCAL_PROMO_MUTE,
+            isBusy = triageActions.isPromoOptOutBusy,
             onConfirm = {
                 showReenablePromoDialog = false
                 onDismiss()
