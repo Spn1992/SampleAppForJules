@@ -53,12 +53,20 @@ import java.util.concurrent.atomic.AtomicReference
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBackupUnlockCredential
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
+data class DeferredSidecarPreviewWork(
+    val pendingBlobImages: Map<String, String>,
+    val blobTable: Map<String, SidecarBlobReference>,
+    val blobSource: SidecarBlobSource,
+    val previewBudget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
+)
+
 data class IndexedArchiveViewerResult(
     val store: EphemeralArchiveViewerStore,
     val preview: RestoreArchivePreview,
     val verifiedPayloadSha256: String = "",
     val preparedStreamingRestore: PreparedStreamingRestore<RestoreArchivePreview>? = null,
     val stagingDirToDelete: File? = null,
+    val deferredSidecarPreviewWork: DeferredSidecarPreviewWork? = null,
 ) : Closeable {
     override fun close() {
         try {
@@ -94,6 +102,7 @@ class BackupArchiveViewerIndexer(
         stagingDirectory: File? = null,
         includeProtectedVaultInPreview: Boolean = false,
         blobSource: SidecarBlobSource? = null,
+        deferSidecarPreviewCaching: Boolean = false,
     ): IndexedArchiveViewerResult {
         val rawFirstStream = openArchiveStream()
         val initialStream = PushbackInputStream(rawFirstStream, MAGIC_HEADER_LENGTH)
@@ -125,6 +134,7 @@ class BackupArchiveViewerIndexer(
                         stagingDirectory = stagingDirectory,
                         includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                         blobSource = blobSource,
+                        deferSidecarPreviewCaching = deferSidecarPreviewCaching,
                     )
 
                 PsmsbakArchiveCodec.hasLegacyMagic(magic) ->
@@ -150,21 +160,26 @@ class BackupArchiveViewerIndexer(
         existingPreview: RestoreArchivePreview? = null,
         verifiedPayloadSha256: String = "",
         blobSource: SidecarBlobSource? = null,
+        deferSidecarPreviewCaching: Boolean = false,
     ): IndexedArchiveViewerResult {
         val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
         var completed = false
         try {
+            val deferredWorkRef = AtomicReference<DeferredSidecarPreviewWork?>(null)
             val computedPreview =
                 populateStoreFromNdjson(
                     store = store,
                     inputStream = ndjsonInputStream,
                     includeProtectedVaultInPreview = false,
                     blobSource = blobSource,
+                    deferSidecarPreviewCaching = deferSidecarPreviewCaching,
+                    onDeferredSidecarPreviewWork = deferredWorkRef::set,
                 )
             return IndexedArchiveViewerResult(
                 store = store,
                 preview = existingPreview ?: computedPreview,
                 verifiedPayloadSha256 = verifiedPayloadSha256,
+                deferredSidecarPreviewWork = deferredWorkRef.get(),
             ).also { completed = true }
         } finally {
             if (!completed) {
@@ -235,12 +250,14 @@ class BackupArchiveViewerIndexer(
         stagingDirectory: File?,
         includeProtectedVaultInPreview: Boolean,
         blobSource: SidecarBlobSource?,
+        deferSidecarPreviewCaching: Boolean,
     ): IndexedArchiveViewerResult {
         val createdTempDir = stagingDirectory == null
         val effectiveStagingDir =
             stagingDirectory ?: File(cacheRoot, "viewer_staging_${System.nanoTime()}").apply { mkdirs() }
         val store = EphemeralArchiveViewerStore.open(context, cacheRoot, factoryProvider)
         var prepared: PreparedStreamingRestore<RestoreArchivePreview>? = null
+        val deferredWorkRef = AtomicReference<DeferredSidecarPreviewWork?>(null)
         var completed = false
         try {
             val artifactStore = ReadOnlyStreamArtifactStore(storageKind, openArchiveStream)
@@ -256,6 +273,8 @@ class BackupArchiveViewerIndexer(
                         inputStream = decryptedStream,
                         includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                         blobSource = blobSource,
+                        deferSidecarPreviewCaching = deferSidecarPreviewCaching,
+                        onDeferredSidecarPreviewWork = deferredWorkRef::set,
                     )
                 }
             return IndexedArchiveViewerResult(
@@ -264,6 +283,7 @@ class BackupArchiveViewerIndexer(
                 verifiedPayloadSha256 = prepared.metadata.plaintextSha256Hex,
                 preparedStreamingRestore = prepared,
                 stagingDirToDelete = if (createdTempDir) effectiveStagingDir else null,
+                deferredSidecarPreviewWork = deferredWorkRef.get(),
             ).also { completed = true }
         } finally {
             if (!completed) {
@@ -303,11 +323,14 @@ class BackupArchiveViewerIndexer(
         }
     }
 
+    @Suppress("LongParameterList")
     private suspend fun populateStoreFromNdjson(
         store: EphemeralArchiveViewerStore,
         inputStream: InputStream,
         includeProtectedVaultInPreview: Boolean = false,
         blobSource: SidecarBlobSource? = null,
+        deferSidecarPreviewCaching: Boolean = false,
+        onDeferredSidecarPreviewWork: (DeferredSidecarPreviewWork) -> Unit = {},
     ): RestoreArchivePreview {
         val state =
             NdjsonIndexingState(
@@ -326,13 +349,27 @@ class BackupArchiveViewerIndexer(
             store.markConversationsAsVault(state.vaultedThreadKeys)
         }
         if (blobSource != null && state.pendingBlobImages.isNotEmpty()) {
-            cachePendingSidecarImagePreviewsForViewer(
-                store = store,
-                pendingBlobImages = state.pendingBlobImages,
-                blobTable = state.blobTable,
-                blobSource = blobSource,
-                budget = state.mediaBudget,
-            )
+            if (deferSidecarPreviewCaching) {
+                onDeferredSidecarPreviewWork(
+                    DeferredSidecarPreviewWork(
+                        pendingBlobImages = LinkedHashMap(state.pendingBlobImages),
+                        blobTable = LinkedHashMap(state.blobTable),
+                        blobSource = blobSource,
+                        previewBudget = previewBudget,
+                    ),
+                )
+            } else {
+                cachePendingSidecarImagePreviewsForViewer(
+                    store = store,
+                    request =
+                        SidecarPreviewWorkRequest(
+                            pendingBlobImages = state.pendingBlobImages,
+                            blobTable = state.blobTable,
+                            blobSource = blobSource,
+                        ),
+                    budget = state.mediaBudget,
+                )
+            }
         }
         return state.buildPreview()
     }

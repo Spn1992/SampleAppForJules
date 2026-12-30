@@ -19,6 +19,7 @@ internal class ArchiveMediaPreviewCache(
     private val store: EphemeralArchiveViewerStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     maxCacheKiB: Int = DEFAULT_MAX_CACHE_KIB,
+    private val awaitPendingMediaKey: (suspend (String) -> Unit)? = null,
 ) {
     private val safeMaxCacheKiB = max(MIN_CACHE_KIB, maxCacheKiB)
     private val bitmapCache =
@@ -35,7 +36,17 @@ internal class ArchiveMediaPreviewCache(
         return withContext(ioDispatcher) {
             if (store.isClosed) return@withContext null
             getUsableCached(mediaKey)?.let { return@withContext it }
-            val decoded = decodeFromStore(mediaKey) ?: return@withContext null
+            val initial = decodeFromStore(mediaKey)
+            val decoded =
+                if (initial != null) {
+                    initial
+                } else if (awaitPendingMediaKey != null) {
+                    awaitPendingMediaKey.invoke(mediaKey)
+                    if (store.isClosed) return@withContext null
+                    decodeFromStore(mediaKey)
+                } else {
+                    null
+                } ?: return@withContext null
             if (store.isClosed) {
                 if (!decoded.isRecycled) decoded.recycle()
                 return@withContext null
