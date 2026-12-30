@@ -322,9 +322,27 @@ interface PassbookDao {
 
     @Query(
         """
-        SELECT DISTINCT m.senderAddress
-        FROM sms_message_meta AS m
-        WHERE $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+        WITH RECURSIVE distinct_senders(senderAddress) AS (
+            SELECT MIN(senderAddress)
+            FROM sms_message_meta
+            UNION ALL
+            SELECT (
+                SELECT MIN(m2.senderAddress)
+                FROM sms_message_meta AS m2
+                WHERE m2.senderAddress > d.senderAddress
+            )
+            FROM distinct_senders AS d
+            WHERE d.senderAddress IS NOT NULL
+        )
+        SELECT d.senderAddress
+        FROM distinct_senders AS d
+        WHERE d.senderAddress IS NOT NULL
+          AND EXISTS (
+              SELECT 1
+              FROM sms_message_meta AS m
+              WHERE m.senderAddress = d.senderAddress
+                AND $SMS_MESSAGE_META_NOT_SUPPRESSED_SQL
+          )
         """,
     )
     suspend fun getDistinctSenderAddresses(): List<String>
