@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftTarget
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 
@@ -25,11 +26,17 @@ internal suspend fun discardInboxThreadDrafts(
     appPackageName: String?,
     isSmsRoleHeld: Boolean,
     providerDraftThreadKeys: Set<String> = emptySet(),
-    clearProviderDraft: suspend (threadId: Long, fallbackAddress: String?) -> Int,
+    clearProviderDrafts: suspend (List<ThreadDraftTarget>) -> Int,
 ): InboxDraftDiscardResult {
     if (threads.isEmpty()) return InboxDraftDiscardResult()
 
-    val clearedProviderDraftRows = clearProviderDraftRows(threads, clearProviderDraft)
+    val clearedProviderDraftRows =
+        clearProviderDraftRows(
+            threads = threads,
+            isSmsRoleHeld = isSmsRoleHeld,
+            providerDraftThreadKeys = providerDraftThreadKeys,
+            clearProviderDrafts = clearProviderDrafts,
+        )
     val conversations = threads.map { thread -> thread.threadId.takeIf { it > 0L } to thread.senderAddress }
     val metadataKeys = buildReplyDraftMetadataKeys(conversations)
     val existingMetadataByKey =
@@ -69,19 +76,34 @@ internal suspend fun discardInboxThreadDrafts(
 
 private suspend fun clearProviderDraftRows(
     threads: List<InboxThreadSummary>,
-    clearProviderDraft: suspend (threadId: Long, fallbackAddress: String?) -> Int,
+    isSmsRoleHeld: Boolean,
+    providerDraftThreadKeys: Set<String>,
+    clearProviderDrafts: suspend (List<ThreadDraftTarget>) -> Int,
 ): Int {
-    var clearedRows = 0
-    for (thread in threads) {
-        val validThreadId = thread.threadId.takeIf { it > 0L }
-        val trimmedSender = thread.senderAddress.trim().takeIf { it.isNotEmpty() }
-        if (validThreadId == null && trimmedSender == null) continue
-        clearedRows +=
-            runSuspendCatching {
-                clearProviderDraft(validThreadId ?: -1L, trimmedSender)
-            }.getOrDefault(0)
-    }
-    return clearedRows
+    if (!isSmsRoleHeld) return 0
+    val candidateThreads =
+        if (providerDraftThreadKeys.isNotEmpty()) {
+            threads.filter { it.threadKey in providerDraftThreadKeys }
+        } else {
+            threads
+        }
+    val targets =
+        candidateThreads.mapNotNull { thread ->
+            val validThreadId = thread.threadId.takeIf { it > 0L }
+            val trimmedSender = thread.senderAddress.trim().takeIf { it.isNotEmpty() }
+            if (validThreadId == null && trimmedSender == null) {
+                null
+            } else {
+                ThreadDraftTarget(
+                    threadId = validThreadId ?: -1L,
+                    fallbackAddress = trimmedSender,
+                )
+            }
+        }
+    if (targets.isEmpty()) return 0
+    return runSuspendCatching {
+        clearProviderDrafts(targets)
+    }.getOrDefault(0)
 }
 
 private fun deleteStagedDraftAttachments(

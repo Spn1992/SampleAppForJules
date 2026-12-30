@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
@@ -288,15 +289,22 @@ private suspend fun clearPersistedDraftsForConversations(
             runSuspendCatching { lazyRepo.get() }.getOrNull()
         }
     if (threadRepository != null) {
-        for ((threadId, senderAddress) in conversations) {
-            val validThreadId = threadId?.takeIf { it > 0L }
-            val trimmedSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() }
-            if (validThreadId == null && trimmedSender == null) continue
+        val draftTargets =
+            conversations.mapNotNull { (threadId, senderAddress) ->
+                val validThreadId = threadId?.takeIf { it > 0L }
+                val trimmedSender = senderAddress?.trim()?.takeIf { it.isNotEmpty() }
+                if (validThreadId == null && trimmedSender == null) {
+                    null
+                } else {
+                    ThreadDraftTarget(
+                        threadId = validThreadId ?: -1L,
+                        fallbackAddress = trimmedSender,
+                    )
+                }
+            }
+        if (draftTargets.isNotEmpty()) {
             runSuspendCatching {
-                threadRepository.clearDraft(
-                    threadId = validThreadId ?: -1L,
-                    fallbackAddress = trimmedSender,
-                )
+                threadRepository.clearDrafts(draftTargets)
             }
         }
     }

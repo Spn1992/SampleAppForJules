@@ -20,6 +20,7 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftTarget
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachmentStore
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftAttachmentCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
@@ -191,7 +192,7 @@ class InboxDiscardDraftTest {
                     ),
                 )
 
-                val providerClears = mutableListOf<Pair<Long, String?>>()
+                val providerBatches = mutableListOf<List<ThreadDraftTarget>>()
                 val result =
                     discardInboxThreadDrafts(
                         threads = listOf(targetThread),
@@ -200,13 +201,13 @@ class InboxDiscardDraftTest {
                         appPackageName = context.packageName,
                         isSmsRoleHeld = true,
                         providerDraftThreadKeys = setOf("thread:801"),
-                        clearProviderDraft = { threadId, fallbackAddress ->
-                            providerClears += threadId to fallbackAddress
-                            1
+                        clearProviderDrafts = { targets ->
+                            providerBatches += targets
+                            targets.size
                         },
                     )
 
-                assertEquals(listOf(801L to "+91 98201-44801"), providerClears)
+                assertEquals(listOf(listOf(ThreadDraftTarget(801L, "+91 98201-44801"))), providerBatches)
                 assertEquals(1, result.clearedProviderDraftRows)
                 assertEquals(5, result.clearedMetadataKeys)
                 assertEquals(1, result.deletedStagedAttachments)
@@ -243,7 +244,8 @@ class InboxDiscardDraftTest {
                 ),
             )
 
-            // Case 1: Fallback-only draft without SMS role -> cleaned without prompting for SMS role
+            // Case 1: Fallback-only draft without SMS role -> cleaned without prompting for SMS role or calling provider
+            var providerClearInvocations = 0
             val fallbackResult =
                 discardInboxThreadDrafts(
                     threads = listOf(fallbackOnlyThread),
@@ -252,13 +254,17 @@ class InboxDiscardDraftTest {
                     appPackageName = null,
                     isSmsRoleHeld = false,
                     providerDraftThreadKeys = emptySet(),
-                    clearProviderDraft = { _, _ -> 0 },
+                    clearProviderDrafts = {
+                        providerClearInvocations++
+                        0
+                    },
                 )
+            assertEquals(0, providerClearInvocations)
             assertFalse(fallbackResult.hasRemainingProviderDrafts)
             assertNull(db.appMetadataDao().getByKey("reply_draft:addr:+91 98201-44900"))
             assertNull(db.appMetadataDao().getByKey("reply_draft:addr:+919820144900"))
 
-            // Case 2: System provider draft without SMS role -> flags hasRemainingProviderDrafts = true
+            // Case 2: System provider draft without SMS role -> skips provider delete & flags hasRemainingProviderDrafts = true
             val providerResult =
                 discardInboxThreadDrafts(
                     threads = listOf(providerOnlyThread),
@@ -267,9 +273,48 @@ class InboxDiscardDraftTest {
                     appPackageName = null,
                     isSmsRoleHeld = false,
                     providerDraftThreadKeys = setOf(providerOnlyThread.threadKey),
-                    clearProviderDraft = { _, _ -> 0 },
+                    clearProviderDrafts = {
+                        providerClearInvocations++
+                        0
+                    },
                 )
+            assertEquals(0, providerClearInvocations)
             assertTrue(providerResult.hasRemainingProviderDrafts)
+        }
+
+    @Test
+    fun `discardInboxThreadDrafts batches provider clearDrafts filtered to providerDraftThreadKeys`() =
+        withInMemoryDb { db ->
+            val threadA = sampleThread(id = 951L, sender = "+919820144951", draft = "Provider draft A")
+            val threadB = sampleThread(id = 952L, sender = "+919820144952", draft = "Room-only draft B")
+            val threadC = sampleThread(id = 953L, sender = "+919820144953", draft = "Provider draft C")
+            val providerBatches = mutableListOf<List<ThreadDraftTarget>>()
+
+            val result =
+                discardInboxThreadDrafts(
+                    threads = listOf(threadA, threadB, threadC),
+                    appMetadataDao = db.appMetadataDao(),
+                    draftMmsAttachmentStore = null,
+                    appPackageName = null,
+                    isSmsRoleHeld = true,
+                    providerDraftThreadKeys = setOf(threadA.threadKey, threadC.threadKey),
+                    clearProviderDrafts = { targets ->
+                        providerBatches += targets
+                        targets.size
+                    },
+                )
+
+            assertEquals(1, providerBatches.size)
+            assertEquals(
+                listOf(
+                    ThreadDraftTarget(951L, "+919820144951"),
+                    ThreadDraftTarget(953L, "+919820144953"),
+                ),
+                providerBatches.single(),
+            )
+            assertEquals(2, result.clearedProviderDraftRows)
+            assertEquals(3, result.discardedThreadCount)
+            assertFalse(result.hasRemainingProviderDrafts)
         }
 
     private fun withInMemoryDb(block: suspend (PrivateSmsDatabase) -> Unit) =

@@ -2907,11 +2907,8 @@ class MainActivity : FragmentActivity() {
                                                                 appPackageName = packageName,
                                                                 isSmsRoleHeld = smsRoleController.isSmsRoleHeld(),
                                                                 providerDraftThreadKeys = providerDraftKeys,
-                                                                clearProviderDraft = { threadId, fallbackAddress ->
-                                                                    telephonyThreadRepository.get().clearDraft(
-                                                                        threadId = threadId,
-                                                                        fallbackAddress = fallbackAddress,
-                                                                    )
+                                                                clearProviderDrafts = { targets ->
+                                                                    telephonyThreadRepository.get().clearDrafts(targets)
                                                                 },
                                                             ).also {
                                                                 backgroundInboxSorter.refreshInboxIfAuthorized()
