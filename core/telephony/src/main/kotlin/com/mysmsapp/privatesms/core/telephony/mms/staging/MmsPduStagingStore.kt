@@ -23,7 +23,6 @@ import javax.inject.Singleton
 data class StagedPduSlot(
     val slotId: String,
     val contentUri: Uri,
-    val byteLength: Long,
 )
 
 /**
@@ -34,7 +33,6 @@ data class ExportedMmsMediaSlot(
     val slotId: String,
     val contentUri: Uri,
     val mimeType: String,
-    val byteLength: Long,
 )
 
 /**
@@ -45,7 +43,6 @@ data class ExportedTranscriptSlot(
     val slotId: String,
     val contentUri: Uri,
     val mimeType: String,
-    val byteLength: Long,
 )
 
 /**
@@ -56,9 +53,6 @@ data class StagedNotificationThumbnailSlot(
     val slotId: String,
     val contentUri: Uri,
     val mimeType: String,
-    val byteLength: Long,
-    val widthPx: Int,
-    val heightPx: Int,
 )
 
 /**
@@ -176,9 +170,6 @@ class MmsPduStagingStore(
                 slotId = slotId,
                 contentUri = uriResolver(context, outFile),
                 mimeType = outputMime,
-                byteLength = writtenLength,
-                widthPx = finalBitmap.width,
-                heightPx = finalBitmap.height,
             )
         } catch (_: Throwable) {
             targetFile?.delete()
@@ -253,7 +244,6 @@ class MmsPduStagingStore(
                 slotId = slotId,
                 contentUri = contentUri,
                 mimeType = normalizedMime,
-                byteLength = totalBytes,
             )
         } catch (t: Throwable) {
             targetFile.delete()
@@ -309,7 +299,6 @@ class MmsPduStagingStore(
                 slotId = slotId,
                 contentUri = contentUri,
                 mimeType = normalizedMime,
-                byteLength = totalBytes,
             )
         }.getOrElse { error ->
             targetFile.delete()
@@ -334,7 +323,6 @@ class MmsPduStagingStore(
             return StagedPduSlot(
                 slotId = slotId,
                 contentUri = uri,
-                byteLength = pduBytes.size.toLong(),
             )
         } catch (t: Throwable) {
             targetFile.delete()
@@ -357,7 +345,6 @@ class MmsPduStagingStore(
             return StagedPduSlot(
                 slotId = slotId,
                 contentUri = uri,
-                byteLength = 0L,
             )
         } catch (t: Throwable) {
             targetFile.delete()
