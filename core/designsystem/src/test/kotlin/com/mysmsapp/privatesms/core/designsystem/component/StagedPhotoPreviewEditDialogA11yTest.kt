@@ -223,7 +223,7 @@ class StagedPhotoPreviewEditDialogA11yTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForEditorImage("step_editor")
 
         composeRule.onNodeWithTag("step_editor_crop").performClick()
         composeRule.waitForIdle()
@@ -349,14 +349,14 @@ class StagedPhotoPreviewEditDialogA11yTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForEditorImage("save_state_editor")
 
         composeRule
             .onNodeWithTag("save_state_editor_save")
             .assertContentDescriptionEquals("Save edited photo")
 
         composeRule.onNodeWithTag("save_state_editor_rotate").performClick()
-        composeRule.waitForIdle()
+        waitForEditorImage("save_state_editor")
         composeRule.onNodeWithTag("save_state_editor_save").assertIsEnabled().performClick()
         composeRule.waitForIdle()
 
@@ -439,7 +439,7 @@ class StagedPhotoPreviewEditDialogA11yTest {
                 }
             }
         }
-        composeRule.waitForIdle()
+        waitForEditorImage("reflow_editor")
 
         val titleBounds =
             composeRule
@@ -472,6 +472,13 @@ class StagedPhotoPreviewEditDialogA11yTest {
         composeRule.onNodeWithTag("reflow_editor_reset").performScrollTo().assertIsDisplayed()
 
         saveActiveWindowScreenshot(File("/tmp/wave_n1096_reflow_320dp_200pct.png"))
+    }
+
+    private fun waitForEditorImage(prefix: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("${prefix}_image").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun assertAllComposeSemanticsInvariants(root: SemanticsNode) {

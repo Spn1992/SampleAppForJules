@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -222,7 +223,13 @@ class WaveN1087InboxPhotoLightboxTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("conversation_staged_photo_editor_dialog").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("conversation_staged_photo_editor_image").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("conversation_staged_photo_editor_rotate").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("conversation_staged_photo_editor_image").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_staged_photo_editor_save").performClick()
         composeRule.waitForIdle()

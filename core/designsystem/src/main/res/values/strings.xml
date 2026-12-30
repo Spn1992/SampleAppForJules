@@ -151,8 +151,16 @@
     <string name="staged_photo_editor_remove_cd">Remove staged photo</string>
     <string name="staged_photo_editor_save_label">Save</string>
     <string name="staged_photo_editor_save_cd">Save edited photo</string>
+    <string name="staged_photo_editor_save_count_label_format">Save (%1$d)</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_save_count_label_format text. -->
+    <string name="staged_photo_editor_save_count_cd_format">Save (%1$d) edited photos</string>
     <string name="staged_photo_editor_saving_cd">Saving edited photo</string>
     <string name="staged_photo_editor_save_failed">Unable to save edited photo. Try again.</string>
+    <string name="staged_photo_editor_retry_label">Retry</string>
+    <string name="staged_photo_editor_discard_dialog_title">Discard photo edits?</string>
+    <string name="staged_photo_editor_discard_dialog_body">Your unsaved rotations and crops will be lost if you close the photo editor.</string>
+    <string name="staged_photo_editor_discard_dialog_confirm_cta">Discard</string>
+    <string name="staged_photo_editor_discard_dialog_keep_cta">Keep editing</string>
     <string name="staged_photo_editor_aspect_free">Free</string>
     <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated staged_photo_editor_aspect_free text. -->
     <string name="staged_photo_editor_aspect_free_cd">Free, crop aspect ratio</string>

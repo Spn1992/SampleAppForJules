@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.R
 
 object UnsavedChangesDiscardDialogTestTags {
@@ -35,6 +36,7 @@ fun UnsavedChangesDiscardDialog(
     dialogTestTag: String = UnsavedChangesDiscardDialogTestTags.DIALOG,
     confirmTestTag: String = UnsavedChangesDiscardDialogTestTags.CONFIRM_BUTTON,
     dismissTestTag: String = UnsavedChangesDiscardDialogTestTags.DISMISS_BUTTON,
+    properties: DialogProperties = DialogProperties(),
 ) {
     DestructiveActionConfirmDialog(
         title = title,
@@ -47,6 +49,7 @@ fun UnsavedChangesDiscardDialog(
         onConfirm = onConfirmDiscard,
         onDismiss = onKeepEditing,
         modifier = modifier,
+        properties = properties,
     )
 }
 

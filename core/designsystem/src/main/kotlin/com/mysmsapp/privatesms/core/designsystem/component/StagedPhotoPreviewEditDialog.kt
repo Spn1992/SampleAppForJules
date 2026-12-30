@@ -42,15 +42,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -75,6 +74,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -109,14 +109,25 @@ fun StagedPhotoPreviewEditDialog(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val editorState = remember { StagedPhotoEditorState() }
+    val editorState = rememberSaveable(saver = StagedPhotoEditorStateSaver) { StagedPhotoEditorState() }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(attachments) {
+        editorState.reconcileAttachments(attachments)
+    }
 
     val saveFailedMessage = stringResource(R.string.staged_photo_editor_save_failed)
     val resetAnnouncement = stringResource(R.string.staged_photo_editor_reset_announcement)
     val rotateAnnouncementTemplate = stringResource(R.string.staged_photo_editor_rotation_announcement_format)
     val cropAdjustedAnnouncementTemplate = stringResource(R.string.staged_photo_editor_crop_adjusted_announcement_format)
+    val retryActionLabel = stringResource(R.string.staged_photo_editor_retry_label)
     val clampedInitial = initialIndex.coerceIn(0, attachments.lastIndex)
-    var activeUri by remember(attachments) { mutableStateOf(attachments[clampedInitial].uri) }
+    var activeUri by rememberSaveable { mutableStateOf(attachments[clampedInitial].uri) }
+    LaunchedEffect(attachments) {
+        if (attachments.none { it.uri == activeUri }) {
+            activeUri = attachments[clampedInitial].uri
+        }
+    }
 
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnRemove by rememberUpdatedState(onRemoveAttachment)
@@ -147,42 +158,47 @@ fun StagedPhotoPreviewEditDialog(
                 )
             }
         },
-        onDismiss = { if (!editorState.isSaving) currentOnDismiss() },
+        onDismiss = {
+            if (!editorState.isSaving) {
+                if (editorState.hasAnyPendingEdits) {
+                    showDiscardDialog = true
+                } else {
+                    currentOnDismiss()
+                }
+            }
+        },
         modifier =
             Modifier.onPreviewKeyEvent { event ->
-                if (!editorState.isCropMode || editorState.isSaving) {
-                    false
-                } else {
-                    val targetUri = attachments.firstOrNull { it.uri == activeUri }?.uri ?: attachments.first().uri
-                    val nextRect =
-                        resolveCropModeKeyEvent(
-                            event = event,
-                            cropRect = editorState.transformFor(targetUri).cropRect,
-                            preset = editorState.presetFor(targetUri),
-                            imageAspectRatio = editorState.activeImageAspectRatio,
-                        )
-                    if (nextRect != null) {
-                        applyCropChange(targetUri, nextRect)
-                        true
-                    } else {
-                        false
-                    }
-                }
+                handleCropModePreviewKeyEvent(
+                    event = event,
+                    editorState = editorState,
+                    attachments = attachments,
+                    activeUri = activeUri,
+                    applyCropChange = applyCropChange,
+                )
             },
         initialIndex = clampedInitial,
         securePolicy = SecureFlagPolicy.SecureOn,
         testTagPrefix = testTagPrefix,
+        labels = defaultPhotoLightboxLabels(retryActionLabel = retryActionLabel),
         enableDirectionalArrowNavigation = !editorState.isCropMode,
         userScrollEnabled = !editorState.isCropMode && !editorState.isSaving,
         gesturesEnabled = !editorState.isCropMode && !editorState.isSaving,
         showZoomControls = !editorState.isCropMode && !editorState.isSaving,
         onActivePageChanged = { _, item ->
+            val previousUri = activeUri
             activeUri = item.uri
-            editorState.onPageChanged()
+            if (previousUri != item.uri) {
+                editorState.onPageChanged()
+            }
+        },
+        onActivePageLoadedChanged = { loaded ->
+            editorState.isActiveImageLoaded = loaded
         },
         topBarActions = { activeItem ->
             StagedPhotoEditorTopBarActions(
-                transform = editorState.transformFor(activeItem.uri),
+                pendingEditCount = editorState.pendingEditedItems(attachments).size,
+                isActiveImageLoaded = editorState.isActiveImageLoaded,
                 isSaving = editorState.isSaving,
                 showSaveAction = currentOnSave != null,
                 testTagPrefix = testTagPrefix,
@@ -195,9 +211,9 @@ fun StagedPhotoPreviewEditDialog(
                     )
                 },
                 onSave = {
-                    editorState.saveItem(
+                    editorState.savePendingItems(
                         scope = coroutineScope,
-                        item = activeItem,
+                        attachments = attachments,
                         saveHandler = currentOnSave,
                         saveFailedMessage = saveFailedMessage,
                         onDismiss = currentOnDismiss,
@@ -206,21 +222,18 @@ fun StagedPhotoPreviewEditDialog(
             )
         },
         pageOverlay = { activeItem, imageSize, viewportSize ->
-            LaunchedEffect(imageSize) { editorState.activeImageSize = imageSize }
-            if (editorState.isCropMode && imageSize.width > 0 && imageSize.height > 0) {
-                InteractivePhotoCropOverlay(
-                    cropRect = editorState.transformFor(activeItem.uri).cropRect,
-                    aspectPreset = editorState.presetFor(activeItem.uri),
-                    imageSize = imageSize,
-                    viewportSize = viewportSize,
-                    onCropRectChange = { nextRect -> editorState.updateCropRect(activeItem.uri, nextRect) },
-                    testTagPrefix = testTagPrefix,
-                )
-            }
+            StagedPhotoEditorPageOverlay(
+                editorState = editorState,
+                activeUri = activeItem.uri,
+                imageSize = imageSize,
+                viewportSize = viewportSize,
+                testTagPrefix = testTagPrefix,
+            )
         },
         bottomOverlay = { activeItem ->
             StagedPhotoEditorBottomBar(
                 isCropMode = editorState.isCropMode,
+                isActiveImageLoaded = editorState.isActiveImageLoaded,
                 isSaving = editorState.isSaving,
                 hasPendingEdits = !editorState.transformFor(activeItem.uri).isIdentity,
                 activePreset = editorState.presetFor(activeItem.uri),
@@ -253,11 +266,29 @@ fun StagedPhotoPreviewEditDialog(
             )
         },
     )
+
+    if (showDiscardDialog) {
+        UnsavedChangesDiscardDialog(
+            title = stringResource(R.string.staged_photo_editor_discard_dialog_title),
+            body = stringResource(R.string.staged_photo_editor_discard_dialog_body),
+            confirmLabel = stringResource(R.string.staged_photo_editor_discard_dialog_confirm_cta),
+            keepEditingLabel = stringResource(R.string.staged_photo_editor_discard_dialog_keep_cta),
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            onConfirmDiscard = {
+                showDiscardDialog = false
+                currentOnDismiss()
+            },
+            onKeepEditing = {
+                showDiscardDialog = false
+            },
+        )
+    }
 }
 
 @Composable
 private fun StagedPhotoEditorTopBarActions(
-    transform: StagedPhotoTransform,
+    pendingEditCount: Int,
+    isActiveImageLoaded: Boolean,
     isSaving: Boolean,
     showSaveAction: Boolean,
     testTagPrefix: String,
@@ -285,15 +316,19 @@ private fun StagedPhotoEditorTopBarActions(
     }
 
     if (showSaveAction) {
-        val canSave = !transform.isIdentity && !isSaving
+        val canSave = isActiveImageLoaded && pendingEditCount > 0 && !isSaving
+        val saveLabel =
+            if (pendingEditCount > 1) {
+                stringResource(R.string.staged_photo_editor_save_count_label_format, pendingEditCount)
+            } else {
+                stringResource(R.string.staged_photo_editor_save_label)
+            }
         val saveCd =
-            stringResource(
-                if (isSaving) {
-                    R.string.staged_photo_editor_saving_cd
-                } else {
-                    R.string.staged_photo_editor_save_cd
-                },
-            )
+            when {
+                isSaving -> stringResource(R.string.staged_photo_editor_saving_cd)
+                pendingEditCount > 1 -> stringResource(R.string.staged_photo_editor_save_count_cd_format, pendingEditCount)
+                else -> stringResource(R.string.staged_photo_editor_save_cd)
+            }
         Button(
             onClick = onSave,
             enabled = canSave,
@@ -322,7 +357,7 @@ private fun StagedPhotoEditorTopBarActions(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = stringResource(R.string.staged_photo_editor_save_label),
+                    text = saveLabel,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(start = 6.dp),
                 )
@@ -335,6 +370,7 @@ private fun StagedPhotoEditorTopBarActions(
 @Composable
 private fun StagedPhotoEditorBottomBar(
     isCropMode: Boolean,
+    isActiveImageLoaded: Boolean,
     isSaving: Boolean,
     hasPendingEdits: Boolean,
     activePreset: PhotoCropAspectPreset,
@@ -349,6 +385,8 @@ private fun StagedPhotoEditorBottomBar(
     modifier: Modifier = Modifier,
 ) {
     val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+    val canEditImage = isActiveImageLoaded && !isSaving
+    val disabledIconTint = Color.White.copy(alpha = 0.38f)
     val maxBottomBarHeight =
         (LocalConfiguration.current.screenHeightDp.dp * BOTTOM_BAR_MAX_HEIGHT_FRACTION)
             .coerceAtLeast(MIN_BOTTOM_BAR_MAX_HEIGHT_DP.dp)
@@ -429,82 +467,100 @@ private fun StagedPhotoEditorBottomBar(
                 )
             }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+            StagedPhotoEditorBottomActionRow(
+                isCropMode = isCropMode,
+                canEditImage = canEditImage,
+                canReset = hasPendingEdits && !isSaving,
+                testTagPrefix = testTagPrefix,
+                onRotate90 = onRotate90,
+                onToggleCrop = onToggleCrop,
+                onReset = onReset,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StagedPhotoEditorBottomActionRow(
+    isCropMode: Boolean,
+    canEditImage: Boolean,
+    canReset: Boolean,
+    testTagPrefix: String,
+    onRotate90: () -> Unit,
+    onToggleCrop: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+    val disabledIconTint = Color.White.copy(alpha = 0.38f)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        PhotoLightboxIconButton(
+            onClick = onRotate90,
+            enabled = canEditImage,
+            testTag = "${testTagPrefix}_rotate",
+            focusColor = mediaOverlay.content,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.RotateRight,
+                contentDescription = stringResource(R.string.staged_photo_editor_rotate_cd),
+                tint = if (canEditImage) mediaOverlay.content else disabledIconTint,
+            )
+        }
+
+        Surface(
+            color = if (isCropMode && canEditImage) MaterialTheme.colorScheme.primary else Color.Transparent,
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp),
+        ) {
+            PhotoLightboxIconButton(
+                onClick = onToggleCrop,
+                enabled = canEditImage,
+                testTag = "${testTagPrefix}_crop",
+                focusColor =
+                    if (isCropMode) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        mediaOverlay.content
+                    },
+                modifier =
+                    Modifier.semantics {
+                        toggleableState = ToggleableState(isCropMode)
+                    },
             ) {
-                PhotoLightboxIconButton(
-                    onClick = onRotate90,
-                    enabled = !isSaving,
-                    testTag = "${testTagPrefix}_rotate",
-                    focusColor = mediaOverlay.content,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.RotateRight,
-                        contentDescription = stringResource(R.string.staged_photo_editor_rotate_cd),
-                        tint = mediaOverlay.content,
-                    )
-                }
-
-                Surface(
-                    color = if (isCropMode) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    shape = CircleShape,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    PhotoLightboxIconButton(
-                        onClick = onToggleCrop,
-                        enabled = !isSaving,
-                        testTag = "${testTagPrefix}_crop",
-                        focusColor =
+                Icon(
+                    imageVector = Icons.Outlined.Crop,
+                    contentDescription =
+                        stringResource(
                             if (isCropMode) {
-                                MaterialTheme.colorScheme.onPrimary
+                                R.string.staged_photo_editor_crop_done_cd
                             } else {
-                                mediaOverlay.content
+                                R.string.staged_photo_editor_crop_cd
                             },
-                        modifier =
-                            Modifier.semantics {
-                                toggleableState = ToggleableState(isCropMode)
-                            },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Crop,
-                            contentDescription =
-                                stringResource(
-                                    if (isCropMode) {
-                                        R.string.staged_photo_editor_crop_done_cd
-                                    } else {
-                                        R.string.staged_photo_editor_crop_cd
-                                    },
-                                ),
-                            tint =
-                                if (isCropMode) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    mediaOverlay.content
-                                },
-                        )
-                    }
-                }
-
-                PhotoLightboxIconButton(
-                    onClick = onReset,
-                    enabled = hasPendingEdits && !isSaving,
-                    testTag = "${testTagPrefix}_reset",
-                    focusColor = mediaOverlay.content,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.RestartAlt,
-                        contentDescription = stringResource(R.string.staged_photo_editor_reset_cd),
-                        tint =
-                            if (hasPendingEdits && !isSaving) {
-                                mediaOverlay.content
-                            } else {
-                                Color.White.copy(alpha = 0.38f)
-                            },
-                    )
-                }
+                        ),
+                    tint =
+                        when {
+                            !canEditImage -> disabledIconTint
+                            isCropMode -> MaterialTheme.colorScheme.onPrimary
+                            else -> mediaOverlay.content
+                        },
+                )
             }
+        }
+
+        PhotoLightboxIconButton(
+            onClick = onReset,
+            enabled = canReset,
+            testTag = "${testTagPrefix}_reset",
+            focusColor = mediaOverlay.content,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.RestartAlt,
+                contentDescription = stringResource(R.string.staged_photo_editor_reset_cd),
+                tint = if (canReset) mediaOverlay.content else disabledIconTint,
+            )
         }
     }
 }
@@ -600,7 +656,7 @@ private fun StagedPhotoCropAdjustmentControls(
 }
 
 @Composable
-private fun InteractivePhotoCropOverlay(
+internal fun InteractivePhotoCropOverlay(
     cropRect: NormalizedCropRect,
     aspectPreset: PhotoCropAspectPreset,
     imageSize: IntSize,
@@ -679,28 +735,11 @@ private fun InteractivePhotoCropOverlay(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cropPx = cropRect.toPixelRect(fittedRect)
-            val scrimColor = Color.Black.copy(alpha = 0.58f)
-
-            // Dimmed regions outside the active crop rectangle within the fitted image bounds
-            drawRect(
-                color = scrimColor,
-                topLeft = Offset(fittedRect.left, fittedRect.top),
-                size = Size(fittedRect.width, (cropPx.top - fittedRect.top).coerceAtLeast(0f)),
-            )
-            drawRect(
-                color = scrimColor,
-                topLeft = Offset(fittedRect.left, cropPx.bottom),
-                size = Size(fittedRect.width, (fittedRect.bottom - cropPx.bottom).coerceAtLeast(0f)),
-            )
-            drawRect(
-                color = scrimColor,
-                topLeft = Offset(fittedRect.left, cropPx.top),
-                size = Size((cropPx.left - fittedRect.left).coerceAtLeast(0f), cropPx.height),
-            )
-            drawRect(
-                color = scrimColor,
-                topLeft = Offset(cropPx.right, cropPx.top),
-                size = Size((fittedRect.right - cropPx.right).coerceAtLeast(0f), cropPx.height),
+            drawCropScrimAndBorder(
+                fittedRect = fittedRect,
+                cropPx = cropPx,
+                borderStrokePx = borderStrokePx,
+                borderHaloStrokePx = borderHaloStrokePx,
             )
 
             // Rule-of-thirds grid
@@ -722,22 +761,8 @@ private fun InteractivePhotoCropOverlay(
                 )
             }
 
-            // Dual-stroke outer border: dark outer halo behind white border for >=3:1 contrast over bright photos
-            val haloColor = Color.Black.copy(alpha = CROP_HALO_ALPHA)
-            drawRect(
-                color = haloColor,
-                topLeft = cropPx.topLeft,
-                size = cropPx.size,
-                style = Stroke(width = borderHaloStrokePx),
-            )
-            drawRect(
-                color = Color.White,
-                topLeft = cropPx.topLeft,
-                size = cropPx.size,
-                style = Stroke(width = borderStrokePx),
-            )
-
             // Dual-stroke corner handles
+            val haloColor = Color.Black.copy(alpha = CROP_HALO_ALPHA)
             val arm = handleVisualLengthPx.coerceAtMost(minOf(cropPx.width, cropPx.height) / 3f)
             drawCornerHandle(cropPx.topLeft, arm, arm, handleStrokePx, handleHaloStrokePx, haloColor)
             drawCornerHandle(Offset(cropPx.right, cropPx.top), -arm, arm, handleStrokePx, handleHaloStrokePx, haloColor)
@@ -785,14 +810,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCornerHandle(
         cap = StrokeCap.Butt,
     )
 }
-
-private fun NormalizedCropRect.toPixelRect(fittedRect: Rect): Rect =
-    Rect(
-        left = fittedRect.left + left * fittedRect.width,
-        top = fittedRect.top + top * fittedRect.height,
-        right = fittedRect.left + right * fittedRect.width,
-        bottom = fittedRect.top + bottom * fittedRect.height,
-    )
 
 private fun findNearestCropHandle(
     point: Offset,
