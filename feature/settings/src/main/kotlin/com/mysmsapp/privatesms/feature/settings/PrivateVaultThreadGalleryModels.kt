@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
@@ -15,6 +16,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import java.util.regex.Pattern
@@ -108,6 +110,7 @@ internal object PrivateVaultThreadGalleryExtractor {
             Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CHARACTER_CLASS,
         )
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
     private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', ']', '}', '\'', '"')
     private val SHORT_DATE_FORMATTERS = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
@@ -202,12 +205,15 @@ internal object PrivateVaultThreadGalleryExtractor {
             ).joinToString(separator = "\n")
         if (searchableText.isEmpty()) return
 
+        val extractedUrls = extractUrlsOffline(searchableText)
+        if (extractedUrls.isEmpty()) return
+
         val snippet =
             searchableText
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .take(GALLERY_SNIPPET_MAX_CHARS)
                 .takeIf { it.isNotBlank() }
-        extractUrlsOffline(searchableText).forEachIndexed { linkIndex, extracted ->
+        extractedUrls.forEachIndexed { linkIndex, extracted ->
             linksOut +=
                 PrivateVaultGalleryLinkItem(
                     messageMetaId = item.meta.messageMetaId,
@@ -228,7 +234,7 @@ internal object PrivateVaultThreadGalleryExtractor {
     )
 
     internal fun extractUrlsOffline(text: String): List<ExtractedOfflineUrl> {
-        if (text.isBlank()) return emptyList()
+        if (text.isBlank() || !mayContainUrlToken(text)) return emptyList()
         val matcher = URL_TOKEN_PATTERN.matcher(text)
         val seenNormalized = HashSet<String>()
         val results = ArrayList<ExtractedOfflineUrl>()
@@ -239,10 +245,7 @@ internal object PrivateVaultThreadGalleryExtractor {
             if (urlStart > 0 && text[urlStart - 1] == '@') continue
             val trimmed = trimTrailingUrlPunctuation(rawCandidate)
             if (trimmed.isEmpty()) continue
-            val hasScheme =
-                trimmed.startsWith("http://", ignoreCase = true) ||
-                    trimmed.startsWith("https://", ignoreCase = true)
-            val normalized = if (hasScheme) trimmed else "https://$trimmed"
+            val normalized = normalizeOfflineUrl(trimmed)
             val dedupeKey = normalized.lowercase(Locale.ROOT)
             if (seenNormalized.add(dedupeKey)) {
                 results +=
@@ -254,6 +257,15 @@ internal object PrivateVaultThreadGalleryExtractor {
             }
         }
         return results
+    }
+
+    private fun mayContainUrlToken(text: String): Boolean = text.contains('.') || text.contains("://")
+
+    private fun normalizeOfflineUrl(trimmed: String): String {
+        val hasScheme =
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+        return if (hasScheme) trimmed else "https://$trimmed"
     }
 
     internal fun formatShortDate(
@@ -376,9 +388,11 @@ internal data class CachedGalleryThumbnailEntry(
  * - Enforces a KiB memory budget and caps single-entry size.
  * - Limits concurrent background decodes via a [Semaphore] on [decodeDispatcher].
  * - Negative-caches missing or corrupt `.tink` failures so they are not repeatedly retried.
- * - Tracks every [DecodedVaultBitmap] decoded during the dialog lifecycle and deterministically
- *   clears the cache and calls `Bitmap.recycle()` on all tracked bitmaps when [clearAndRecycle]
- *   is invoked on dialog dismissal or vault lock.
+ * - Keeps strong bitmap ownership bounded strictly to active [LruCache] entries (dropping evicted
+ *   entries without calling `Bitmap.recycle()` during eviction so Compose cannot draw a recycled
+ *   bitmap while a tile is still mounted), while maintaining a weak-reference session registry so
+ *   [clearAndRecycle] deterministically recycles all live session bitmaps on dialog dismissal or
+ *   vault lock.
  */
 internal class PrivateVaultGalleryThumbnailCache(
     val maxSizeKiB: Int = defaultGalleryBudgetKiB(),
@@ -390,7 +404,8 @@ internal class PrivateVaultGalleryThumbnailCache(
     private val decodeSemaphore = Semaphore(permits = max(1, maxConcurrentDecodes))
     private val cacheLock = Any()
     private val sessionGeneration = AtomicLong(0L)
-    private val trackedBitmaps = ArrayList<DecodedVaultBitmap>()
+    private val strongCachedBitmaps = HashMap<VaultPhotoThumbnailCacheKey, Bitmap>()
+    private val sessionBitmaps = WeakHashMap<Bitmap, Boolean>()
 
     private val cache =
         object : LruCache<VaultPhotoThumbnailCacheKey, CachedGalleryThumbnailEntry>(safeMaxSizeKiB) {
@@ -398,6 +413,22 @@ internal class PrivateVaultGalleryThumbnailCache(
                 key: VaultPhotoThumbnailCacheKey,
                 value: CachedGalleryThumbnailEntry,
             ): Int = max(1, entrySizeKiBEstimator(value))
+
+            override fun entryRemoved(
+                evicted: Boolean,
+                key: VaultPhotoThumbnailCacheKey,
+                oldValue: CachedGalleryThumbnailEntry,
+                newValue: CachedGalleryThumbnailEntry?,
+            ) {
+                // Drop evicted/removed entries from strong tracking without calling Bitmap.recycle()
+                // so Compose cannot observe a recycled bitmap while a tile is still mounted.
+                val replacementBitmap = newValue?.decoded?.bitmap
+                if (replacementBitmap == null) {
+                    strongCachedBitmaps.remove(key)
+                } else {
+                    strongCachedBitmaps[key] = replacementBitmap
+                }
+            }
         }
 
     val sizeKiB: Int
@@ -407,7 +438,7 @@ internal class PrivateVaultGalleryThumbnailCache(
         get() = max(1, safeMaxSizeKiB / GALLERY_MAX_SINGLE_ENTRY_DIVISOR)
 
     val trackedBitmapCount: Int
-        get() = synchronized(cacheLock) { trackedBitmaps.size }
+        get() = synchronized(cacheLock) { strongCachedBitmaps.size }
 
     fun get(key: VaultPhotoThumbnailCacheKey): CachedGalleryThumbnailEntry? =
         synchronized(cacheLock) {
@@ -475,11 +506,14 @@ internal class PrivateVaultGalleryThumbnailCache(
                     false
                 } else {
                     if (decoded != null) {
-                        trackedBitmaps.add(decoded)
+                        sessionBitmaps[decoded.bitmap] = true
                     }
                     val entry = CachedGalleryThumbnailEntry(decoded)
                     val entryKiB = max(1, entrySizeKiBEstimator(entry))
-                    if (decoded == null || entryKiB <= maxEntryKiB) {
+                    if (decoded == null) {
+                        cache.put(key, entry)
+                    } else if (entryKiB <= maxEntryKiB) {
+                        strongCachedBitmaps[key] = decoded.bitmap
                         cache.put(key, entry)
                     }
                     true
@@ -494,18 +528,22 @@ internal class PrivateVaultGalleryThumbnailCache(
 
     /**
      * Evicts all cached entries, invalidates any in-flight decodes, and deterministically recycles
-     * every decoded native [android.graphics.Bitmap] held by this gallery session.
+     * every live decoded native [android.graphics.Bitmap] held by this gallery session.
      */
     fun clearAndRecycle() {
-        val toRelease: List<DecodedVaultBitmap>
+        val bitmapsToRecycle = LinkedHashSet<Bitmap>()
         synchronized(cacheLock) {
             sessionGeneration.incrementAndGet()
+            bitmapsToRecycle.addAll(strongCachedBitmaps.values)
+            sessionBitmaps.keys.filterNotNullTo(bitmapsToRecycle)
             cache.evictAll()
-            toRelease = trackedBitmaps.toList()
-            trackedBitmaps.clear()
+            strongCachedBitmaps.clear()
+            sessionBitmaps.clear()
         }
-        for (decoded in toRelease) {
-            decoded.release()
+        for (bitmap in bitmapsToRecycle) {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
     }
 

@@ -35,13 +35,16 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,6 +58,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -235,6 +239,257 @@ class PrivateVaultThreadGalleryTest {
             assertTrue("All cached bitmaps must be recycled on clearAndRecycle", bitmaps.all { it.isRecycled })
             assertTrue("Late in-flight bitmap must be recycled immediately", lateBitmap.isRecycled)
         }
+
+    @Test
+    fun galleryThumbnailCache_boundsStrongTrackingToLruEntries_handlesOversizedBitmaps_andRecyclesLiveWeakBitmapsOnClear() =
+        runBlocking {
+            val cache =
+                PrivateVaultGalleryThumbnailCache(
+                    maxSizeKiB = 40,
+                    maxConcurrentDecodes = 1,
+                    decodeDispatcher = Dispatchers.Unconfined,
+                    entrySizeKiBEstimator = { entry ->
+                        val bmp = entry.decoded?.imageBitmap ?: return@PrivateVaultGalleryThumbnailCache 1
+                        bmp.width
+                    },
+                )
+
+            val sessionBitmaps = mutableListOf<Bitmap>()
+            // Decode 12 distinct 10 KiB thumbnails into a 40 KiB cache (max 4 entries).
+            for (idx in 1..12) {
+                val loaded =
+                    cache.getOrLoad(sampleEncryptedMeta("vault/scroll_$idx.tink", "sha-scroll-$idx")) { _, _ ->
+                        val bmp = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+                        sessionBitmaps.add(bmp)
+                        DecodedVaultBitmap(bmp)
+                    }
+                assertNotNull("Thumbnail $idx should decode", loaded)
+            }
+
+            assertTrue("Cache size must stay within 40 KiB budget", cache.sizeKiB <= 40)
+            assertTrue(
+                "Strong trackedBitmapCount must remain bounded to active LRU entries (was ${cache.trackedBitmapCount})",
+                cache.trackedBitmapCount <= 4,
+            )
+            assertTrue(
+                "LRU eviction must not recycle bitmaps while tiles may still be mounted",
+                sessionBitmaps.none { it.isRecycled },
+            )
+
+            // Re-decoding previously evicted keys must not accumulate duplicate strong references.
+            for (idx in 1..4) {
+                val reloaded =
+                    cache.getOrLoad(sampleEncryptedMeta("vault/scroll_$idx.tink", "sha-scroll-$idx")) { _, _ ->
+                        val bmp = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+                        sessionBitmaps.add(bmp)
+                        DecodedVaultBitmap(bmp)
+                    }
+                assertNotNull("Evicted thumbnail $idx should re-decode", reloaded)
+            }
+            assertTrue(
+                "Re-decoding evicted keys must keep trackedBitmapCount bounded (was ${cache.trackedBitmapCount})",
+                cache.trackedBitmapCount <= 4,
+            )
+
+            // Oversized entry (15 KiB > maxEntryKiB of 10 KiB) must return ImageBitmap without increasing strong count.
+            val countBeforeOversized = cache.trackedBitmapCount
+            val sizeBeforeOversized = cache.sizeKiB
+            lateinit var oversizedBitmap: Bitmap
+            val oversizedImage =
+                cache.getOrLoad(sampleEncryptedMeta("vault/oversized.tink", "sha-oversized")) { _, _ ->
+                    oversizedBitmap = Bitmap.createBitmap(15, 15, Bitmap.Config.ARGB_8888)
+                    DecodedVaultBitmap(oversizedBitmap)
+                }
+            assertNotNull("Oversized thumbnail should still be returned to caller", oversizedImage)
+            assertEquals(
+                "Oversized bitmap must not increase strongly tracked cache entries",
+                countBeforeOversized,
+                cache.trackedBitmapCount,
+            )
+            assertEquals("Oversized bitmap must not be inserted into LruCache", sizeBeforeOversized, cache.sizeKiB)
+            assertFalse("Oversized bitmap should remain live before clearAndRecycle", oversizedBitmap.isRecycled)
+
+            // Vault lock / disposal must clear LRU and recycle every still-live session bitmap via weak registry.
+            cache.clearAndRecycle()
+            assertEquals(0, cache.sizeKiB)
+            assertEquals(0, cache.trackedBitmapCount)
+            assertTrue("All still-live session bitmaps must be recycled on clear", sessionBitmaps.all { it.isRecycled })
+            assertTrue("Live oversized session bitmap must be recycled on clear", oversizedBitmap.isRecycled)
+        }
+
+    @Test
+    fun extractor_fastPathSkipsLinkFreeMessages_preservesExactOutput_andHandlesLongThreadQuickly() {
+        assertTrue(
+            "Plain text without '.' or '://' should short-circuit to empty",
+            PrivateVaultThreadGalleryExtractor.extractUrlsOffline("Meeting at 5pm tomorrow bring snacks").isEmpty(),
+        )
+        assertTrue(
+            "Whitespace-only text should return empty",
+            PrivateVaultThreadGalleryExtractor.extractUrlsOffline("   \n\t  ").isEmpty(),
+        )
+        assertEquals(
+            listOf("https://example.org/docs", "www.example.com/a", "bit.ly/abc"),
+            PrivateVaultThreadGalleryExtractor
+                .extractUrlsOffline("See https://example.org/docs, www.example.com/a and bit.ly/abc!")
+                .map { it.displayUrl },
+        )
+
+        val messages =
+            (1..1_000).map { idx ->
+                val hasLink = idx % 20 == 0
+                val hasPhoto = idx % 50 == 0
+                val hasFile = idx % 100 == 0
+                sampleConversationItem(
+                    id = idx.toLong(),
+                    timestampMillis = 1_700_000_000_000L + idx * 1_000L,
+                    body =
+                        if (hasLink) {
+                            "Check   report\n\thttps://vault.example.test/doc/$idx   for details"
+                        } else {
+                            "Encrypted chat message number $idx without any links or punctuation"
+                        },
+                    attachments =
+                        buildList {
+                            if (hasPhoto) {
+                                add(
+                                    sampleAttachment(
+                                        "photo_$idx.jpg",
+                                        "image/jpeg",
+                                        2048L,
+                                        "vault/p_$idx.tink",
+                                        "sha-p-$idx",
+                                    ),
+                                )
+                            }
+                            if (hasFile) {
+                                add(
+                                    sampleAttachment(
+                                        "file_$idx.pdf",
+                                        "application/pdf",
+                                        4096L,
+                                        "vault/f_$idx.tink",
+                                        "sha-f-$idx",
+                                    ),
+                                )
+                            }
+                        },
+                )
+            }
+
+        val startNanos = System.nanoTime()
+        val content = PrivateVaultThreadGalleryExtractor.extract(messages)
+        val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+
+        assertEquals(20, content.media.size)
+        assertEquals(10, content.files.size)
+        assertEquals(50, content.links.size)
+        assertEquals(1000L, content.links.first().messageMetaId)
+        assertEquals(20L, content.links.last().messageMetaId)
+        assertEquals(
+            "Check report https://vault.example.test/doc/1000 for details",
+            content.links.first().messageSnippet,
+        )
+        assertTrue("1,000-message extraction should complete quickly (took ${elapsedMs}ms)", elapsedMs < 5_000L)
+    }
+
+    @Test
+    fun galleryDialog_extractsOnInjectedDispatcher_avoidsEmptyFlash_andRetainsContentDuringUpdates() {
+        val pendingTasks = ArrayDeque<Runnable>()
+        val dispatchCount = AtomicInteger(0)
+        val manualDispatcher =
+            object : CoroutineDispatcher() {
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    dispatchCount.incrementAndGet()
+                    synchronized(pendingTasks) {
+                        pendingTasks.addLast(block)
+                    }
+                }
+            }
+
+        fun drainManualDispatcher() {
+            while (true) {
+                val next =
+                    synchronized(pendingTasks) {
+                        if (pendingTasks.isEmpty()) null else pendingTasks.removeFirst()
+                    } ?: break
+                next.run()
+            }
+        }
+
+        val initialMessage =
+            sampleConversationItem(
+                id = 1L,
+                timestampMillis = 1_700_000_001_000L,
+                body = "First link https://one.vault.test/a",
+                attachments =
+                    listOf(
+                        sampleAttachment("photo_1.png", "image/png", 1024L, null, null),
+                        sampleAttachment("doc_1.pdf", "application/pdf", 2048L, "vault/d1.tink", "sha-d1"),
+                    ),
+            )
+        var messagesState by mutableStateOf(listOf(initialMessage))
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateVaultThreadGalleryDialog(
+                    threadKey = "thread:bg-extract",
+                    threadTitle = "Alice",
+                    messages = messagesState,
+                    isVaultUnlocked = true,
+                    onDismiss = {},
+                    onShowInChat = {},
+                    onUserInteraction = {},
+                    extractionDispatcher = manualDispatcher,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Initial extraction is queued on manualDispatcher: loading state is shown, empty state does not flash.
+        assertTrue("Extraction must be dispatched to extractionDispatcher", dispatchCount.get() >= 1)
+        composeRule.onNodeWithTag("vault_gallery_loading").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_gallery_empty_media").assertDoesNotExist()
+
+        // Complete initial extraction.
+        drainManualDispatcher()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_gallery_tab_media").assertTextContains("Media (1)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_files").assertTextContains("Files (1)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_links").assertTextContains("Links (1)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_media_item_0").assertIsDisplayed()
+
+        // Update messages: prior content stays visible while re-extraction is in flight.
+        val secondMessage =
+            sampleConversationItem(
+                id = 2L,
+                timestampMillis = 1_700_000_002_000L,
+                body = "Second link https://two.vault.test/b",
+                attachments =
+                    listOf(
+                        sampleAttachment("doc_2.pdf", "application/pdf", 4096L, "vault/d2.tink", "sha-d2"),
+                    ),
+            )
+        messagesState = listOf(initialMessage, secondMessage)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_loading").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_gallery_empty_media").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_gallery_media_item_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_gallery_tab_links").assertTextContains("Links (1)", substring = true)
+
+        // Complete re-extraction and verify updated counts.
+        drainManualDispatcher()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("vault_gallery_tab_media").assertTextContains("Media (1)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_files").assertTextContains("Files (2)", substring = true)
+        composeRule.onNodeWithTag("vault_gallery_tab_links").assertTextContains("Links (2)", substring = true)
+    }
 
     @Test
     fun topBarGalleryButton_hiddenWhenEmpty_and48dpAccessibleWhenMessagesExist() {

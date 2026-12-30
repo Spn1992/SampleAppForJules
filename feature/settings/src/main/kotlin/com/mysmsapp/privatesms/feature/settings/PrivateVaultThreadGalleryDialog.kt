@@ -96,10 +96,18 @@ import com.mysmsapp.privatesms.core.designsystem.localizedAttachmentSize
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val GALLERY_GRID_COLUMNS = 3
 private const val GALLERY_GRID_REFLOW_COLUMNS = 2
 private const val SHOW_IN_CHAT_BADGE_ALPHA = 0.62f
+
+private data class ExtractedVaultGalleryState(
+    val content: PrivateVaultThreadGalleryContent = PrivateVaultThreadGalleryContent(),
+    val hasCompletedInitialExtraction: Boolean = false,
+)
 
 /**
  * Full-screen `FLAG_SECURE` thread gallery modal for Private Vault conversations.
@@ -127,6 +135,7 @@ internal fun PrivateVaultThreadGalleryDialog(
     onLoadVaultThumbnail: (suspend (EncryptedAttachmentMetadata, Int) -> ImageBitmap?)? = null,
     initialTab: PrivateVaultGalleryTab = PrivateVaultGalleryTab.MEDIA,
     thumbnailCache: PrivateVaultGalleryThumbnailCache? = null,
+    extractionDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val colors = MaterialTheme.colorScheme
@@ -170,14 +179,44 @@ internal fun PrivateVaultThreadGalleryDialog(
 
     if (!isVaultUnlocked) return
 
-    val content =
-        remember(messages, fallbackPhotoName, fallbackFileName) {
-            PrivateVaultThreadGalleryExtractor.extract(
-                messages = messages,
-                fallbackPhotoName = fallbackPhotoName,
-                fallbackFileName = fallbackFileName,
-            )
+    val extractionState by
+        produceState(
+            initialValue =
+                if (messages.isEmpty()) {
+                    ExtractedVaultGalleryState(hasCompletedInitialExtraction = true)
+                } else {
+                    ExtractedVaultGalleryState()
+                },
+            messages,
+            fallbackPhotoName,
+            fallbackFileName,
+            extractionDispatcher,
+        ) {
+            if (messages.isEmpty()) {
+                value =
+                    ExtractedVaultGalleryState(
+                        content = PrivateVaultThreadGalleryContent(),
+                        hasCompletedInitialExtraction = true,
+                    )
+            } else {
+                val extracted =
+                    withContext(extractionDispatcher) {
+                        PrivateVaultThreadGalleryExtractor.extract(
+                            messages = messages,
+                            fallbackPhotoName = fallbackPhotoName,
+                            fallbackFileName = fallbackFileName,
+                        )
+                    }
+                value =
+                    ExtractedVaultGalleryState(
+                        content = extracted,
+                        hasCompletedInitialExtraction = true,
+                    )
+            }
         }
+    val content = extractionState.content
+    val isInitialExtractionLoading =
+        messages.isNotEmpty() && !extractionState.hasCompletedInitialExtraction
     val allPreviewableMedia =
         remember(content.media) {
             content.media.filter { it.attachment.isPreviewableImage }
@@ -318,21 +357,33 @@ internal fun PrivateVaultThreadGalleryDialog(
                         .weight(1f)
                         .fillMaxWidth(),
             ) {
-                VaultGalleryTabContent(
-                    selectedTab = selectedTab,
-                    filteredMedia = filteredMedia,
-                    filteredFiles = filteredFiles,
-                    filteredLinks = filteredLinks,
-                    hasSearchQuery = hasSearchQuery,
-                    canOpenPhoto = onOpenPhoto != null,
-                    onLoadThumbnail = loadGalleryThumbnail,
-                    onMediaClick = handleMediaClick,
-                    onShowInChat = { messageMetaId ->
-                        latestOnUserInteraction()
-                        onShowInChat(messageMetaId)
-                    },
-                    onClearSearch = clearSearchQuery,
-                )
+                if (isInitialExtractionLoading) {
+                    AccessibleStatePlaceholder(
+                        kind = AccessibleStatePlaceholderKind.Loading,
+                        title = stringResource(R.string.private_vault_gallery_loading_title),
+                        message = stringResource(R.string.private_vault_gallery_loading_body),
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .testTag("vault_gallery_loading"),
+                    )
+                } else {
+                    VaultGalleryTabContent(
+                        selectedTab = selectedTab,
+                        filteredMedia = filteredMedia,
+                        filteredFiles = filteredFiles,
+                        filteredLinks = filteredLinks,
+                        hasSearchQuery = hasSearchQuery,
+                        canOpenPhoto = onOpenPhoto != null,
+                        onLoadThumbnail = loadGalleryThumbnail,
+                        onMediaClick = handleMediaClick,
+                        onShowInChat = { messageMetaId ->
+                            latestOnUserInteraction()
+                            onShowInChat(messageMetaId)
+                        },
+                        onClearSearch = clearSearchQuery,
+                    )
+                }
             }
         }
     }
