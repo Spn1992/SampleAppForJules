@@ -48,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
@@ -306,123 +308,128 @@ private fun PassbookIouTotalsRow(
     currencyTotals: List<PassbookIouCurrencyTotals>,
     hideBalances: Boolean,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            modifier = Modifier.weight(1f),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+    AdaptiveEqualButtonRow(
+        horizontalSpacing = 12.dp,
+        verticalSpacing = 12.dp,
+        minWidthForInline = AdaptiveLayoutDefaults.REFLOW_MIN_WIDTH,
+        maxFontScaleForInline = AdaptiveLayoutDefaults.REFLOW_FONT_SCALE,
+        firstButton = { cardModifier, _ ->
+            Surface(
+                modifier = cardModifier,
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Text(
-                    text = stringResource(R.string.passbook_iou_owed_to_you_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (currencyTotals.size <= 1) {
-                    val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
-                    val owedDisplay =
-                        passbookMaskedAmountDisplay(
-                            paise = single.totalOwedToUserPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = single.currencyCode,
-                        )
-                    PassbookMaskedText(
-                        visualText = owedDisplay.visualText,
-                        spokenText = owedDisplay.spokenText,
-                        isMasked = hideBalances,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_iou_owed_to_you_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    Column(
-                        modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        currencyTotals.forEach { totals ->
-                            val owedDisplay =
-                                passbookMaskedAmountDisplay(
-                                    paise = totals.totalOwedToUserPaise,
-                                    hideBalances = hideBalances,
-                                    currencyCode = totals.currencyCode,
-                                )
-                            PassbookMaskedText(
-                                visualText = owedDisplay.visualText,
-                                spokenText = owedDisplay.spokenText,
-                                isMasked = hideBalances,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag(PassbookIouTestTags.owedToYouValue(totals.currencyCode)),
+                    if (currencyTotals.size <= 1) {
+                        val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
+                        val owedDisplay =
+                            passbookMaskedAmountDisplay(
+                                paise = single.totalOwedToUserPaise,
+                                hideBalances = hideBalances,
+                                currencyCode = single.currencyCode,
                             )
+                        PassbookMaskedText(
+                            visualText = owedDisplay.visualText,
+                            spokenText = owedDisplay.spokenText,
+                            isMasked = hideBalances,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.testTag(PassbookIouTestTags.OWED_TO_YOU_VALUE),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            currencyTotals.forEach { totals ->
+                                val owedDisplay =
+                                    passbookMaskedAmountDisplay(
+                                        paise = totals.totalOwedToUserPaise,
+                                        hideBalances = hideBalances,
+                                        currencyCode = totals.currencyCode,
+                                    )
+                                PassbookMaskedText(
+                                    visualText = owedDisplay.visualText,
+                                    spokenText = owedDisplay.spokenText,
+                                    isMasked = hideBalances,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag(PassbookIouTestTags.owedToYouValue(totals.currencyCode)),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-        Surface(
-            modifier = Modifier.weight(1f),
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+        },
+        secondButton = { cardModifier, _ ->
+            Surface(
+                modifier = cardModifier,
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Text(
-                    text = stringResource(R.string.passbook_iou_you_owe_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (currencyTotals.size <= 1) {
-                    val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
-                    val owesDisplay =
-                        passbookMaskedAmountDisplay(
-                            paise = single.totalUserOwesPaise,
-                            hideBalances = hideBalances,
-                            currencyCode = single.currencyCode,
-                        )
-                    PassbookMaskedText(
-                        visualText = owesDisplay.visualText,
-                        spokenText = owesDisplay.spokenText,
-                        isMasked = hideBalances,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_iou_you_owe_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else {
-                    Column(
-                        modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        currencyTotals.forEach { totals ->
-                            val owesDisplay =
-                                passbookMaskedAmountDisplay(
-                                    paise = totals.totalUserOwesPaise,
-                                    hideBalances = hideBalances,
-                                    currencyCode = totals.currencyCode,
-                                )
-                            PassbookMaskedText(
-                                visualText = owesDisplay.visualText,
-                                spokenText = owesDisplay.spokenText,
-                                isMasked = hideBalances,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.testTag(PassbookIouTestTags.youOweValue(totals.currencyCode)),
+                    if (currencyTotals.size <= 1) {
+                        val single = currencyTotals.firstOrNull() ?: PassbookIouCurrencyTotals(currencyCode = "INR")
+                        val owesDisplay =
+                            passbookMaskedAmountDisplay(
+                                paise = single.totalUserOwesPaise,
+                                hideBalances = hideBalances,
+                                currencyCode = single.currencyCode,
                             )
+                        PassbookMaskedText(
+                            visualText = owesDisplay.visualText,
+                            spokenText = owesDisplay.spokenText,
+                            isMasked = hideBalances,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.testTag(PassbookIouTestTags.YOU_OWE_VALUE),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            currencyTotals.forEach { totals ->
+                                val owesDisplay =
+                                    passbookMaskedAmountDisplay(
+                                        paise = totals.totalUserOwesPaise,
+                                        hideBalances = hideBalances,
+                                        currencyCode = totals.currencyCode,
+                                    )
+                                PassbookMaskedText(
+                                    visualText = owesDisplay.visualText,
+                                    spokenText = owesDisplay.spokenText,
+                                    isMasked = hideBalances,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag(PassbookIouTestTags.youOweValue(totals.currencyCode)),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable

@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,7 +16,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -25,6 +23,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import java.time.Instant
@@ -227,37 +226,38 @@ internal fun PassbookIouCounterpartyEntryCard(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "$directionLabel · $statusLabel",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color =
-                        if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else if (entry.direction == PassbookIouDirection.LENT) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                )
-                IconButton(
-                    onClick = { onEditEntry(entry) },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(PassbookIouTestTags.editButton(entry.iouId)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = actionDescriptions.edit,
+            AdaptiveHeaderRow(
+                titleContent = { titleModifier ->
+                    Text(
+                        text = "$directionLabel · $statusLabel",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color =
+                            if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else if (entry.direction == PassbookIouDirection.LENT) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                        modifier = titleModifier,
                     )
-                }
-            }
+                },
+                trailingContent = {
+                    IconButton(
+                        onClick = { onEditEntry(entry) },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag(PassbookIouTestTags.editButton(entry.iouId)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = actionDescriptions.edit,
+                        )
+                    }
+                },
+            )
             PassbookMaskedText(
                 visualText =
                     stringResource(

@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -380,7 +381,10 @@ private fun AccountBalanceHistorySummaryStrip(
             Modifier
                 .fillMaxWidth()
                 .testTag(PassbookAccountBalanceHistoryTestTags.SUMMARY_STRIP)
-                .passbookMaskedContainerSemantics(contentDescription = summaryCd),
+                .passbookMaskedContainerSemantics(
+                    contentDescription = summaryCd,
+                    liveRegion = LiveRegionMode.Polite,
+                ),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
