@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
@@ -200,22 +201,8 @@ class RemindersCalendarBehaviorUiTest {
         showMonthNode.assertIsDisplayed()
         newReminderNode.assertIsDisplayed()
 
-        val showMonthHeightDp =
-            with(composeRule.density) {
-                showMonthNode
-                    .fetchSemanticsNode()
-                    .boundsInRoot.height
-                    .toDp()
-            }
-        val newReminderHeightDp =
-            with(composeRule.density) {
-                newReminderNode
-                    .fetchSemanticsNode()
-                    .boundsInRoot.height
-                    .toDp()
-            }
-        assertTrue("Show full month height ($showMonthHeightDp) must be >= 48.dp", showMonthHeightDp >= 48.dp)
-        assertTrue("New Reminder height ($newReminderHeightDp) must be >= 48.dp", newReminderHeightDp >= 48.dp)
+        assertMinimumTouchTargetHeight(showMonthNode, "Show full month")
+        assertMinimumTouchTargetHeight(newReminderNode, "New Reminder")
 
         // Tapping Show full month clears selected day and restores May agenda.
         showMonthNode.performClick()
@@ -384,6 +371,20 @@ class RemindersCalendarBehaviorUiTest {
             }
         }
         composeRule.waitForIdle()
+    }
+
+    private fun assertMinimumTouchTargetHeight(
+        node: SemanticsNodeInteraction,
+        label: String,
+    ) {
+        val heightDp =
+            with(composeRule.density) {
+                node
+                    .fetchSemanticsNode()
+                    .boundsInRoot.height
+                    .toDp()
+            }
+        assertTrue("$label height ($heightDp) must be >= 48.dp", heightDp >= 48.dp)
     }
 
     private fun saveReminderWithTitle(title: String) {
