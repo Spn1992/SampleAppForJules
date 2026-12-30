@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -666,7 +665,6 @@ fun ScheduleSendBottomSheet(
  * so TalkBack and hardware keyboard focus remain trapped inside the sheet window with
  * Escape/Back dismissal and optional [securePolicy] enforcement.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleSendModalBottomSheet(
     selectedPreset: ScheduleSendPreset,

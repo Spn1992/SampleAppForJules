@@ -6,22 +6,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MergeType
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,7 +122,6 @@ internal fun PassbookDuplicateReviewBanner(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookDuplicateReviewSheet(
     pairs: List<PassbookDuplicateCandidatePair>,
@@ -141,7 +135,7 @@ internal fun PassbookDuplicateReviewSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
         allowScrimDismiss = true,
-        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
+        includeImeInsets = true,
         testTag = PassbookBulkSelectionTestTags.DUPLICATE_REVIEW_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,
@@ -378,7 +372,6 @@ private fun DuplicateTransactionSideCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookDetailMergeCandidateSheet(
     candidates: List<PassbookDetailMergeCandidate>,
@@ -389,7 +382,7 @@ internal fun PassbookDetailMergeCandidateSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         allowScrimDismiss = true,
-        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
+        includeImeInsets = true,
         testTag = PassbookBulkSelectionTestTags.DETAIL_MERGE_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,

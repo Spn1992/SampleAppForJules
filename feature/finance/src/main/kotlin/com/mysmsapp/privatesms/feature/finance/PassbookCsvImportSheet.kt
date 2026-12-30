@@ -18,7 +18,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,7 +106,6 @@ internal object PassbookCsvImportTestTags {
     ): String = "passbook_csv_import_picker_${fieldKey}_${index ?: "none"}"
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookCsvImportSheet(
     uiState: CsvImportUiState,

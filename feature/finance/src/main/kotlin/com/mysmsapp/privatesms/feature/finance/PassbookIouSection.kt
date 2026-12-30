@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -535,7 +534,6 @@ private fun PassbookIouCounterpartyRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList")
 @Composable
 internal fun PassbookIouCounterpartySheet(
@@ -669,7 +667,6 @@ internal fun passbookIouEntryActionDescriptions(
         )
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookIouEditorDialog(
@@ -931,7 +928,6 @@ internal fun PassbookIouEditorDialog(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookIouSettlementSheet(

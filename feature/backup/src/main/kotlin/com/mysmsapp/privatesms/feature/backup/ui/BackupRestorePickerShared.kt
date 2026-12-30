@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -116,7 +115,6 @@ internal fun copySensitiveTextToClipboard(
         )
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupRestorePickerSheetShell(
     tags: BackupRestorePickerTags,

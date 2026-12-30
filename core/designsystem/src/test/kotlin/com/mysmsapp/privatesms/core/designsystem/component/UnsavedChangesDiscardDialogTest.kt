@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,23 +76,24 @@ class UnsavedChangesDiscardDialogTest {
         assertEquals(1, keepClicks)
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
     @Test
-    fun rememberDiscardGuardedSheetState_blocksSwipeDismissWhenDirtyAndAllowsWhenClean() {
+    fun mySmsModalBottomSheet_confirmDismissBlocksSwipeWhenDirtyAndAllowsWhenClean() {
         var dirty by mutableStateOf(true)
         var discardRequests = 0
         var dismissCount = 0
 
         composeRule.setContent {
             MySmsTheme {
-                val sheetState =
-                    rememberDiscardGuardedSheetState(
-                        hasUnsavedChanges = dirty,
-                        onRequestDiscardConfirm = { discardRequests++ },
-                    )
                 MySmsModalBottomSheet(
                     onDismissRequest = { dismissCount++ },
-                    sheetState = sheetState,
+                    confirmDismiss = {
+                        if (dirty) {
+                            discardRequests++
+                            false
+                        } else {
+                            true
+                        }
+                    },
                     testTag = "guarded_sheet",
                 ) {
                     Box(

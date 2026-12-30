@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -114,7 +113,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
-import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -1876,7 +1874,6 @@ private fun BlockRuleCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList")
 @Composable
 private fun AddBlockRuleOverlay(
@@ -1903,15 +1900,16 @@ private fun AddBlockRuleOverlay(
             onDismiss()
         }
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges,
-            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
-        )
-
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (hasUnsavedChanges) {
+                showDiscardConfirmDialog = true
+                false
+            } else {
+                true
+            }
+        },
         containerColor = colors.surfaceContainerLowest,
         testTag = "add_block_rule_overlay",
         scrollable = false,
@@ -2079,7 +2077,6 @@ private fun AddBlockRuleOverlay(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList")
 @Composable
 private fun Report1909ConfirmationOverlay(
@@ -2108,15 +2105,6 @@ private fun Report1909ConfirmationOverlay(
             else -> onDismiss()
         }
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges || isSubmitting,
-            onRequestDiscardConfirm = {
-                if (!isSubmitting) {
-                    showDiscardConfirmDialog = true
-                }
-            },
-        )
     val validation =
         draft.resolveValidationUiState(
             isSubmitting = isSubmitting,
@@ -2129,7 +2117,16 @@ private fun Report1909ConfirmationOverlay(
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         allowScrimDismiss = !isSubmitting,
-        sheetState = sheetState,
+        confirmDismiss = {
+            when {
+                isSubmitting -> false
+                hasUnsavedChanges -> {
+                    showDiscardConfirmDialog = true
+                    false
+                }
+                else -> true
+            }
+        },
         containerColor = colors.surfaceContainerLowest,
         testTag = "report_1909_overlay",
         scrollable = false,

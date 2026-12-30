@@ -1,11 +1,8 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
-import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState as sharedRememberDiscardGuardedSheetState
 
 @Composable
 internal fun RuleEditorDiscardDialog(
@@ -27,14 +24,3 @@ internal fun RuleEditorDiscardDialog(
         onKeepEditing = onKeepEditing,
     )
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun rememberDiscardGuardedSheetState(
-    hasUnsavedChanges: Boolean,
-    onRequestDiscardConfirm: () -> Unit,
-): SheetState =
-    sharedRememberDiscardGuardedSheetState(
-        hasUnsavedChanges = hasUnsavedChanges,
-        onRequestDiscardConfirm = onRequestDiscardConfirm,
-    )

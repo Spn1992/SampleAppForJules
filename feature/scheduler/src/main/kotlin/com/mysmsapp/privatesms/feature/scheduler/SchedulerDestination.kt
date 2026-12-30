@@ -35,7 +35,6 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -493,7 +492,6 @@ private fun createScheduledSmsEditCallbacks(
         },
     )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NeedsAttentionActionSheet(
     recipientTitle: String,

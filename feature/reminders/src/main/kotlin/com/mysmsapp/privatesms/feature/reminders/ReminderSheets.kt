@@ -18,14 +18,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -190,7 +187,6 @@ internal fun ReminderEditorBottomSheet(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun ReminderEditorBottomSheet(
@@ -337,24 +333,18 @@ internal fun ReminderEditorBottomSheet(
             }
         }
     }
-    val sheetState =
-        rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { targetValue ->
-                if (targetValue == SheetValue.Hidden && (latestHasInnerModal || latestHasUnsavedChanges)) {
-                    if (!latestHasInnerModal) {
-                        showDiscardConfirmDialog = true
-                    }
-                    false
-                } else {
-                    true
-                }
-            },
-        )
-
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (latestHasInnerModal || latestHasUnsavedChanges) {
+                if (!latestHasInnerModal) {
+                    showDiscardConfirmDialog = true
+                }
+                false
+            } else {
+                true
+            }
+        },
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = "new_reminder_sheet",
         scrollable = false,
@@ -579,7 +569,6 @@ internal fun ReminderEditorBottomSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SnoozeDurationBottomSheet(
     reminderTitle: String,

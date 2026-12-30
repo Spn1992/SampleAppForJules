@@ -37,7 +37,6 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -72,7 +71,6 @@ import com.mysmsapp.privatesms.core.model.RecycleBinRetentionWindow
 import com.mysmsapp.privatesms.core.model.ThreadAutoDeleteWindow
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun ConversationOptionsSheet(
@@ -166,7 +164,6 @@ internal fun ConversationOptionsSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun ConversationDetailsAndPrivacySheet(
@@ -638,7 +635,6 @@ internal data class AutoDeleteRetroactiveImpactPreview(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationAutoDeleteTimerSheet(
     selectedWindow: ThreadAutoDeleteWindow,

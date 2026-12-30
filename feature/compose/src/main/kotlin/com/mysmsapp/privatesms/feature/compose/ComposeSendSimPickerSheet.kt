@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,7 +30,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposeSendSimPickerSheet(
     availableSims: List<ActiveSimSlot>,

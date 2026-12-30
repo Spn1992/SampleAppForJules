@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -354,7 +353,6 @@ private fun PinnedMessageStackIndicator(
  * `FLAG_SECURE`-protected modal bottom sheet listing all pinned messages in reverse chronological
  * (newest-pinned-first) order with tap-to-jump, per-item unpin, and unpin-all actions.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationPinnedMessagesSheet(
     pinnedMessages: List<PinnedConversationMessageUiModel>,

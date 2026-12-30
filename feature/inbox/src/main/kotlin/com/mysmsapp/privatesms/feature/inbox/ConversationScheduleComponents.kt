@@ -22,7 +22,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -61,7 +60,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendRecurrenc
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
-import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
@@ -428,7 +426,6 @@ private fun resolveInlineRecurrenceProgressLabel(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 internal fun EditScheduledMessageDialog(
@@ -506,12 +503,6 @@ internal fun EditScheduledMessageDialog(
             onDismiss()
         }
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges,
-            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
-        )
-
     ScheduleSendPickerModals(
         showDatePicker = showDatePicker,
         showTimePicker = showTimePicker,
@@ -532,7 +523,14 @@ internal fun EditScheduledMessageDialog(
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (hasUnsavedChanges) {
+                showDiscardConfirmDialog = true
+                false
+            } else {
+                true
+            }
+        },
         modifier = Modifier.testTag("inline_scheduled_edit_dialog"),
         scrollable = false,
     ) {

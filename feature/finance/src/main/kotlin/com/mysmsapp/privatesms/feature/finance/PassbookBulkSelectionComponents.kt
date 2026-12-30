@@ -5,14 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -24,9 +21,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -219,7 +214,6 @@ internal fun PassbookActivityBulkSelectionBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookBulkCategorySheet(
     selectedCount: Int,
@@ -230,7 +224,7 @@ internal fun PassbookBulkCategorySheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         allowScrimDismiss = true,
-        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
+        includeImeInsets = true,
         testTag = PassbookBulkSelectionTestTags.CATEGORY_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,
@@ -318,7 +312,6 @@ internal fun PassbookBulkCategorySheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PassbookBulkTagSheet(
     selectedCount: Int,
@@ -332,7 +325,7 @@ internal fun PassbookBulkTagSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         allowScrimDismiss = true,
-        contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
+        includeImeInsets = true,
         testTag = PassbookBulkSelectionTestTags.TAG_SHEET,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         scrollable = false,

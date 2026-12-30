@@ -62,7 +62,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -138,7 +137,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
 import com.mysmsapp.privatesms.core.designsystem.component.UnsavedChangesDiscardDialog
 import com.mysmsapp.privatesms.core.designsystem.component.defaultSharedVaultPinSheetStrings
-import com.mysmsapp.privatesms.core.designsystem.component.rememberDiscardGuardedSheetState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.BackupRetentionMode
@@ -922,7 +920,6 @@ fun BackupSettingsRoute(
                 awaitingFinancePinForAction = false
                 recoveryAuthError = null
             }
-            @OptIn(ExperimentalMaterial3Api::class)
             MySmsModalBottomSheet(
                 onDismissRequest = dismissRecoveryPinSheet,
                 allowScrimDismiss = false,
@@ -2685,7 +2682,6 @@ private fun CredentialRecoveryNoticeBanner(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RestoreUnlockBottomSheet(
     pendingUnlock: PendingRestoreUnlock,
@@ -3170,7 +3166,6 @@ private fun validateNewPassphrase(
         else -> null
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetBackupPassphraseDialog(
     errorMessage: String?,
@@ -3208,12 +3203,6 @@ private fun SetBackupPassphraseDialog(
             clearAndDismiss()
         }
     }
-    val sheetState =
-        rememberDiscardGuardedSheetState(
-            hasUnsavedChanges = hasUnsavedChanges,
-            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
-        )
-
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val textFieldColors =
         OutlinedTextFieldDefaults.colors(
@@ -3224,7 +3213,14 @@ private fun SetBackupPassphraseDialog(
         )
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
-        sheetState = sheetState,
+        confirmDismiss = {
+            if (hasUnsavedChanges) {
+                showDiscardConfirmDialog = true
+                false
+            } else {
+                true
+            }
+        },
         securePolicy = SecureFlagPolicy.SecureOn,
         testTag = "set_passphrase_dialog",
         shape = MaterialTheme.shapes.extraLarge.topOnly(),

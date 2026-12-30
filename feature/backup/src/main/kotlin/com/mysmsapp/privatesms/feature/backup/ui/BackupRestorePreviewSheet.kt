@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +64,6 @@ internal const val RESTORE_PREVIEW_SETUP_VAULT_PIN_BTN_TAG = "restore_preview_se
 internal const val RESTORE_PREVIEW_VIEWER_ERROR_BANNER_TAG = "restore_preview_viewer_error_banner"
 internal const val RESTORE_PREVIEW_VIEWER_ERROR_DISMISS_BTN_TAG = "restore_preview_viewer_error_dismiss_btn"
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongParameterList")
 @Composable
 internal fun RestorePreviewBottomSheet(
