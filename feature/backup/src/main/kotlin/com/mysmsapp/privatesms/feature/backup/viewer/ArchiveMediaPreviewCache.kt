@@ -6,6 +6,7 @@ import android.util.LruCache
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 /**
@@ -13,7 +14,7 @@ import kotlin.math.max
  * encrypted archive media previews asynchronously off the main thread.
  *
  * All decoded bitmaps remain strictly in RAM and are evicted cleanly when [clear] is called on
- * viewer session close.
+ * Vault lock or viewer session close.
  */
 internal class ArchiveMediaPreviewCache(
     private val store: EphemeralArchiveViewerStore,
@@ -21,63 +22,123 @@ internal class ArchiveMediaPreviewCache(
     maxCacheKiB: Int = DEFAULT_MAX_CACHE_KIB,
     private val awaitPendingMediaKey: (suspend (String) -> Unit)? = null,
 ) {
+    private data class CachedPreviewEntry(
+        val bitmap: Bitmap,
+        val isProtectedOnly: Boolean,
+    )
+
     private val safeMaxCacheKiB = max(MIN_CACHE_KIB, maxCacheKiB)
+    private val cacheGeneration = AtomicLong(0L)
     private val bitmapCache =
-        object : LruCache<String, Bitmap>(safeMaxCacheKiB) {
+        object : LruCache<String, CachedPreviewEntry>(safeMaxCacheKiB) {
             override fun sizeOf(
                 key: String,
-                value: Bitmap,
-            ): Int = max(1, value.allocationByteCount / BYTES_PER_KIB)
+                value: CachedPreviewEntry,
+            ): Int = max(1, value.bitmap.allocationByteCount / BYTES_PER_KIB)
         }
 
-    suspend fun loadPreviewBitmap(mediaKey: String): Bitmap? {
+    suspend fun loadPreviewBitmap(
+        mediaKey: String,
+        includeProtected: Boolean = false,
+    ): Bitmap? {
         if (mediaKey.isBlank() || store.isClosed) return null
-        getUsableCached(mediaKey)?.let { return it }
+        when (val cached = lookupCachedEntry(mediaKey, includeProtected)) {
+            is CacheLookupResult.Hit -> return cached.bitmap
+            CacheLookupResult.Denied -> return null
+            CacheLookupResult.Miss -> Unit
+        }
+        val requestGeneration = cacheGeneration.get()
         return withContext(ioDispatcher) {
-            if (store.isClosed) return@withContext null
-            getUsableCached(mediaKey)?.let { return@withContext it }
-            val initial = decodeFromStore(mediaKey)
-            val decoded =
-                if (initial != null) {
-                    initial
-                } else if (awaitPendingMediaKey != null) {
-                    awaitPendingMediaKey.invoke(mediaKey)
-                    if (store.isClosed) return@withContext null
-                    decodeFromStore(mediaKey)
-                } else {
-                    null
-                } ?: return@withContext null
-            if (store.isClosed) {
-                if (!decoded.isRecycled) decoded.recycle()
-                return@withContext null
-            }
-            bitmapCache.put(mediaKey, decoded)
-            decoded
+            loadAndCacheFromStore(mediaKey, includeProtected, requestGeneration)
         }
     }
 
-    private fun getUsableCached(mediaKey: String): Bitmap? = bitmapCache.get(mediaKey)?.takeUnless { it.isRecycled }
+    private suspend fun loadAndCacheFromStore(
+        mediaKey: String,
+        includeProtected: Boolean,
+        requestGeneration: Long,
+    ): Bitmap? {
+        if (store.isClosed) return null
+        when (val cached = lookupCachedEntry(mediaKey, includeProtected)) {
+            is CacheLookupResult.Hit -> return cached.bitmap
+            CacheLookupResult.Denied -> return null
+            CacheLookupResult.Miss -> Unit
+        }
+        val decoded = decodeOrAwaitFromStore(mediaKey, includeProtected) ?: return null
+        val revokedDuringDecode =
+            store.isClosed || (decoded.isProtectedOnly && cacheGeneration.get() != requestGeneration)
+        if (revokedDuringDecode) {
+            if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
+            return null
+        }
+        bitmapCache.put(mediaKey, decoded)
+        return decoded.bitmap
+    }
+
+    private sealed interface CacheLookupResult {
+        data class Hit(
+            val bitmap: Bitmap,
+        ) : CacheLookupResult
+
+        data object Denied : CacheLookupResult
+
+        data object Miss : CacheLookupResult
+    }
+
+    private fun lookupCachedEntry(
+        mediaKey: String,
+        includeProtected: Boolean,
+    ): CacheLookupResult {
+        val entry = bitmapCache.get(mediaKey) ?: return CacheLookupResult.Miss
+        if (entry.bitmap.isRecycled) return CacheLookupResult.Miss
+        return if (!includeProtected && entry.isProtectedOnly) {
+            CacheLookupResult.Denied
+        } else {
+            CacheLookupResult.Hit(entry.bitmap)
+        }
+    }
+
+    private suspend fun decodeOrAwaitFromStore(
+        mediaKey: String,
+        includeProtected: Boolean,
+    ): CachedPreviewEntry? {
+        val initial = decodeFromStore(mediaKey, includeProtected)
+        if (initial != null) return initial
+        if (awaitPendingMediaKey == null) return null
+        awaitPendingMediaKey.invoke(mediaKey)
+        if (store.isClosed) return null
+        return decodeFromStore(mediaKey, includeProtected)
+    }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun decodeFromStore(mediaKey: String): Bitmap? {
+    private fun decodeFromStore(
+        mediaKey: String,
+        includeProtected: Boolean,
+    ): CachedPreviewEntry? {
         val blob =
             try {
-                store.getMediaPreviewBlob(mediaKey)
+                store.getMediaPreviewBlob(mediaKey, includeProtected = includeProtected)
             } catch (_: IllegalStateException) {
                 null
             } ?: return null
-        return try {
-            BitmapFactory.decodeByteArray(blob.previewBytes, 0, blob.previewBytes.size)
-        } catch (_: OutOfMemoryError) {
-            null
-        } catch (_: RuntimeException) {
-            null
-        }
+        val bitmap =
+            try {
+                BitmapFactory.decodeByteArray(blob.previewBytes, 0, blob.previewBytes.size)
+            } catch (_: OutOfMemoryError) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            } ?: return null
+        return CachedPreviewEntry(
+            bitmap = bitmap,
+            isProtectedOnly = blob.isProtectedOnly,
+        )
     }
 
-    fun getCachedForTesting(mediaKey: String): Bitmap? = bitmapCache.get(mediaKey)
+    fun getCachedForTesting(mediaKey: String): Bitmap? = bitmapCache.get(mediaKey)?.bitmap
 
     fun clear() {
+        cacheGeneration.incrementAndGet()
         bitmapCache.evictAll()
     }
 

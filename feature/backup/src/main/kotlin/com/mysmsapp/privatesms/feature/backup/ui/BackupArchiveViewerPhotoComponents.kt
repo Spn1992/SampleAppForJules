@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPhotoLightb
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveAttachmentMetadata
+import com.mysmsapp.privatesms.feature.backup.viewer.ArchiveViewerMessage
 import java.util.Locale
 
 private const val ARCHIVE_VIEWER_PHOTO_LIGHTBOX_MAX_ZOOM_SCALE = 4f
@@ -245,4 +247,54 @@ internal fun ArchiveViewerPhotoLightboxDialog(
             ),
         topBarActions = null,
     )
+}
+
+internal data class ArchivePhotoLightboxState(
+    val photos: List<ArchiveAttachmentMetadata>,
+    val initialIndex: Int,
+    val openedWhileVaultUnlocked: Boolean,
+) {
+    fun isValidFor(
+        isVaultUnlocked: Boolean,
+        visiblePreviewMediaKeys: Set<String>,
+    ): Boolean {
+        if (openedWhileVaultUnlocked && !isVaultUnlocked) return false
+        return photos.isNotEmpty() &&
+            photos.all { photo ->
+                val key = photo.previewMediaKey
+                !key.isNullOrBlank() && key in visiblePreviewMediaKeys
+            }
+    }
+}
+
+@Composable
+internal fun rememberVisiblePreviewMediaKeys(messages: List<ArchiveViewerMessage>): Set<String> =
+    remember(messages) {
+        buildSet {
+            for (message in messages) {
+                for (attachment in message.attachments) {
+                    attachment.previewMediaKey?.takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+    }
+
+@Composable
+internal fun ArchiveViewerLightboxGuardEffect(
+    isVaultUnlocked: Boolean,
+    visiblePreviewMediaKeys: Set<String>,
+    lightboxState: ArchivePhotoLightboxState?,
+    onDismiss: () -> Unit,
+) {
+    LaunchedEffect(isVaultUnlocked) {
+        if (!isVaultUnlocked) {
+            onDismiss()
+        }
+    }
+    LaunchedEffect(isVaultUnlocked, visiblePreviewMediaKeys, lightboxState) {
+        val current = lightboxState ?: return@LaunchedEffect
+        if (!current.isValidFor(isVaultUnlocked, visiblePreviewMediaKeys)) {
+            onDismiss()
+        }
+    }
 }
