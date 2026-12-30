@@ -45,6 +45,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -254,6 +256,71 @@ class PassbookReconciliationComposeTest {
     }
 
     @Test
+    fun accountReconciliationSheet_typingSkipsVisibleRowsAndLazyLoadsOffscreenRows() {
+        val summary = sampleReconciliationSummary(transactionCount = 60)
+        val compositionCounts = ConcurrentHashMap<String, AtomicInteger>()
+
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalReconciliationCandidateRowCompositionObserver provides { txnId ->
+                    compositionCounts.computeIfAbsent(txnId) { AtomicInteger(0) }.incrementAndGet()
+                },
+            ) {
+                MySmsTheme {
+                    PassbookAccountReconciliationSheet(
+                        summary = summary,
+                        accountDisplayName = "HDFC Bank ••1234",
+                        hideBalances = false,
+                        onToggleTransactionCleared = {},
+                        onLockReconciled = {},
+                        onCreateAdjustment = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialComposedIds = compositionCounts.keys.toSet()
+        assertTrue("Expected visible unlocked rows to compose initially", initialComposedIds.isNotEmpty())
+        val farOffscreenId =
+            summary.unlockedTransactions
+                .last()
+                .transaction.id
+        assertFalse(
+            "Off-screen row $farOffscreenId must not compose eagerly before scrolling",
+            farOffscreenId in initialComposedIds,
+        )
+
+        val countsBeforeTyping = initialComposedIds.associateWith { compositionCounts[it]!!.get() }
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT)
+            .performTextInput("9500")
+        composeRule.waitForIdle()
+
+        for (txnId in initialComposedIds) {
+            assertEquals(
+                "Typing in statement input must not recompose visible candidate row $txnId",
+                countsBeforeTyping[txnId],
+                compositionCounts[txnId]?.get(),
+            )
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_TRANSACTION_LIST)
+            .performScrollToKey(farOffscreenId)
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Scrolling must compose off-screen row $farOffscreenId on demand",
+            (compositionCounts[farOffscreenId]?.get() ?: 0) >= 1,
+        )
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.reconcileRowToggleTag(farOffscreenId))
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun bulkSelectionBar_markClearedEmitsPrivacySafeSnackbar() {
         val localStore = InMemoryPassbookLocalMetadataStore()
         val viewModel = createSeededViewModel(localStore)
@@ -284,7 +351,7 @@ class PassbookReconciliationComposeTest {
         assertFalse("Snackbar must not contain digits of account last4", message.contains("1234"))
     }
 
-    private fun sampleReconciliationSummary(): AccountReconciliationSummary {
+    private fun sampleReconciliationSummary(transactionCount: Int = 1): AccountReconciliationSummary {
         val account =
             FinancialAccountRef(
                 accountId = "hdfc_1234",
@@ -297,26 +364,28 @@ class PassbookReconciliationComposeTest {
                 lastSmsTimestampMillis = 1000L,
                 lastSmsId = "sms_acct_hdfc_1234",
             )
-        val txn =
-            FinancialTransaction(
-                id = "t1",
-                sourceSmsId = "sms_t1",
-                accountId = "hdfc_1234",
-                institution = "HDFC Bank",
-                accountKind = AccountKind.BANK_ACCOUNT,
-                last4 = "1234",
-                state = FinancialTransactionState.POSTED_EXPENSE,
-                merchantRaw = "Coffee Shop",
-                merchantNormalized = "coffee_shop",
-                merchantDisplayName = "Coffee Shop",
-                amountPaise = 2_000_00L,
-                occurredAtEpochMillis = 2000L,
-                paymentRail = PaymentRail.UPI,
-                direction = TransactionDirection.DEBIT,
-            )
+        val transactions =
+            (1..transactionCount).map { index ->
+                FinancialTransaction(
+                    id = "t$index",
+                    sourceSmsId = "sms_t$index",
+                    accountId = "hdfc_1234",
+                    institution = "HDFC Bank",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "1234",
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    merchantRaw = "Coffee Shop $index",
+                    merchantNormalized = "coffee_shop_$index",
+                    merchantDisplayName = if (index == 1) "Coffee Shop" else "Coffee Shop $index",
+                    amountPaise = if (index == 1) 2_000_00L else 100_00L,
+                    occurredAtEpochMillis = 2000L + (transactionCount - index) * 1000L,
+                    paymentRail = PaymentRail.UPI,
+                    direction = TransactionDirection.DEBIT,
+                )
+            }
         return PassbookReconciliationCalculator.computeSummary(
             account = account,
-            allTransactions = listOf(txn),
+            allTransactions = transactions,
             annotations =
                 mapOf(
                     "t1" to TransactionAnnotation("t1", reconciliationStatus = TransactionReconciliationStatus.CLEARED),
