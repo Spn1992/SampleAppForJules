@@ -4083,16 +4083,12 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
     abstract fun backupWatermarkGenerationDao(): BackupWatermarkGenerationDao
 
     override fun init(configuration: DatabaseConfiguration) {
-        val existingCallbacks = configuration.callbacks.orEmpty()
-        val effectiveConfig =
-            if (existingCallbacks.any { it is BackupWatermarkTriggerCallback }) {
-                configuration
-            } else {
-                configuration.copy(
-                    callbacks = existingCallbacks + BackupWatermarkTriggerCallback(),
-                )
-            }
-        super.init(effectiveConfig)
+        val callbacks = configuration.callbacks
+        if (callbacks is MutableList<*> && callbacks.none { it is BackupWatermarkTriggerCallback }) {
+            @Suppress("UNCHECKED_CAST")
+            (callbacks as MutableList<Callback>).add(BackupWatermarkTriggerCallback())
+        }
+        super.init(configuration)
     }
 
     companion object {
