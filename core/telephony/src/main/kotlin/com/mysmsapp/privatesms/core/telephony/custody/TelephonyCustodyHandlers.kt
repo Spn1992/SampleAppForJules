@@ -2481,6 +2481,7 @@ class OutboundSmsCustodyHandler(
                             body = body,
                             subId = subId,
                             timestampEpochMs = timestampEpochMs,
+                            includeSignature = false,
                         )
                     if (vaultResult is OutboundSmsResult.Sent) {
                         dispatchedUris += vaultResult.messageUris

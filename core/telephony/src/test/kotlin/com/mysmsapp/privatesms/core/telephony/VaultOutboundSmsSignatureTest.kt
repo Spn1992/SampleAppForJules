@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
@@ -165,6 +166,103 @@ class VaultOutboundSmsSignatureTest {
                 includeSignature = true,
             )
             assertEquals("Hello\n-- Thread Sig", gateway.sentBodies.last())
+        }
+
+    @Test
+    fun sendAndPersistSmsSuspend_vaultedRecipientKeepsUnsignedBodyVerbatim() =
+        runTest {
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L)
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE, "-- Global Sig", 1_000L)
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15551234567",
+                    lockedAtMillis = 1_000L,
+                ),
+            )
+            val gateway = CapturingVaultSmsGateway()
+            val handler = createHandler(gateway)
+
+            val result =
+                handler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+15551234567"),
+                    body = "Forwarded verbatim body",
+                    subId = 2,
+                    timestampEpochMs = 1_760_000_000_000L,
+                    threadId = 42L,
+                )
+
+            assertTrue(result is OutboundSmsResult.Sent)
+            assertEquals(listOf("Forwarded verbatim body"), gateway.sentBodies)
+            val metaId = VaultSmsUriContract.parseMessageMetaId((result as OutboundSmsResult.Sent).messageUris.single())!!
+            assertEquals("Forwarded verbatim body", vaultDao.getArchivedSms(metaId)?.body)
+        }
+
+    @Test
+    fun sendAndPersistSmsSuspend_vaultedRecipientDoesNotDuplicatePreSignedBody() =
+        runTest {
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L)
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE, "-- Global Sig", 1_000L)
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15551234567",
+                    lockedAtMillis = 1_000L,
+                ),
+            )
+            val gateway = CapturingVaultSmsGateway()
+            val handler = createHandler(gateway)
+            val preSignedBody = "Hello there\n-- Custom Sig"
+
+            val result =
+                handler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+15551234567"),
+                    body = preSignedBody,
+                    subId = 2,
+                    timestampEpochMs = 1_760_000_000_000L,
+                    threadId = 42L,
+                )
+
+            assertTrue(result is OutboundSmsResult.Sent)
+            assertEquals(listOf(preSignedBody), gateway.sentBodies)
+            val metaId = VaultSmsUriContract.parseMessageMetaId((result as OutboundSmsResult.Sent).messageUris.single())!!
+            assertEquals(preSignedBody, vaultDao.getArchivedSms(metaId)?.body)
+        }
+
+    @Test
+    fun sendAndPersistSmsSuspend_vaultedRecipientAppliesSimpleCharacterTransliterationWithoutSignature() =
+        runTest {
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_SIGNATURE_ENABLED, "true", 1_000L)
+            metadataDao.upsertValue(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE, "— Café", 1_000L)
+            metadataDao.upsertValue(
+                TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED,
+                "true",
+                1_000L,
+            )
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15551234567",
+                    lockedAtMillis = 1_000L,
+                ),
+            )
+            val gateway = CapturingVaultSmsGateway()
+            val handler = createHandler(gateway)
+
+            val result =
+                handler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+15551234567"),
+                    body = "Crème brûlée — today",
+                    subId = 2,
+                    timestampEpochMs = 1_760_000_000_000L,
+                    threadId = 42L,
+                )
+
+            assertTrue(result is OutboundSmsResult.Sent)
+            val expected = "Crème brulée - today"
+            assertEquals(listOf(expected), gateway.sentBodies)
+            val metaId = VaultSmsUriContract.parseMessageMetaId((result as OutboundSmsResult.Sent).messageUris.single())!!
+            assertEquals(expected, vaultDao.getArchivedSms(metaId)?.body)
         }
 
     private fun createHandler(gateway: SmsTransportGateway): OutboundSmsCustodyHandler =
