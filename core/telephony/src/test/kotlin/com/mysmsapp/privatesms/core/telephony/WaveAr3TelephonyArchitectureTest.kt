@@ -546,25 +546,28 @@ class WaveAr3TelephonyArchitectureTest {
             }
 
         val cache = ContactDisplayNameCache(maxEntries = 2)
-        assertEquals("Alice", resolver.resolveDisplayNameCached("+919800001111", cache))
-        assertEquals("Alice", resolver.resolveDisplayNameCached("+919800001111", cache))
+        assertEquals("Alice", resolver.resolveDisplayNamesBatchCached(listOf("+919800001111"), cache)["+919800001111"])
+        assertEquals("Alice", resolver.resolveDisplayNamesBatchCached(listOf("+919800001111"), cache)["+919800001111"])
         assertEquals(1, lookupCount.get())
 
         // Negative miss is also cached
-        assertNull(resolver.resolveDisplayNameCached("+919999999999", cache))
-        assertNull(resolver.resolveDisplayNameCached("+919999999999", cache))
+        assertNull(resolver.resolveDisplayNamesBatchCached(listOf("+919999999999"), cache)["+919999999999"])
+        assertNull(resolver.resolveDisplayNamesBatchCached(listOf("+919999999999"), cache)["+919999999999"])
         assertEquals(2, lookupCount.get())
 
         // Generation invalidation clears stale entries
         cache.syncGeneration(currentGeneration = 2L)
         assertEquals(0, cache.size)
         names["+919800001111"] = "Alice Updated"
-        assertEquals("Alice Updated", resolver.resolveDisplayNameCached("+919800001111", cache))
+        assertEquals(
+            "Alice Updated",
+            resolver.resolveDisplayNamesBatchCached(listOf("+919800001111"), cache)["+919800001111"],
+        )
         assertEquals(3, lookupCount.get())
 
-        // Permission revocation immediately returns null and clears cache
+        // Permission revocation immediately returns empty and clears cache
         permission.set(false)
-        assertNull(resolver.resolveDisplayNameCached("+919800001111", cache))
+        assertTrue(resolver.resolveDisplayNamesBatchCached(listOf("+919800001111"), cache).isEmpty())
         assertEquals(0, cache.size)
     }
 

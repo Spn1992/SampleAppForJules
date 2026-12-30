@@ -436,8 +436,19 @@ internal fun LazyListScope.notificationsSubScreenItems(
         onOpenNotificationActionButtons = onOpenNotificationActionButtons,
         onOpenQuietHours = onOpenQuietHours,
         onOpenPerSimNotificationChannels = onOpenPerSimNotificationChannels,
-        onOpenPromoOptOuts = onOpenPromoOptOuts,
     )
+    settingsSectionHeaderItem(SettingsSectionGroup.PROMOTIONAL_CONTROLS)
+    item(
+        key = SettingsItemKeys.NP_DRILLDOWN_PROMO_OPT_OUTS,
+        contentType = SettingsListContentType.DRILL_DOWN_CARD,
+    ) {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_promo_opt_outs_title),
+            summary = summaries.promoOptOuts,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_PROMO_OPT_OUTS,
+            onClick = onOpenPromoOptOuts,
+        )
+    }
     settingsSectionHeaderItem(SettingsSectionGroup.DELIVERY_RELIABILITY)
     item(
         key = SettingsItemKeys.NP_DRILLDOWN_REPEAT_UNREAD_ALERTS,
@@ -468,7 +479,6 @@ private fun LazyListScope.notificationsAlertsDrilldownItems(
     onOpenNotificationActionButtons: () -> Unit,
     onOpenQuietHours: () -> Unit,
     onOpenPerSimNotificationChannels: () -> Unit,
-    onOpenPromoOptOuts: () -> Unit = {},
 ) {
     item(
         key = SettingsItemKeys.NP_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
@@ -501,17 +511,6 @@ private fun LazyListScope.notificationsAlertsDrilldownItems(
             summary = summaries.perSimNotificationChannels,
             testTag = SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS,
             onClick = onOpenPerSimNotificationChannels,
-        )
-    }
-    item(
-        key = SettingsItemKeys.NP_DRILLDOWN_PROMO_OPT_OUTS,
-        contentType = SettingsListContentType.DRILL_DOWN_CARD,
-    ) {
-        SettingsSubScreenDrillDownCard(
-            title = stringResource(R.string.settings_promo_opt_outs_title),
-            summary = summaries.promoOptOuts,
-            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_PROMO_OPT_OUTS,
-            onClick = onOpenPromoOptOuts,
         )
     }
 }

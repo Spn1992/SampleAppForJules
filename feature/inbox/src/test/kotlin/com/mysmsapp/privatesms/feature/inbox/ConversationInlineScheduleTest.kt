@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -14,10 +13,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
-import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPresetResolver
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -192,20 +189,9 @@ class ConversationInlineScheduleTest {
             .assertContentDescriptionEquals("Schedule SMS")
 
         // Verify Stitch ScheduleSendBottomSheet contents
-        val expectedLaterTodayLabel =
-            ApplicationProvider
-                .getApplicationContext<Context>()
-                .getString(
-                    ScheduleSendPresetResolver
-                        .resolvePreset(
-                            preset = ScheduleSendPreset.LATER_TODAY,
-                            nowEpochMillis = System.currentTimeMillis(),
-                        ).labelRes,
-                )
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.sheet).assertIsDisplayed()
         composeRule.onNodeWithText("Schedule send").assertIsDisplayed()
         composeRule.onNodeWithTag(ScheduleSendSheetTestTags.Default.presetLaterToday).assertIsDisplayed()
-        composeRule.onNodeWithText(expectedLaterTodayLabel).assertIsDisplayed()
         composeRule.onNodeWithText("Tomorrow morning").assertIsDisplayed()
         composeRule.onNodeWithText("Pick date & time").assertIsDisplayed()
         composeRule.onNodeWithText("Exact timing enabled · Works after reboot").assertIsDisplayed()

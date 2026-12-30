@@ -587,8 +587,13 @@ internal fun PassbookSavingsGoalEditorDialog(
     }
     val initialNote = existingGoal?.note.orEmpty()
     var note by remember(existingGoal?.goalId) { mutableStateOf(initialNote) }
-    val initialLinkDrafts = remember(existingGoal?.goalId, existingLinks) { existingLinks.map { it.toDraft() } }
-    var linkDrafts by remember(existingGoal?.goalId, existingLinks) { mutableStateOf(initialLinkDrafts) }
+    val initialLinkDrafts =
+        remember(existingGoal?.goalId, existingLinks, effectiveCurrencyCode) {
+            existingLinks.map { it.toDraft(currencyCode = effectiveCurrencyCode) }
+        }
+    var linkDrafts by remember(existingGoal?.goalId, existingLinks, effectiveCurrencyCode) {
+        mutableStateOf(initialLinkDrafts)
+    }
     var linkCapErrorTargetId by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
     var linkPercentErrorTargetId by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
     var nameError by remember(existingGoal?.goalId) { mutableStateOf<String?>(null) }
@@ -785,7 +790,11 @@ internal fun PassbookSavingsGoalEditorDialog(
                         targetError = targetInvalidError
                         return@PassbookSheetActionFooter
                     }
-                    val linkValidation = validateSavingsGoalLinkDrafts(linkDrafts)
+                    val linkValidation =
+                        validateSavingsGoalLinkDrafts(
+                            drafts = linkDrafts,
+                            currencyCode = effectiveCurrencyCode,
+                        )
                     if (!linkValidation.isValid) {
                         nameError = null
                         targetError = null

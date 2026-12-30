@@ -118,6 +118,14 @@ interface ContactsResolver {
      */
     fun queryContactLabels(limit: Int = DEFAULT_CONTACT_LABELS_LIMIT): List<ContactLabelGroup> = emptyList()
 
+    /**
+     * Lists phone-bearing saved contacts sorted alphabetically by display name (case-insensitive)
+     * when `READ_CONTACTS` is granted. Preserves distinct phone numbers for multi-number contacts
+     * while deduplicating identical `(contact, normalizedNumber)` pairs. Degrades safely to an
+     * empty list when permission is denied.
+     */
+    fun listAllContacts(limit: Int = DEFAULT_LIST_ALL_CONTACTS_LIMIT): List<ContactSummary> = emptyList()
+
     fun clearCache() {}
 
     /**
@@ -180,6 +188,7 @@ interface ContactsResolver {
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 5
         const val DEFAULT_CONTACT_LABELS_LIMIT = 100
+        const val DEFAULT_LIST_ALL_CONTACTS_LIMIT = 5_000
     }
 }
 
@@ -445,6 +454,31 @@ class AndroidContactsResolver internal constructor(
             return emptyList()
         }
         return ContactLabelQueryHelper.queryContactLabels(context, limit)
+    }
+
+    override fun listAllContacts(limit: Int): List<ContactSummary> {
+        if (!hasReadContactsPermission() || limit <= 0) {
+            return emptyList()
+        }
+        ensureContactsObserverRegistered()
+        return try {
+            context.contentResolver
+                .query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    PHONE_SEARCH_PROJECTION,
+                    null,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC",
+                )?.use { cursor ->
+                    cursor.collectAllContacts(context.resources, limit)
+                }.orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
     }
 
     override fun clearCache() {
@@ -1002,4 +1036,38 @@ private fun Cursor.collectBatchPhoneMatches(
             )
     }
     return matches
+}
+
+private fun Cursor.collectAllContacts(
+    resources: Resources,
+    limit: Int,
+): List<ContactSummary> {
+    val results = ArrayList<ContactSummary>()
+    val seenKeys = HashSet<String>()
+    while (moveToNext() && results.size < limit) {
+        val number = getStringOrEmpty(PHONE_COLUMNS.number).trim()
+        if (number.isEmpty()) continue
+        val displayName =
+            getStringOrEmpty(PHONE_COLUMNS.displayName)
+                .trim()
+                .ifEmpty { number }
+        val lookupKey = getStringOrEmpty(PHONE_COLUMNS.lookupKey).trim()
+        val contactKey = lookupKey.ifEmpty { displayName.lowercase(Locale.ROOT) }
+        val dedupeKey = "$contactKey|${AndroidContactsResolver.normalizeLookupKey(number)}"
+        if (!seenKeys.add(dedupeKey)) continue
+        results +=
+            readContactSummary(
+                resources = resources,
+                phoneNumber = number,
+                displayName = displayName,
+                columns = PHONE_COLUMNS,
+            )
+    }
+    results.sortWith(
+        compareBy<ContactSummary>(
+            { it.displayName.lowercase(Locale.ROOT) },
+            { it.phoneNumber },
+        ),
+    )
+    return results
 }

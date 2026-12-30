@@ -113,62 +113,6 @@ sealed interface CachedDisplayNameResult {
 }
 
 /**
- * Resolves a recipient's display name with `READ_CONTACTS` permission checks, generation-aware LRU
- * caching via [displayNameCache], and optional per-emission deduplication via [emissionCache].
- *
- * Clears [displayNameCache] immediately if `READ_CONTACTS` permission has been revoked.
- */
-fun ContactsResolver.resolveDisplayNameCached(
-    address: String,
-    displayNameCache: ContactDisplayNameCache,
-    emissionCache: MutableMap<String, String?>? = null,
-): String? {
-    val trimmed = address.trim()
-    if (trimmed.isEmpty()) return null
-    val hasPermission = runCatching { hasReadContactsPermission() }.getOrDefault(false)
-    if (!hasPermission) {
-        displayNameCache.clear()
-        return null
-    }
-
-    val generation = (this as? AndroidContactsResolver)?.cacheGeneration ?: 0L
-    displayNameCache.syncGeneration(generation)
-
-    val cacheKey = AndroidContactsResolver.normalizeLookupKey(trimmed)
-    if (emissionCache != null && emissionCache.containsKey(cacheKey)) {
-        return emissionCache[cacheKey]
-    }
-
-    when (val cached = displayNameCache.getIfPresent(cacheKey)) {
-        is CachedDisplayNameResult.Hit -> {
-            emissionCache?.put(cacheKey, cached.displayName)
-            return cached.displayName
-        }
-
-        CachedDisplayNameResult.Miss -> Unit
-    }
-
-    val resolved =
-        runCatching {
-            lookupByPhoneNumber(trimmed)?.displayName?.trim()?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
-
-    val stillHasPermission = runCatching { hasReadContactsPermission() }.getOrDefault(false)
-    if (!stillHasPermission) {
-        displayNameCache.clear()
-        return null
-    }
-
-    displayNameCache.putIfGenerationUnchanged(
-        key = cacheKey,
-        value = resolved,
-        expectedGeneration = generation,
-    )
-    emissionCache?.put(cacheKey, resolved)
-    return resolved
-}
-
-/**
  * Batch-resolves recipient display names with at most two `READ_CONTACTS` permission checks per
  * call, generation-aware LRU caching via [displayNameCache], and chunked batch contact queries for
  * uncached keys.

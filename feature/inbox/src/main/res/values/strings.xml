@@ -591,4 +591,18 @@
         <item quantity="one">Group · 1 participant</item>
         <item quantity="other">Group · %1$d participants</item>
     </plurals>
+    <string name="inbox_forward_confirm_cta">Forward (%1$d)</string>
+    <string name="inbox_forward_edit_in_compose">Edit in Compose</string>
+    <string name="inbox_forward_remove_selected_chat_cd">Remove %1$s</string>
+    <string name="inbox_forward_selection_cap_notice">You can forward to up to %1$d chats at a time.</string>
+    <plurals name="inbox_forward_summary_all_sent">
+        <item quantity="one">Forwarded to %1$d of %2$d chat</item>
+        <item quantity="other">Forwarded to %1$d of %2$d chats</item>
+    </plurals>
+    <string name="inbox_forward_summary_partial">%1$d sent, %2$d failed. Failed messages remain in their thread outbox to retry.</string>
+    <plurals name="inbox_forward_summary_all_failed">
+        <item quantity="one">Failed to forward to %1$d chat</item>
+        <item quantity="other">Failed to forward to %1$d chats</item>
+    </plurals>
+    <string name="inbox_menu_add_to_home_screen">Add to home screen</string>
 </resources>
