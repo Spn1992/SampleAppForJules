@@ -8524,6 +8524,30 @@ class PassbookViewModel(
         }
     }
 
+    suspend fun loadAccountBalanceHistoryTransactions(accountId: String): List<FinancialTransaction> {
+        if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return emptyList()
+        val repo = repository
+        if (repo == null) {
+            return _uiState.value.summary.allTransactions
+                .filter { it.accountId == accountId }
+        }
+        return withContext(ioDispatcher) {
+            val smsTransactions = repo.getTransactionsSnapshot().filter { it.accountId == accountId }
+            val importedTransactions =
+                csvImportStore
+                    .getAllTransactionsSnapshot()
+                    .map { it.transaction }
+                    .filter { it.accountId == accountId }
+            val combined =
+                mergeDescendingByTimestamp(smsTransactions, ensureDescendingByTimestamp(importedTransactions))
+            val allOverrides = repo.getUserOverridesSnapshot()
+            engine.buildSettledActivityFromPersistedRows(
+                transactions = combined,
+                userOverrides = allOverrides,
+            )
+        }
+    }
+
     private fun observeCsvImportStore() {
         viewModelScope.launch {
             csvImportStore.recentBatches.collect { batches ->

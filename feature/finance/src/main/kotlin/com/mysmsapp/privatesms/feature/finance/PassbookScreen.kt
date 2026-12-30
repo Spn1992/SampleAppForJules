@@ -102,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -367,6 +368,7 @@ fun PassbookScreen(
             actions: PassbookMerchantRuleActions,
         ) -> Int
     )? = null,
+    onLoadAccountHistoryTransactions: (suspend (String) -> List<FinancialTransaction>)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -885,10 +887,12 @@ fun PassbookScreen(
     var offlineFxInitialCurrencyCode by remember { mutableStateOf<String?>(null) }
     var showMerchantRulesSheet by remember { mutableStateOf(false) }
     var merchantRulesInitialPattern by remember { mutableStateOf("") }
+    var historySheetAccountId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.isFinanceLocked) {
         if (state.isFinanceLocked) {
             showMerchantRulesSheet = false
             merchantRulesInitialPattern = ""
+            historySheetAccountId = null
         }
     }
     var showLocalExportDialog by remember { mutableStateOf(false) }
@@ -2145,6 +2149,11 @@ fun PassbookScreen(
                                                     cardBillDueByAccountId = effectiveState.cardBillDueByAccountId,
                                                     referenceTimeMillis = effectiveState.referenceTimeMillis,
                                                     onOpenBillReminder = onOpenBillReminder,
+                                                    onOpenAccountHistory = { account ->
+                                                        if (!state.isFinanceLocked) {
+                                                            historySheetAccountId = account.accountId
+                                                        }
+                                                    },
                                                 )
                                             }
                                         },
@@ -3005,6 +3014,26 @@ fun PassbookScreen(
                         categoryKey,
                     )
                 },
+            )
+        }
+
+        val historyAccount =
+            historySheetAccountId?.let { targetId ->
+                summary.accounts.firstOrNull { it.accountId == targetId }
+            }
+        if (historyAccount != null && !state.isFinanceLocked) {
+            PassbookAccountBalanceHistoryHost(
+                account = historyAccount,
+                accountDisplayLabel = resolveAccountDisplayName(historyAccount, effectiveState.accountNicknames),
+                fallbackTransactions = summary.allTransactions,
+                hideBalances = hideBalances,
+                referenceTimeMillis = effectiveState.referenceTimeMillis,
+                onLoadAccountHistoryTransactions = onLoadAccountHistoryTransactions,
+                onSelectTransaction = { txnId ->
+                    historySheetAccountId = null
+                    onSelectTransaction(txnId)
+                },
+                onDismiss = { historySheetAccountId = null },
             )
         }
 
@@ -5133,12 +5162,43 @@ internal fun ActivityTransactionRow(
         } else {
             rawAmountDisplay.spokenText
         }
+    val postTxnBalance = resolvePostTransactionBalance(txn)
+    val postTxnBalanceDisplay =
+        postTxnBalance?.let { balance ->
+            passbookMaskedAmountDisplay(
+                paise = balance.amountPaise,
+                hideBalances = hideBalances,
+            )
+        }
+    val postTxnBalanceVisualText =
+        if (postTxnBalance != null && postTxnBalanceDisplay != null) {
+            if (postTxnBalance.kind == PostTransactionBalanceKind.AVAILABLE_CREDIT_LIMIT) {
+                stringResource(R.string.passbook_running_limit_short, postTxnBalanceDisplay.visualText)
+            } else {
+                stringResource(R.string.passbook_running_balance_short, postTxnBalanceDisplay.visualText)
+            }
+        } else {
+            null
+        }
+    val postTxnBalanceSpokenText =
+        if (postTxnBalance != null && postTxnBalanceDisplay != null) {
+            if (postTxnBalance.kind == PostTransactionBalanceKind.AVAILABLE_CREDIT_LIMIT) {
+                stringResource(R.string.passbook_running_limit_spoken, postTxnBalanceDisplay.spokenText)
+            } else {
+                stringResource(R.string.passbook_running_balance_spoken, postTxnBalanceDisplay.spokenText)
+            }
+        } else {
+            null
+        }
     val maskedRowCd =
         if (hideBalances) {
             buildList {
                 add(txn.merchantDisplayName)
                 add(subtitleDisplay.spokenText)
                 add(spokenAmountText)
+                if (postTxnBalanceSpokenText != null) {
+                    add(postTxnBalanceSpokenText)
+                }
             }.joinToString(", ")
         } else {
             null
@@ -5345,11 +5405,34 @@ internal fun ActivityTransactionRow(
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        Text(
-            text = visualAmountText,
-            style = MaterialTheme.typography.titleMedium,
-            color = amountColor,
-        )
+        val isLargeFont = LocalDensity.current.fontScale >= 1.3f
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = visualAmountText,
+                style = MaterialTheme.typography.titleMedium,
+                color = amountColor,
+                textAlign = TextAlign.End,
+            )
+            if (postTxnBalanceVisualText != null && postTxnBalanceSpokenText != null) {
+                Text(
+                    text = postTxnBalanceVisualText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (isLargeFont) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier =
+                        Modifier
+                            .testTag("txn_balance_${txn.sourceSmsId}")
+                            .semantics {
+                                contentDescription = postTxnBalanceSpokenText
+                            },
+                )
+            }
+        }
     }
 }
 
@@ -6130,6 +6213,11 @@ private fun TransactionDetailOverlay(
                     )
                 }
 
+                TransactionDetailReportedBalanceCard(
+                    transaction = transaction,
+                    isEffectivelyMasked = isEffectivelyMasked,
+                )
+
                 // Merchant or payee override
                 PrivateSmsLabeledTextField(
                     value = merchantInput,
@@ -6519,6 +6607,100 @@ private fun buildMoreDetailsSummary(
     } else {
         parts.joinToString(" · ")
     }
+}
+
+@Suppress("LongMethod", "LongParameterList")
+@Composable
+private fun TransactionDetailReportedBalanceCard(
+    transaction: FinancialTransaction,
+    isEffectivelyMasked: Boolean,
+) {
+    val balance = resolvePostTransactionBalance(transaction) ?: return
+    val label =
+        if (balance.kind == PostTransactionBalanceKind.AVAILABLE_CREDIT_LIMIT) {
+            stringResource(R.string.passbook_detail_available_limit_label)
+        } else {
+            stringResource(R.string.passbook_detail_reported_balance_label)
+        }
+    val amountDisplay =
+        passbookMaskedAmountDisplay(
+            paise = balance.amountPaise,
+            hideBalances = isEffectivelyMasked,
+        )
+    val cardCd = stringResource(R.string.passbook_detail_reported_balance_cd, label, amountDisplay.spokenText)
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("detail_reported_balance_row")
+                .passbookMaskedContainerSemantics(contentDescription = cardCd),
+    ) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.passbook_detail_reported_balance_source),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = amountDisplay.visualText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PassbookAccountBalanceHistoryHost(
+    account: FinancialAccountRef,
+    accountDisplayLabel: String,
+    fallbackTransactions: List<FinancialTransaction>,
+    hideBalances: Boolean,
+    referenceTimeMillis: Long,
+    onLoadAccountHistoryTransactions: (suspend (String) -> List<FinancialTransaction>)?,
+    onSelectTransaction: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var loadedTransactions by remember(account.accountId, fallbackTransactions) {
+        mutableStateOf(fallbackTransactions.filter { it.accountId == account.accountId })
+    }
+    LaunchedEffect(account.accountId, onLoadAccountHistoryTransactions) {
+        if (onLoadAccountHistoryTransactions != null) {
+            val persisted = onLoadAccountHistoryTransactions(account.accountId)
+            if (persisted.isNotEmpty()) {
+                loadedTransactions = persisted
+            }
+        }
+    }
+    PassbookAccountBalanceHistorySheet(
+        account = account,
+        accountDisplayLabel = accountDisplayLabel,
+        transactions = loadedTransactions,
+        hideBalances = hideBalances,
+        referenceTimeMillis = referenceTimeMillis,
+        onSelectTransaction = onSelectTransaction,
+        onDismiss = onDismiss,
+    )
 }
 
 @Suppress("LongMethod", "LongParameterList")
