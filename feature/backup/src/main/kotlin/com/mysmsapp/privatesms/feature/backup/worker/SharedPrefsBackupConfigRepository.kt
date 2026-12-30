@@ -115,11 +115,17 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateSafFolderConfig(config: SafFolderConfig?) {
+        val previousTreeUri = getSafFolderConfig()?.treeUri
+        val treeUriChangedOrRemoved =
+            config == null || (previousTreeUri != null && previousTreeUri != config.treeUri)
         resolvedPrefs.edit {
             if (config == null) {
                 remove(KEY_SAF_CONFIG)
             } else {
                 putString(KEY_SAF_CONFIG, json.encodeToString(config))
+            }
+            if (treeUriChangedOrRemoved) {
+                remove(KEY_LAST_BACKUP_WATERMARK)
             }
         }
     }
@@ -130,7 +136,17 @@ class SharedPrefsBackupConfigRepository(
     }
 
     override fun updateDriveSyncStatus(status: DriveSyncStatus) {
-        resolvedPrefs.edit { putString(KEY_DRIVE_STATUS, json.encodeToString(status)) }
+        val previousStatus =
+            resolvedPrefs.getString(KEY_DRIVE_STATUS, null)?.let { raw ->
+                runCatching { json.decodeFromString<DriveSyncStatus>(raw) }.getOrNull()
+            }
+        val scopeModeChanged = previousStatus != null && previousStatus.scopeMode != status.scopeMode
+        resolvedPrefs.edit {
+            putString(KEY_DRIVE_STATUS, json.encodeToString(status))
+            if (scopeModeChanged) {
+                remove(KEY_LAST_DRIVE_BACKUP_WATERMARK)
+            }
+        }
     }
 
     override fun getScheduleConfig(): BackupScheduleConfig {

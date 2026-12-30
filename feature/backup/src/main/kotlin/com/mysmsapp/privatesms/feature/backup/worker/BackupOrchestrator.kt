@@ -1766,7 +1766,12 @@ private object ScheduledBackupSkipWatermarkHelper {
         computedWatermark: String,
     ): Boolean {
         val savedDriveWatermark = configRepository.getLastDriveBackupWatermark()?.takeIf { it.isNotBlank() }
-        return savedDriveWatermark == computedWatermark && driveStatus.lastErrorType == DriveOAuthErrorType.NONE
+        val scopeMatches =
+            driveStatus.grantedScopeMode == null || driveStatus.grantedScopeMode == driveStatus.scopeMode
+        return savedDriveWatermark == computedWatermark &&
+            driveStatus.lastErrorType == DriveOAuthErrorType.NONE &&
+            driveStatus.lastSyncedEpochMs != null &&
+            scopeMatches
     }
 
     @Suppress("LongParameterList")

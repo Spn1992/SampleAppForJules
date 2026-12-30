@@ -382,6 +382,7 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
         driveEnabled: Boolean,
         driveClient: DriveSyncClient,
         source: StreamingBackupDataSource,
+        keepLastN: Int = 1,
     ): BackupOrchestrator =
         BackupOrchestrator(
             configRepository =
@@ -391,6 +392,7 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
                     recoveryKey = recoveryKey,
                     driveEnabled = driveEnabled,
                     source = source,
+                    keepLastN = keepLastN,
                 ),
             safStorage = safStorage,
             driveSyncClient = driveClient,
@@ -437,6 +439,137 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
                 }
         }
 
+    @Test
+    fun listArchives_projectsMetadataInSingleRootChildQueryWithZeroPerFileQueries() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val older =
+            File(provider.rootDir, "sms-backup-20260101-010000.psmsbak").apply {
+                writeBytes(ByteArray(128) { 1 })
+                setLastModified(1_767_229_200_000L)
+            }
+        val tiedA =
+            File(provider.rootDir, "sms-backup-20260102-010000-a.psmsbak").apply {
+                writeBytes(ByteArray(256) { 2 })
+                setLastModified(1_767_315_600_000L)
+            }
+        val tiedB =
+            File(provider.rootDir, "sms-backup-20260102-010000-b.psmsbak").apply {
+                writeBytes(ByteArray(512) { 3 })
+                setLastModified(1_767_315_600_000L)
+            }
+        File(provider.rootDir, "ignore-me.txt").writeText("not an archive")
+        File(provider.rootDir, "nested.psmsbak").mkdirs()
+
+        provider.resetCounters()
+        val archives = gateway.listArchives(treeUriString)
+
+        assertEquals(listOf(tiedB.name, tiedA.name, older.name), archives.map { it.name })
+        assertEquals(listOf(512L, 256L, 128L), archives.map { it.sizeBytes })
+        assertEquals(
+            listOf(1_767_315_600_000L, 1_767_315_600_000L, 1_767_229_200_000L),
+            archives.map { it.lastModifiedEpochMs },
+        )
+        assertEquals(1, provider.rootChildQueryCount.get())
+        assertEquals(0, provider.documentQueryCount.get())
+        assertEquals(0, provider.blobsChildQueryCount.get())
+        assertEquals(AndroidDocumentFileTreeGateway.ARCHIVE_LIST_PROJECTION.toList(), provider.lastRootProjection)
+    }
+
+    @Test
+    fun deleteArchive_byUriUsesZeroQueriesAndOneDelete_andByNameUsesSingleRootQuery() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val first = File(provider.rootDir, "sms-backup-1.psmsbak").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val second = File(provider.rootDir, "sms-backup-2.psmsbak").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        val listedByName = gateway.listArchives(treeUriString).associateBy { it.name }
+
+        provider.resetCounters()
+        val deletedByUri = gateway.deleteArchive(treeUriString, listedByName.getValue(first.name).uriString)
+        assertTrue(deletedByUri)
+        assertFalse(first.exists())
+        assertEquals(0, provider.rootChildQueryCount.get())
+        assertEquals(0, provider.documentQueryCount.get())
+        assertEquals(1, provider.deleteDocumentCallCount.get())
+
+        provider.resetCounters()
+        val deletedByName = gateway.deleteArchive(treeUriString, second.name)
+        assertTrue(deletedByName)
+        assertFalse(second.exists())
+        assertEquals(1, provider.rootChildQueryCount.get())
+        assertEquals(0, provider.documentQueryCount.get())
+        assertEquals(1, provider.deleteDocumentCallCount.get())
+        assertEquals(AndroidDocumentFileTreeGateway.ARCHIVE_NAME_LOOKUP_PROJECTION.toList(), provider.lastRootProjection)
+
+        provider.resetCounters()
+        assertFalse(gateway.deleteArchive(treeUriString, "missing-archive.psmsbak"))
+        assertFalse(gateway.deleteArchive(treeUriString, listedByName.getValue(first.name).uriString))
+        assertEquals(1, provider.rootChildQueryCount.get())
+        assertEquals(1, provider.deleteDocumentCallCount.get())
+    }
+
+    @Test
+    fun deleteArchiveWithSafeBlobPruning_usesBlobIndexForLinearIpcAndZeroBlobQueriesWhenCredentialsMissing() =
+        runTest(timeout = 2.minutes) {
+            val logger = PrivacySafeLogger()
+            val safStorage = SafBackupStorage(AndroidDocumentFileTreeGateway(context), logger)
+            val passphrase = "single-delete-ipc-passphrase!".toCharArray()
+            val recoveryKey = RecoveryKey.generate()
+            val keptPayloads = (0..1).associateWith { idx -> "kept-blob-$idx".toByteArray() }
+            val allPayloads = keptPayloads + (2..6).associateWith { idx -> "orphan-blob-$idx".toByteArray() }
+
+            val keptArchive = writeRetainedArchive(safStorage, logger, passphrase, recoveryKey, keptPayloads, 0..1, 1_770_000_000_000L)
+            val deletedArchive = writeRetainedArchive(safStorage, logger, passphrase, recoveryKey, allPayloads, 0..6, 1_770_000_060_000L)
+            val thirdArchive = writeRetainedArchive(safStorage, logger, passphrase, recoveryKey, allPayloads, 0..6, 1_770_000_120_000L)
+            assertEquals(7, safStorage.listBlobs(treeUriString).size)
+
+            // 1. Delete with missing credentials -> skips pruning with zero blobs/ queries
+            provider.resetCounters()
+            val skippedResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, thirdArchive, null, null)
+            assertEquals(0, skippedResult.prunedBlobCount)
+            assertTrue(skippedResult.skippedBlobPruningReason != null)
+            assertEquals(0, provider.blobsChildQueryCount.get())
+            assertEquals(1, provider.deleteDocumentCallCount.get())
+
+            // 2. Delete archive with 5 unreferenced blobs -> 1 blobs/ query + 1 archive delete + 5 blob deletes
+            provider.resetCounters()
+            val prunedResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, deletedArchive, passphrase.copyOf(), recoveryKey)
+            assertEquals(5, prunedResult.prunedBlobCount)
+            assertEquals(null, prunedResult.skippedBlobPruningReason)
+            assertEquals(listOf(keptArchive.name), prunedResult.remainingArchives.map { it.name })
+            assertEquals(1, provider.blobsChildQueryCount.get())
+            assertEquals(6, provider.deleteDocumentCallCount.get())
+            assertEquals(2, safStorage.listBlobs(treeUriString).size)
+
+            // 3. Delete last remaining archive without credentials -> 1 blobs/ query + 1 archive delete + 2 blob deletes
+            provider.resetCounters()
+            val lastDeleteResult = safStorage.deleteArchiveWithSafeBlobPruning(treeUriString, keptArchive, null, null)
+            assertTrue(lastDeleteResult.remainingArchives.isEmpty())
+            assertEquals(2, lastDeleteResult.prunedBlobCount)
+            assertEquals(null, lastDeleteResult.skippedBlobPruningReason)
+            assertEquals(1, provider.blobsChildQueryCount.get())
+            assertEquals(3, provider.deleteDocumentCallCount.get())
+            assertTrue(safStorage.listBlobs(treeUriString).isEmpty())
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun writeRetainedArchive(
+        safStorage: SafBackupStorage,
+        logger: PrivacySafeLogger,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        payloads: Map<Int, ByteArray>,
+        indices: IntRange,
+        nowEpochMs: Long,
+    ) = createOrchestrator(
+        safStorage = safStorage,
+        logger = logger,
+        passphrase = passphrase,
+        recoveryKey = recoveryKey.printableCode,
+        driveEnabled = false,
+        driveClient = CountingDriveSyncClient(),
+        source = createStreamingSource(payloads, indices),
+        keepLastN = 5,
+    ).runBackupNow(nowEpochMs = nowEpochMs).safResult.writtenEntry
+
     companion object {
         const val TEST_AUTHORITY = "com.mysmsapp.privatesms.test.documents"
         const val ROOT_DOC_ID = "root"
@@ -455,6 +588,7 @@ private class BenchmarkBackupConfigRepo(
     private val recoveryKey: String,
     driveEnabled: Boolean,
     private val source: StreamingBackupDataSource,
+    keepLastN: Int = 1,
 ) : BackupConfigRepository {
     private var safConfig: SafFolderConfig? =
         SafFolderConfig(
@@ -469,7 +603,7 @@ private class BenchmarkBackupConfigRepo(
             scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
             grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
         )
-    private var scheduleConfig = BackupScheduleConfig(keepLastN = 1, wifiOnlyForDriveMirror = false)
+    private var scheduleConfig = BackupScheduleConfig(keepLastN = keepLastN, wifiOnlyForDriveMirror = false)
     private var accessToken: String? = "test-drive-token"
 
     override fun getSafFolderConfig(): SafFolderConfig? = safConfig
@@ -578,10 +712,16 @@ class CountingSafDocumentsProvider : ContentProvider() {
     val blobsChildQueryCount = AtomicInteger(0)
     val blobsChildRowsMaterialized = AtomicInteger(0)
     val blobsChildRowsScanned = AtomicInteger(0)
+    val rootChildQueryCount = AtomicInteger(0)
+    val documentQueryCount = AtomicInteger(0)
+    val deleteDocumentCallCount = AtomicInteger(0)
     val failNextOpenWithSecurityException = AtomicBoolean(false)
 
     @Volatile
     var lastBlobsProjection: List<String>? = null
+
+    @Volatile
+    var lastRootProjection: List<String>? = null
 
     @Volatile
     var onBlobsChildQuery: (() -> Unit)? = null
@@ -590,7 +730,11 @@ class CountingSafDocumentsProvider : ContentProvider() {
         blobsChildQueryCount.set(0)
         blobsChildRowsMaterialized.set(0)
         blobsChildRowsScanned.set(0)
+        rootChildQueryCount.set(0)
+        documentQueryCount.set(0)
+        deleteDocumentCallCount.set(0)
         lastBlobsProjection = null
+        lastRootProjection = null
         onBlobsChildQuery = null
     }
 
@@ -634,6 +778,7 @@ class CountingSafDocumentsProvider : ContentProvider() {
                 result.putParcelable(EXTRA_URI_KEY, DocumentsContract.buildDocumentUriUsingTree(treeUri, newDocId))
             }
             "android:deleteDocument" -> {
+                deleteDocumentCallCount.incrementAndGet()
                 @Suppress("DEPRECATION")
                 val targetUri =
                     extras?.getParcelable<Uri>(EXTRA_URI_KEY)
@@ -685,6 +830,7 @@ class CountingSafDocumentsProvider : ContentProvider() {
         documentId: String,
         projection: Array<out String>?,
     ): Cursor {
+        documentQueryCount.incrementAndGet()
         val file = resolveFile(documentId)
         val cols = projection ?: DEFAULT_DOC_PROJECTION
         val cursor = MatrixCursor(cols)
@@ -701,7 +847,12 @@ class CountingSafDocumentsProvider : ContentProvider() {
         val parent = resolveFile(parentDocumentId)
         val cols = projection ?: DEFAULT_DOC_PROJECTION
         val cursor = MatrixCursor(cols)
+        val isRootDir = parentDocumentId == SafBlobIndexDocumentsProviderRobolectricTest.ROOT_DOC_ID
         val isBlobsDir = parentDocumentId == BLOBS_DOC_ID
+        if (isRootDir) {
+            rootChildQueryCount.incrementAndGet()
+            lastRootProjection = projection?.toList()
+        }
         if (isBlobsDir) {
             blobsChildQueryCount.incrementAndGet()
             lastBlobsProjection = projection?.toList()
