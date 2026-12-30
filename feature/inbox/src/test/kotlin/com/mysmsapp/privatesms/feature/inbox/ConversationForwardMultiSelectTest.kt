@@ -31,6 +31,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +256,9 @@ class ConversationForwardMultiSelectTest {
             assertEquals(3, result.totalCount)
             assertEquals(2, result.sentCount)
             assertEquals(1, result.failedCount)
-            assertEquals(listOf("thread:2"), result.failedTargets.map { it.chat.threadKey })
+            coVerify(exactly = 1) { smsHandler.sendAndPersistSmsSuspend(listOf("+15550000001"), "Status update", 1, any()) }
+            coVerify(exactly = 1) { smsHandler.sendAndPersistSmsSuspend(listOf("+15550000002"), "Status update", 1, any()) }
+            coVerify(exactly = 1) { mmsCoordinator.sendMultimediaMessageSuspend(any(), any()) }
         }
 
     @Test

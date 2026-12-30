@@ -1517,14 +1517,13 @@ fun ConversationMoveRuleScreen(
                     else -> state.contactDisplayName?.takeIf { it.isNotBlank() } ?: state.headerDisplayTitle
                 }
             val quoteTarget =
-                SmsInlineQuoteSupport
-                    .buildQuotedReplyTarget(
-                        item = targetItem,
-                        senderLabel = senderLabel,
-                        hasAttachment = hasAttachment,
-                        attachmentFallbackLabel = quoteAttachmentFallbackLabel,
-                        emptyMessageFallbackLabel = quoteMessageFallbackLabel,
-                    ).copy(isOutbound = isOutbound)
+                SmsInlineQuoteSupport.buildQuotedReplyTarget(
+                    item = targetItem,
+                    senderLabel = senderLabel,
+                    hasAttachment = hasAttachment,
+                    attachmentFallbackLabel = quoteAttachmentFallbackLabel,
+                    emptyMessageFallbackLabel = quoteMessageFallbackLabel,
+                )
             val bridgeSetter = state.actionBridge?.onSetQuotedReply
             if (bridgeSetter != null) {
                 bridgeSetter(quoteTarget)
@@ -5399,8 +5398,6 @@ internal data class ConversationMessageEntry(
     val messageSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val incomingSimLabel: String? = null,
     val senderAttributionLabel: String? = null,
-    val dateSeparatorLabel: String?,
-    val isFirstMessage: Boolean,
     val topGapDp: Int,
     val isFirstInGroup: Boolean,
     val reactions: List<MessageReactionGroup> = emptyList(),
@@ -5809,8 +5806,6 @@ private fun buildConversationTimelineItems(
                     isDualSimThread = isDualSimThread,
                     rawSender = rawSender,
                     currentSenderKey = currentSenderKey,
-                    dateSeparatorLabel = dateSeparatorLabel,
-                    isFirstMessage = index == 0,
                     topGapDp = topGapDp,
                     isFirstInGroup = isFirstInGroup,
                     reactions = foldedReactions[messageId].orEmpty(),
@@ -5828,8 +5823,6 @@ private fun buildConversationMessageEntry(
     isDualSimThread: Boolean,
     rawSender: String?,
     currentSenderKey: String?,
-    dateSeparatorLabel: String?,
-    isFirstMessage: Boolean,
     topGapDp: Int,
     isFirstInGroup: Boolean,
     reactions: List<MessageReactionGroup>,
@@ -5869,8 +5862,6 @@ private fun buildConversationMessageEntry(
         messageSubId = messageSubId,
         incomingSimLabel = incomingSimLabel,
         senderAttributionLabel = senderAttributionLabel,
-        dateSeparatorLabel = dateSeparatorLabel,
-        isFirstMessage = isFirstMessage,
         topGapDp = topGapDp,
         isFirstInGroup = isFirstInGroup,
         reactions = reactions,

@@ -16,8 +16,6 @@ data class QuotedReplyTarget(
     val messageId: String,
     val senderLabel: String,
     val previewText: String,
-    val isOutbound: Boolean = false,
-    val hasAttachment: Boolean = false,
 )
 
 /**
@@ -62,8 +60,6 @@ object SmsInlineQuoteSupport {
             messageId = item.sms.messageId,
             senderLabel = senderLabel.ifBlank { item.sms.sender },
             previewText = previewText,
-            isOutbound = false,
-            hasAttachment = hasAttachment,
         )
     }
 

@@ -21,16 +21,10 @@ import kotlinx.coroutines.withContext
 
 const val MAX_MULTI_FORWARD_CHATS = 10
 
-data class ForwardChatTargetFailure(
-    val chat: ForwardRecentChatItem,
-    val reason: String = "",
-)
-
 data class ForwardFanOutResult(
     val totalCount: Int,
     val sentCount: Int,
     val failedCount: Int,
-    val failedTargets: List<ForwardChatTargetFailure> = emptyList(),
     val blockedByVaultCount: Int = 0,
     val abortedErrorMessage: String? = null,
 )
@@ -67,7 +61,6 @@ internal object ConversationForwardFanOutDispatcher {
                     totalCount = targets.size,
                     sentCount = 0,
                     failedCount = targets.size,
-                    failedTargets = targets.map { ForwardChatTargetFailure(it, "vault_locked") },
                     blockedByVaultCount = targets.size,
                 )
 
@@ -82,7 +75,6 @@ internal object ConversationForwardFanOutDispatcher {
                 totalCount = targets.size,
                 sentCount = 0,
                 failedCount = targets.size,
-                failedTargets = targets.map { ForwardChatTargetFailure(it, "attachment_unreadable") },
                 abortedErrorMessage = "Could not read forwarded attachment.",
             )
         }
@@ -117,13 +109,13 @@ internal object ConversationForwardFanOutDispatcher {
         ioDispatcher: CoroutineDispatcher,
     ): ForwardFanOutResult {
         var sentCount = 0
+        var failedCount = 0
         var blockedByVaultCount = 0
-        val failedTargets = mutableListOf<ForwardChatTargetFailure>()
 
         for (target in targets) {
             if (isTargetVaultBlocked(target, vaultSnapshot)) {
                 blockedByVaultCount += 1
-                failedTargets += ForwardChatTargetFailure(target, "vault_locked")
+                failedCount += 1
                 continue
             }
             val failureReason =
@@ -141,15 +133,14 @@ internal object ConversationForwardFanOutDispatcher {
             if (failureReason == null) {
                 sentCount += 1
             } else {
-                failedTargets += ForwardChatTargetFailure(target, failureReason)
+                failedCount += 1
             }
         }
 
         return ForwardFanOutResult(
             totalCount = targets.size,
             sentCount = sentCount,
-            failedCount = failedTargets.size,
-            failedTargets = failedTargets,
+            failedCount = failedCount,
             blockedByVaultCount = blockedByVaultCount,
         )
     }

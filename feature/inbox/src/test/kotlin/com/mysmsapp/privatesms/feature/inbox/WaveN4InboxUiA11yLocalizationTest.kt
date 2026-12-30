@@ -126,13 +126,11 @@ class WaveN4InboxUiA11yLocalizationTest {
                             MessageReactionGroup(
                                 emoji = "👍",
                                 count = 2,
-                                reactors = emptyList(),
                                 includesSelf = true,
                             ),
                             MessageReactionGroup(
                                 emoji = "❤️",
                                 count = 1,
-                                reactors = emptyList(),
                                 includesSelf = false,
                             ),
                         ),

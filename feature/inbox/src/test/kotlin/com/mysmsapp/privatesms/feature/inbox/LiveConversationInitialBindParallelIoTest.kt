@@ -221,8 +221,8 @@ class LiveConversationInitialBindParallelIoTest {
             assertFalse(stateLoadFirst.isSpamThread)
             assertNotNull(stateRestorerFirst.activeUnansweredNudge)
             assertEquals(
-                stateRestorerFirst.activeUnansweredNudge?.copy(ageMillis = 0L),
-                stateLoadFirst.activeUnansweredNudge?.copy(ageMillis = 0L),
+                stateRestorerFirst.activeUnansweredNudge,
+                stateLoadFirst.activeUnansweredNudge,
             )
         }
 

@@ -141,8 +141,6 @@ class ConversationTimelineContentTypeTest {
                     null
                 },
             mmsMeta = if (mms) MmsMessageMeta(mmsId = 42L) else null,
-            dateSeparatorLabel = null,
-            isFirstMessage = false,
             topGapDp = 4,
             isFirstInGroup = true,
         )

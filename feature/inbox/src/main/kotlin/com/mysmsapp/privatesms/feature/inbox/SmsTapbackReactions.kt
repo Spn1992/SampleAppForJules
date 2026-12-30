@@ -60,9 +60,7 @@ sealed interface TapbackTarget {
         val isTruncated: Boolean,
     ) : TapbackTarget
 
-    data class AttachmentFallback(
-        val phrase: String,
-    ) : TapbackTarget
+    data object AttachmentFallback : TapbackTarget
 }
 
 data class ParsedSmsTapback(
@@ -85,7 +83,6 @@ data class SmsReactionRecord(
 data class MessageReactionGroup(
     val emoji: String,
     val count: Int,
-    val reactors: List<SmsReactionRecord>,
     val includesSelf: Boolean,
 )
 
@@ -238,7 +235,7 @@ object SmsTapbackParser {
 
         val lowerNoPunct = remainder.trimEnd('.', '!').lowercase()
         if (lowerNoPunct in ATTACHMENT_PHRASES) {
-            return TapbackTarget.AttachmentFallback(lowerNoPunct)
+            return TapbackTarget.AttachmentFallback
         }
 
         val firstChar = remainder.first()
@@ -421,7 +418,6 @@ private object TapbackTimelineFolder {
                         MessageReactionGroup(
                             emoji = emoji,
                             count = reactors.size,
-                            reactors = reactors,
                             includesSelf = reactors.any { it.isFromSelf },
                         )
                     }
@@ -489,7 +485,7 @@ private object TapbackTimelineFolder {
     ): EvaluatedSmsMessage? {
         if (visibleMessages.isEmpty()) return null
         return when (target) {
-            is TapbackTarget.AttachmentFallback -> latestAttachmentMessage
+            TapbackTarget.AttachmentFallback -> latestAttachmentMessage
             is TapbackTarget.QuotedText -> {
                 val normalizedTarget = normalizeQuoteForMatching(target.text)
                 if (normalizedTarget.isEmpty()) {
