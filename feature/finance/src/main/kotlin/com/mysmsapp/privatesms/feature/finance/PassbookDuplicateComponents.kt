@@ -64,7 +64,6 @@ internal fun PassbookDuplicateReviewBanner(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(PassbookBulkSelectionTestTags.DUPLICATE_BANNER),
     ) {
         Row(
@@ -82,7 +81,12 @@ internal fun PassbookDuplicateReviewBanner(
                 modifier = Modifier.size(20.dp),
             )
             Column(
-                modifier = Modifier.weight(1f),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
