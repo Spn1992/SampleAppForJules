@@ -302,26 +302,27 @@ class ConversationReplySemanticsTest {
         composeRule.onAllNodesWithText("AK").assertCountEquals(0)
         composeRule.onAllNodesWithText("PN").assertCountEquals(0)
 
-        val rowChildren = composeRule.onNodeWithTag("group_participant_row_0").fetchSemanticsNode().children
-        val hiddenAvatar =
-            rowChildren.firstOrNull { child ->
-                SemanticsProperties.HideFromAccessibility in child.config
-            }
+        val rowNode =
+            composeRule
+                .onNodeWithTag("group_participant_row_0")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+                .fetchSemanticsNode()
+        assertEquals(
+            listOf("Aarav Kulkarni", "+919876543210"),
+            rowNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text },
+        )
+        assertTrue("Expected menu onClick action", SemanticsActions.OnClick in rowNode.config)
+
+        val unmergedChildren =
+            composeRule.onNodeWithTag("group_participant_row_0", useUnmergedTree = true).fetchSemanticsNode().children
+        val hiddenAvatar = unmergedChildren.firstOrNull { SemanticsProperties.HideFromAccessibility in it.config }
         assertTrue("Expected hidden decorative initials node in group_participant_row_0", hiddenAvatar != null)
         assertNull(hiddenAvatar?.config?.getOrNull(SemanticsProperties.Text))
-
-        val mergedLabelsNode =
-            rowChildren.firstOrNull { child ->
-                child.config.getOrNull(SemanticsProperties.Text)?.map { it.text } ==
-                    listOf("Aarav Kulkarni", "+919876543210")
-            }
         assertTrue(
-            "Expected primary and secondary labels merged into one semantic node",
-            mergedLabelsNode != null,
-        )
-        assertTrue(
-            "Merged participant labels must not merge the trailing message button",
-            SemanticsActions.OnClick !in mergedLabelsNode!!.config,
+            "Trailing message button must be a semantic sibling",
+            unmergedChildren.none { it.config.getOrNull(SemanticsProperties.TestTag) == "group_participant_message_0" },
         )
 
         composeRule
