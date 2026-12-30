@@ -421,6 +421,7 @@ internal fun FinancePassbookSection(
                     }
                 },
                 onSelectTransaction = passbookViewModel::selectTransaction,
+                onLoadAccountHistoryTransactions = passbookViewModel::loadAccountBalanceHistoryTransactions,
                 onApplyOverride = passbookViewModel::applyTransactionOverride,
                 onApplyOverrideWithAmount = passbookViewModel::applyTransactionOverride,
                 onOpenSourceSms = onOpenSourceSms,

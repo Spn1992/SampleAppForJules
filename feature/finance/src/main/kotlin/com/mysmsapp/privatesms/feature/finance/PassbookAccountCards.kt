@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
@@ -29,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +81,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -103,6 +107,8 @@ object PassbookAccountCardsTestTags {
     fun cardBillSummary(accountId: String): String = "card_bill_summary_$accountId"
 
     fun cardViewBillButton(accountId: String): String = "card_view_bill_$accountId"
+
+    fun accountBalanceHistoryButton(accountId: String): String = "passbook_account_history_$accountId"
 
     fun cardUtilization(accountId: String): String = "card_utilization_$accountId"
 
@@ -191,6 +197,7 @@ internal fun AccountAndCardGrid(
     cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     referenceTimeMillis: Long = System.currentTimeMillis(),
     onOpenBillReminder: (String) -> Unit = {},
+    onOpenAccountHistory: ((FinancialAccountRef) -> Unit)? = null,
 ) {
     if (accounts.isEmpty() && hiddenAccounts.isEmpty()) return
 
@@ -229,37 +236,20 @@ internal fun AccountAndCardGrid(
                     passbookAccountCarouselItems(
                         carouselAccounts = carouselAccounts,
                     ) { _, account ->
-                        val isSelected = account.accountId == selectedAccountId
-                        when (account.accountKind) {
-                            AccountKind.BANK_ACCOUNT ->
-                                BankAccountCarouselCard(
-                                    account = account,
-                                    displayLabel = resolveAccountDisplayName(account, accountNicknames),
-                                    isSelected = isSelected,
-                                    hideBalances = hideBalances,
-                                    legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
-                                    viewportWidth = carouselViewportWidth,
-                                    onClick = { onToggleAccountFilter(account.accountId) },
-                                )
-
-                            AccountKind.CREDIT_CARD,
-                            AccountKind.RUPAY_CREDIT_CARD,
-                            ->
-                                CreditCardCarouselCard(
-                                    account = account,
-                                    displayLabel = resolveAccountDisplayName(account, accountNicknames),
-                                    isSelected = isSelected,
-                                    hideBalances = hideBalances,
-                                    legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
-                                    billDue = cardBillDueByAccountId[account.accountId],
-                                    referenceTimeMillis = referenceTimeMillis,
-                                    viewportWidth = carouselViewportWidth,
-                                    onOpenBillReminder = onOpenBillReminder,
-                                    onClick = { onToggleAccountFilter(account.accountId) },
-                                )
-
-                            AccountKind.WALLET -> Unit
-                        }
+                        AccountCarouselCardItem(
+                            account = account,
+                            selectedAccountId = selectedAccountId,
+                            hideBalances = hideBalances,
+                            accountNicknames = accountNicknames,
+                            firstBankId = firstBankId,
+                            firstRuPayId = firstRuPayId,
+                            cardBillDueByAccountId = cardBillDueByAccountId,
+                            referenceTimeMillis = referenceTimeMillis,
+                            carouselViewportWidth = carouselViewportWidth,
+                            onToggleAccountFilter = onToggleAccountFilter,
+                            onOpenBillReminder = onOpenBillReminder,
+                            onOpenAccountHistory = onOpenAccountHistory,
+                        )
                     }
                 }
             }
@@ -290,6 +280,57 @@ internal fun AccountAndCardGrid(
                 }
             }
         }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun AccountCarouselCardItem(
+    account: FinancialAccountRef,
+    selectedAccountId: String?,
+    hideBalances: Boolean,
+    accountNicknames: Map<String, String>,
+    firstBankId: String?,
+    firstRuPayId: String?,
+    cardBillDueByAccountId: Map<String, CardBillDueSummary>,
+    referenceTimeMillis: Long,
+    carouselViewportWidth: Dp,
+    onToggleAccountFilter: (String) -> Unit,
+    onOpenBillReminder: (String) -> Unit,
+    onOpenAccountHistory: ((FinancialAccountRef) -> Unit)?,
+) {
+    val isSelected = account.accountId == selectedAccountId
+    when (account.accountKind) {
+        AccountKind.BANK_ACCOUNT ->
+            BankAccountCarouselCard(
+                account = account,
+                displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                isSelected = isSelected,
+                hideBalances = hideBalances,
+                legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
+                viewportWidth = carouselViewportWidth,
+                onOpenAccountHistory = onOpenAccountHistory?.let { openHistory -> { openHistory(account) } },
+                onClick = { onToggleAccountFilter(account.accountId) },
+            )
+
+        AccountKind.CREDIT_CARD,
+        AccountKind.RUPAY_CREDIT_CARD,
+        ->
+            CreditCardCarouselCard(
+                account = account,
+                displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                isSelected = isSelected,
+                hideBalances = hideBalances,
+                legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
+                billDue = cardBillDueByAccountId[account.accountId],
+                referenceTimeMillis = referenceTimeMillis,
+                viewportWidth = carouselViewportWidth,
+                onOpenBillReminder = onOpenBillReminder,
+                onOpenAccountHistory = onOpenAccountHistory?.let { openHistory -> { openHistory(account) } },
+                onClick = { onToggleAccountFilter(account.accountId) },
+            )
+
+        AccountKind.WALLET -> Unit
     }
 }
 
@@ -490,6 +531,7 @@ private fun BankAccountCarouselCard(
     hideBalances: Boolean,
     legacyTestTag: String?,
     viewportWidth: Dp,
+    onOpenAccountHistory: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
@@ -534,44 +576,62 @@ private fun BankAccountCarouselCard(
         surfaceModifier =
             Modifier
                 .widthIn(min = CREDIT_CARD_MIN_WIDTH, max = cardMaxWidth)
-                .heightIn(min = 128.dp)
-                .testTag("account_card_${account.accountId}")
-                .clickable(onClick = onClick)
-                .passbookMaskedContainerSemantics(
-                    contentDescription = cardDescription,
-                    role = Role.Button,
-                    selected = isSelected,
-                ),
+                .heightIn(min = 128.dp),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            AccountCardNicknameHeader(
-                displayLabel = displayLabel,
-                originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
-                verticalSpacing = 2.dp,
-                availableWidth = viewportWidth,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = stringResource(R.string.passbook_account_avl_bal),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("account_card_${account.accountId}")
+                        .clickable(onClick = onClick)
+                        .passbookMaskedContainerSemantics(
+                            contentDescription = cardDescription,
+                            role = Role.Button,
+                            selected = isSelected,
+                        ),
+            ) {
+                AccountCardNicknameHeader(
+                    displayLabel = displayLabel,
+                    originalDisplayLabel = originalDisplayLabel.takeIf { hasCustomNickname },
+                    verticalSpacing = 2.dp,
+                    availableWidth = viewportWidth,
                 )
-                Text(
-                    text = balanceText,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = textMaxLines,
-                    overflow = textOverflow,
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.passbook_account_avl_bal),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = balanceText,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
+                    )
+                    Text(
+                        text = dateDisclosure,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = textMaxLines,
+                        overflow = textOverflow,
+                    )
+                }
+            }
+            if (onOpenAccountHistory != null) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 1.dp,
                 )
-                Text(
-                    text = dateDisclosure,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = textMaxLines,
-                    overflow = textOverflow,
+                AccountBalanceHistoryActionButton(
+                    accountId = account.accountId,
+                    displayLabel = displayLabel,
+                    onClick = onOpenAccountHistory,
                 )
             }
         }
@@ -609,6 +669,7 @@ private fun CreditCardCarouselCard(
     referenceTimeMillis: Long = System.currentTimeMillis(),
     viewportWidth: Dp,
     onOpenBillReminder: (String) -> Unit = {},
+    onOpenAccountHistory: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
@@ -875,7 +936,51 @@ private fun CreditCardCarouselCard(
                     onOpenBillReminder = onOpenBillReminder,
                 )
             }
+            if (onOpenAccountHistory != null) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 1.dp,
+                )
+                AccountBalanceHistoryActionButton(
+                    accountId = account.accountId,
+                    displayLabel = displayLabel,
+                    onClick = onOpenAccountHistory,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun AccountBalanceHistoryActionButton(
+    accountId: String,
+    displayLabel: String,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(R.string.passbook_account_history_action)
+    val contextCd = stringResource(R.string.passbook_account_history_action_cd, displayLabel)
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .accessibleLabelWithContext(
+                    visibleLabel = label,
+                    supplementalContext = contextCd,
+                ).testTag(PassbookAccountCardsTestTags.accountBalanceHistoryButton(accountId)),
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Outlined.ShowChart,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
