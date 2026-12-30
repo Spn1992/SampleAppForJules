@@ -1063,7 +1063,7 @@ fun SettingsScreen(
     onDismissAwayModeMultiNumberContactDialog: () -> Unit = {},
     onAwayModePickedExclusionEventConsumed: (Long) -> Unit = {},
     onLoadSmsParserTesterData: (() -> Unit)? = null,
-    onDiagnoseSmsOffline: ((String, String) -> com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic)? = null,
+    onDiagnoseSmsOffline: (suspend (String, String) -> com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic)? = null,
     onSaveCustomSmsRuleFromTester: (
         (
             com.mysmsapp.privatesms.core.model.CustomSmsParserRule,

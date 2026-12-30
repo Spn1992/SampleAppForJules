@@ -25,6 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -51,6 +53,8 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmsExtractionDiagnostic
 import com.mysmsapp.privatesms.core.model.SmsExtractionRejectionReason
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 object SettingsSmsParserTesterTestTags {
@@ -76,7 +80,7 @@ internal fun SettingsSmsParserTesterSheet(
     isFinanceLocked: Boolean,
     recentLocalSms: List<PassbookSmsRecord>,
     onLoadRecentLocalSms: () -> Unit,
-    onDiagnoseSms: (sender: String, body: String) -> SmsExtractionDiagnostic,
+    onDiagnoseSms: suspend (sender: String, body: String) -> SmsExtractionDiagnostic,
     onSaveCustomRule: (rule: CustomSmsParserRule, onResult: (CustomSmsParserRuleSaveResult) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -91,9 +95,32 @@ internal fun SettingsSmsParserTesterSheet(
     var selectedAmountIndex by remember { mutableStateOf<Int?>(null) }
     var ruleError by remember { mutableStateOf<CustomSmsParserRuleValidationError?>(null) }
     var ruleSaved by remember { mutableStateOf(false) }
+    var diagnosisJob by remember { mutableStateOf<Job?>(null) }
+    var diagnosisRequestId by remember { mutableStateOf(0L) }
+    val coroutineScope = rememberCoroutineScope()
+    val currentOnDiagnoseSms by rememberUpdatedState(onDiagnoseSms)
+
+    fun runDiagnosis(
+        targetSender: String,
+        targetBody: String,
+    ) {
+        diagnosisJob?.cancel()
+        val requestId = diagnosisRequestId + 1L
+        diagnosisRequestId = requestId
+        diagnosisJob =
+            coroutineScope.launch {
+                val result = currentOnDiagnoseSms(targetSender, targetBody)
+                if (diagnosisRequestId == requestId) {
+                    diagnostic = result
+                }
+            }
+    }
 
     LaunchedEffect(isFinanceLocked) {
         if (isFinanceLocked) {
+            diagnosisJob?.cancel()
+            diagnosisJob = null
+            diagnosisRequestId += 1L
             sender = ""
             body = ""
             diagnostic = null
@@ -171,7 +198,7 @@ internal fun SettingsSmsParserTesterSheet(
                                             showInlineRuleForm = false
                                             ruleSaved = false
                                             ruleError = null
-                                            diagnostic = onDiagnoseSms(sms.senderAddress, sms.body)
+                                            runDiagnosis(sms.senderAddress, sms.body)
                                         },
                                         label = {
                                             Text(
@@ -226,7 +253,7 @@ internal fun SettingsSmsParserTesterSheet(
                                 showInlineRuleForm = false
                                 ruleSaved = false
                                 ruleError = null
-                                diagnostic = onDiagnoseSms(sender, body)
+                                runDiagnosis(sender, body)
                             },
                             modifier =
                                 Modifier
@@ -393,7 +420,7 @@ internal fun SettingsSmsParserTesterSheet(
                                                             ruleError = null
                                                             showInlineRuleForm = false
                                                             ruleSaved = true
-                                                            diagnostic = onDiagnoseSms(sender, body)
+                                                            runDiagnosis(sender, body)
                                                         }
                                                         is CustomSmsParserRuleSaveResult.Invalid -> {
                                                             ruleError = saveResult.error
