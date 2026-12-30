@@ -42,18 +42,21 @@ data class ArchiveMediaBlob(
     val mediaKey: String,
     val contentType: String,
     val previewBytes: ByteArray,
+    val isProtectedOnly: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is ArchiveMediaBlob) return false
         return mediaKey == other.mediaKey &&
             contentType == other.contentType &&
+            isProtectedOnly == other.isProtectedOnly &&
             previewBytes.contentEquals(other.previewBytes)
     }
 
     override fun hashCode(): Int {
         var result = mediaKey.hashCode()
         result = 31 * result + contentType.hashCode()
+        result = 31 * result + isProtectedOnly.hashCode()
         result = 31 * result + previewBytes.contentHashCode()
         return result
     }
