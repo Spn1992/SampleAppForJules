@@ -553,6 +553,11 @@
     <string name="backup_plaintext_export_starting">Exporting %1$s (OTPs redacted)…</string>
     <string name="backup_plaintext_export_cancelled">Unencrypted export cancelled.</string>
     <string name="backup_plaintext_export_no_matches">No messages match the selected date range. Nothing was exported.</string>
+    <string name="backup_plaintext_export_no_matches_conversations">No messages match the selected conversations. Nothing was exported.</string>
+    <string name="backup_plaintext_export_no_matches_conversations_and_date">No messages match the selected conversations and date range. Nothing was exported.</string>
+    <string name="backup_export_plaintext_zero_match_conversations">No messages match the selected conversations. Choose different conversations to export.</string>
+    <string name="backup_export_plaintext_zero_match_conversations_and_date">No messages match the selected conversations and date range. Adjust your filters to export.</string>
+    <string name="backup_export_plaintext_conversation_picker_subtitle">Choose specific conversations to export, or select All conversations to export everything in range.</string>
     <string name="backup_plaintext_export_error">Unencrypted export could not be completed. Please try again.</string>
     <string name="backup_plaintext_format_txt">Plain Text (.txt)</string>
     <string name="backup_plaintext_format_csv">CSV Spreadsheet (.csv)</string>

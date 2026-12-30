@@ -541,7 +541,7 @@ class BackupPreEstimateAndScopeFiltersTest {
                             )
                         }
 
-                        override suspend fun listConversations(): List<BackupConversationSummary> =
+                        override suspend fun listConversations(includeVaultAndTrash: Boolean): List<BackupConversationSummary> =
                             listOf(
                                 BackupConversationSummary(10L, "Alice", "+14155550101", 12, 1_760_000_000_000L),
                                 BackupConversationSummary(20L, "Bob", "+14155550202", 4, 1_750_000_000_000L),

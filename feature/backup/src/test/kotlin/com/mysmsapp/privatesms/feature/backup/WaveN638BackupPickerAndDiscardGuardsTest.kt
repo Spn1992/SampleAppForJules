@@ -310,7 +310,7 @@ class WaveN638BackupPickerAndDiscardGuardsTest {
                 nowEpochMs: Long,
             ): BackupPreEstimate = BackupPreEstimate(smsCount = 1, mmsCount = 0)
 
-            override suspend fun listConversations(): List<BackupConversationSummary> {
+            override suspend fun listConversations(includeVaultAndTrash: Boolean): List<BackupConversationSummary> {
                 if (shouldFailProvider()) {
                     throw IllegalStateException("SECRET_RAW_DB_ERROR")
                 }

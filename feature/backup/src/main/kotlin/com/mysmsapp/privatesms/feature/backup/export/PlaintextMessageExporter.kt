@@ -377,9 +377,10 @@ class PlaintextMessageExporter(
         startEpochMs: Long? = null,
         endEpochMs: Long? = null,
         isRealVaultExportAuthorized: () -> Boolean = { true },
+        includedThreadIds: Set<Long> = emptySet(),
     ): Int {
         val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
-        if (threadId == null && threadKey == null) {
+        if (threadId == null && threadKey == null && includedThreadIds.isEmpty()) {
             val lightweightCount =
                 dataSource.countPlaintextExportMessages(
                     includeMms = format == PlaintextExportFormat.XML,
@@ -397,6 +398,7 @@ class PlaintextMessageExporter(
                 threadKey = threadKey,
                 normalizer = addressNormalizer,
                 dateRangeFilter = dateRangeFilter,
+                includedThreadIds = includedThreadIds,
             )
         val canStreamVaultAndTrash: () -> Boolean = {
             includeVaultAndTrash && isRealVaultExportAuthorized()
@@ -424,6 +426,7 @@ class PlaintextMessageExporter(
         isRealVaultExportAuthorized: () -> Boolean = { true },
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
         includeMmsMedia: Boolean = true,
+        includedThreadIds: Set<Long> = emptySet(),
     ): PlaintextExportResult {
         val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
         val filter =
@@ -432,6 +435,7 @@ class PlaintextMessageExporter(
                 threadKey = threadKey,
                 normalizer = addressNormalizer,
                 dateRangeFilter = dateRangeFilter,
+                includedThreadIds = includedThreadIds,
             )
         var vaultExportAuthorized = false
         val canStreamVaultAndTrash: () -> Boolean = {
@@ -1079,64 +1083,91 @@ class PlaintextMessageExporter(
     }
 }
 
+private data class ConversationThreadTargets(
+    val targetThreadId: Long?,
+    val targetNormalizedSender: String?,
+    val includedThreadIds: Set<Long>,
+    val invalidThreadKey: Boolean,
+)
+
 private class ConversationExportFilter private constructor(
-    private val targetThreadId: Long?,
-    private val targetNormalizedSender: String?,
-    private val invalidThreadKey: Boolean,
+    private val targets: ConversationThreadTargets,
     private val normalizer: SenderAddressNormalizer,
     private val dateRangeFilter: ExportDateRangeFilter?,
 ) {
     private fun matchesTimestamp(timestampEpochMs: Long): Boolean = dateRangeFilter == null || dateRangeFilter.matches(timestampEpochMs)
 
+    private fun matchesIncludedThreadId(threadId: Long?): Boolean =
+        targets.includedThreadIds.isEmpty() || (threadId != null && threadId in targets.includedThreadIds)
+
+    private fun matchesIncludedVaultThreadIds(
+        threadId: Long,
+        originalThreadId: Long,
+    ): Boolean {
+        if (targets.includedThreadIds.isEmpty()) return true
+        val matchesCurrent = threadId > 0L && threadId in targets.includedThreadIds
+        val matchesOriginal = originalThreadId > 0L && originalThreadId in targets.includedThreadIds
+        return matchesCurrent || matchesOriginal
+    }
+
     fun matchesSms(
         sms: SmsMessageRecord,
         dataSource: StreamingBackupDataSource,
     ): Boolean {
-        if (invalidThreadKey || !matchesTimestamp(sms.timestampEpochMs)) return false
+        if (targets.invalidThreadKey || !matchesTimestamp(sms.timestampEpochMs)) return false
         val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
+        if (!matchesIncludedThreadId(resolvedThreadId)) return false
+        val targetThreadId = targets.targetThreadId
         if (targetThreadId != null) {
             if (resolvedThreadId != null) {
                 return resolvedThreadId == targetThreadId
             }
-            if (targetNormalizedSender == null) {
+            if (targets.targetNormalizedSender == null) {
                 return false
             }
         }
-        if (targetNormalizedSender != null) {
-            return normalizer.normalize(sms.address) == targetNormalizedSender
+        val targetSender = targets.targetNormalizedSender
+        if (targetSender != null) {
+            return normalizer.normalize(sms.address) == targetSender
         }
         return true
     }
 
     fun matchesVaultTrashSms(hidden: VaultTrashSmsRecord): Boolean {
-        if (invalidThreadKey || !matchesTimestamp(hidden.timestampMillis)) return false
+        if (targets.invalidThreadKey || !matchesTimestamp(hidden.timestampMillis)) return false
+        if (!matchesIncludedVaultThreadIds(hidden.threadId, hidden.originalThreadId)) return false
+        val targetThreadId = targets.targetThreadId
         if (targetThreadId != null) {
             val hasThreadId = hidden.threadId > 0L || hidden.originalThreadId > 0L
             if (hasThreadId) {
                 return hidden.threadId == targetThreadId || hidden.originalThreadId == targetThreadId
             }
-            if (targetNormalizedSender == null) {
+            if (targets.targetNormalizedSender == null) {
                 return false
             }
         }
-        if (targetNormalizedSender != null) {
-            return normalizer.normalize(hidden.address) == targetNormalizedSender
+        val targetSender = targets.targetNormalizedSender
+        if (targetSender != null) {
+            return normalizer.normalize(hidden.address) == targetSender
         }
         return true
     }
 
     fun matchesMms(mms: MmsMessageBackupSource): Boolean {
-        if (invalidThreadKey || !matchesTimestamp(mms.timestampEpochMs)) return false
+        if (targets.invalidThreadKey || !matchesTimestamp(mms.timestampEpochMs)) return false
+        if (!matchesIncludedThreadId(mms.threadId)) return false
+        val targetThreadId = targets.targetThreadId
         if (targetThreadId != null) {
             if (mms.threadId != null) {
                 return mms.threadId == targetThreadId
             }
-            if (targetNormalizedSender == null) {
+            if (targets.targetNormalizedSender == null) {
                 return false
             }
         }
-        if (targetNormalizedSender != null) {
-            return mms.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+        val targetSender = targets.targetNormalizedSender
+        if (targetSender != null) {
+            return mms.addresses.any { normalizer.normalize(it.address) == targetSender }
         }
         return true
     }
@@ -1144,19 +1175,22 @@ private class ConversationExportFilter private constructor(
     fun matchesVaultTrashMms(hidden: VaultTrashMmsBackupSource): Boolean {
         val timestampEpochMs =
             hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * FILTER_MILLIS_PER_SECOND)
-        if (invalidThreadKey || !matchesTimestamp(timestampEpochMs)) return false
+        if (targets.invalidThreadKey || !matchesTimestamp(timestampEpochMs)) return false
+        if (!matchesIncludedVaultThreadIds(hidden.threadId, hidden.pdu.originalThreadId)) return false
+        val targetThreadId = targets.targetThreadId
         if (targetThreadId != null) {
             val hasThreadId = hidden.threadId > 0L || hidden.pdu.originalThreadId > 0L
             if (hasThreadId) {
                 return hidden.threadId == targetThreadId || hidden.pdu.originalThreadId == targetThreadId
             }
-            if (targetNormalizedSender == null) {
+            if (targets.targetNormalizedSender == null) {
                 return false
             }
         }
-        if (targetNormalizedSender != null) {
-            val matchesPrimary = normalizer.normalize(hidden.address) == targetNormalizedSender
-            val matchesAddr = hidden.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+        val targetSender = targets.targetNormalizedSender
+        if (targetSender != null) {
+            val matchesPrimary = normalizer.normalize(hidden.address) == targetSender
+            val matchesAddr = hidden.addresses.any { normalizer.normalize(it.address) == targetSender }
             return matchesPrimary || matchesAddr
         }
         return true
@@ -1172,10 +1206,14 @@ private class ConversationExportFilter private constructor(
             threadKey: String?,
             normalizer: SenderAddressNormalizer,
             dateRangeFilter: ExportDateRangeFilter? = null,
+            includedThreadIds: Set<Long> = emptySet(),
         ): ConversationExportFilter? {
             val trimmedKey = threadKey?.trim()?.takeIf { it.isNotEmpty() }
             val effectiveDateRange = dateRangeFilter?.takeUnless { it.isUnfiltered }
-            if (threadId == null && trimmedKey == null && effectiveDateRange == null) return null
+            val hasThreadFilter = threadId != null || trimmedKey != null || includedThreadIds.isNotEmpty()
+            if (!hasThreadFilter && effectiveDateRange == null) {
+                return null
+            }
 
             var resolvedThreadId = threadId
             var resolvedSender: String? = null
@@ -1203,9 +1241,13 @@ private class ConversationExportFilter private constructor(
             }
 
             return ConversationExportFilter(
-                targetThreadId = resolvedThreadId,
-                targetNormalizedSender = resolvedSender,
-                invalidThreadKey = invalid,
+                targets =
+                    ConversationThreadTargets(
+                        targetThreadId = resolvedThreadId,
+                        targetNormalizedSender = resolvedSender,
+                        includedThreadIds = includedThreadIds,
+                        invalidThreadKey = invalid,
+                    ),
                 normalizer = normalizer,
                 dateRangeFilter = effectiveDateRange,
             )

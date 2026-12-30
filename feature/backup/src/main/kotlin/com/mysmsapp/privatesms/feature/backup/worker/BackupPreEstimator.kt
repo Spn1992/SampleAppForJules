@@ -60,7 +60,7 @@ interface BackupPreEstimator {
         nowEpochMs: Long,
     ): BackupPreEstimate
 
-    suspend fun listConversations(): List<BackupConversationSummary> = emptyList()
+    suspend fun listConversations(includeVaultAndTrash: Boolean = true): List<BackupConversationSummary> = emptyList()
 }
 
 /**
@@ -105,10 +105,10 @@ class DeviceBackupPreEstimator(
             )
         }
 
-    override suspend fun listConversations(): List<BackupConversationSummary> =
+    override suspend fun listConversations(includeVaultAndTrash: Boolean): List<BackupConversationSummary> =
         withContext(dispatcherProvider.io) {
             val canReadSms = !requireReadSmsPermissionCheck || hasReadSmsPermission()
-            val includeVaultMetadata = canIncludeVaultMetadata()
+            val includeVaultMetadata = includeVaultAndTrash && canIncludeVaultMetadata()
             val byThread =
                 coroutineScope {
                     val smsDeferred =
@@ -132,19 +132,23 @@ class DeviceBackupPreEstimator(
                             null
                         }
                     val vaultTrashDeferred =
-                        async(dispatcherProvider.io) {
-                            LinkedHashMap<Long, MutableConversationSummary>().also { map ->
-                                collectVaultTrashConversations(
-                                    database = databaseProvider.get(),
-                                    includeVaultMetadata = includeVaultMetadata,
-                                    byThread = map,
-                                )
+                        if (includeVaultAndTrash) {
+                            async(dispatcherProvider.io) {
+                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                                    collectVaultTrashConversations(
+                                        database = databaseProvider.get(),
+                                        includeVaultMetadata = includeVaultMetadata,
+                                        byThread = map,
+                                    )
+                                }
                             }
+                        } else {
+                            null
                         }
                     mergeConversationMaps(
                         smsDeferred?.await(),
                         mmsDeferred?.await(),
-                        vaultTrashDeferred.await(),
+                        vaultTrashDeferred?.await(),
                     )
                 }
             byThread.values

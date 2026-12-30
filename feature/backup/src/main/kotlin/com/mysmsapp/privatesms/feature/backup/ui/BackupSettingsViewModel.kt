@@ -45,6 +45,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafDeleteArchiveResult
 import com.mysmsapp.privatesms.feature.backup.saf.SafStorageErrorMessages
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimator
@@ -175,6 +176,10 @@ class BackupSettingsViewModel
         private var activePlaintextPreviewCountJob: Job? = null
         private var activePlaintextPrecheckJob: Job? = null
         private var lastValidatedPlaintextPreviewCount: PlaintextPreviewCountCache? = null
+        private var plaintextConversationPickerJob: Job? = null
+        private var lastPlaintextPickerIncludedVault: Boolean = false
+        private var plaintextSelectionMayContainVaultThreads: Boolean = false
+        private var lastPlaintextPreviewCriteria: PlaintextPreviewCriteria? = null
         private var preBackupEstimateJob: Job? = null
         private var conversationPickerJob: Job? = null
         private var restoreArchiveMetadataJob: Job? = null
@@ -847,6 +852,42 @@ class BackupSettingsViewModel
                     state.copy(pendingRestorePreview = current.copy(selection = sanitizedSelection))
                 }
             }
+            refreshPlaintextConversationsForVaultAccessChange()
+        }
+
+        private fun refreshPlaintextConversationsForVaultAccessChange() {
+            val state = _uiState.value
+            val canUseVault = authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            if (state.showPlaintextConversationPickerSheet) {
+                val effectiveIncludeVault = lastPlaintextPickerIncludedVault && canUseVault
+                lastPlaintextPickerIncludedVault = effectiveIncludeVault
+                loadPlaintextAvailableConversations(
+                    includeVaultAndTrash = effectiveIncludeVault,
+                    pruneSelectedWhenVaultExcluded = !effectiveIncludeVault,
+                )
+            } else if (state.showPlaintextExportDialog) {
+                plaintextConversationPickerJob?.cancel()
+                _uiState.update {
+                    it.copy(
+                        plaintextAvailableConversations = emptyList(),
+                        plaintextConversationLoadError = null,
+                    )
+                }
+                val criteria = lastPlaintextPreviewCriteria
+                if (!canUseVault && (plaintextSelectionMayContainVaultThreads || criteria?.includeVaultAndTrash == true)) {
+                    val refreshFormat = criteria?.format ?: PlaintextExportFormat.TXT
+                    val refreshDateRange = criteria?.dateRange ?: ExportDateRangeFilter.allMessages()
+                    onUpdatePlaintextExportPreview(
+                        format = refreshFormat,
+                        includeVaultAndTrash = false,
+                        dateRange = refreshDateRange,
+                        includedThreadIds = state.plaintextExportIncludedThreadIds,
+                    )
+                }
+            } else {
+                plaintextConversationPickerJob?.cancel()
+                _uiState.update(::resetPlaintextConversationPickerState)
+            }
         }
 
         @Suppress("TooGenericExceptionCaught")
@@ -916,6 +957,165 @@ class BackupSettingsViewModel
                 )
             }
             onUpdateContentSelection(_uiState.value.contentSelection.copy(includedThreadIds = threadIds))
+        }
+
+        fun onOpenPlaintextConversationPicker(includeVaultAndTrash: Boolean) {
+            val effectiveIncludeVault =
+                includeVaultAndTrash && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            lastPlaintextPickerIncludedVault = effectiveIncludeVault
+            _uiState.update {
+                it.copy(
+                    showPlaintextConversationPickerSheet = true,
+                    plaintextConversationSearchQuery = "",
+                    isLoadingPlaintextConversations = preEstimator != null,
+                    plaintextConversationLoadError = null,
+                )
+            }
+            loadPlaintextAvailableConversations(
+                includeVaultAndTrash = effectiveIncludeVault,
+                pruneSelectedWhenVaultExcluded = !effectiveIncludeVault && plaintextSelectionMayContainVaultThreads,
+            )
+        }
+
+        fun onRetryLoadPlaintextConversations() {
+            val effectiveIncludeVault =
+                lastPlaintextPickerIncludedVault && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            lastPlaintextPickerIncludedVault = effectiveIncludeVault
+            _uiState.update {
+                it.copy(
+                    isLoadingPlaintextConversations = preEstimator != null,
+                    plaintextConversationLoadError = null,
+                )
+            }
+            loadPlaintextAvailableConversations(
+                includeVaultAndTrash = effectiveIncludeVault,
+                pruneSelectedWhenVaultExcluded = !effectiveIncludeVault && plaintextSelectionMayContainVaultThreads,
+            )
+        }
+
+        fun onDismissPlaintextConversationPicker() {
+            plaintextConversationPickerJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    showPlaintextConversationPickerSheet = false,
+                    isLoadingPlaintextConversations = false,
+                    plaintextConversationLoadError = null,
+                    plaintextConversationSearchQuery = "",
+                )
+            }
+        }
+
+        fun onUpdatePlaintextConversationSearchQuery(query: String) {
+            _uiState.update { it.copy(plaintextConversationSearchQuery = query) }
+        }
+
+        fun onApplyPlaintextSelectedConversations(threadIds: Set<Long>) {
+            plaintextSelectionMayContainVaultThreads = lastPlaintextPickerIncludedVault && threadIds.isNotEmpty()
+            _uiState.update {
+                it.copy(
+                    showPlaintextConversationPickerSheet = false,
+                    plaintextConversationLoadError = null,
+                    plaintextConversationSearchQuery = "",
+                    plaintextExportIncludedThreadIds = threadIds,
+                )
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        private fun loadPlaintextAvailableConversations(
+            includeVaultAndTrash: Boolean,
+            pruneSelectedWhenVaultExcluded: Boolean,
+        ) {
+            val estimator = preEstimator ?: return
+            plaintextConversationPickerJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isLoadingPlaintextConversations = true,
+                    plaintextConversationLoadError = null,
+                )
+            }
+            plaintextConversationPickerJob =
+                viewModelScope.launch {
+                    try {
+                        val effectiveIncludeVault =
+                            includeVaultAndTrash && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+                        val conversations =
+                            withContext(effectiveIoDispatcher) {
+                                estimator.listConversations(includeVaultAndTrash = effectiveIncludeVault)
+                            }
+                        applyLoadedPlaintextConversations(
+                            conversations = conversations,
+                            effectiveIncludeVault = effectiveIncludeVault,
+                            pruneSelectedWhenVaultExcluded = pruneSelectedWhenVaultExcluded,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        val errorMessage =
+                            resources.resolveString(
+                                R.string.backup_scope_conversation_load_error,
+                                "Couldn't load conversations. Try again.",
+                            )
+                        _uiState.update {
+                            it.copy(
+                                isLoadingPlaintextConversations = false,
+                                plaintextConversationLoadError = errorMessage,
+                            )
+                        }
+                    }
+                }
+        }
+
+        private fun applyLoadedPlaintextConversations(
+            conversations: List<BackupConversationSummary>,
+            effectiveIncludeVault: Boolean,
+            pruneSelectedWhenVaultExcluded: Boolean,
+        ) {
+            val shouldPrune = pruneSelectedWhenVaultExcluded || !effectiveIncludeVault
+            val allowedIds = conversations.asSequence().map { it.threadId }.toSet()
+            var prunedSelection: Set<Long>? = null
+            _uiState.update { state ->
+                val updatedSelection =
+                    if (shouldPrune && state.plaintextExportIncludedThreadIds.isNotEmpty()) {
+                        state.plaintextExportIncludedThreadIds.intersect(allowedIds).also {
+                            prunedSelection = it
+                        }
+                    } else {
+                        state.plaintextExportIncludedThreadIds
+                    }
+                state.copy(
+                    plaintextAvailableConversations = conversations,
+                    isLoadingPlaintextConversations = false,
+                    plaintextConversationLoadError = null,
+                    plaintextExportIncludedThreadIds = updatedSelection,
+                )
+            }
+            if (!effectiveIncludeVault) {
+                plaintextSelectionMayContainVaultThreads = false
+                val criteria = lastPlaintextPreviewCriteria
+                if (criteria != null && (prunedSelection != null || criteria.includeVaultAndTrash)) {
+                    onUpdatePlaintextExportPreview(
+                        format = criteria.format,
+                        includeVaultAndTrash = false,
+                        dateRange = criteria.dateRange,
+                        includedThreadIds = prunedSelection ?: _uiState.value.plaintextExportIncludedThreadIds,
+                    )
+                }
+            }
+        }
+
+        private fun resetPlaintextConversationPickerState(state: BackupSettingsUiState): BackupSettingsUiState {
+            lastPlaintextPickerIncludedVault = false
+            plaintextSelectionMayContainVaultThreads = false
+            lastPlaintextPreviewCriteria = null
+            return state.copy(
+                plaintextExportIncludedThreadIds = emptySet(),
+                showPlaintextConversationPickerSheet = false,
+                isLoadingPlaintextConversations = false,
+                plaintextAvailableConversations = emptyList(),
+                plaintextConversationLoadError = null,
+                plaintextConversationSearchQuery = "",
+            )
         }
 
         @Suppress("TooGenericExceptionCaught")
@@ -1695,22 +1895,35 @@ class BackupSettingsViewModel
             }
             val realVaultAuthorized = canAccessRealVault()
             lastValidatedPlaintextPreviewCount = null
+            plaintextConversationPickerJob?.cancel()
             authGate.authorizePlaintextExport(
                 financeVerified = financeVerified,
                 realVaultAuthorized = realVaultAuthorized,
             )
-            _uiState.update { it.copy(showPlaintextExportDialog = true, failedOperation = null) }
+            _uiState.update {
+                resetPlaintextConversationPickerState(it).copy(
+                    showPlaintextExportDialog = true,
+                    failedOperation = null,
+                )
+            }
         }
 
         fun onUpdatePlaintextExportPreview(
             format: PlaintextExportFormat,
             includeVaultAndTrash: Boolean,
             dateRange: ExportDateRangeFilter,
+            includedThreadIds: Set<Long> = _uiState.value.plaintextExportIncludedThreadIds,
         ) {
             activePlaintextPreviewCountJob?.cancel()
             lastValidatedPlaintextPreviewCount = null
             val effectiveIncludeVault =
                 includeVaultAndTrash && authGate.isRealVaultAuthorizedForPlaintextExport && canAccessRealVault()
+            lastPlaintextPreviewCriteria =
+                PlaintextPreviewCriteria(
+                    format = format,
+                    includeVaultAndTrash = effectiveIncludeVault,
+                    dateRange = dateRange,
+                )
             val normalizedBounds = dateRange.normalizedBounds
             _uiState.update {
                 it.copy(
@@ -1721,52 +1934,84 @@ class BackupSettingsViewModel
             activePlaintextPreviewCountJob =
                 viewModelScope.launch {
                     try {
+                        val effectiveThreadIds =
+                            sanitizePlaintextThreadIdsIfVaultExcluded(
+                                effectiveIncludeVault = effectiveIncludeVault,
+                                includedThreadIds = includedThreadIds,
+                            )
                         val count =
-                            withContext(effectiveIoDispatcher) {
-                                configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
-                                    PlaintextMessageExporter().countMatchingMessages(
-                                        dataSource = dataSource,
-                                        format = format,
-                                        includeVaultAndTrash = effectiveIncludeVault,
-                                        startEpochMs = dateRange.startEpochMs,
-                                        endEpochMs = dateRange.endEpochMs,
-                                        isRealVaultExportAuthorized = {
-                                            effectiveIncludeVault && canAccessRealVault()
-                                        },
-                                    )
-                                }
-                            }
-                        lastValidatedPlaintextPreviewCount =
+                            countPlaintextExportMatches(
+                                format = format,
+                                includeVaultAndTrash = effectiveIncludeVault,
+                                dateRange = dateRange,
+                                includedThreadIds = effectiveThreadIds,
+                            )
+                        recordPlaintextPreviewCount(
                             PlaintextPreviewCountCache(
                                 format = format,
                                 effectiveIncludeVault = effectiveIncludeVault,
                                 normalizedBounds = normalizedBounds,
+                                includedThreadIds = effectiveThreadIds,
                                 count = count,
-                            )
-                        _uiState.update {
-                            it.copy(
-                                isCountingPlaintextExportMatches = false,
-                                plaintextExportPreviewCount = count,
-                            )
-                        }
+                            ),
+                        )
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
-                        lastValidatedPlaintextPreviewCount = null
-                        _uiState.update {
-                            it.copy(
-                                isCountingPlaintextExportMatches = false,
-                                plaintextExportPreviewCount = null,
-                            )
-                        }
+                        clearPlaintextPreviewCountOnError()
                     }
                 }
+        }
+
+        private fun recordPlaintextPreviewCount(cache: PlaintextPreviewCountCache) {
+            lastValidatedPlaintextPreviewCount = cache
+            _uiState.update {
+                it.copy(
+                    isCountingPlaintextExportMatches = false,
+                    plaintextExportPreviewCount = cache.count,
+                )
+            }
+        }
+
+        private fun clearPlaintextPreviewCountOnError() {
+            lastValidatedPlaintextPreviewCount = null
+            _uiState.update {
+                it.copy(
+                    isCountingPlaintextExportMatches = false,
+                    plaintextExportPreviewCount = null,
+                )
+            }
+        }
+
+        private suspend fun sanitizePlaintextThreadIdsIfVaultExcluded(
+            effectiveIncludeVault: Boolean,
+            includedThreadIds: Set<Long>,
+        ): Set<Long> {
+            if (effectiveIncludeVault || !plaintextSelectionMayContainVaultThreads || includedThreadIds.isEmpty()) {
+                if (!effectiveIncludeVault) {
+                    plaintextSelectionMayContainVaultThreads = false
+                }
+                return includedThreadIds
+            }
+            val allowedIds =
+                preEstimator?.let { estimator ->
+                    withContext(effectiveIoDispatcher) {
+                        estimator.listConversations(includeVaultAndTrash = false)
+                    }.asSequence().map { it.threadId }.toSet()
+                } ?: emptySet()
+            val sanitized = includedThreadIds.intersect(allowedIds)
+            plaintextSelectionMayContainVaultThreads = false
+            if (sanitized != _uiState.value.plaintextExportIncludedThreadIds) {
+                _uiState.update { it.copy(plaintextExportIncludedThreadIds = sanitized) }
+            }
+            return sanitized
         }
 
         private suspend fun countPlaintextExportMatches(
             format: PlaintextExportFormat,
             includeVaultAndTrash: Boolean,
             dateRange: ExportDateRangeFilter,
+            includedThreadIds: Set<Long>,
         ): Int =
             withContext(effectiveIoDispatcher) {
                 configRepository.openStreamingBackupSource(clockEpochMs()).use { dataSource ->
@@ -1777,16 +2022,34 @@ class BackupSettingsViewModel
                         startEpochMs = dateRange.startEpochMs,
                         endEpochMs = dateRange.endEpochMs,
                         isRealVaultExportAuthorized = { includeVaultAndTrash && canAccessRealVault() },
+                        includedThreadIds = includedThreadIds,
                     )
                 }
             }
 
-        private fun applyZeroMatchPlaintextExportNotice(updatePreviewCount: Boolean) {
+        private fun applyZeroMatchPlaintextExportNotice(
+            updatePreviewCount: Boolean,
+            hasDateFilter: Boolean = true,
+            hasConversationFilter: Boolean = false,
+        ) {
             val noMatchesMsg =
-                resources.resolveString(
-                    R.string.backup_plaintext_export_no_matches,
-                    "No messages match the selected date range. Nothing was exported.",
-                )
+                when {
+                    hasConversationFilter && hasDateFilter ->
+                        resources.resolveString(
+                            R.string.backup_plaintext_export_no_matches_conversations_and_date,
+                            "No messages match the selected conversations and date range. Nothing was exported.",
+                        )
+                    hasConversationFilter ->
+                        resources.resolveString(
+                            R.string.backup_plaintext_export_no_matches_conversations,
+                            "No messages match the selected conversations. Nothing was exported.",
+                        )
+                    else ->
+                        resources.resolveString(
+                            R.string.backup_plaintext_export_no_matches,
+                            "No messages match the selected date range. Nothing was exported.",
+                        )
+                }
             _uiState.update { state ->
                 state.copy(
                     isExportingPlaintext = false,
@@ -1820,9 +2083,15 @@ class BackupSettingsViewModel
         private fun applyPlaintextExportOutcome(
             result: com.mysmsapp.privatesms.feature.backup.export.PlaintextExportResult,
             formatUpper: String,
+            hasDateFilter: Boolean = true,
+            hasConversationFilter: Boolean = false,
         ) {
             if (result.abortedNoMatches || result.exportedCount == 0) {
-                applyZeroMatchPlaintextExportNotice(updatePreviewCount = false)
+                applyZeroMatchPlaintextExportNotice(
+                    updatePreviewCount = false,
+                    hasDateFilter = hasDateFilter,
+                    hasConversationFilter = hasConversationFilter,
+                )
                 return
             }
             val doneMsg = formatPlaintextExportCompleteMessage(result = result, formatUpper = formatUpper)
@@ -1896,22 +2165,30 @@ class BackupSettingsViewModel
             includeVaultAndTrash: Boolean,
             dateRange: ExportDateRangeFilter,
             onReadyToLaunchPicker: () -> Unit,
+            includedThreadIds: Set<Long> = _uiState.value.plaintextExportIncludedThreadIds,
         ) {
             if (includeVaultAndTrash && (!authGate.isRealVaultAuthorizedForPlaintextExport || !canAccessRealVault())) {
                 rejectPlaintextVaultExport()
                 return
             }
+            val hasDateFilter = !dateRange.isUnfiltered
+            val hasConversationFilter = includedThreadIds.isNotEmpty()
             val cachedCount =
                 findReusablePlaintextPreviewCount(
                     format = format,
                     includeVaultAndTrash = includeVaultAndTrash,
                     dateRange = dateRange,
+                    includedThreadIds = includedThreadIds,
                 )
             if (cachedCount != null) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
                 if (cachedCount == 0) {
-                    applyZeroMatchPlaintextExportNotice(updatePreviewCount = true)
+                    applyZeroMatchPlaintextExportNotice(
+                        updatePreviewCount = true,
+                        hasDateFilter = hasDateFilter,
+                        hasConversationFilter = hasConversationFilter,
+                    )
                 } else if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
                     onReadyToLaunchPicker()
                 }
@@ -1923,20 +2200,20 @@ class BackupSettingsViewModel
             activePlaintextPrecheckJob =
                 viewModelScope.launch {
                     try {
-                        val count = countPlaintextExportMatches(format, includeVaultAndTrash, dateRange)
-                        if (count == 0) {
-                            applyZeroMatchPlaintextExportNotice(updatePreviewCount = true)
-                        } else if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
-                            _uiState.update {
-                                it.copy(
-                                    isCountingPlaintextExportMatches = false,
-                                    plaintextExportPreviewCount = count,
-                                )
-                            }
-                            onReadyToLaunchPicker()
-                        } else {
-                            _uiState.update { it.copy(isCountingPlaintextExportMatches = false) }
-                        }
+                        val count =
+                            countPlaintextExportMatches(
+                                format = format,
+                                includeVaultAndTrash = includeVaultAndTrash,
+                                dateRange = dateRange,
+                                includedThreadIds = includedThreadIds,
+                            )
+                        completePlaintextPrecheck(
+                            count = count,
+                            includeVaultAndTrash = includeVaultAndTrash,
+                            hasDateFilter = hasDateFilter,
+                            hasConversationFilter = hasConversationFilter,
+                            onReadyToLaunchPicker = onReadyToLaunchPicker,
+                        )
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) {
@@ -1948,10 +2225,37 @@ class BackupSettingsViewModel
                 }
         }
 
+        private fun completePlaintextPrecheck(
+            count: Int,
+            includeVaultAndTrash: Boolean,
+            hasDateFilter: Boolean,
+            hasConversationFilter: Boolean,
+            onReadyToLaunchPicker: () -> Unit,
+        ) {
+            if (count == 0) {
+                applyZeroMatchPlaintextExportNotice(
+                    updatePreviewCount = true,
+                    hasDateFilter = hasDateFilter,
+                    hasConversationFilter = hasConversationFilter,
+                )
+            } else if (onConfirmPlaintextExportForPicker(includeVaultAndTrash)) {
+                _uiState.update {
+                    it.copy(
+                        isCountingPlaintextExportMatches = false,
+                        plaintextExportPreviewCount = count,
+                    )
+                }
+                onReadyToLaunchPicker()
+            } else {
+                _uiState.update { it.copy(isCountingPlaintextExportMatches = false) }
+            }
+        }
+
         private fun findReusablePlaintextPreviewCount(
             format: PlaintextExportFormat,
             includeVaultAndTrash: Boolean,
             dateRange: ExportDateRangeFilter,
+            includedThreadIds: Set<Long>,
         ): Int? {
             val cached = lastValidatedPlaintextPreviewCount ?: return null
             val currentState = _uiState.value
@@ -1961,7 +2265,8 @@ class BackupSettingsViewModel
             val matchesCriteria =
                 cached.format == format &&
                     cached.effectiveIncludeVault == includeVaultAndTrash &&
-                    cached.normalizedBounds == dateRange.normalizedBounds
+                    cached.normalizedBounds == dateRange.normalizedBounds &&
+                    cached.includedThreadIds == includedThreadIds
             return if (matchesCriteria) cached.count else null
         }
 
@@ -1971,9 +2276,10 @@ class BackupSettingsViewModel
                 return false
             }
             activePlaintextPreviewCountJob?.cancel()
+            plaintextConversationPickerJob?.cancel()
             lastValidatedPlaintextPreviewCount = null
             _uiState.update {
-                it.copy(
+                resetPlaintextConversationPickerState(it).copy(
                     showPlaintextExportDialog = false,
                     isCountingPlaintextExportMatches = false,
                 )
@@ -1984,10 +2290,11 @@ class BackupSettingsViewModel
         fun onCancelPlaintextExportAuth() {
             activePlaintextPreviewCountJob?.cancel()
             activePlaintextPrecheckJob?.cancel()
+            plaintextConversationPickerJob?.cancel()
             lastValidatedPlaintextPreviewCount = null
             authGate.revokePlaintextExport()
             _uiState.update {
-                it.copy(
+                resetPlaintextConversationPickerState(it).copy(
                     showPlaintextExportDialog = false,
                     isCountingPlaintextExportMatches = false,
                     plaintextExportPreviewCount = null,
@@ -1999,9 +2306,10 @@ class BackupSettingsViewModel
             if (!show) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
+                plaintextConversationPickerJob?.cancel()
                 lastValidatedPlaintextPreviewCount = null
                 _uiState.update {
-                    it.copy(
+                    resetPlaintextConversationPickerState(it).copy(
                         showPlaintextExportDialog = false,
                         isCountingPlaintextExportMatches = false,
                         plaintextExportPreviewCount = null,
@@ -2060,10 +2368,11 @@ class BackupSettingsViewModel
             }
 
         private fun rejectPlaintextVaultExport() {
+            plaintextConversationPickerJob?.cancel()
             lastValidatedPlaintextPreviewCount = null
             authGate.revokePlaintextExport()
             _uiState.update {
-                it.copy(
+                resetPlaintextConversationPickerState(it).copy(
                     showPlaintextExportDialog = false,
                     statusMessage =
                         resources.resolveString(
@@ -2086,9 +2395,10 @@ class BackupSettingsViewModel
         }
 
         private fun rejectPlaintextExportAuthRequired() {
+            plaintextConversationPickerJob?.cancel()
             authGate.revokePlaintextExport()
             _uiState.update {
-                it.copy(
+                resetPlaintextConversationPickerState(it).copy(
                     showPlaintextExportDialog = false,
                     statusMessage =
                         resources.resolveString(
@@ -2110,6 +2420,7 @@ class BackupSettingsViewModel
             endEpochMs: Long? = null,
             onDeleteEmptyDestination: (() -> Unit)? = null,
             includeMmsMedia: Boolean = true,
+            includedThreadIds: Set<Long> = emptySet(),
         ) {
             if (_uiState.value.isExportingPlaintext) return
             activePlaintextPreviewCountJob?.cancel()
@@ -2178,13 +2489,19 @@ class BackupSettingsViewModel
                                                     updatePlaintextExportProgress(progress.exportedCount, formatUpper)
                                                 },
                                                 includeMmsMedia = includeMmsMedia,
+                                                includedThreadIds = includedThreadIds,
                                             )
                                         }
                                     }.also { exportResult ->
                                         deleteEmptyPlaintextDestinationIfNeeded(exportResult, onDeleteEmptyDestination)
                                     }
                             }
-                        applyPlaintextExportOutcome(result = result, formatUpper = formatUpper)
+                        applyPlaintextExportOutcome(
+                            result = result,
+                            formatUpper = formatUpper,
+                            hasDateFilter = startEpochMs != null || endEpochMs != null,
+                            hasConversationFilter = includedThreadIds.isNotEmpty(),
+                        )
                     } catch (_: CancellationException) {
                         val cancelledMsg =
                             resources.resolveString(
@@ -4489,9 +4806,16 @@ private fun sanitizeRestoreSelectionForVaultLock(
     )
 }
 
+private data class PlaintextPreviewCriteria(
+    val format: PlaintextExportFormat,
+    val includeVaultAndTrash: Boolean,
+    val dateRange: ExportDateRangeFilter,
+)
+
 private data class PlaintextPreviewCountCache(
     val format: PlaintextExportFormat,
     val effectiveIncludeVault: Boolean,
     val normalizedBounds: Pair<Long?, Long?>,
+    val includedThreadIds: Set<Long>,
     val count: Int,
 )
