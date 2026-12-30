@@ -178,7 +178,6 @@ class InMemoryPassbookSavingsGoalStore(
                 contributions = _contributions.value,
                 links = _links.value,
                 clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 goalId = goalId,
                 archived = archived,
             )
@@ -194,8 +193,6 @@ class InMemoryPassbookSavingsGoalStore(
                 goals = _goals.value,
                 contributions = _contributions.value,
                 links = _links.value,
-                clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 goalId = goalId,
             )
         if (transition.value) {
@@ -237,8 +234,6 @@ class InMemoryPassbookSavingsGoalStore(
                 goals = _goals.value,
                 contributions = _contributions.value,
                 links = _links.value,
-                clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 contributionId = contributionId,
             )
         if (transition.value) {
@@ -430,7 +425,6 @@ class RoomPassbookSavingsGoalStore(
                     contributions = _contributions.value,
                     links = _links.value,
                     clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     goalId = goalId,
                     archived = archived,
                 )
@@ -452,8 +446,6 @@ class RoomPassbookSavingsGoalStore(
                     goals = _goals.value,
                     contributions = _contributions.value,
                     links = _links.value,
-                    clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     goalId = goalId,
                 )
             val deletedGoal = transition.affectedGoal ?: return@withLock false
@@ -510,8 +502,6 @@ class RoomPassbookSavingsGoalStore(
                     goals = _goals.value,
                     contributions = _contributions.value,
                     links = _links.value,
-                    clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     contributionId = contributionId,
                 )
             val deletedContribution = transition.affectedContribution ?: return@withLock false
@@ -697,13 +687,12 @@ private object PassbookSavingsGoalStateTransitions {
         )
     }
 
-    @Suppress("LongParameterList", "UnusedParameter")
+    @Suppress("LongParameterList")
     fun setGoalArchived(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
         links: List<PassbookSavingsGoalLink>,
         clockMillis: () -> Long,
-        idGenerator: () -> String,
         goalId: String,
         archived: Boolean,
     ): SavingsGoalTransitionResult<Boolean> {
@@ -726,13 +715,10 @@ private object PassbookSavingsGoalStateTransitions {
         )
     }
 
-    @Suppress("LongParameterList", "UnusedParameter")
     fun deleteGoal(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
         links: List<PassbookSavingsGoalLink>,
-        clockMillis: () -> Long,
-        idGenerator: () -> String,
         goalId: String,
     ): SavingsGoalTransitionResult<Boolean> {
         val normalizedId = goalId.trim()
@@ -790,13 +776,10 @@ private object PassbookSavingsGoalStateTransitions {
         )
     }
 
-    @Suppress("LongParameterList", "UnusedParameter")
     fun deleteContribution(
         goals: List<PassbookSavingsGoal>,
         contributions: List<PassbookSavingsGoalContribution>,
         links: List<PassbookSavingsGoalLink>,
-        clockMillis: () -> Long,
-        idGenerator: () -> String,
         contributionId: String,
     ): SavingsGoalTransitionResult<Boolean> {
         val normalizedId = contributionId.trim()
