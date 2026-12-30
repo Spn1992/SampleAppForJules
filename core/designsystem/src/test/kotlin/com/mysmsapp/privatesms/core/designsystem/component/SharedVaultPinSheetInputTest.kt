@@ -8,6 +8,7 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +18,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalProvidableLocaleList
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -38,9 +41,11 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,6 +59,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
+import androidx.compose.ui.text.intl.LocaleList as ComposeLocaleList
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -480,6 +487,47 @@ class SharedVaultPinSheetInputTest {
         composeRule.runOnIdle { errorMessage = null }
         composeRule.waitForIdle()
         secureField.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "fr-rFR-w390dp-h844dp-xxhdpi")
+    fun defaultSharedVaultPinSheetStrings_usesLocalLocaleAndRecomposesOnLocaleChange() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dotsTemplate = context.getString(R.string.vault_pin_dots_cd_format)
+        val throttledTemplate = context.getString(R.string.vault_pin_error_throttled_format)
+        val arabicLocale = Locale.forLanguageTag("ar-EG")
+        val expectedDotsUs = String.format(Locale.US, dotsTemplate, 2, 4)
+        val expectedDotsAr = String.format(arabicLocale, dotsTemplate, 2, 4)
+        val expectedThrottledUs = String.format(Locale.US, throttledTemplate, 45L)
+        val expectedThrottledAr = String.format(arabicLocale, throttledTemplate, 45L)
+        assertNotEquals(expectedDotsUs, expectedDotsAr)
+        assertNotEquals(expectedThrottledUs, expectedThrottledAr)
+
+        var activeLocaleTag by mutableStateOf("en-US")
+        var qualifierLanguage = ""
+        var resolvedStrings: SharedVaultPinSheetStrings? = null
+
+        composeRule.setContent {
+            qualifierLanguage = LocalLocale.current.platformLocale.language
+            CompositionLocalProvider(LocalProvidableLocaleList provides ComposeLocaleList(activeLocaleTag)) {
+                MySmsTheme {
+                    resolvedStrings = defaultSharedVaultPinSheetStrings()
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("fr", qualifierLanguage)
+        val initialStrings = requireNotNull(resolvedStrings)
+        assertEquals(expectedDotsUs, initialStrings.dotsDescriptionFormat(2, 4))
+        assertEquals(expectedThrottledUs, initialStrings.throttledFormat(45L))
+
+        composeRule.runOnIdle { activeLocaleTag = "ar-EG" }
+        composeRule.waitForIdle()
+
+        val updatedStrings = requireNotNull(resolvedStrings)
+        assertEquals(expectedDotsAr, updatedStrings.dotsDescriptionFormat(2, 4))
+        assertEquals(expectedThrottledAr, updatedStrings.throttledFormat(45L))
     }
 
     private fun saveRootScreenshot(outputFile: File) {
