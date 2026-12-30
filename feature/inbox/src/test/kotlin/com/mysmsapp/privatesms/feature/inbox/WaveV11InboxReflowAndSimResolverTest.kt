@@ -100,7 +100,6 @@ class WaveV11InboxReflowAndSimResolverTest {
                 threadKey = "thread-1",
                 latestMessageId = "msg-1",
                 type = UnansweredNudgeType.REPLY,
-                ageMillis = 3L * 24L * 60L * 60L * 1000L,
                 overdueDays = 3,
                 label = "Received 3 days ago · Reply?",
                 contentDescription = "Reply nudge: received 3 days ago",

@@ -126,7 +126,7 @@ class WaveG4aSmsTapbackReactionsTest {
         assertEquals(1, m1Reactions!!.size)
         assertEquals("❤️", m1Reactions[0].emoji)
         assertEquals(1, m1Reactions[0].count)
-        assertEquals("Meera", m1Reactions[0].reactors.single().senderDisplayName)
+        assertEquals("Meera", folded.reactionRecordsByMessageId["m1"]?.single()?.senderDisplayName)
     }
 
     @Test
