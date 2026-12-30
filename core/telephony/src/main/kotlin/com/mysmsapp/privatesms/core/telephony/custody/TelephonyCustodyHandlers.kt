@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.MmsNotificationIndVaultPolicy
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
@@ -720,36 +721,15 @@ class InboundMmsPersistenceHandler
         private fun isTerminalNotificationIndRow(
             rowUri: Uri,
             nowMillis: Long,
-        ): Boolean =
-            runCatching {
-                context.contentResolver
-                    .query(
-                        rowUri,
-                        arrayOf(
-                            Telephony.Mms.MESSAGE_TYPE,
-                            Telephony.Mms.STATUS,
-                            Telephony.Mms.EXPIRY,
-                        ),
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor ->
-                        if (!cursor.moveToFirst()) return@use false
-                        val typeIdx = cursor.getColumnIndex(Telephony.Mms.MESSAGE_TYPE)
-                        if (typeIdx < 0 || cursor.isNull(typeIdx)) return@use false
-                        val messageType = cursor.getInt(typeIdx)
-                        val statusIdx = cursor.getColumnIndex(Telephony.Mms.STATUS)
-                        val status = if (statusIdx >= 0 && !cursor.isNull(statusIdx)) cursor.getInt(statusIdx) else null
-                        val expiryIdx = cursor.getColumnIndex(Telephony.Mms.EXPIRY)
-                        val expiry = if (expiryIdx >= 0 && !cursor.isNull(expiryIdx)) cursor.getLong(expiryIdx) else null
-                        com.mysmsapp.privatesms.core.telephony.MmsNotificationIndVaultPolicy.isTerminalNotificationInd(
-                            pduMessageType = messageType,
-                            status = status,
-                            expirySeconds = expiry,
-                            nowMillis = nowMillis,
-                        )
-                    } ?: false
-            }.getOrDefault(false)
+        ): Boolean {
+            val metadata = readMmsNotificationIndRowMetadata(context, rowUri) ?: return false
+            return MmsNotificationIndVaultPolicy.isTerminalNotificationInd(
+                pduMessageType = metadata.pduMessageType,
+                status = metadata.status,
+                expirySeconds = metadata.expirySeconds,
+                nowMillis = nowMillis,
+            )
+        }
 
         @Suppress("ReturnCount")
         internal suspend fun markMmsDownloadCompletedSuspend(
