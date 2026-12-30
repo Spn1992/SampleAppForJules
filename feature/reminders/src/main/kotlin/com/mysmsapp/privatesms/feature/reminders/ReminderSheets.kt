@@ -32,6 +32,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -211,6 +212,7 @@ internal fun ReminderEditorBottomSheet(
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
+    val locale = LocalLocale.current.platformLocale
     val initialCustomSeedMillis =
         remember(initialEventEpochMillis, initialNowMillis, zone) {
             if (hasExistingTimestamp) {
@@ -441,8 +443,8 @@ internal fun ReminderEditorBottomSheet(
             )
 
             val nextUpcomingAlertFormatted =
-                remember(upcomingAlertTriggers, zone) {
-                    upcomingAlertTriggers.firstOrNull()?.let { formatReminderTriggerTimestamp(it, zone) }
+                remember(upcomingAlertTriggers, zone, locale) {
+                    upcomingAlertTriggers.firstOrNull()?.let { formatReminderTriggerTimestamp(it, zone, locale) }
                 }
             val previewText =
                 when {
@@ -577,6 +579,13 @@ internal fun SnoozeDurationBottomSheet(
     onSelectSnooze: (durationMillis: Long, summaryLabel: String) -> Unit,
 ) {
     val zone = remember { ZoneId.systemDefault() }
+    val locale = LocalLocale.current.platformLocale
+    val formatTargetTime =
+        remember(locale) {
+            { epochMillis: Long, targetZone: ZoneId ->
+                formatReminderTriggerTimestamp(epochMillis, targetZone, locale)
+            }
+        }
     var showCustomPicker by rememberSaveable { mutableStateOf(false) }
     val customPickerState =
         rememberCustomDateTimePickerState(
@@ -647,7 +656,7 @@ internal fun SnoozeDurationBottomSheet(
 
             if (showCustomPicker) {
                 CustomDateTimePickerSection(
-                    formatTargetTime = ::formatReminderTriggerTimestamp,
+                    formatTargetTime = formatTargetTime,
                     previewText = { formattedCustom ->
                         stringResource(R.string.reminder_snooze_until_format, formattedCustom)
                     },
@@ -655,7 +664,7 @@ internal fun SnoozeDurationBottomSheet(
                     confirmButtonLabel = stringResource(R.string.reminder_snooze_custom_confirm),
                     onConfirm = { targetEpochMillis, confirmNowMillis ->
                         val duration = (targetEpochMillis - confirmNowMillis).coerceAtLeast(ONE_MINUTE_MILLIS)
-                        onSelectSnooze(duration, formatReminderTriggerTimestamp(targetEpochMillis, zone))
+                        onSelectSnooze(duration, formatReminderTriggerTimestamp(targetEpochMillis, zone, locale))
                     },
                     nowProvider = nowProvider,
                     zone = zone,
