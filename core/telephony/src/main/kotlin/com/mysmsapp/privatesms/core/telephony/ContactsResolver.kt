@@ -8,23 +8,31 @@ import android.content.res.Resources
 import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.OperationCanceledException
 import android.os.Process
 import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * Lightweight contact record resolved from Android's `ContactsContract` for inbox rows,
@@ -99,6 +107,7 @@ data class ContactLabelGroup(
  * Resolves saved Android contacts by phone number, search query, or picked contact URI
  * when `READ_CONTACTS` is granted, degrading safely to no-op when permission is denied.
  */
+@Suppress("TooManyFunctions")
 interface ContactsResolver {
     fun hasReadContactsPermission(): Boolean
 
@@ -108,6 +117,15 @@ interface ContactsResolver {
         query: String,
         limit: Int = DEFAULT_SEARCH_LIMIT,
     ): List<ContactSummary>
+
+    /**
+     * Cancellable suspend variant of [searchContacts] that wires coroutine cancellation into
+     * `ContentResolver.query(..., CancellationSignal)` so superseded Binder IPC scans abort promptly.
+     */
+    suspend fun searchContactsCancellable(
+        query: String,
+        limit: Int = DEFAULT_SEARCH_LIMIT,
+    ): List<ContactSummary> = searchContacts(query, limit)
 
     fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary>
 
@@ -353,7 +371,6 @@ class AndroidContactsResolver internal constructor(
         return results
     }
 
-    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
     override fun searchContacts(
         query: String,
         limit: Int,
@@ -365,29 +382,50 @@ class AndroidContactsResolver internal constructor(
         if (trimmed.isEmpty() || limit <= 0) {
             return emptyList()
         }
-        val queryDigits = trimmed.filter { it.isDigit() }
+        return executeSearchContactsQuery(
+            context = context,
+            projection = PHONE_SEARCH_PROJECTION,
+            trimmed = trimmed,
+            limit = limit,
+            cancellationSignal = null,
+        )
+    }
 
-        return try {
-            val selection =
-                "(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
-                    "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?)"
-            val likePattern = "%$trimmed%"
-            context.contentResolver
-                .query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    PHONE_SEARCH_PROJECTION,
-                    selection,
-                    arrayOf(likePattern, likePattern),
-                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-                )?.use { cursor ->
-                    cursor.collectSearchMatches(context.resources, trimmed, queryDigits, limit)
-                }.orEmpty()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
-            emptyList()
-        } catch (_: RuntimeException) {
-            emptyList()
+    override suspend fun searchContactsCancellable(
+        query: String,
+        limit: Int,
+    ): List<ContactSummary> {
+        currentCoroutineContext().ensureActive()
+        if (!hasReadContactsPermission()) {
+            return emptyList()
+        }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || limit <= 0) {
+            return emptyList()
+        }
+        return suspendCancellableCoroutine { continuation ->
+            val cancellationSignal = CancellationSignal()
+            continuation.invokeOnCancellation {
+                cancellationSignal.cancel()
+            }
+            try {
+                cancellationSignal.throwIfCanceled()
+                val results =
+                    executeSearchContactsQuery(
+                        context = context,
+                        projection = PHONE_SEARCH_PROJECTION,
+                        trimmed = trimmed,
+                        limit = limit,
+                        cancellationSignal = cancellationSignal,
+                    )
+                if (continuation.isActive) {
+                    continuation.resume(results)
+                }
+            } catch (oce: OperationCanceledException) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(CancellationException("Contact search cancelled", oce))
+                }
+            }
         }
     }
 
@@ -907,15 +945,62 @@ class AndroidContactsResolver internal constructor(
     }
 }
 
+@Suppress("NestedBlockDepth")
+private fun executeSearchContactsQuery(
+    context: Context,
+    projection: Array<String>,
+    trimmed: String,
+    limit: Int,
+    cancellationSignal: CancellationSignal?,
+): List<ContactSummary> {
+    val queryDigits = trimmed.filter { it.isDigit() }
+
+    return try {
+        val selection =
+            "(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
+                "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?)"
+        val likePattern = "%$trimmed%"
+        context.contentResolver
+            .query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                selection,
+                arrayOf(likePattern, likePattern),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+                cancellationSignal,
+            )?.use { cursor ->
+                cursor.collectSearchMatches(
+                    resources = context.resources,
+                    trimmed = trimmed,
+                    queryDigits = queryDigits,
+                    limit = limit,
+                    cancellationSignal = cancellationSignal,
+                )
+            }.orEmpty()
+    } catch (oce: OperationCanceledException) {
+        if (cancellationSignal != null) throw oce
+        emptyList()
+    } catch (_: SecurityException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+}
+
 private fun Cursor.collectSearchMatches(
     resources: Resources,
     trimmed: String,
     queryDigits: String,
     limit: Int,
+    cancellationSignal: CancellationSignal? = null,
 ): List<ContactSummary> {
     val results = ArrayList<ContactSummary>(limit)
     val seenKeys = HashSet<String>()
-    while (moveToNext() && results.size < limit) {
+    while (results.size < limit) {
+        cancellationSignal?.throwIfCanceled()
+        if (!moveToNext()) break
         readMatchingSearchRow(resources, trimmed, queryDigits, seenKeys)?.let { results += it }
     }
     return results

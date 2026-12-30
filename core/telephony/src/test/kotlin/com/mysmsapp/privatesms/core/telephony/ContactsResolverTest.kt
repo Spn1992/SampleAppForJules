@@ -5,13 +5,17 @@ import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.database.CursorWrapper
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.provider.ContactsContract
 import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +29,12 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
+@Suppress("TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ContactsResolverTest {
@@ -412,6 +421,111 @@ class ContactsResolverTest {
             assertEquals(SmsCategory.TRANSACTIONS, dltThread.category)
         }
 
+    @Test
+    fun `searchContactsCancellable cancels CancellationSignal and throws CancellationException`() =
+        runTest {
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+            val queryStarted = CountDownLatch(1)
+            val signalCancelled = CountDownLatch(1)
+            val capturedSignal = AtomicReference<CancellationSignal?>(null)
+            val caughtException = AtomicReference<Throwable?>(null)
+
+            contactsProvider.onPhoneSearchQuery = { signal ->
+                capturedSignal.set(signal)
+                signal?.setOnCancelListener { signalCancelled.countDown() }
+                queryStarted.countDown()
+                signalCancelled.await(3, TimeUnit.SECONDS)
+                signal?.throwIfCanceled()
+                null
+            }
+
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        resolver.searchContactsCancellable("Anan", limit = 5)
+                    } catch (ce: CancellationException) {
+                        caughtException.set(ce)
+                        throw ce
+                    }
+                }
+
+            assertTrue("Expected query to start", queryStarted.await(3, TimeUnit.SECONDS))
+            job.cancel()
+            assertTrue("Expected CancellationSignal.cancel() to fire", signalCancelled.await(3, TimeUnit.SECONDS))
+            job.join()
+
+            assertNotNull(capturedSignal.get())
+            assertTrue(capturedSignal.get()!!.isCanceled)
+            assertTrue(caughtException.get() is CancellationException)
+        }
+
+    @Test
+    fun `searchContactsCancellable stops cursor scanning when CancellationSignal is cancelled`() =
+        runTest {
+            shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
+            val rows =
+                (1..6).map { idx ->
+                    FakeContactRow(
+                        contactId = "${400 + idx}",
+                        displayName = "Ananya $idx",
+                        number = "+91 98201 0000$idx",
+                        photoUri = null,
+                        type = ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE,
+                        lookupKey = "k-${400 + idx}",
+                    )
+                }
+            val moveToNextCalls = AtomicInteger(0)
+            contactsProvider.onPhoneSearchQuery = { signal ->
+                val backing = buildPhoneMatrixCursor(rows)
+                object : CursorWrapper(backing) {
+                    override fun moveToNext(): Boolean {
+                        val callIndex = moveToNextCalls.incrementAndGet()
+                        if (callIndex == 2) {
+                            signal?.cancel()
+                        }
+                        return super.moveToNext()
+                    }
+                }
+            }
+
+            var cancelled = false
+            try {
+                resolver.searchContactsCancellable("Ananya", limit = 6)
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+
+            assertTrue("Expected CancellationException when cursor scan is cancelled", cancelled)
+            assertEquals(2, moveToNextCalls.get())
+        }
+
+    private fun buildPhoneMatrixCursor(rows: List<FakeContactRow>): MatrixCursor =
+        MatrixCursor(
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL,
+                ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+            ),
+        ).apply {
+            for (row in rows) {
+                addRow(
+                    arrayOf<Any?>(
+                        row.contactId,
+                        row.displayName,
+                        row.number,
+                        row.photoUri,
+                        row.type,
+                        null,
+                        row.lookupKey,
+                    ),
+                )
+            }
+        }
+
     data class FakeContactRow(
         val contactId: String,
         val displayName: String,
@@ -436,12 +550,34 @@ class ContactsResolverTest {
 
     class FakeContactsProvider : ContentProvider() {
         var queryCount: Int = 0
+        var onPhoneSearchQuery: ((CancellationSignal?) -> Cursor?)? = null
         val phoneLookupEntries = LinkedHashMap<String, FakeContactRow>()
         val phoneRows = ArrayList<FakeContactRow>()
         val groupRows = ArrayList<FakeGroupRow>()
         val groupMemberships = ArrayList<FakeGroupMembership>()
 
         override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+            cancellationSignal: CancellationSignal?,
+        ): Cursor? {
+            if (onPhoneSearchQuery != null &&
+                uri.toString().startsWith(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                        .toString(),
+                )
+            ) {
+                queryCount += 1
+                return onPhoneSearchQuery!!.invoke(cancellationSignal)
+            }
+            cancellationSignal?.throwIfCanceled()
+            return query(uri, projection, selection, selectionArgs, sortOrder)
+        }
 
         @Suppress("LongMethod")
         override fun query(

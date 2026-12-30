@@ -52,6 +52,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@Suppress("TooManyFunctions")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class WaveN912PrivateVaultDirectChatUiTest {
@@ -467,6 +468,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
         showSheet = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("9876")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_contact_suggestion_0").performScrollTo().assertIsDisplayed()
 
@@ -524,6 +526,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
 
         // Two matches -> polite live region announces plural count.
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("9876")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("private_vault_contact_suggestions_status")
@@ -534,6 +537,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
         // One match -> polite live region announces singular count.
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("7777")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
         composeRule.waitForIdle()
         composeRule
             .onNodeWithTag("private_vault_contact_suggestions_status")
@@ -544,6 +548,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
         // Zero matches -> status node is hidden to prevent stale announcements.
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("0000")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
         composeRule.waitForIdle()
         assertEquals(
             0,
@@ -553,6 +558,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
         // Re-match then clear phone field -> status node is hidden.
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextClearance()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("9876")
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_contact_suggestions_status").assertIsDisplayed()
 
@@ -562,6 +568,56 @@ class WaveN912PrivateVaultDirectChatUiTest {
             0,
             composeRule.onAllNodesWithTag("private_vault_contact_suggestions_status").fetchSemanticsNodes().size,
         )
+    }
+
+    @Test
+    fun newChatSheet_debouncesRapidContactSearchKeystrokesAndClearsImmediatelyOnBlank() {
+        val searchQueries = mutableListOf<String>()
+        val countingResolver =
+            fakeSearchResolver { query ->
+                searchQueries += query
+                if (query.contains("98765")) {
+                    listOf(ContactSummary(displayName = "Dr. Sharma", phoneNumber = "+91 98765-43210"))
+                } else {
+                    emptyList()
+                }
+            }
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                PrivateVaultNewChatSheet(
+                    contactsResolver = countingResolver,
+                    isBusy = false,
+                    onDismiss = {},
+                    onStartPrivateChat = { _, _ -> },
+                    onSavePrivateContactOnly = { _, _ -> },
+                    searchDebounceMs = VAULT_SEARCH_DEBOUNCE_MS,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.mainClock.autoAdvance = false
+        for (digit in listOf("9", "8", "7", "6", "5")) {
+            composeRule.onNodeWithTag("private_vault_contact_phone_input").performTextInput(digit)
+            composeRule.mainClock.advanceTimeBy(40L)
+        }
+        assertTrue("Expected rapid keystrokes to be coalesced before debounce elapses", searchQueries.isEmpty())
+
+        composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("98765"), searchQueries)
+        composeRule.onNodeWithTag("private_vault_contact_suggestion_0").performScrollTo().assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("private_vault_contact_phone_input").performTextClearance()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(0, composeRule.onAllNodesWithTag("private_vault_contact_suggestion_0").fetchSemanticsNodes().size)
+        assertEquals(1, searchQueries.size)
+        composeRule.mainClock.autoAdvance = true
     }
 
     @Test

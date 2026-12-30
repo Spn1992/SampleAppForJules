@@ -10,6 +10,7 @@ import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.os.Looper
 import android.provider.Telephony
 import android.view.View
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,10 +54,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -493,6 +496,7 @@ class ComposeScreenDualSimAndSegmentsTest {
 
         // Type "Anan" in the To field -> anchored suggestion card appears
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Anan")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS + 50L))
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.PICK_CONTACT_BUTTON).assertIsDisplayed()

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.compose
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.Looper
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -31,7 +32,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -120,6 +123,8 @@ class ComposeRecipientPickerTest {
         private val granted: Boolean,
         private val contacts: List<ContactSummary>,
     ) : ContactsResolver {
+        val searchedQueries = mutableListOf<String>()
+
         override fun hasReadContactsPermission(): Boolean = granted
 
         override fun lookupByPhoneNumber(address: String): ContactSummary? = null
@@ -128,6 +133,7 @@ class ComposeRecipientPickerTest {
             query: String,
             limit: Int,
         ): List<ContactSummary> {
+            searchedQueries += query
             if (!granted) return emptyList()
             val q = query.trim().lowercase()
             return contacts
@@ -183,6 +189,7 @@ class ComposeRecipientPickerTest {
         }
 
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENTS_INPUT).performTextInput("Aarav")
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS + 50L))
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(ComposeTestTags.contactSuggestionRow(0)).assertIsDisplayed().performClick()
@@ -245,5 +252,58 @@ class ComposeRecipientPickerTest {
             viewModel.uiState.value.parsedRecipients
                 .contains("1909"),
         )
+    }
+
+    @Test
+    fun rapidRecipientTypingCoalescesContactSearchCallsAndBlankClearsImmediately() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val custody =
+            OutboundSmsCustodyHandler(
+                context = context,
+                smsTransportGateway = RecordingSmsTransportGateway(),
+                notificationDispatcher = noOpNotifications,
+                backgroundInboxSorter = noOpSorter,
+            )
+        val contacts =
+            FakeContactsResolver(
+                granted = true,
+                contacts =
+                    listOf(
+                        ContactSummary(displayName = "Aarav Sharma", phoneNumber = "+919820100101"),
+                        ContactSummary(displayName = "Meera Nair", phoneNumber = "+919820100202"),
+                    ),
+            )
+        val viewModel =
+            ComposeViewModel(
+                savedStateHandle = SavedStateHandle(),
+                smsRoleController = FakeSmsRoleController(context.packageName),
+                outboundSmsCustodyHandler = custody,
+                contactsResolver = contacts,
+                ioDispatcher = Dispatchers.Unconfined,
+                contactSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
+            )
+
+        for (prefix in listOf("A", "Aa", "Aar", "Aara", "Aarav")) {
+            viewModel.onRecipientsChanged(prefix)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20L))
+        }
+        assertTrue("Expected rapid keystrokes to be debounced", contacts.searchedQueries.isEmpty())
+
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS + 50L))
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("Aarav"), contacts.searchedQueries)
+        assertEquals(
+            listOf("Aarav Sharma"),
+            viewModel.uiState.value.contactSuggestions
+                .map { it.displayName },
+        )
+
+        viewModel.onRecipientsChanged("")
+        assertTrue(
+            viewModel.uiState.value.contactSuggestions
+                .isEmpty(),
+        )
+        assertEquals(1, contacts.searchedQueries.size)
     }
 }

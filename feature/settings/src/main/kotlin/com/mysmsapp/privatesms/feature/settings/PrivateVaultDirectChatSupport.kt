@@ -73,7 +73,9 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -156,6 +158,7 @@ internal fun PrivateVaultNewChatSheet(
     inlineErrorMessage: String? = null,
     onClearInlineError: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
+    searchDebounceMs: Long = VAULT_SEARCH_DEBOUNCE_MS,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val scope = rememberCoroutineScope()
@@ -216,22 +219,26 @@ internal fun PrivateVaultNewChatSheet(
             onResult = handlePickedUri,
         )
 
-    LaunchedEffect(phoneInput, contactsResolver) {
+    LaunchedEffect(phoneInput, contactsResolver, searchDebounceMs) {
         val query = phoneInput.trim()
         val resolver = contactsResolver
         if (resolver == null || query.length < 2) {
             contactSuggestions = emptyList()
             return@LaunchedEffect
         }
+        if (searchDebounceMs > 0L) {
+            delay(searchDebounceMs)
+        }
         val matches =
             withContext(Dispatchers.IO) {
                 runCatching {
                     if (resolver.hasReadContactsPermission()) {
-                        resolver.searchContacts(query = query, limit = 5)
+                        resolver.searchContactsCancellable(query = query, limit = 5)
                     } else {
                         emptyList()
                     }
-                }.getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
             }
         contactSuggestions = matches
     }

@@ -813,6 +813,7 @@ class ComposeViewModel(
     private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
     private val contactPickerSearchDebounceMs: Long = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
+    private val contactSearchDebounceMs: Long = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -885,6 +886,7 @@ class ComposeViewModel(
         draftMmsAttachmentStore = draftMmsAttachmentStore,
         vaultMembershipResolver = vaultMembershipResolver,
         contactPickerSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
+        contactSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
     )
 
     private var contactSearchJob: Job? = null
@@ -2901,9 +2903,15 @@ class ComposeViewModel(
         }
         contactSearchJob =
             viewModelScope.launch {
+                if (contactSearchDebounceMs > 0L) {
+                    delay(contactSearchDebounceMs)
+                }
                 val suggestions =
                     withContext(ioDispatcher) {
-                        contactsResolver.searchContacts(activeToken, limit = ContactsResolver.DEFAULT_SEARCH_LIMIT)
+                        contactsResolver.searchContactsCancellable(
+                            activeToken,
+                            limit = ContactsResolver.DEFAULT_SEARCH_LIMIT,
+                        )
                     }
                 _uiState.update { current ->
                     if (ComposeRecipientHelpers.activeRecipientToken(current.effectiveRecipientQuery) == activeToken) {
