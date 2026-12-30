@@ -330,7 +330,9 @@ class WaveN789PassbookSemanticsPrimitivesTest {
         val contribution =
             PassbookSavingsGoalContribution("c-1", "g-1", 250_000L, occurredAtEpochMillis = epochOf(2026, 12, 10))
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(goal, listOf(contribution), epochOf(2026, 12, 12), ZoneOffset.UTC)
+            PassbookSavingsGoalCalculator
+                .evaluateAll(listOf(goal), listOf(contribution), epochOf(2026, 12, 12), ZoneOffset.UTC)
+                .single()
 
         composeRule.setContent {
             MySmsTheme {

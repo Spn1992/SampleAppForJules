@@ -89,12 +89,9 @@ data class PassbookSavingsGoalProgress(
     val remainingPaise: Long,
     val progressRatio: Float,
     val progressPercent: Int,
-    val remainingMonths: Int?,
     val requiredMonthlyPacePaise: Long?,
     val status: PassbookSavingsGoalStatus,
     val links: List<PassbookSavingsGoalLink> = emptyList(),
-    val linkedAccountSavedPaise: Long = 0L,
-    val taggedTransactionSavedPaise: Long = 0L,
     val manualSavedPaise: Long = savedPaise,
     val sourceBreakdowns: List<PassbookSavingsGoalSourceBreakdown> = emptyList(),
     val isOverAllocated: Boolean = false,
@@ -153,49 +150,6 @@ object PassbookSavingsGoalCalculator {
             ?.uppercase()
             ?.takeIf { it.length == 3 && it.all(Char::isLetter) }
             ?: "INR"
-
-    @Suppress("LongParameterList")
-    fun evaluateGoal(
-        goal: PassbookSavingsGoal,
-        contributions: List<PassbookSavingsGoalContribution>,
-        referenceTimeMillis: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-        links: List<PassbookSavingsGoalLink> = emptyList(),
-        smsAccounts: List<FinancialAccountRef> = emptyList(),
-        manualAccounts: List<PassbookManualAccount> = emptyList(),
-        transactions: List<FinancialTransaction> = emptyList(),
-        transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
-        accountNicknames: Map<String, String> = emptyMap(),
-    ): PassbookSavingsGoalProgress {
-        val goalLinks = links.filter { it.goalId == goal.goalId }
-        val smsAccountCurrencies = resolveSmsAccountCurrencies(transactions)
-        val allocationsByLinkId =
-            computeCrossGoalAccountAllocations(
-                goals = listOf(goal),
-                links = goalLinks,
-                smsAccounts = smsAccounts,
-                manualAccounts = manualAccounts,
-                smsAccountCurrencies = smsAccountCurrencies,
-            )
-        val tagIndex =
-            buildSavingsGoalTagIndex(
-                links = goalLinks,
-                transactions = transactions,
-                transactionAnnotations = transactionAnnotations,
-            )
-        return evaluateGoalInternal(
-            goal = goal,
-            contributions = contributions,
-            goalLinks = goalLinks,
-            allocationsByLinkId = allocationsByLinkId,
-            smsAccountsById = smsAccounts.associateBy { it.accountId },
-            manualAccountsById = manualAccounts.associateBy { it.accountId },
-            tagIndex = tagIndex,
-            accountNicknames = accountNicknames,
-            referenceTimeMillis = referenceTimeMillis,
-            zoneId = zoneId,
-        )
-    }
 
     @Suppress("LongParameterList")
     fun evaluateAll(
@@ -353,12 +307,9 @@ object PassbookSavingsGoalCalculator {
             remainingPaise = remainingPaise,
             progressRatio = progressRatio,
             progressPercent = progressPercent,
-            remainingMonths = remainingMonths,
             requiredMonthlyPacePaise = requiredMonthlyPacePaise,
             status = status,
             links = sortedLinks,
-            linkedAccountSavedPaise = linkedAccountSavedPaise,
-            taggedTransactionSavedPaise = taggedTransactionSavedPaise,
             manualSavedPaise = manualSavedPaise,
             sourceBreakdowns = breakdowns,
             isOverAllocated = isOverAllocated,

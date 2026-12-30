@@ -975,8 +975,6 @@ private fun sampleRecurringSummary(): PassbookRecurringBillsSummary {
             annualizedPaise = 778_800L,
             priceChange =
                 PassbookRecurringPriceChange(
-                    previousAmountPaise = 49_900L,
-                    latestAmountPaise = 64_900L,
                     deltaPaise = 15_000L,
                     deltaPercent = 30,
                 ),
@@ -1022,8 +1020,6 @@ private fun sampleRecurringSummaryWithAllBadges(remainingInstallments: Int = 4):
             remainingInstallments = remainingInstallments,
             priceChange =
                 PassbookRecurringPriceChange(
-                    previousAmountPaise = 1_150_000L,
-                    latestAmountPaise = 1_500_000L,
                     deltaPaise = 350_000L,
                     deltaPercent = 30,
                 ),

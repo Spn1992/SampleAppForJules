@@ -544,8 +544,6 @@ class PassbookRecurringCommitmentsTest {
                     priceChange =
                         if (idx == 1) {
                             PassbookRecurringPriceChange(
-                                previousAmountPaise = 80_000L,
-                                latestAmountPaise = 100_000L,
                                 deltaPaise = 20_000L,
                                 deltaPercent = 25,
                             )

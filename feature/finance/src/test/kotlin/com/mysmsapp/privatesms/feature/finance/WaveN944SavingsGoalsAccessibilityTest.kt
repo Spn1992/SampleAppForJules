@@ -179,6 +179,6 @@ class WaveN944SavingsGoalsAccessibilityTest {
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
-        return PassbookSavingsGoalCalculator.evaluateGoal(goal, emptyList(), now, ZoneOffset.UTC)
+        return PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), emptyList(), now, ZoneOffset.UTC).single()
     }
 }

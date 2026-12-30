@@ -819,7 +819,6 @@ class PassbookCustomCategoryAndMerchantRuleTest {
             )
         assertFalse(optOutOverlay.effectiveExcludedFromSpend)
         assertFalse(optOutOverlay.isExcludedByRule)
-        assertTrue(optOutOverlay.hasManualExclusionOptOut)
     }
 
     @Test

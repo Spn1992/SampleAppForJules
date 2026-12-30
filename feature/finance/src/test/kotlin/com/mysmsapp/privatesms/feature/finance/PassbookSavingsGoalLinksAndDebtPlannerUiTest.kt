@@ -121,11 +121,9 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             remainingPaise = 9_500_000L,
             progressRatio = 0.05f,
             progressPercent = 5,
-            remainingMonths = null,
             requiredMonthlyPacePaise = null,
             status = PassbookSavingsGoalStatus.ON_TRACK,
             links = listOf(link),
-            linkedAccountSavedPaise = 500_000L,
             manualSavedPaise = 0L,
             sourceBreakdowns =
                 listOf(

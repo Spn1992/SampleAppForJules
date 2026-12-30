@@ -90,19 +90,18 @@ class WaveN644PassbookSavingsGoalsTest {
                 ),
             )
 
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), contributions, now, utc).single()
 
         assertEquals(100_000L, progress.savedPaise)
         assertEquals(900_000L, progress.remainingPaise)
         assertEquals(10, progress.progressPercent)
         assertEquals(0.1f, progress.progressRatio, 0.001f)
-        assertEquals(3, progress.remainingMonths)
         assertEquals(300_000L, progress.requiredMonthlyPacePaise)
         assertEquals(PassbookSavingsGoalStatus.ON_TRACK, progress.status)
 
         // Check ceiling division when remaining is not divisible by remainingMonths (100001 / 3 = ceil -> 33334)
         val oddGoal = goal.copy(targetAmountPaise = 200_001L)
-        val oddProgress = PassbookSavingsGoalCalculator.evaluateGoal(oddGoal, contributions, now, utc)
+        val oddProgress = PassbookSavingsGoalCalculator.evaluateAll(listOf(oddGoal), contributions, now, utc).single()
         assertEquals(100_001L, oddProgress.remainingPaise)
         assertEquals(33_334L, oddProgress.requiredMonthlyPacePaise)
     }
@@ -122,8 +121,7 @@ class WaveN644PassbookSavingsGoalsTest {
                 createdAtEpochMillis = epochMillisOf(2026, 3, 10),
                 updatedAtEpochMillis = epochMillisOf(2026, 3, 10),
             )
-        val sameMonth = PassbookSavingsGoalCalculator.evaluateGoal(sameMonthGoal, emptyList(), now, utc)
-        assertEquals(1, sameMonth.remainingMonths)
+        val sameMonth = PassbookSavingsGoalCalculator.evaluateAll(listOf(sameMonthGoal), emptyList(), now, utc).single()
         assertEquals(500_000L, sameMonth.requiredMonthlyPacePaise)
         assertEquals(PassbookSavingsGoalStatus.ON_TRACK, sameMonth.status)
 
@@ -138,32 +136,33 @@ class WaveN644PassbookSavingsGoalsTest {
                 updatedAtEpochMillis = created,
             )
         val behind =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                behindGoal,
-                listOf(PassbookSavingsGoalContribution("c-b", "g-behind", 100_000L, occurredAtEpochMillis = now)),
-                now,
-                utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    listOf(behindGoal),
+                    listOf(PassbookSavingsGoalContribution("c-b", "g-behind", 100_000L, occurredAtEpochMillis = now)),
+                    now,
+                    utc,
+                ).single()
         assertEquals(PassbookSavingsGoalStatus.BEHIND, behind.status)
 
         // Past due: target was Feb 28, now Mar 10, still remaining
         val pastDueGoal = behindGoal.copy(goalId = "g-past", targetDateEpochMillis = epochMillisOf(2026, 2, 28))
-        val pastDue = PassbookSavingsGoalCalculator.evaluateGoal(pastDueGoal, emptyList(), now, utc)
-        assertEquals(0, pastDue.remainingMonths)
+        val pastDue = PassbookSavingsGoalCalculator.evaluateAll(listOf(pastDueGoal), emptyList(), now, utc).single()
         assertNull(pastDue.requiredMonthlyPacePaise)
         assertEquals(PassbookSavingsGoalStatus.PAST_DUE, pastDue.status)
 
         // Overfunded goal: saved 120% of target
         val overfunded =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                pastDueGoal,
-                listOf(
-                    PassbookSavingsGoalContribution("c-o1", "g-past", 1_500_000L, occurredAtEpochMillis = now),
-                    PassbookSavingsGoalContribution("c-o2", "g-past", -300_000L, occurredAtEpochMillis = now),
-                ),
-                now,
-                utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    listOf(pastDueGoal),
+                    listOf(
+                        PassbookSavingsGoalContribution("c-o1", "g-past", 1_500_000L, occurredAtEpochMillis = now),
+                        PassbookSavingsGoalContribution("c-o2", "g-past", -300_000L, occurredAtEpochMillis = now),
+                    ),
+                    now,
+                    utc,
+                ).single()
         assertEquals(1_200_000L, overfunded.savedPaise)
         assertEquals(0L, overfunded.remainingPaise)
         assertEquals(1f, overfunded.progressRatio, 0.001f)
@@ -306,12 +305,13 @@ class WaveN644PassbookSavingsGoalsTest {
                 updatedAtEpochMillis = now,
             )
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = goal,
-                contributions = listOf(PassbookSavingsGoalContribution("c1", "goal-trip", 4_500_000L, occurredAtEpochMillis = now)),
-                referenceTimeMillis = now,
-                zoneId = utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(goal),
+                    contributions = listOf(PassbookSavingsGoalContribution("c1", "goal-trip", 4_500_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                ).single()
 
         composeRule.setContent {
             MySmsTheme {
@@ -554,13 +554,12 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
                 PassbookSavingsGoalContribution("c2", "g-neg", -350_000L, occurredAtEpochMillis = now),
             )
 
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), contributions, now, utc).single()
 
         assertEquals(-250_000L, progress.savedPaise)
         assertEquals(1_000_000L, progress.remainingPaise)
         assertEquals(0f, progress.progressRatio, 0.001f)
         assertEquals(0, progress.progressPercent)
-        assertEquals(4, progress.remainingMonths)
         assertEquals(250_000L, progress.requiredMonthlyPacePaise)
     }
 
@@ -569,12 +568,13 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-w", name = "Buffer", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = goal,
-                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-w", 50_000L, occurredAtEpochMillis = now)),
-                referenceTimeMillis = now,
-                zoneId = utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(goal),
+                    contributions = listOf(PassbookSavingsGoalContribution("c1", "g-w", 50_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                ).single()
         var loggedAmount: Long? = null
 
         composeRule.setContent {
@@ -619,12 +619,13 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-mask", name = "Private Goal", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = goal,
-                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-mask", 45_000L, occurredAtEpochMillis = now)),
-                referenceTimeMillis = now,
-                zoneId = utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(goal),
+                    contributions = listOf(PassbookSavingsGoalContribution("c1", "g-mask", 45_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                ).single()
         var loggedAmount: Long? = null
 
         composeRule.setContent {
@@ -655,12 +656,13 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-neg-w", name = "Legacy Goal", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = goal,
-                contributions = listOf(PassbookSavingsGoalContribution("c1", "g-neg-w", -20_000L, occurredAtEpochMillis = now)),
-                referenceTimeMillis = now,
-                zoneId = utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(goal),
+                    contributions = listOf(PassbookSavingsGoalContribution("c1", "g-neg-w", -20_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                ).single()
         var loggedAmount: Long? = null
 
         composeRule.setContent {
@@ -697,7 +699,7 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(archivedGoal, emptyList(), now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(archivedGoal), emptyList(), now, utc).single()
 
         composeRule.setContent {
             MySmsTheme {
@@ -736,7 +738,7 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
                     occurredAtEpochMillis = now + (19 - index) * 86_400_000L,
                 )
             }
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), contributions, now, utc).single()
 
         composeRule.setContent {
             MySmsTheme {
@@ -782,12 +784,13 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-del", name = "Laptop", targetAmountPaise = 1_000_000L, createdAtEpochMillis = now)
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = goal,
-                contributions = listOf(PassbookSavingsGoalContribution("c-del-1", "g-del", 450_000L, occurredAtEpochMillis = now)),
-                referenceTimeMillis = now,
-                zoneId = utc,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(goal),
+                    contributions = listOf(PassbookSavingsGoalContribution("c-del-1", "g-del", 450_000L, occurredAtEpochMillis = now)),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                ).single()
         var deletedId: String? = null
 
         composeRule.setContent {
@@ -967,7 +970,7 @@ class WaveN644PassbookSavingsGoalsEdgeStatesTest {
     fun `PassbookSavingsGoalContributionSheet dismisses cleanly when unmodified and guards edits with discard dialog`() {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-cg", name = "Travel", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, emptyList(), now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), emptyList(), now, utc).single()
         var dismissCount = 0
         var loggedCount = 0
 

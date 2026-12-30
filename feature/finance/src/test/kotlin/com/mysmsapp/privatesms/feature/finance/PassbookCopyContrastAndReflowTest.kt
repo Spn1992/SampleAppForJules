@@ -371,9 +371,7 @@ class PassbookCopyContrastAndReflowTest {
                         isSelectedMonth = true,
                     ),
                 ),
-            currentMonthSpendPaise = 20_800_00L,
             previousMonthLabel = "Nov 2026",
-            previousMonthSpendPaise = 18_000_00L,
             deltaPaise = 2_800_00L,
             deltaPercent = 16,
         )

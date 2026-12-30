@@ -236,7 +236,7 @@ class PassbookDisclosureStateSemanticsTest {
                     occurredAtEpochMillis = now + (contributionCount + 1 - index) * 86_400_000L,
                 )
             }
-        return PassbookSavingsGoalCalculator.evaluateGoal(goal, contributions, now, utc)
+        return PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), contributions, now, utc).single()
     }
 
     private fun assertSemanticsInvariants(roleSubtreeTag: String? = null) {
