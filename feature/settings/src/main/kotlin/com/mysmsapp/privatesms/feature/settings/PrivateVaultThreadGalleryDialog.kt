@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -1010,53 +1012,54 @@ private fun BoxScope.VaultGalleryShowInChatOverlay(
 }
 
 @Composable
-private fun VaultGalleryFilesTab(
-    items: List<PrivateVaultGalleryFileItem>,
+private fun <T> VaultGalleryCardListTab(
+    items: List<T>,
+    itemKey: (T) -> Any,
     hasActiveFilter: Boolean,
+    icon: ImageVector,
+    emptyTitle: String,
+    emptyMessage: String,
+    emptyTestTag: String,
+    listTestTag: String,
+    itemTestTagPrefix: String,
+    showInChatTestTagPrefix: String,
+    showInChatLabel: (T) -> String,
+    messageMetaId: (T) -> Long,
     onShowInChat: (Long) -> Unit,
     onClearSearch: () -> Unit,
+    cardBody: @Composable RowScope.(T) -> Unit,
 ) {
     if (items.isEmpty()) {
         if (hasActiveFilter) {
             VaultGalleryNoMatchState(onClearSearch = onClearSearch)
         } else {
             AccessibleListEmptyState(
-                icon = Icons.Outlined.AttachFile,
-                title = stringResource(R.string.private_vault_gallery_empty_files_title),
-                message = stringResource(R.string.private_vault_gallery_empty_files_body),
+                icon = icon,
+                title = emptyTitle,
+                message = emptyMessage,
                 iconSize = 40.dp,
                 titleStyle = MaterialTheme.typography.titleMedium,
                 titleIsHeading = false,
                 messageStyle = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.fillMaxSize(),
-                statusModifier = Modifier.testTag("vault_gallery_empty_files"),
+                statusModifier = Modifier.testTag(emptyTestTag),
             )
         }
         return
     }
     val colors = MaterialTheme.colorScheme
-    val locale = LocalLocale.current.platformLocale
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier =
             Modifier
                 .fillMaxSize()
-                .testTag("vault_gallery_files_list"),
+                .testTag(listTestTag),
     ) {
         itemsIndexed(
             items = items,
-            key = { _, item -> item.stableKey },
+            key = { _, item -> itemKey(item) },
         ) { index, item ->
-            val mediaLabel = localizedAttachmentMediaLabel(item.mimeType)
-            val sizeLabel =
-                item.byteSize?.let { localizedAttachmentSize(it) }
-                    ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
-            val dateLabel = PrivateVaultThreadGalleryExtractor.formatShortDate(item.timestampMillis, locale = locale)
-            val metaText =
-                listOf(mediaLabel, sizeLabel, dateLabel)
-                    .filter { it.isNotBlank() }
-                    .joinToString(separator = " · ")
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
@@ -1064,49 +1067,34 @@ private fun VaultGalleryFilesTab(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .testTag("vault_gallery_file_item_$index"),
+                        .testTag("${itemTestTagPrefix}_$index"),
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AttachFile,
+                            imageVector = icon,
                             contentDescription = null,
                             tint = colors.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.padding(top = 2.dp).size(20.dp),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = metaText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        cardBody(item)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         val showInChatCd =
-                            item.displayName.takeIf { it.isNotBlank() }?.let {
+                            showInChatLabel(item).takeIf { it.isNotBlank() }?.let {
                                 stringResource(R.string.private_vault_gallery_show_in_chat_item_cd, it)
                             }
                         TextButton(
-                            onClick = { onShowInChat(item.messageMetaId) },
+                            onClick = { onShowInChat(messageMetaId(item)) },
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
@@ -1116,7 +1104,7 @@ private fun VaultGalleryFilesTab(
                                         } else {
                                             Modifier
                                         },
-                                    ).testTag("vault_gallery_file_show_in_chat_$index"),
+                                    ).testTag("${showInChatTestTagPrefix}_$index"),
                         ) {
                             Text(text = stringResource(R.string.private_vault_gallery_show_in_chat))
                         }
@@ -1128,122 +1116,110 @@ private fun VaultGalleryFilesTab(
 }
 
 @Composable
+private fun VaultGalleryFilesTab(
+    items: List<PrivateVaultGalleryFileItem>,
+    hasActiveFilter: Boolean,
+    onShowInChat: (Long) -> Unit,
+    onClearSearch: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
+    VaultGalleryCardListTab(
+        items = items,
+        itemKey = { it.stableKey },
+        hasActiveFilter = hasActiveFilter,
+        icon = Icons.Outlined.AttachFile,
+        emptyTitle = stringResource(R.string.private_vault_gallery_empty_files_title),
+        emptyMessage = stringResource(R.string.private_vault_gallery_empty_files_body),
+        emptyTestTag = "vault_gallery_empty_files",
+        listTestTag = "vault_gallery_files_list",
+        itemTestTagPrefix = "vault_gallery_file_item",
+        showInChatTestTagPrefix = "vault_gallery_file_show_in_chat",
+        showInChatLabel = { it.displayName },
+        messageMetaId = { it.messageMetaId },
+        onShowInChat = onShowInChat,
+        onClearSearch = onClearSearch,
+    ) { item ->
+        val mediaLabel = localizedAttachmentMediaLabel(item.mimeType)
+        val sizeLabel =
+            item.byteSize?.let { localizedAttachmentSize(it) }
+                ?: stringResource(R.string.private_vault_reader_attachment_size_unknown)
+        val dateLabel = PrivateVaultThreadGalleryExtractor.formatShortDate(item.timestampMillis, locale = locale)
+        val metaText =
+            listOf(mediaLabel, sizeLabel, dateLabel)
+                .filter { it.isNotBlank() }
+                .joinToString(separator = " · ")
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = metaText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun VaultGalleryLinksTab(
     items: List<PrivateVaultGalleryLinkItem>,
     hasActiveFilter: Boolean,
     onShowInChat: (Long) -> Unit,
     onClearSearch: () -> Unit,
 ) {
-    if (items.isEmpty()) {
-        if (hasActiveFilter) {
-            VaultGalleryNoMatchState(onClearSearch = onClearSearch)
-        } else {
-            AccessibleListEmptyState(
-                icon = Icons.Outlined.Link,
-                title = stringResource(R.string.private_vault_gallery_empty_links_title),
-                message = stringResource(R.string.private_vault_gallery_empty_links_body),
-                iconSize = 40.dp,
-                titleStyle = MaterialTheme.typography.titleMedium,
-                titleIsHeading = false,
-                messageStyle = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxSize(),
-                statusModifier = Modifier.testTag("vault_gallery_empty_links"),
-            )
-        }
-        return
-    }
     val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .testTag("vault_gallery_links_list"),
-    ) {
-        itemsIndexed(
-            items = items,
-            key = { _, item -> item.stableKey },
-        ) { index, item ->
-            val dateLabel = PrivateVaultThreadGalleryExtractor.formatShortDate(item.timestampMillis, locale = locale)
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = colors.surfaceContainerLow,
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("vault_gallery_link_item_$index"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Link,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.padding(top = 2.dp).size(20.dp),
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = item.displayUrl,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = colors.primary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (dateLabel.isNotBlank()) {
-                                Text(
-                                    text = dateLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                )
-                            }
-                            item.messageSnippet?.takeIf { it != item.displayUrl }?.let { snippet ->
-                                Text(
-                                    text = snippet,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        val showInChatCd =
-                            item.displayUrl.takeIf { it.isNotBlank() }?.let {
-                                stringResource(R.string.private_vault_gallery_show_in_chat_item_cd, it)
-                            }
-                        TextButton(
-                            onClick = { onShowInChat(item.messageMetaId) },
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .then(
-                                        if (showInChatCd != null) {
-                                            Modifier.semantics { contentDescription = showInChatCd }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ).testTag("vault_gallery_link_show_in_chat_$index"),
-                        ) {
-                            Text(text = stringResource(R.string.private_vault_gallery_show_in_chat))
-                        }
-                    }
-                }
+    VaultGalleryCardListTab(
+        items = items,
+        itemKey = { it.stableKey },
+        hasActiveFilter = hasActiveFilter,
+        icon = Icons.Outlined.Link,
+        emptyTitle = stringResource(R.string.private_vault_gallery_empty_links_title),
+        emptyMessage = stringResource(R.string.private_vault_gallery_empty_links_body),
+        emptyTestTag = "vault_gallery_empty_links",
+        listTestTag = "vault_gallery_links_list",
+        itemTestTagPrefix = "vault_gallery_link_item",
+        showInChatTestTagPrefix = "vault_gallery_link_show_in_chat",
+        showInChatLabel = { it.displayUrl },
+        messageMetaId = { it.messageMetaId },
+        onShowInChat = onShowInChat,
+        onClearSearch = onClearSearch,
+    ) { item ->
+        val dateLabel = PrivateVaultThreadGalleryExtractor.formatShortDate(item.timestampMillis, locale = locale)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = item.displayUrl,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (dateLabel.isNotBlank()) {
+                Text(
+                    text = dateLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            item.messageSnippet?.takeIf { it != item.displayUrl }?.let { snippet ->
+                Text(
+                    text = snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
