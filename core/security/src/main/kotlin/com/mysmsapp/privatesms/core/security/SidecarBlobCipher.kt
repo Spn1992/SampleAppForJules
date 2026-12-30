@@ -8,6 +8,7 @@ import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKey
 import com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -46,6 +47,7 @@ object SidecarBlobCipher {
     const val BLOB_EXTENSION = ".psmsblob"
     const val BLOBS_SUBFOLDER_NAME = "blobs"
     const val KEY_TAG_HEX_LENGTH = 32
+    const val DEFAULT_STAGE_IN_MEMORY_LIMIT_BYTES = 512 * 1024
     private const val LEGACY_SHA256_HEX_LENGTH = 64
     private const val SHORT_KEY_TAG_HEX_LENGTH = 16
     private const val STREAM_BUFFER_SIZE_BYTES = 64 * 1024
@@ -245,6 +247,79 @@ object SidecarBlobCipher {
         )
     }
 
+    /**
+     * Streams [plaintextInput] once to compute its canonical lowercase SHA-256 digest and byte
+     * length while staging the payload in bounded memory (spilling payloads larger than
+     * [inMemoryLimitBytes] to an ephemerally Tink-encrypted temporary file).
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun stageAndHashBlob(
+        plaintextInput: InputStream,
+        inMemoryLimitBytes: Int = DEFAULT_STAGE_IN_MEMORY_LIMIT_BYTES,
+        stagingDirectory: File? = null,
+    ): StagedSidecarBlobPayload =
+        SidecarBlobStager.stageAndHash(
+            plaintextInput = plaintextInput,
+            inMemoryLimitBytes = inMemoryLimitBytes,
+            stagingDirectory = stagingDirectory,
+        )
+
+    /**
+     * Streams [plaintextInput] into [ciphertextOutput] using a caller-generated Tink
+     * `AES256_GCM_HKDF_1MB` [keyBase64] and AAD bound to ([precomputedSha256Hex], [backupId]),
+     * without running a second SHA-256 pass.
+     *
+     * Intended exclusively for immutable payloads whose canonical digest was just computed in the
+     * same single-pass operation (e.g., via [stageAndHashBlob]). When [expectedPlaintextSizeBytes]
+     * is provided, a mismatched stream length fails closed with [GeneralSecurityException].
+     */
+    @Suppress("LongParameterList")
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun encryptPreHashedBlob(
+        plaintextInput: InputStream,
+        ciphertextOutput: OutputStream,
+        precomputedSha256Hex: String,
+        backupId: UUID,
+        keyBase64: String,
+        expectedPlaintextSizeBytes: Long? = null,
+    ): EncryptedBlobResult {
+        TinkInitializer.ensureRegistered()
+        val canonicalHash = validateSha256Hex(precomputedSha256Hex)
+        val keysetHandle = parseAndValidateKeyset(keyBase64)
+
+        val streamingAead =
+            keysetHandle.getPrimitive(
+                RegistryConfiguration.get(),
+                StreamingAead::class.java,
+            )
+        val aad = buildAssociatedData(canonicalHash, backupId)
+        val countingOut = CountingOutputStream(ciphertextOutput, closeDelegate = false)
+        val plaintextBytes =
+            streamEncryptAndDigest(
+                streamingAead = streamingAead,
+                aad = aad,
+                plaintextInput = plaintextInput,
+                countingOut = countingOut,
+                ciphertextOutput = ciphertextOutput,
+                digest = null,
+            )
+
+        if (expectedPlaintextSizeBytes != null && plaintextBytes != expectedPlaintextSizeBytes) {
+            throw GeneralSecurityException(
+                "Sidecar blob plaintext length mismatch during encryption: " +
+                    "expected $expectedPlaintextSizeBytes, got $plaintextBytes",
+            )
+        }
+
+        return EncryptedBlobResult(
+            sha256Hex = canonicalHash,
+            keyBase64 = keyBase64,
+            originBackupId = backupId,
+            plaintextSizeBytes = plaintextBytes,
+            encryptedSizeBytes = countingOut.bytesWritten,
+        )
+    }
+
     @Suppress("LongParameterList")
     private fun streamEncryptAndDigest(
         streamingAead: StreamingAead,
@@ -252,7 +327,7 @@ object SidecarBlobCipher {
         plaintextInput: InputStream,
         countingOut: CountingOutputStream,
         ciphertextOutput: OutputStream,
-        digest: MessageDigest,
+        digest: MessageDigest?,
     ): Long {
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         return try {
@@ -270,7 +345,7 @@ object SidecarBlobCipher {
     private fun copyEncryptingChunks(
         plaintextInput: InputStream,
         encryptingStream: OutputStream,
-        digest: MessageDigest,
+        digest: MessageDigest?,
         buffer: ByteArray,
     ): Long {
         var plaintextBytes = 0L
@@ -278,7 +353,7 @@ object SidecarBlobCipher {
             val read = plaintextInput.read(buffer)
             if (read < 0) break
             if (read == 0) continue
-            digest.update(buffer, 0, read)
+            digest?.update(buffer, 0, read)
             encryptingStream.write(buffer, 0, read)
             plaintextBytes += read
         }
