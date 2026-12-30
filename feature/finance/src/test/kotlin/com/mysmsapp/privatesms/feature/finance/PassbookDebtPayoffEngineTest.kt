@@ -6,7 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigInteger
 
+@Suppress("LargeClass")
 class PassbookDebtPayoffEngineTest {
     private val now = 1_796_500_000_000L
 
@@ -465,5 +467,244 @@ class PassbookDebtPayoffEngineTest {
         assertTrue(capResult.avalanche.hitMaxMonthsCap)
         assertNull(capResult.avalanche.monthsToDebtFree)
         assertTrue(capResult.avalanche.negativeAmortizationAccountIds.isEmpty())
+    }
+
+    @Test
+    fun `compareStrategies with precomputed zero-extra baselines matches fresh computation exactly`() {
+        val accounts =
+            listOf(
+                liability("d-1", "Small Low APR", balancePaise = 2_000_000L, aprBps = 850, minPaymentPaise = 100_000L),
+                liability("d-2", "Medium Mid APR", balancePaise = 4_500_000L, aprBps = 1_650, minPaymentPaise = 180_000L),
+                liability("d-3", "Large High APR", balancePaise = 7_500_000L, aprBps = 2_800, minPaymentPaise = 260_000L),
+            )
+        val cardDues =
+            mapOf(
+                "card-1" to
+                    CardBillDueSummary(
+                        accountId = "card-1",
+                        reminderId = "rem-1",
+                        totalDuePaise = 1_200_000L,
+                        minimumDuePaise = 80_000L,
+                        dueEpochMillis = now + 86_400_000L,
+                        providerName = "HDFC Card",
+                        maskedLast4 = "4321",
+                    ),
+            )
+
+        val zeroExtra =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = accounts,
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+                includeCardBills = true,
+                cardBillDues = cardDues,
+                cardBillSimulationAprBps = 3_600,
+            )
+        val baselines = DebtPayoffZeroExtraBaselines(snowball = zeroExtra.snowball, avalanche = zeroExtra.avalanche)
+
+        for (extraPaise in listOf(0L, 150_000L, 500_000L, 1_200_000L)) {
+            val fresh =
+                PassbookDebtPayoffEngine.compareStrategies(
+                    manualAccounts = accounts,
+                    extraMonthlyPaymentPaise = extraPaise,
+                    referenceTimeMillis = now,
+                    includeCardBills = true,
+                    cardBillDues = cardDues,
+                    cardBillSimulationAprBps = 3_600,
+                )
+            val reused =
+                PassbookDebtPayoffEngine.compareStrategies(
+                    manualAccounts = accounts,
+                    extraMonthlyPaymentPaise = extraPaise,
+                    referenceTimeMillis = now,
+                    includeCardBills = true,
+                    cardBillDues = cardDues,
+                    cardBillSimulationAprBps = 3_600,
+                    zeroExtraBaselines = baselines,
+                )
+            assertEquals("Mismatch for extraPaise=$extraPaise", fresh, reused)
+        }
+    }
+
+    @Test
+    fun `applyPriorityExtraPayments returns early when startingBudget is zero or negative`() {
+        val stateA =
+            MutableDebtState(
+                DebtPayoffAccountInput(
+                    accountId = "a",
+                    name = "Loan A",
+                    balancePaise = 500_000L,
+                    aprBps = 1_200,
+                    minimumMonthlyPaymentPaise = 50_000L,
+                ),
+            )
+        val stateB =
+            MutableDebtState(
+                DebtPayoffAccountInput(
+                    accountId = "b",
+                    name = "Loan B",
+                    balancePaise = 300_000L,
+                    aprBps = 2_400,
+                    minimumMonthlyPaymentPaise = 30_000L,
+                ),
+            )
+
+        val zeroResult =
+            applyPriorityExtraPayments(
+                active = listOf(stateA, stateB),
+                strategy = DebtPayoffStrategy.AVALANCHE,
+                startingBudget = 0L,
+                month = 2,
+                nextPayoffOrder = 3,
+            )
+        assertEquals(PaymentStepResult(remainingBudget = 0L, nextPayoffOrder = 3), zeroResult)
+        assertEquals(500_000L, stateA.remainingBalancePaise)
+        assertEquals(300_000L, stateB.remainingBalancePaise)
+        assertEquals(0L, stateA.totalPaidPaise)
+        assertEquals(0L, stateB.totalPaidPaise)
+        assertNull(stateA.payoffOrder)
+        assertNull(stateB.payoffOrder)
+
+        val negativeResult =
+            applyPriorityExtraPayments(
+                active = listOf(stateA, stateB),
+                strategy = DebtPayoffStrategy.SNOWBALL,
+                startingBudget = -100L,
+                month = 2,
+                nextPayoffOrder = 3,
+            )
+        assertEquals(PaymentStepResult(remainingBudget = -100L, nextPayoffOrder = 3), negativeResult)
+        assertEquals(500_000L, stateA.remainingBalancePaise)
+        assertEquals(300_000L, stateB.remainingBalancePaise)
+    }
+
+    @Test
+    fun `accrueMonthlyInterest allocates interest map only when recordInterestById is true`() {
+        val inputA =
+            DebtPayoffAccountInput(
+                accountId = "a",
+                name = "Loan A",
+                balancePaise = 1_000_000L,
+                aprBps = 1_200,
+                minimumMonthlyPaymentPaise = 50_000L,
+            )
+        val inputB =
+            DebtPayoffAccountInput(
+                accountId = "b",
+                name = "Loan B",
+                balancePaise = 2_500_000L,
+                aprBps = 2_400,
+                minimumMonthlyPaymentPaise = 100_000L,
+            )
+        val month1States = listOf(MutableDebtState(inputA), MutableDebtState(inputB))
+        val laterMonthStates = listOf(MutableDebtState(inputA), MutableDebtState(inputB))
+
+        val recordedMap = accrueMonthlyInterest(month1States, recordInterestById = true)
+        val skippedMap = accrueMonthlyInterest(laterMonthStates, recordInterestById = false)
+
+        assertNotNull(recordedMap)
+        assertEquals(
+            mapOf(
+                "a" to PassbookDebtPayoffEngine.computeMonthlyInterestPaise(1_000_000L, 1_200),
+                "b" to PassbookDebtPayoffEngine.computeMonthlyInterestPaise(2_500_000L, 2_400),
+            ),
+            recordedMap,
+        )
+        assertNull(skippedMap)
+        assertEquals(month1States[0].remainingBalancePaise, laterMonthStates[0].remainingBalancePaise)
+        assertEquals(month1States[1].remainingBalancePaise, laterMonthStates[1].remainingBalancePaise)
+        assertEquals(month1States[0].totalInterestPaidPaise, laterMonthStates[0].totalInterestPaidPaise)
+        assertEquals(month1States[1].totalInterestPaidPaise, laterMonthStates[1].totalInterestPaidPaise)
+    }
+
+    @Test
+    fun `computeMonthlyInterestPaise checked Long fast path matches BigInteger across normal and overflow boundaries`() {
+        fun referenceBigInteger(
+            balancePaise: Long,
+            aprBps: Int,
+        ): Long {
+            if (balancePaise <= 0L || aprBps <= 0) return 0L
+            return BigInteger
+                .valueOf(balancePaise)
+                .multiply(BigInteger.valueOf(aprBps.toLong()))
+                .add(BigInteger.valueOf(60_000L))
+                .divide(BigInteger.valueOf(120_000L))
+                .toLong()
+        }
+
+        val balances =
+            listOf(
+                -100L,
+                0L,
+                1L,
+                59L,
+                60L,
+                100L,
+                12_345_678L,
+                1_000_000_000_000L,
+                PassbookDebtPayoffEngine.FAST_PATH_MAX_BALANCE_PAISE,
+                PassbookDebtPayoffEngine.FAST_PATH_MAX_BALANCE_PAISE + 1L,
+                Long.MAX_VALUE / 10_000L,
+                Long.MAX_VALUE / 2L,
+                Long.MAX_VALUE,
+            )
+        val aprs = listOf(-10, 0, 1, 750, 1_250, 3_600, 9_999, 10_000, 12_000)
+
+        for (balance in balances) {
+            for (apr in aprs) {
+                assertEquals(
+                    "Parity mismatch for balance=$balance aprBps=$apr",
+                    referenceBigInteger(balance, apr),
+                    PassbookDebtPayoffEngine.computeMonthlyInterestPaise(balance, apr),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `baseline reuse matches fresh comparison across 100 multi-debt 600-month extra-payment updates`() {
+        val longHorizonDebts =
+            listOf(
+                liability("d-1", "Home Loan", balancePaise = 80_000_000L, aprBps = 850, minPaymentPaise = 600_000L),
+                liability("d-2", "Car Loan", balancePaise = 30_000_000L, aprBps = 1_100, minPaymentPaise = 300_000L),
+                liability("d-3", "Personal Loan", balancePaise = 25_000_000L, aprBps = 1_800, minPaymentPaise = 400_000L),
+                liability("d-4", "Credit Line", balancePaise = 15_000_000L, aprBps = 2_400, minPaymentPaise = 320_000L),
+            )
+        val zeroExtra =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = longHorizonDebts,
+                extraMonthlyPaymentPaise = 0L,
+                referenceTimeMillis = now,
+            )
+        val baselines = DebtPayoffZeroExtraBaselines(snowball = zeroExtra.snowball, avalanche = zeroExtra.avalanche)
+
+        val freshStartNanos = System.nanoTime()
+        val freshResults =
+            (1..100).map { step ->
+                PassbookDebtPayoffEngine.compareStrategies(
+                    manualAccounts = longHorizonDebts,
+                    extraMonthlyPaymentPaise = step * 10_000L,
+                    referenceTimeMillis = now,
+                )
+            }
+        val freshElapsedNanos = System.nanoTime() - freshStartNanos
+
+        val reusedStartNanos = System.nanoTime()
+        val reusedResults =
+            (1..100).map { step ->
+                PassbookDebtPayoffEngine.compareStrategies(
+                    manualAccounts = longHorizonDebts,
+                    extraMonthlyPaymentPaise = step * 10_000L,
+                    referenceTimeMillis = now,
+                    zeroExtraBaselines = baselines,
+                )
+            }
+        val reusedElapsedNanos = System.nanoTime() - reusedStartNanos
+
+        assertEquals(freshResults, reusedResults)
+        assertTrue(
+            "Expected positive benchmark timings (fresh=${freshElapsedNanos}ns, reused=${reusedElapsedNanos}ns)",
+            freshElapsedNanos > 0L && reusedElapsedNanos > 0L,
+        )
     }
 }

@@ -53,6 +53,11 @@ data class DebtPayoffPlanResult(
     val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 )
 
+data class DebtPayoffZeroExtraBaselines(
+    val snowball: DebtPayoffPlanResult,
+    val avalanche: DebtPayoffPlanResult,
+)
+
 data class DebtPayoffComparison(
     val snowball: DebtPayoffPlanResult,
     val avalanche: DebtPayoffPlanResult,
@@ -77,8 +82,12 @@ data class DebtPayoffInputPartition(
 object PassbookDebtPayoffEngine {
     const val MAX_SIMULATION_MONTHS: Int = 600
     const val DEFAULT_CARD_BILL_APR_BPS: Int = 3600
-    private val MONTHLY_INTEREST_DENOMINATOR: BigInteger = BigInteger.valueOf(120_000L)
-    private val MONTHLY_INTEREST_HALF_UP: BigInteger = BigInteger.valueOf(60_000L)
+    private const val MONTHLY_INTEREST_DENOMINATOR_LONG: Long = 120_000L
+    private const val MONTHLY_INTEREST_HALF_UP_LONG: Long = 60_000L
+    internal const val FAST_PATH_MAX_BALANCE_PAISE: Long =
+        (Long.MAX_VALUE - MONTHLY_INTEREST_HALF_UP_LONG) / MAX_LIABILITY_APR_BPS
+    private val MONTHLY_INTEREST_DENOMINATOR: BigInteger = BigInteger.valueOf(MONTHLY_INTEREST_DENOMINATOR_LONG)
+    private val MONTHLY_INTEREST_HALF_UP: BigInteger = BigInteger.valueOf(MONTHLY_INTEREST_HALF_UP_LONG)
     private const val FALLBACK_CARD_MIN_DUE_PERCENT = 5L
     private const val MIN_FALLBACK_PAYMENT_PAISE = 100L
 
@@ -236,6 +245,7 @@ object PassbookDebtPayoffEngine {
         cardBillSimulationAprBps: Int = DEFAULT_CARD_BILL_APR_BPS,
         zoneId: ZoneId = ZoneId.systemDefault(),
         currencyCode: String? = null,
+        zeroExtraBaselines: DebtPayoffZeroExtraBaselines? = null,
     ): DebtPayoffComparison {
         val partition =
             buildInputs(
@@ -254,6 +264,7 @@ object PassbookDebtPayoffEngine {
                 referenceTimeMillis = referenceTimeMillis,
                 zoneId = zoneId,
                 currencyCode = partition.currencyCode,
+                zeroExtraBaseline = zeroExtraBaselines?.snowball,
             )
         val avalanche =
             simulate(
@@ -263,6 +274,7 @@ object PassbookDebtPayoffEngine {
                 referenceTimeMillis = referenceTimeMillis,
                 zoneId = zoneId,
                 currencyCode = partition.currencyCode,
+                zeroExtraBaseline = zeroExtraBaselines?.avalanche,
             )
         val avalancheSavings =
             if (!snowball.hasNegativeAmortization && !avalanche.hasNegativeAmortization) {
@@ -288,6 +300,7 @@ object PassbookDebtPayoffEngine {
         referenceTimeMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
         currencyCode: String? = null,
+        zeroExtraBaseline: DebtPayoffPlanResult? = null,
     ): DebtPayoffPlanResult {
         val safeExtra = extraMonthlyPaymentPaise.coerceAtLeast(0L)
         val normalizedValidInputs =
@@ -309,17 +322,15 @@ object PassbookDebtPayoffEngine {
         if (activeInputs.isEmpty()) {
             return emptyPlanResult(currencyCode = targetCurrencyCode)
         }
+        if (safeExtra == 0L && zeroExtraBaseline != null) {
+            return zeroExtraBaseline
+        }
         val mainRun = runSimulationLoop(activeInputs, strategy, safeExtra, baseMonth, targetCurrencyCode)
         if (safeExtra == 0L || mainRun.hasNegativeAmortization) {
             return mainRun
         }
-        val baselineRun = runSimulationLoop(activeInputs, strategy, 0L, baseMonth, targetCurrencyCode)
-        val interestSaved =
-            if (baselineRun.hasNegativeAmortization || baselineRun.hitMaxMonthsCap) {
-                (baselineRun.totalInterestPaidPaise - mainRun.totalInterestPaidPaise).coerceAtLeast(0L)
-            } else {
-                (baselineRun.totalInterestPaidPaise - mainRun.totalInterestPaidPaise).coerceAtLeast(0L)
-            }
+        val baselineRun = zeroExtraBaseline ?: runSimulationLoop(activeInputs, strategy, 0L, baseMonth, targetCurrencyCode)
+        val interestSaved = (baselineRun.totalInterestPaidPaise - mainRun.totalInterestPaidPaise).coerceAtLeast(0L)
         return mainRun.copy(
             interestSavedVsMinimumPaise = interestSaved,
         )
@@ -344,6 +355,9 @@ object PassbookDebtPayoffEngine {
         aprBps: Int,
     ): Long {
         if (balancePaise <= 0L || aprBps <= 0) return 0L
+        if (aprBps <= MAX_LIABILITY_APR_BPS && balancePaise <= FAST_PATH_MAX_BALANCE_PAISE) {
+            return (balancePaise * aprBps.toLong() + MONTHLY_INTEREST_HALF_UP_LONG) / MONTHLY_INTEREST_DENOMINATOR_LONG
+        }
         val numerator =
             BigInteger
                 .valueOf(balancePaise)
@@ -353,7 +367,7 @@ object PassbookDebtPayoffEngine {
     }
 }
 
-private class MutableDebtState(
+internal class MutableDebtState(
     val input: DebtPayoffAccountInput,
     var remainingBalancePaise: Long = input.balancePaise,
     var totalInterestPaidPaise: Long = 0L,
@@ -362,7 +376,7 @@ private class MutableDebtState(
     var payoffOrder: Int? = null,
 )
 
-private data class PaymentStepResult(
+internal data class PaymentStepResult(
     val remainingBudget: Long,
     val nextPayoffOrder: Int,
 )
@@ -392,7 +406,7 @@ private fun runSimulationLoop(
     while (month < PassbookDebtPayoffEngine.MAX_SIMULATION_MONTHS && states.any { it.remainingBalancePaise > 0L }) {
         month++
         val active = states.filter { it.remainingBalancePaise > 0L }
-        val monthInterestById = accrueMonthlyInterest(active)
+        val monthInterestById = accrueMonthlyInterest(active, recordInterestById = month == 1)
         val afterMinimums =
             applyMinimumPayments(
                 active = active,
@@ -412,6 +426,7 @@ private fun runSimulationLoop(
 
         if (
             month == 1 &&
+            monthInterestById != null &&
             shouldStopForNegativeAmortization(
                 active = active,
                 states = states,
@@ -457,15 +472,18 @@ private fun shouldStopForNegativeAmortization(
     return false
 }
 
-private fun accrueMonthlyInterest(active: List<MutableDebtState>): Map<String, Long> {
-    val monthInterestById = HashMap<String, Long>(active.size)
+internal fun accrueMonthlyInterest(
+    active: List<MutableDebtState>,
+    recordInterestById: Boolean,
+): Map<String, Long>? {
+    val monthInterestById = if (recordInterestById) HashMap<String, Long>(active.size) else null
     for (debt in active) {
         val interest =
             PassbookDebtPayoffEngine.computeMonthlyInterestPaise(
                 debt.remainingBalancePaise,
                 debt.input.aprBps,
             )
-        monthInterestById[debt.input.accountId] = interest
+        monthInterestById?.set(debt.input.accountId, interest)
         debt.remainingBalancePaise += interest
         debt.totalInterestPaidPaise += interest
     }
@@ -494,13 +512,16 @@ private fun applyMinimumPayments(
     return PaymentStepResult(remainingBudget = remainingBudget, nextPayoffOrder = order)
 }
 
-private fun applyPriorityExtraPayments(
+internal fun applyPriorityExtraPayments(
     active: List<MutableDebtState>,
     strategy: DebtPayoffStrategy,
     startingBudget: Long,
     month: Int,
     nextPayoffOrder: Int,
 ): PaymentStepResult {
+    if (startingBudget <= 0L) {
+        return PaymentStepResult(remainingBudget = startingBudget, nextPayoffOrder = nextPayoffOrder)
+    }
     var remainingBudget = startingBudget
     var order = nextPayoffOrder
     val prioritized = sortByStrategy(active.filter { it.remainingBalancePaise > 0L }, strategy)
