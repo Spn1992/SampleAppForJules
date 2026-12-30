@@ -204,6 +204,7 @@ import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
 internal const val COMPOSE_RECIPIENT_SIGNATURE_DEBOUNCE_MS = 300L
+internal const val COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS = 120L
 private const val COMPOSE_MAX_MULTI_MEDIA_ITEMS = 10
 private const val COMPOSE_RECENT_CONTACTS_LIMIT = 8
 private const val COMPOSE_RECENT_CONTACTS_PAGE_SIZE = 32
@@ -520,6 +521,9 @@ data class ComposeUiState(
     val showContactPickerSheet: Boolean = false,
     val isLoadingAllContacts: Boolean = false,
     val allContacts: List<ContactSummary> = emptyList(),
+    val contactPickerSearchQuery: String = "",
+    val filteredContactPickerGroups: List<MultiSelectContactGroup> = emptyList(),
+    val preExpandedContactGroupIds: Set<String> = emptySet(),
     val savedRecipientLists: List<SavedRecipientList> = emptyList(),
     val savedRecipientListSheetFeedback: SavedRecipientListSheetFeedback? = null,
     val showSaveListDialog: Boolean = false,
@@ -808,6 +812,7 @@ class ComposeViewModel(
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val draftMmsAttachmentStore: DraftMmsAttachmentStore? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
+    private val contactPickerSearchDebounceMs: Long = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
 ) : ViewModel() {
     internal data class ScheduledMessageCreateArgs(
         val recipientList: List<String>,
@@ -879,12 +884,18 @@ class ComposeViewModel(
         customQuickRepliesStore = customQuickRepliesStore,
         draftMmsAttachmentStore = draftMmsAttachmentStore,
         vaultMembershipResolver = vaultMembershipResolver,
+        contactPickerSearchDebounceMs = COMPOSE_CONTACT_PICKER_SEARCH_DEBOUNCE_MS,
     )
 
     private var contactSearchJob: Job? = null
     private var recentContactsJob: Job? = null
     private var contactLabelsJob: Job? = null
     private var allContactsJob: Job? = null
+    private var contactPickerFilterJob: Job? = null
+    private var latestContactsGeneration: Long = 0L
+    private var loadedContactPickerGeneration: Long? = null
+    private var cachedContactPickerGroups: List<MultiSelectContactGroup> = emptyList()
+    private var multiNumberGroupIdsByPhoneKey: Map<String, Set<String>> = emptyMap()
     private var cachedRecentCandidateAddresses: List<String>? = null
     private var hasLoadedRecentContacts: Boolean = false
 
@@ -996,6 +1007,21 @@ class ComposeViewModel(
         observeSmsSendDelay()
         observeEnterKeySendsMessage()
         observeAskSimEveryTime()
+        observeContactsChanges()
+    }
+
+    private fun observeContactsChanges() {
+        viewModelScope.launch {
+            contactsResolver.contactsChangeFlow.collect { generation ->
+                latestContactsGeneration = generation
+                if (loadedContactPickerGeneration != null && loadedContactPickerGeneration != generation) {
+                    invalidateLoadedContactPickerState()
+                    if (_uiState.value.showContactPickerSheet && contactsResolver.hasReadContactsPermission()) {
+                        loadAllContacts()
+                    }
+                }
+            }
+        }
     }
 
     private fun observeAskSimEveryTime() {
@@ -2037,6 +2063,7 @@ class ComposeViewModel(
         if (granted) {
             contactsResolver.clearCache()
         }
+        invalidateLoadedContactPickerState()
         _uiState.update {
             it.copy(
                 showContactsPermissionRationale = false,
@@ -2048,6 +2075,9 @@ class ComposeViewModel(
                 showContactPickerSheet = if (granted) it.showContactPickerSheet else false,
                 isLoadingAllContacts = if (granted) it.isLoadingAllContacts else false,
                 allContacts = if (granted) it.allContacts else emptyList(),
+                contactPickerSearchQuery = if (granted) it.contactPickerSearchQuery else "",
+                filteredContactPickerGroups = if (granted) it.filteredContactPickerGroups else emptyList(),
+                preExpandedContactGroupIds = if (granted) it.preExpandedContactGroupIds else emptySet(),
             )
         }
         if (granted) {
@@ -2066,6 +2096,7 @@ class ComposeViewModel(
         val current = _uiState.value
         if (current.isEditingScheduledSms || current.isSendCountdownActive) return
         if (!contactsResolver.hasReadContactsPermission()) {
+            invalidateLoadedContactPickerState()
             _uiState.update {
                 it.copy(
                     hasReadContactsPermission = false,
@@ -2073,6 +2104,25 @@ class ComposeViewModel(
                     showContactPickerSheet = false,
                     isLoadingAllContacts = false,
                     allContacts = emptyList(),
+                    contactPickerSearchQuery = "",
+                    filteredContactPickerGroups = emptyList(),
+                    preExpandedContactGroupIds = emptySet(),
+                )
+            }
+            return
+        }
+        contactPickerFilterJob?.cancel()
+        val hasFreshLoadedContacts = loadedContactPickerGeneration == latestContactsGeneration
+        if (hasFreshLoadedContacts) {
+            val preExpanded = computePreExpandedGroupIds(current.selectedRecipients)
+            _uiState.update {
+                it.copy(
+                    hasReadContactsPermission = true,
+                    showContactPickerSheet = true,
+                    isLoadingAllContacts = false,
+                    contactPickerSearchQuery = "",
+                    filteredContactPickerGroups = cachedContactPickerGroups,
+                    preExpandedContactGroupIds = preExpanded,
                 )
             }
             return
@@ -2081,6 +2131,7 @@ class ComposeViewModel(
             it.copy(
                 hasReadContactsPermission = true,
                 showContactPickerSheet = true,
+                contactPickerSearchQuery = "",
             )
         }
         loadAllContacts()
@@ -2088,12 +2139,48 @@ class ComposeViewModel(
 
     fun onDismissContactPickerSheet() {
         allContactsJob?.cancel()
+        contactPickerFilterJob?.cancel()
         _uiState.update {
             it.copy(
                 showContactPickerSheet = false,
                 isLoadingAllContacts = false,
+                contactPickerSearchQuery = "",
+                filteredContactPickerGroups = cachedContactPickerGroups,
             )
         }
+    }
+
+    fun onContactPickerSearchQueryChanged(query: String) {
+        _uiState.update { current ->
+            if (current.contactPickerSearchQuery == query) {
+                current
+            } else {
+                current.copy(contactPickerSearchQuery = query)
+            }
+        }
+        contactPickerFilterJob?.cancel()
+        if (query.isBlank()) {
+            _uiState.update { it.copy(filteredContactPickerGroups = cachedContactPickerGroups) }
+            return
+        }
+        val sourceGroups = cachedContactPickerGroups
+        contactPickerFilterJob =
+            viewModelScope.launch {
+                if (contactPickerSearchDebounceMs > 0L) {
+                    delay(contactPickerSearchDebounceMs)
+                }
+                val filtered =
+                    withContext(ioDispatcher) {
+                        MultiSelectContactPickerHelpers.filterContactGroups(sourceGroups, query)
+                    }
+                _uiState.update { current ->
+                    if (current.contactPickerSearchQuery == query) {
+                        current.copy(filteredContactPickerGroups = filtered)
+                    } else {
+                        current
+                    }
+                }
+            }
     }
 
     fun onApplyMultiSelectContacts(selectedChips: List<SelectedRecipientChip>) {
@@ -2101,6 +2188,7 @@ class ComposeViewModel(
         if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
         contactSearchJob?.cancel()
         allContactsJob?.cancel()
+        contactPickerFilterJob?.cancel()
         val mergedChips = ComposeRecipientChipHelpers.mergeSelectedChips(selectedChips)
         _uiState.update { current ->
             current.copy(
@@ -2110,6 +2198,8 @@ class ComposeViewModel(
                 contactSuggestions = emptyList(),
                 showContactPickerSheet = false,
                 isLoadingAllContacts = false,
+                contactPickerSearchQuery = "",
+                filteredContactPickerGroups = cachedContactPickerGroups,
                 recipientValidationError = null,
                 recipientValidationErrorText = null,
                 statusMessage = null,
@@ -2123,33 +2213,91 @@ class ComposeViewModel(
         recalculateMmsBudget()
     }
 
+    private fun invalidateLoadedContactPickerState() {
+        loadedContactPickerGeneration = null
+        cachedContactPickerGroups = emptyList()
+        multiNumberGroupIdsByPhoneKey = emptyMap()
+        contactPickerFilterJob?.cancel()
+    }
+
+    private fun computePreExpandedGroupIds(selectedRecipients: List<SelectedRecipientChip>): Set<String> {
+        if (selectedRecipients.isEmpty() || multiNumberGroupIdsByPhoneKey.isEmpty()) return emptySet()
+        val expanded = HashSet<String>()
+        for (chip in selectedRecipients) {
+            val number = chip.phoneNumber.trim()
+            if (number.isEmpty()) continue
+            val normalizedKey = ComposeRecipientChipHelpers.normalizeKey(number)
+            multiNumberGroupIdsByPhoneKey[normalizedKey]?.let { expanded.addAll(it) }
+        }
+        return expanded
+    }
+
     private fun loadAllContacts() {
         allContactsJob?.cancel()
         if (!contactsResolver.hasReadContactsPermission()) {
+            invalidateLoadedContactPickerState()
             _uiState.update {
                 it.copy(
                     hasReadContactsPermission = false,
                     isLoadingAllContacts = false,
                     allContacts = emptyList(),
+                    contactPickerSearchQuery = "",
+                    filteredContactPickerGroups = emptyList(),
+                    preExpandedContactGroupIds = emptySet(),
                 )
             }
             return
         }
+        val targetGeneration = latestContactsGeneration
+        val activeQuery = _uiState.value.contactPickerSearchQuery
         _uiState.update { it.copy(isLoadingAllContacts = true) }
         allContactsJob =
             viewModelScope.launch {
-                val contacts =
+                val loadResult =
                     withContext(ioDispatcher) {
-                        contactsResolver.listAllContacts()
+                        val loadedContacts = contactsResolver.listAllContacts()
+                        val groupedContacts = MultiSelectContactPickerHelpers.groupContacts(loadedContacts)
+                        val groupIndex = MultiSelectContactPickerHelpers.buildMultiNumberGroupIndex(groupedContacts)
+                        val filteredGroups =
+                            MultiSelectContactPickerHelpers.filterContactGroups(groupedContacts, activeQuery)
+                        ContactPickerLoadResult(
+                            contacts = loadedContacts,
+                            grouped = groupedContacts,
+                            multiNumberIndex = groupIndex,
+                            filtered = filteredGroups,
+                        )
                     }
+                if (latestContactsGeneration != targetGeneration) {
+                    if (_uiState.value.showContactPickerSheet && contactsResolver.hasReadContactsPermission()) {
+                        loadAllContacts()
+                    }
+                    return@launch
+                }
+                cachedContactPickerGroups = loadResult.grouped
+                multiNumberGroupIdsByPhoneKey = loadResult.multiNumberIndex
+                loadedContactPickerGeneration = targetGeneration
+                val preExpanded = computePreExpandedGroupIds(_uiState.value.selectedRecipients)
                 _uiState.update {
                     it.copy(
                         isLoadingAllContacts = false,
-                        allContacts = contacts,
+                        allContacts = loadResult.contacts,
+                        filteredContactPickerGroups = loadResult.filtered,
+                        preExpandedContactGroupIds = preExpanded,
                     )
+                }
+                val latestQuery = _uiState.value.contactPickerSearchQuery
+                if (latestQuery != activeQuery) {
+                    onContactPickerSearchQueryChanged(latestQuery)
                 }
             }
     }
+
+    private data class ContactPickerLoadResult(
+        val contacts: List<ContactSummary>,
+        val grouped: List<MultiSelectContactGroup>,
+        val multiNumberIndex: Map<String, Set<String>>,
+        val filtered: List<MultiSelectContactGroup>,
+    )
 
     fun onOpenRecipientGroupsSheet() {
         val current = _uiState.value
@@ -4708,6 +4856,7 @@ fun ComposeRoute(
                 }
             },
         onDismissContactPickerSheet = viewModel::onDismissContactPickerSheet,
+        onContactPickerSearchQueryChanged = viewModel::onContactPickerSearchQueryChanged,
         onConfirmMultiSelectContacts = viewModel::onApplyMultiSelectContacts,
         onSelectMultiNumberContact = viewModel::onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = viewModel::dismissMultiNumberContactDialog,
@@ -4940,6 +5089,7 @@ fun ComposeScreen(
     onDismissContactsPermissionRationale: () -> Unit = {},
     onUseSystemContactPickerFallback: (() -> Unit)? = null,
     onDismissContactPickerSheet: () -> Unit = {},
+    onContactPickerSearchQueryChanged: (String) -> Unit = {},
     onConfirmMultiSelectContacts: (List<SelectedRecipientChip>) -> Unit = {},
     onSelectMultiNumberContact: (ContactSummary) -> Unit = {},
     onDismissMultiNumberContactDialog: () -> Unit = {},
@@ -5753,9 +5903,12 @@ fun ComposeScreen(
 
         if (uiState.showContactPickerSheet && !uiState.isEditingScheduledSms && !uiState.isSendCountdownActive) {
             ComposeMultiSelectContactPickerSheet(
-                contacts = uiState.allContacts,
+                contactGroups = uiState.filteredContactPickerGroups,
+                searchQuery = uiState.contactPickerSearchQuery,
+                onSearchQueryChange = onContactPickerSearchQueryChanged,
                 isLoading = uiState.isLoadingAllContacts,
                 existingRecipients = uiState.selectedRecipients,
+                initialExpandedGroupIds = uiState.preExpandedContactGroupIds,
                 onConfirmSelection = onConfirmMultiSelectContacts,
                 onDismiss = onDismissContactPickerSheet,
             )

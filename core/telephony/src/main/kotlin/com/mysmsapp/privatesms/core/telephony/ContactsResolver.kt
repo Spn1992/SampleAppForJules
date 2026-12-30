@@ -230,6 +230,7 @@ class AndroidContactsResolver internal constructor(
     private val lookupCache = LruCache<String, CachedLookup>(MAX_CACHE_ENTRIES)
     private val cacheKeysByLookupKey = HashMap<String, MutableSet<String>>()
     private val negativeCacheKeys = HashSet<String>()
+    private val allContactsCache = AllContactsSnapshotCache()
     private val cacheGenerationCounter = AtomicLong(0L)
     private val _contactsChangeFlow = MutableStateFlow(0L)
     override val contactsChangeFlow: Flow<Long> = _contactsChangeFlow.asStateFlow()
@@ -461,24 +462,17 @@ class AndroidContactsResolver internal constructor(
             return emptyList()
         }
         ensureContactsObserverRegistered()
-        return try {
-            context.contentResolver
-                .query(
-                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                    PHONE_SEARCH_PROJECTION,
-                    null,
-                    null,
-                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC",
-                )?.use { cursor ->
-                    cursor.collectAllContacts(context.resources, limit)
-                }.orEmpty()
-        } catch (_: SecurityException) {
-            emptyList()
-        } catch (_: IllegalArgumentException) {
-            emptyList()
-        } catch (_: RuntimeException) {
-            emptyList()
-        }
+        val generationBeforeQuery = cacheGenerationCounter.get()
+        allContactsCache.get(generationBeforeQuery, limit)?.let { return it }
+
+        val resolved = context.queryAllContactsSafely(PHONE_SEARCH_PROJECTION, limit) ?: return emptyList()
+        allContactsCache.put(
+            generation = generationBeforeQuery,
+            limit = limit,
+            contacts = resolved,
+            currentGenerationProvider = cacheGenerationCounter::get,
+        )
+        return resolved
     }
 
     override fun clearCache() {
@@ -487,8 +481,10 @@ class AndroidContactsResolver internal constructor(
             cacheKeysByLookupKey.clear()
             negativeCacheKeys.clear()
         }
+        val nextGeneration = cacheGenerationCounter.incrementAndGet()
+        allContactsCache.invalidate()
         lastContactsDeltaTimestampMs.set(System.currentTimeMillis())
-        _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+        _contactsChangeFlow.value = nextGeneration
     }
 
     private fun cacheLookupLocked(
@@ -549,8 +545,10 @@ class AndroidContactsResolver internal constructor(
         val nowMs = System.currentTimeMillis()
         val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
         if (cacheEmpty || !hasReadContactsPermission()) {
+            val nextGeneration = cacheGenerationCounter.incrementAndGet()
+            allContactsCache.invalidate()
             lastContactsDeltaTimestampMs.set(nowMs)
-            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+            _contactsChangeFlow.value = nextGeneration
             return
         }
 
@@ -570,8 +568,10 @@ class AndroidContactsResolver internal constructor(
         val nowMs = System.currentTimeMillis()
         val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
         if (cacheEmpty || !hasReadContactsPermission()) {
+            val nextGeneration = cacheGenerationCounter.incrementAndGet()
+            allContactsCache.invalidate()
             lastContactsDeltaTimestampMs.set(nowMs)
-            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+            _contactsChangeFlow.value = nextGeneration
             return
         }
 
@@ -587,14 +587,11 @@ class AndroidContactsResolver internal constructor(
         changedLookupKeys: Set<String>,
         nowMs: Long,
     ) {
-        var evictedAny = false
         synchronized(lookupCache) {
             for (lookupKey in changedLookupKeys) {
                 val keys = cacheKeysByLookupKey.remove(lookupKey) ?: continue
                 for (cacheKey in keys) {
-                    if (lookupCache.remove(cacheKey) != null) {
-                        evictedAny = true
-                    }
+                    lookupCache.remove(cacheKey)
                 }
             }
             if (negativeCacheKeys.isNotEmpty()) {
@@ -602,13 +599,12 @@ class AndroidContactsResolver internal constructor(
                     lookupCache.remove(negKey)
                 }
                 negativeCacheKeys.clear()
-                evictedAny = true
             }
         }
+        val nextGeneration = cacheGenerationCounter.incrementAndGet()
+        allContactsCache.invalidate()
         lastContactsDeltaTimestampMs.set(nowMs)
-        if (evictedAny || changedLookupKeys.isNotEmpty()) {
-            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
-        }
+        _contactsChangeFlow.value = nextGeneration
     }
 
     private fun resolveChangedLookupKeys(changedUri: Uri?): Set<String>? {
@@ -1071,3 +1067,71 @@ private fun Cursor.collectAllContacts(
     )
     return results
 }
+
+private class AllContactsSnapshotCache {
+    private data class Snapshot(
+        val generation: Long,
+        val requestedLimit: Int,
+        val contacts: List<ContactSummary>,
+    )
+
+    private val lock = Any()
+    private var snapshot: Snapshot? = null
+
+    fun get(
+        generation: Long,
+        limit: Int,
+    ): List<ContactSummary>? =
+        synchronized(lock) {
+            val cached = snapshot
+            if (cached != null && cached.generation == generation && cached.requestedLimit >= limit) {
+                if (cached.contacts.size <= limit) cached.contacts else cached.contacts.take(limit)
+            } else {
+                null
+            }
+        }
+
+    fun put(
+        generation: Long,
+        limit: Int,
+        contacts: List<ContactSummary>,
+        currentGenerationProvider: () -> Long,
+    ) {
+        synchronized(lock) {
+            if (currentGenerationProvider() != generation) return
+            val existing = snapshot
+            if (existing == null || existing.generation != generation || limit >= existing.requestedLimit) {
+                snapshot = Snapshot(generation = generation, requestedLimit = limit, contacts = contacts)
+            }
+        }
+    }
+
+    fun invalidate() {
+        synchronized(lock) {
+            snapshot = null
+        }
+    }
+}
+
+private fun Context.queryAllContactsSafely(
+    projection: Array<String>,
+    limit: Int,
+): List<ContactSummary>? =
+    try {
+        contentResolver
+            .query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC",
+            )?.use { cursor ->
+                cursor.collectAllContacts(resources, limit)
+            }
+    } catch (_: SecurityException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }

@@ -50,12 +50,26 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import java.util.Locale
 
-internal data class MultiSelectContactGroup(
+data class MultiSelectIndexedPhoneEntry(
+    val contact: ContactSummary,
+    val lowercasePhoneNumber: String,
+    val phoneDigits: String,
+    val normalizedKey: String,
+)
+
+data class MultiSelectContactGroupSearchIndex(
+    val lowercaseDisplayName: String,
+    val indexedPhoneEntries: List<MultiSelectIndexedPhoneEntry>,
+)
+
+data class MultiSelectContactGroup(
     val id: String,
     val displayName: String,
     val photoThumbnailUri: String?,
     val avatarInitials: String,
     val phoneEntries: List<ContactSummary>,
+    val searchIndex: MultiSelectContactGroupSearchIndex =
+        MultiSelectContactPickerHelpers.buildSearchIndex(displayName, phoneEntries),
 ) {
     val hasMultipleNumbers: Boolean
         get() = phoneEntries.size > 1
@@ -64,34 +78,37 @@ internal data class MultiSelectContactGroup(
 internal object MultiSelectContactPickerHelpers {
     fun groupContacts(contacts: List<ContactSummary>): List<MultiSelectContactGroup> {
         if (contacts.isEmpty()) return emptyList()
-        val grouped = LinkedHashMap<String, MutableList<ContactSummary>>()
+        val grouped = LinkedHashMap<String, MutableList<MultiSelectIndexedPhoneEntry>>()
         for (contact in contacts) {
             val number = contact.phoneNumber.trim()
             if (number.isEmpty()) continue
             val groupId = contactGroupId(contact)
             val entries = grouped.getOrPut(groupId) { ArrayList(2) }
-            val normalizedNumber = ComposeRecipientChipHelpers.normalizeKey(number)
-            val alreadyPresent =
-                entries.any { existing ->
-                    ComposeRecipientChipHelpers.normalizeKey(existing.phoneNumber) == normalizedNumber
-                }
+            val trimmedContact = if (number == contact.phoneNumber) contact else contact.copy(phoneNumber = number)
+            val indexedEntry = buildIndexedPhoneEntry(trimmedContact)
+            val alreadyPresent = entries.any { existing -> existing.normalizedKey == indexedEntry.normalizedKey }
             if (!alreadyPresent) {
-                entries += contact.copy(phoneNumber = number)
+                entries += indexedEntry
             }
         }
         return grouped.entries
             .map { (groupId, entries) ->
-                val primary = entries.first()
+                val primary = entries.first().contact
                 MultiSelectContactGroup(
                     id = groupId,
                     displayName = primary.displayName,
-                    photoThumbnailUri = entries.firstNotNullOfOrNull { it.photoThumbnailUri },
+                    photoThumbnailUri = entries.firstNotNullOfOrNull { it.contact.photoThumbnailUri },
                     avatarInitials = primary.avatarInitials,
-                    phoneEntries = entries,
+                    phoneEntries = entries.map { it.contact },
+                    searchIndex =
+                        MultiSelectContactGroupSearchIndex(
+                            lowercaseDisplayName = primary.displayName.lowercase(Locale.ROOT),
+                            indexedPhoneEntries = entries,
+                        ),
                 )
             }.sortedWith(
                 compareBy<MultiSelectContactGroup>(
-                    { it.displayName.lowercase(Locale.ROOT) },
+                    { it.searchIndex.lowercaseDisplayName },
                     { it.id },
                 ),
             )
@@ -103,28 +120,48 @@ internal object MultiSelectContactPickerHelpers {
     ): List<MultiSelectContactGroup> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return groups
+        val lowercaseQuery = trimmed.lowercase(Locale.ROOT)
         val queryDigits = trimmed.filter { it.isDigit() }
-        val normalizedQueryKey =
-            if (queryDigits.length >= 7) {
-                ComposeRecipientChipHelpers.normalizeKey(queryDigits)
-            } else {
-                ""
-            }
+        val normalizedQueryKey = if (queryDigits.length >= 7) queryDigits.takeLast(10) else ""
         val filtered = ArrayList<MultiSelectContactGroup>(groups.size)
         for (group in groups) {
-            if (group.displayName.contains(trimmed, ignoreCase = true)) {
+            if (group.searchIndex.lowercaseDisplayName.contains(lowercaseQuery)) {
                 filtered += group
                 continue
             }
-            val matchingNumbers =
-                group.phoneEntries.filter { entry ->
-                    matchesPhoneNumber(entry.phoneNumber, trimmed, queryDigits, normalizedQueryKey)
+            val matchingIndexed =
+                group.searchIndex.indexedPhoneEntries.filter { entry ->
+                    matchesIndexedPhoneEntry(entry, lowercaseQuery, queryDigits, normalizedQueryKey)
                 }
-            if (matchingNumbers.isNotEmpty()) {
-                filtered += group.copy(phoneEntries = matchingNumbers)
+            if (matchingIndexed.isNotEmpty()) {
+                filtered +=
+                    group.copy(
+                        phoneEntries = matchingIndexed.map { it.contact },
+                        searchIndex = group.searchIndex.copy(indexedPhoneEntries = matchingIndexed),
+                    )
             }
         }
         return filtered
+    }
+
+    fun buildSearchIndex(
+        displayName: String,
+        phoneEntries: List<ContactSummary>,
+    ): MultiSelectContactGroupSearchIndex =
+        MultiSelectContactGroupSearchIndex(
+            lowercaseDisplayName = displayName.lowercase(Locale.ROOT),
+            indexedPhoneEntries = phoneEntries.map(::buildIndexedPhoneEntry),
+        )
+
+    fun buildMultiNumberGroupIndex(groups: List<MultiSelectContactGroup>): Map<String, Set<String>> {
+        val index = HashMap<String, MutableSet<String>>()
+        for (group in groups) {
+            if (!group.hasMultipleNumbers) continue
+            for (entry in group.searchIndex.indexedPhoneEntries) {
+                index.getOrPut(entry.normalizedKey) { HashSet(2) }.add(group.id)
+            }
+        }
+        return index
     }
 
     fun buildInitialSelectionMap(existingRecipients: List<SelectedRecipientChip>): Map<String, SelectedRecipientChip> {
@@ -169,55 +206,49 @@ internal object MultiSelectContactPickerHelpers {
                 .lowercase(Locale.ROOT)
                 .ifEmpty { contact.phoneNumber.trim() }
 
-    private fun matchesPhoneNumber(
-        phoneNumber: String,
-        trimmedQuery: String,
+    private fun buildIndexedPhoneEntry(contact: ContactSummary): MultiSelectIndexedPhoneEntry {
+        val trimmedNumber = contact.phoneNumber.trim()
+        val lowercaseNumber = trimmedNumber.lowercase(Locale.ROOT)
+        val phoneDigits = trimmedNumber.filter { it.isDigit() }
+        val normalizedKey = if (phoneDigits.length >= 7) phoneDigits.takeLast(10) else lowercaseNumber
+        return MultiSelectIndexedPhoneEntry(
+            contact = contact,
+            lowercasePhoneNumber = lowercaseNumber,
+            phoneDigits = phoneDigits,
+            normalizedKey = normalizedKey,
+        )
+    }
+
+    private fun matchesIndexedPhoneEntry(
+        entry: MultiSelectIndexedPhoneEntry,
+        lowercaseQuery: String,
         queryDigits: String,
         normalizedQueryKey: String,
     ): Boolean {
-        if (phoneNumber.contains(trimmedQuery, ignoreCase = true)) return true
+        if (entry.lowercasePhoneNumber.contains(lowercaseQuery)) return true
         if (queryDigits.isEmpty()) return false
-        val phoneDigits = phoneNumber.filter { it.isDigit() }
-        if (phoneDigits.contains(queryDigits)) return true
-        return normalizedQueryKey.isNotEmpty() &&
-            ComposeRecipientChipHelpers.normalizeKey(phoneNumber) == normalizedQueryKey
+        if (entry.phoneDigits.contains(queryDigits)) return true
+        return normalizedQueryKey.isNotEmpty() && entry.normalizedKey == normalizedQueryKey
     }
 }
 
 @Composable
 internal fun ComposeMultiSelectContactPickerSheet(
-    contacts: List<ContactSummary>,
+    contactGroups: List<MultiSelectContactGroup>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     isLoading: Boolean,
     existingRecipients: List<SelectedRecipientChip>,
+    initialExpandedGroupIds: Set<String> = emptySet(),
     onConfirmSelection: (List<SelectedRecipientChip>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val groupedContacts =
-        remember(contacts) {
-            MultiSelectContactPickerHelpers.groupContacts(contacts)
-        }
     val initialSelection =
         remember(existingRecipients) {
             MultiSelectContactPickerHelpers.buildInitialSelectionMap(existingRecipients)
         }
     var selectedByKey by remember(existingRecipients) { mutableStateOf(initialSelection) }
-    var searchQuery by remember { mutableStateOf("") }
-    var expandedGroupIds by remember(groupedContacts, initialSelection) {
-        val preExpanded =
-            groupedContacts
-                .filter { group ->
-                    group.hasMultipleNumbers &&
-                        group.phoneEntries.any { entry ->
-                            ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) in initialSelection
-                        }
-                }.mapTo(HashSet()) { it.id }
-        mutableStateOf<Set<String>>(preExpanded)
-    }
-
-    val filteredGroups =
-        remember(groupedContacts, searchQuery) {
-            MultiSelectContactPickerHelpers.filterContactGroups(groupedContacts, searchQuery)
-        }
+    var expandedGroupIds by remember(initialExpandedGroupIds) { mutableStateOf(initialExpandedGroupIds) }
     val selectedCount = selectedByKey.size
     val hasSelectionChanges = selectedByKey.keys != initialSelection.keys
 
@@ -257,7 +288,7 @@ internal fun ComposeMultiSelectContactPickerSheet(
                 item(key = "contact_picker_search") {
                     PrivateSmsSearchField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        onValueChange = onSearchQueryChange,
                         label = stringResource(R.string.compose_contact_picker_search_label),
                         placeholder = stringResource(R.string.compose_contact_picker_search_placeholder),
                         clearButtonTestTag = ComposeTestTags.CONTACT_PICKER_SEARCH_CLEAR,
@@ -275,14 +306,14 @@ internal fun ComposeMultiSelectContactPickerSheet(
                             ContactPickerLoadingState()
                         }
                     }
-                    filteredGroups.isEmpty() -> {
+                    contactGroups.isEmpty() -> {
                         item(key = "contact_picker_empty") {
                             ContactPickerEmptyState(searchQuery = searchQuery)
                         }
                     }
                     else -> {
                         items(
-                            items = filteredGroups,
+                            items = contactGroups,
                             key = { it.id },
                         ) { group ->
                             ContactPickerGroupRow(
@@ -375,14 +406,13 @@ private fun ContactPickerGroupRow(
     onToggleExpandGroup: (String) -> Unit,
 ) {
     if (!group.hasMultipleNumbers) {
-        val entry = group.phoneEntries.first()
-        val isChecked =
-            ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) in selectedByKey
+        val indexedEntry = group.searchIndex.indexedPhoneEntries.first()
+        val isChecked = indexedEntry.normalizedKey in selectedByKey
         SingleNumberContactRow(
             group = group,
-            entry = entry,
+            entry = indexedEntry.contact,
             checked = isChecked,
-            onToggle = { onTogglePhone(entry) },
+            onToggle = { onTogglePhone(indexedEntry.contact) },
         )
     } else {
         val isExpanded = group.id in expandedGroupIds
@@ -460,8 +490,8 @@ private fun MultiNumberContactRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val selectedInGroupCount =
-        group.phoneEntries.count { entry ->
-            ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber) in selectedByKey
+        group.searchIndex.indexedPhoneEntries.count { entry ->
+            entry.normalizedKey in selectedByKey
         }
     val numberCountText =
         pluralStringResource(
@@ -539,8 +569,9 @@ private fun MultiNumberContactRow(
         }
 
         if (expanded) {
-            group.phoneEntries.forEach { entry ->
-                val phoneKey = ComposeRecipientChipHelpers.normalizeKey(entry.phoneNumber)
+            group.searchIndex.indexedPhoneEntries.forEach { indexedEntry ->
+                val entry = indexedEntry.contact
+                val phoneKey = indexedEntry.normalizedKey
                 val isChecked = phoneKey in selectedByKey
                 Row(
                     modifier =
