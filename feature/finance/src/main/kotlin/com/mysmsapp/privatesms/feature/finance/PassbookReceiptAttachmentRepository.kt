@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -60,6 +61,14 @@ class PassbookReceiptAttachmentRepository(
                 .map(PassbookReceiptAttachmentEntity::toDomain)
                 .groupBy { it.transactionId }
         }
+
+    fun observeByTransactionId(transactionId: String): Flow<List<PassbookReceiptAttachment>> {
+        val cleanTransactionId = transactionId.trim()
+        if (cleanTransactionId.isEmpty()) return flowOf(emptyList())
+        return dao.observeByTransactionId(cleanTransactionId).map { entities ->
+            entities.map(PassbookReceiptAttachmentEntity::toDomain)
+        }
+    }
 
     @Suppress("ReturnCount", "LongMethod", "CyclomaticComplexMethod")
     suspend fun attachFromStream(
@@ -195,11 +204,17 @@ class PassbookReceiptAttachmentRepository(
      * Deletes both the encrypted receipt file on disk and its Room metadata row without
      * leaving orphan files or dangling index entries.
      */
-    suspend fun deleteAttachment(attachmentId: String): Boolean =
+    suspend fun deleteAttachment(attachmentId: String): Boolean = deleteAttachmentAndReturnTransactionId(attachmentId) != null
+
+    /**
+     * Looks up [attachmentId] by primary key, deletes both the encrypted receipt file on disk
+     * and its Room metadata row, and returns the associated transaction ID when deleted.
+     */
+    suspend fun deleteAttachmentAndReturnTransactionId(attachmentId: String): String? =
         withContext(ioDispatcher) {
-            val existing = dao.getById(attachmentId) ?: return@withContext false
+            val existing = dao.getById(attachmentId) ?: return@withContext null
             vaultCrypto.deleteReceiptFile(existing.relativeFilePath)
-            dao.deleteById(attachmentId) > 0
+            if (dao.deleteById(attachmentId) > 0) existing.transactionId else null
         }
 
     /**

@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.mysmsapp.privatesms.core.database.PassbookReceiptAttachmentEntity
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
+import kotlinx.coroutines.flow.Flow
 import java.util.Locale
 
 data class PassbookReceiptAttachment(
@@ -76,16 +77,20 @@ data class PassbookReceiptFeedback(
 )
 
 data class PassbookReceiptUiState(
-    val attachmentsByTransactionId: Map<String, List<PassbookReceiptAttachment>> = emptyMap(),
+    val transactionId: String? = null,
+    val attachments: List<PassbookReceiptAttachment> = emptyList(),
     val isAttaching: Boolean = false,
     val feedback: PassbookReceiptFeedback? = null,
-)
+) {
+    fun feedbackMessageFor(transactionId: String): String? = feedback?.takeIf { it.transactionId == transactionId }?.message
+}
 
 data class PassbookReceiptHostCallbacks(
     val attachmentsByTransactionId: Map<String, List<PassbookReceiptAttachment>> = emptyMap(),
     val isAttaching: Boolean = false,
     val feedback: PassbookReceiptFeedback? = null,
     val isFinanceLocked: Boolean = false,
+    val observeTransactionUiState: ((String) -> Flow<PassbookReceiptUiState>)? = null,
     val onAttachReceipt: ((String, String, String, () -> java.io.InputStream?) -> Unit)? = null,
     val onDeleteReceipt: ((String) -> Unit)? = null,
     val onLoadReceiptBytes: (suspend (PassbookReceiptAttachment) -> Result<ByteArray>)? = null,
