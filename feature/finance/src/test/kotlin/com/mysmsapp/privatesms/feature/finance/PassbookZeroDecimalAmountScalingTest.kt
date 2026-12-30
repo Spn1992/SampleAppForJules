@@ -306,7 +306,6 @@ class PassbookZeroDecimalAmountScalingTest {
                 remainingPaise = 45_000L,
                 progressRatio = 0.1f,
                 progressPercent = 10,
-                remainingMonths = null,
                 requiredMonthlyPacePaise = null,
                 status = PassbookSavingsGoalStatus.ON_TRACK,
             )

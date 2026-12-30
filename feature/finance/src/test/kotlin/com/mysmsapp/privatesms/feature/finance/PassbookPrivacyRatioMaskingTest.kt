@@ -301,9 +301,7 @@ class PassbookPrivacyRatioMaskingTest {
                         PassbookMonthlySpendTrendPoint(YearMonth.of(2026, 10), "Oct 2026", 100_000L, 2, false),
                         PassbookMonthlySpendTrendPoint(YearMonth.of(2026, 11), "Nov 2026", 150_000L, 3, true),
                     ),
-                currentMonthSpendPaise = 150_000L,
                 previousMonthLabel = "Oct 2026",
-                previousMonthSpendPaise = 100_000L,
                 deltaPaise = 50_000L,
                 deltaPercent = 50,
             )
@@ -514,18 +512,26 @@ class PassbookPrivacyRatioMaskingTest {
             )
         val progresses =
             listOf(
-                PassbookSavingsGoalCalculator.evaluateGoal(
-                    goal = activeGoal,
-                    contributions = listOf(PassbookSavingsGoalContribution("c1", "goal-active", 4_500_000L, occurredAtEpochMillis = now)),
-                    referenceTimeMillis = now,
-                    zoneId = ZoneOffset.UTC,
-                ),
-                PassbookSavingsGoalCalculator.evaluateGoal(
-                    goal = archivedGoal,
-                    contributions = listOf(PassbookSavingsGoalContribution("c2", "goal-archived", 5_000_000L, occurredAtEpochMillis = now)),
-                    referenceTimeMillis = now,
-                    zoneId = ZoneOffset.UTC,
-                ),
+                PassbookSavingsGoalCalculator
+                    .evaluateAll(
+                        goals = listOf(activeGoal),
+                        contributions =
+                            listOf(
+                                PassbookSavingsGoalContribution("c1", "goal-active", 4_500_000L, occurredAtEpochMillis = now),
+                            ),
+                        referenceTimeMillis = now,
+                        zoneId = ZoneOffset.UTC,
+                    ).single(),
+                PassbookSavingsGoalCalculator
+                    .evaluateAll(
+                        goals = listOf(archivedGoal),
+                        contributions =
+                            listOf(
+                                PassbookSavingsGoalContribution("c2", "goal-archived", 5_000_000L, occurredAtEpochMillis = now),
+                            ),
+                        referenceTimeMillis = now,
+                        zoneId = ZoneOffset.UTC,
+                    ).single(),
             )
 
         composeRule.setContent {

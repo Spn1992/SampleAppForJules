@@ -288,7 +288,7 @@ class PassbookDebtPayoffEngineTest {
         assertEquals("INR", inrComparison.avalanche.currencyCode)
         assertEquals("INR", inrComparison.snowball.currencyCode)
         assertEquals(listOf("l-inr"), inrComparison.simulatedAccounts.map { it.accountId })
-        assertEquals(5_000_000L, inrComparison.avalanche.totalPrincipalPaise)
+        assertEquals(5_000_000L, inrComparison.avalanche.accountSchedules.sumOf { it.startingBalancePaise })
         assertEquals(listOf("INR"), inrComparison.avalanche.accountSchedules.map { it.currencyCode })
         assertEquals(listOf("l-eur-inc"), inrComparison.incompleteLiabilities.map { it.accountId })
 
@@ -303,7 +303,7 @@ class PassbookDebtPayoffEngineTest {
         assertEquals("USD", usdComparison.avalanche.currencyCode)
         assertEquals("USD", usdComparison.snowball.currencyCode)
         assertEquals(listOf("l-usd"), usdComparison.simulatedAccounts.map { it.accountId })
-        assertEquals(100_000L, usdComparison.avalanche.totalPrincipalPaise)
+        assertEquals(100_000L, usdComparison.avalanche.accountSchedules.sumOf { it.startingBalancePaise })
         assertEquals(listOf("USD"), usdComparison.avalanche.accountSchedules.map { it.currencyCode })
         assertEquals(listOf("l-eur-inc"), usdComparison.incompleteLiabilities.map { it.accountId })
     }
@@ -332,7 +332,7 @@ class PassbookDebtPayoffEngineTest {
             )
         assertEquals("JPY", jpyComparison.currencyCode)
         assertEquals("JPY", jpyComparison.avalanche.currencyCode)
-        assertEquals(100_000L, jpyComparison.avalanche.totalPrincipalPaise)
+        assertEquals(100_000L, jpyComparison.avalanche.accountSchedules.sumOf { it.startingBalancePaise })
         assertNotNull(jpyComparison.avalanche.monthsToDebtFree)
         assertEquals(listOf("JPY"), jpyComparison.avalanche.accountSchedules.map { it.currencyCode })
         assertTrue(jpyComparison.avalanche.interestSavedVsMinimumPaise > 0L)
@@ -408,7 +408,7 @@ class PassbookDebtPayoffEngineTest {
                 referenceTimeMillis = now,
             )
         assertEquals("INR", defaultResult.currencyCode)
-        assertEquals(5_000_000L, defaultResult.totalPrincipalPaise)
+        assertEquals(5_000_000L, defaultResult.accountSchedules.sumOf { it.startingBalancePaise })
         assertEquals(listOf("inr-1"), defaultResult.accountSchedules.map { it.accountId })
         assertEquals(listOf("INR"), defaultResult.accountSchedules.map { it.currencyCode })
 
@@ -421,7 +421,7 @@ class PassbookDebtPayoffEngineTest {
                 currencyCode = "usd",
             )
         assertEquals("USD", usdResult.currencyCode)
-        assertEquals(100_000L, usdResult.totalPrincipalPaise)
+        assertEquals(100_000L, usdResult.accountSchedules.sumOf { it.startingBalancePaise })
         assertEquals(listOf("usd-1"), usdResult.accountSchedules.map { it.accountId })
         assertEquals(listOf("USD"), usdResult.accountSchedules.map { it.currencyCode })
     }

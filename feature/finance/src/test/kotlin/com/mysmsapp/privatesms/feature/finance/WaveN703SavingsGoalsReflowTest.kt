@@ -84,6 +84,6 @@ class WaveN703SavingsGoalsReflowTest {
                 amountPaise = 12_500_000L,
                 occurredAtEpochMillis = now,
             )
-        return PassbookSavingsGoalCalculator.evaluateGoal(goal, listOf(contribution), now, ZoneOffset.UTC)
+        return PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), listOf(contribution), now, ZoneOffset.UTC).single()
     }
 }

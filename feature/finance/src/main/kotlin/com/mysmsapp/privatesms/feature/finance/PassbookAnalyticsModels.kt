@@ -66,9 +66,7 @@ data class PassbookMonthlySpendTrendPoint(
  */
 data class PassbookSpendTrendComparison(
     val points: List<PassbookMonthlySpendTrendPoint> = emptyList(),
-    val currentMonthSpendPaise: Long = 0L,
     val previousMonthLabel: String? = null,
-    val previousMonthSpendPaise: Long? = null,
     val deltaPaise: Long? = null,
     val deltaPercent: Int? = null,
 ) {
@@ -638,9 +636,7 @@ object PassbookAnalyticsCalculator {
 
         return PassbookSpendTrendComparison(
             points = points,
-            currentMonthSpendPaise = currentPoint.spendPaise,
             previousMonthLabel = previousPoint?.monthLabel,
-            previousMonthSpendPaise = previousPoint?.spendPaise,
             deltaPaise = deltaPaise,
             deltaPercent = deltaPercent,
         )

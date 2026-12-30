@@ -90,19 +90,8 @@ class WaveN1108SavingsGoalTagIndexTest {
                     transactions = transactions,
                     transactionAnnotations = annotations,
                 ).single()
-        val fromSingle =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = travelGoal,
-                contributions = emptyList(),
-                referenceTimeMillis = now,
-                zoneId = utc,
-                links = links,
-                transactions = transactions,
-                transactionAnnotations = annotations,
-            )
 
-        assertEquals(fromAll, fromSingle)
-        assertEquals(400_000L, fromAll.taggedTransactionSavedPaise)
+        assertEquals(400_000L, fromAll.savedPaise)
         val breakdown = fromAll.sourceBreakdowns.single()
         assertEquals("#  TrAvEl  ", breakdown.displayLabel)
         assertEquals(2, breakdown.matchedTransactionCount)
@@ -159,11 +148,11 @@ class WaveN1108SavingsGoalTagIndexTest {
                 ).associateBy { it.goal.goalId }
 
         val inrProgress = results.getValue("g-inr")
-        assertEquals(600_000L, inrProgress.taggedTransactionSavedPaise)
+        assertEquals(600_000L, inrProgress.sourceBreakdowns.sumOf { it.contributedPaise })
         assertEquals(3, inrProgress.sourceBreakdowns.single().matchedTransactionCount)
 
         val usdProgress = results.getValue("g-usd")
-        assertEquals(800_000L, usdProgress.taggedTransactionSavedPaise)
+        assertEquals(800_000L, usdProgress.sourceBreakdowns.sumOf { it.contributedPaise })
         assertEquals(1, usdProgress.sourceBreakdowns.single().matchedTransactionCount)
     }
 
@@ -183,17 +172,18 @@ class WaveN1108SavingsGoalTagIndexTest {
             )
 
         val progress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = g1,
-                contributions = emptyList(),
-                referenceTimeMillis = now,
-                zoneId = utc,
-                links = links,
-                transactions = transactions,
-                transactionAnnotations = annotations,
-            )
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(g1),
+                    contributions = emptyList(),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                    links = links,
+                    transactions = transactions,
+                    transactionAnnotations = annotations,
+                ).single()
 
-        assertEquals(420_000L, progress.taggedTransactionSavedPaise)
+        assertEquals(420_000L, progress.sourceBreakdowns.sumOf { it.contributedPaise })
         assertEquals(2, progress.sourceBreakdowns.size)
         val first = progress.sourceBreakdowns[0]
         val second = progress.sourceBreakdowns[1]
@@ -207,16 +197,17 @@ class WaveN1108SavingsGoalTagIndexTest {
         assertEquals(120_000L, second.contributedPaise)
 
         val emptyAnnotationsProgress =
-            PassbookSavingsGoalCalculator.evaluateGoal(
-                goal = g1,
-                contributions = emptyList(),
-                referenceTimeMillis = now,
-                zoneId = utc,
-                links = links,
-                transactions = transactions,
-                transactionAnnotations = emptyMap(),
-            )
-        assertEquals(0L, emptyAnnotationsProgress.taggedTransactionSavedPaise)
+            PassbookSavingsGoalCalculator
+                .evaluateAll(
+                    goals = listOf(g1),
+                    contributions = emptyList(),
+                    referenceTimeMillis = now,
+                    zoneId = utc,
+                    links = links,
+                    transactions = transactions,
+                    transactionAnnotations = emptyMap(),
+                ).single()
+        assertEquals(0L, emptyAnnotationsProgress.sourceBreakdowns.sumOf { it.contributedPaise })
         assertEquals(listOf("#alpha", "#vacation"), emptyAnnotationsProgress.sourceBreakdowns.map { it.displayLabel })
         assertTrue(emptyAnnotationsProgress.sourceBreakdowns.all { it.matchedTransactionCount == 0 && it.rawAvailablePaise == 0L })
     }
@@ -258,18 +249,19 @@ class WaveN1108SavingsGoalTagIndexTest {
                     .sortedWith(compareBy<PassbookSavingsGoalLink> { it.targetId.lowercase(Locale.ROOT) }.thenBy { it.linkId })
             val cur = PassbookSavingsGoalCalculator.normalizeCurrencyCode(progress.goal.currencyCode)
             val (expectedTotal, expectedBreakdowns) = naiveEvaluateTagLinks(cur, gLinks, txns, anns)
-            assertEquals(expectedTotal, progress.taggedTransactionSavedPaise)
+            assertEquals(expectedTotal, progress.sourceBreakdowns.sumOf { it.contributedPaise })
             assertEquals(expectedBreakdowns, progress.sourceBreakdowns)
             val single =
-                PassbookSavingsGoalCalculator.evaluateGoal(
-                    progress.goal,
-                    emptyList(),
-                    now,
-                    utc,
-                    links,
-                    transactions = txns,
-                    transactionAnnotations = anns,
-                )
+                PassbookSavingsGoalCalculator
+                    .evaluateAll(
+                        listOf(progress.goal),
+                        emptyList(),
+                        now,
+                        utc,
+                        links,
+                        transactions = txns,
+                        transactionAnnotations = anns,
+                    ).single()
             assertEquals(progress, single)
         }
     }
@@ -309,7 +301,7 @@ class WaveN1108SavingsGoalTagIndexTest {
                 transactionAnnotations = largeAnn,
             )
         assertEquals(10, largeResults.size)
-        assertTrue(largeResults.all { it.taggedTransactionSavedPaise == 12_500_000L })
+        assertTrue(largeResults.all { progress -> progress.sourceBreakdowns.sumOf { it.contributedPaise } == 12_500_000L })
 
         val samples = 5
         val largeDurationsNs =

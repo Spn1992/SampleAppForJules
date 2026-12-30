@@ -165,7 +165,7 @@ class WaveN750PassbookAdaptiveReflowTest {
                 amountPaise = 12_500_000L,
                 occurredAtEpochMillis = now,
             )
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, listOf(contribution), now, ZoneOffset.UTC)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), listOf(contribution), now, ZoneOffset.UTC).single()
 
         composeRule.setContent {
             MySmsTheme {
@@ -214,7 +214,7 @@ class WaveN750PassbookAdaptiveReflowTest {
                 note = longNote,
                 occurredAtEpochMillis = now,
             )
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, listOf(contribution), now, ZoneOffset.UTC)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), listOf(contribution), now, ZoneOffset.UTC).single()
 
         composeRule.setContent {
             MySmsTheme {

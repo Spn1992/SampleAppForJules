@@ -161,8 +161,18 @@ class PassbookSavingsGoalLinksTest {
         val progress = results.first()
         assertEquals(2_000_000L, progress.manualSavedPaise)
         // SMS capped at 5_000_000 + Manual 50% of 6_000_000 (3_000_000) = 8_000_000
-        assertEquals(8_000_000L, progress.linkedAccountSavedPaise)
-        assertEquals(1_500_000L, progress.taggedTransactionSavedPaise)
+        assertEquals(
+            8_000_000L,
+            progress.sourceBreakdowns
+                .filter { it.link.linkType != PassbookSavingsGoalLinkType.TAG_RULE }
+                .sumOf { it.contributedPaise },
+        )
+        assertEquals(
+            1_500_000L,
+            progress.sourceBreakdowns
+                .filter { it.link.linkType == PassbookSavingsGoalLinkType.TAG_RULE }
+                .sumOf { it.contributedPaise },
+        )
         assertEquals(11_500_000L, progress.savedPaise)
         assertEquals(8_500_000L, progress.remainingPaise)
         assertEquals(3, progress.sourceBreakdowns.size)
@@ -191,7 +201,12 @@ class PassbookSavingsGoalLinksTest {
                 referenceTimeMillis = now,
             )
 
-        val totalAllocatedAcrossGoals = results.sumOf { it.linkedAccountSavedPaise }
+        val totalAllocatedAcrossGoals =
+            results.sumOf { progress ->
+                progress.sourceBreakdowns
+                    .filter { it.link.linkType != PassbookSavingsGoalLinkType.TAG_RULE }
+                    .sumOf { it.contributedPaise }
+            }
         assertTrue(
             "Total allocated across goals ($totalAllocatedAcrossGoals) must not exceed source balance (10_000_000)",
             totalAllocatedAcrossGoals <= 10_000_000L,
@@ -223,7 +238,14 @@ class PassbookSavingsGoalLinksTest {
                 referenceTimeMillis = now,
             )
 
-        assertEquals(400_000L, results.first().taggedTransactionSavedPaise)
+        assertEquals(
+            400_000L,
+            results
+                .first()
+                .sourceBreakdowns
+                .filter { it.link.linkType == PassbookSavingsGoalLinkType.TAG_RULE }
+                .sumOf { it.contributedPaise },
+        )
         assertEquals(400_000L, results.first().savedPaise)
     }
 
@@ -260,7 +282,14 @@ class PassbookSavingsGoalLinksTest {
                 referenceTimeMillis = now,
             )
 
-        assertEquals(4_000_000L, results.first().linkedAccountSavedPaise)
+        assertEquals(
+            4_000_000L,
+            results
+                .first()
+                .sourceBreakdowns
+                .filter { it.link.linkType != PassbookSavingsGoalLinkType.TAG_RULE }
+                .sumOf { it.contributedPaise },
+        )
     }
 
     @Test

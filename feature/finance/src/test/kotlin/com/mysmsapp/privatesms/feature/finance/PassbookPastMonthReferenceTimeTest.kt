@@ -193,7 +193,6 @@ class PassbookPastMonthReferenceTimeTest {
         assertEquals(PassbookSavingsGoalStatus.PAST_DUE, pastByName["Overdue Nov Goal"]?.status)
         val pastTrip = requireNotNull(pastByName["Spring Trip"])
         assertEquals(initialTrip.status, pastTrip.status)
-        assertEquals(initialTrip.remainingMonths, pastTrip.remainingMonths)
         assertEquals(initialTrip.requiredMonthlyPacePaise, pastTrip.requiredMonthlyPacePaise)
     }
 

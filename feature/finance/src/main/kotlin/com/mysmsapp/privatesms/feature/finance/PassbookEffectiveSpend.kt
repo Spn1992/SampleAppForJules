@@ -20,7 +20,6 @@ data class EffectiveTransactionOverlay(
     val isRenamedByRule: Boolean = false,
     val ruleTagsAdded: List<String> = emptyList(),
     val isExcludedByRule: Boolean = false,
-    val hasManualExclusionOptOut: Boolean = false,
 ) {
     /**
      * Produces a read-time [TransactionAnnotation] reflecting merged tags and effective spend
@@ -81,7 +80,6 @@ fun resolveEffectiveTransactionOverlay(
         isRenamedByRule = renameTarget != null,
         ruleTagsAdded = addedByRule,
         isExcludedByRule = ruleExcluded && !manualOptOut,
-        hasManualExclusionOptOut = manualOptOut && ruleExcluded,
     )
 }
 

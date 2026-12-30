@@ -356,8 +356,18 @@ class WaveD10FinanceFixesTest {
 
         assertTrue(state.spendTrendComparison.hasMultiPeriodData)
         assertEquals(2, state.spendTrendComparison.points.size)
-        assertEquals(100_000L, state.spendTrendComparison.currentMonthSpendPaise)
-        assertEquals(50_000L, state.spendTrendComparison.previousMonthSpendPaise)
+        assertEquals(
+            100_000L,
+            state.spendTrendComparison.points
+                .last { it.isSelectedMonth }
+                .spendPaise,
+        )
+        assertEquals(
+            50_000L,
+            state.spendTrendComparison.points
+                .first()
+                .spendPaise,
+        )
         assertEquals(50_000L, state.spendTrendComparison.deltaPaise)
         assertEquals(100, state.spendTrendComparison.deltaPercent)
 
@@ -427,7 +437,12 @@ class WaveD10FinanceFixesTest {
         assertEquals(1, vm.uiState.value.hiddenAccounts.size)
         assertEquals(40_000L, vm.uiState.value.summary.netSpendPaise)
         assertEquals(1, vm.uiState.value.categorySpendBreakdown.size)
-        assertEquals(40_000L, vm.uiState.value.spendTrendComparison.currentMonthSpendPaise)
+        assertEquals(
+            40_000L,
+            vm.uiState.value.spendTrendComparison.points
+                .last { it.isSelectedMonth }
+                .spendPaise,
+        )
 
         // Restore all accounts via sheet button
         composeRule.onNodeWithTag(PassbookAccountCardsTestTags.RESTORE_ALL_BUTTON).performClick()

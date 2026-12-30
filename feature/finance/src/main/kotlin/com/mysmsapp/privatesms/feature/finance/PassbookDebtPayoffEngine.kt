@@ -41,11 +41,8 @@ data class DebtPayoffAccountSchedule(
 )
 
 data class DebtPayoffPlanResult(
-    val strategy: DebtPayoffStrategy,
-    val extraMonthlyPaymentPaise: Long,
     val monthsToDebtFree: Int?,
     val debtFreeMonthKey: String?,
-    val totalPrincipalPaise: Long,
     val totalInterestPaidPaise: Long,
     val totalPaidPaise: Long,
     val interestSavedVsMinimumPaise: Long,
@@ -310,11 +307,7 @@ object PassbookDebtPayoffEngine {
         val activeInputs = normalizedValidInputs.filter { it.currencyCode == targetCurrencyCode }
         val baseMonth = YearMonth.from(Instant.ofEpochMilli(referenceTimeMillis).atZone(zoneId).toLocalDate())
         if (activeInputs.isEmpty()) {
-            return emptyPlanResult(
-                strategy = strategy,
-                extraMonthlyPaymentPaise = safeExtra,
-                currencyCode = targetCurrencyCode,
-            )
+            return emptyPlanResult(currencyCode = targetCurrencyCode)
         }
         val mainRun = runSimulationLoop(activeInputs, strategy, safeExtra, baseMonth, targetCurrencyCode)
         if (safeExtra == 0L || mainRun.hasNegativeAmortization) {
@@ -332,17 +325,10 @@ object PassbookDebtPayoffEngine {
         )
     }
 
-    private fun emptyPlanResult(
-        strategy: DebtPayoffStrategy,
-        extraMonthlyPaymentPaise: Long,
-        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
-    ): DebtPayoffPlanResult =
+    private fun emptyPlanResult(currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE): DebtPayoffPlanResult =
         DebtPayoffPlanResult(
-            strategy = strategy,
-            extraMonthlyPaymentPaise = extraMonthlyPaymentPaise,
             monthsToDebtFree = 0,
             debtFreeMonthKey = null,
-            totalPrincipalPaise = 0L,
             totalInterestPaidPaise = 0L,
             totalPaidPaise = 0L,
             interestSavedVsMinimumPaise = 0L,
@@ -398,7 +384,6 @@ private fun runSimulationLoop(
     currencyCode: String,
 ): DebtPayoffPlanResult {
     val states = inputs.map { MutableDebtState(it) }
-    val totalPrincipalPaise = inputs.sumOf { it.balancePaise }
     val totalMonthlyBudget = inputs.sumOf { it.minimumMonthlyPaymentPaise } + extraMonthlyPaymentPaise
     val negativeAmortizationIds = LinkedHashSet<String>()
     var nextPayoffOrder = 1
@@ -443,11 +428,8 @@ private fun runSimulationLoop(
     val hitCap = !allPaidOff && month >= PassbookDebtPayoffEngine.MAX_SIMULATION_MONTHS
     val monthsToDebtFree = if (allPaidOff) month else null
     return DebtPayoffPlanResult(
-        strategy = strategy,
-        extraMonthlyPaymentPaise = extraMonthlyPaymentPaise,
         monthsToDebtFree = monthsToDebtFree,
         debtFreeMonthKey = monthsToDebtFree?.let { baseMonth.plusMonths(it.toLong()).toString() },
-        totalPrincipalPaise = totalPrincipalPaise,
         totalInterestPaidPaise = states.sumOf { it.totalInterestPaidPaise },
         totalPaidPaise = states.sumOf { it.totalPaidPaise },
         interestSavedVsMinimumPaise = 0L,

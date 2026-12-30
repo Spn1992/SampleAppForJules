@@ -238,7 +238,7 @@ class WaveN707PassbookControlSemanticsTest {
                 createdAtEpochMillis = now,
                 updatedAtEpochMillis = now,
             )
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(archivedGoal, emptyList(), now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(archivedGoal), emptyList(), now, utc).single()
 
         composeRule.setContent {
             MySmsTheme {
@@ -330,7 +330,7 @@ class WaveN707PassbookControlSemanticsTest {
     fun savingsGoalContributionSheet_bindsFieldErrorOnInvalidAmountAndClearsOnInput() {
         val now = epochMillisOf(2026, 1, 1)
         val goal = PassbookSavingsGoal(goalId = "g-n707", name = "Trip", targetAmountPaise = 500_000L, createdAtEpochMillis = now)
-        val progress = PassbookSavingsGoalCalculator.evaluateGoal(goal, emptyList(), now, utc)
+        val progress = PassbookSavingsGoalCalculator.evaluateAll(listOf(goal), emptyList(), now, utc).single()
 
         composeRule.setContent {
             MySmsTheme {

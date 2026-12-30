@@ -110,8 +110,6 @@ enum class PassbookCommitmentLifecycleState(
 }
 
 data class PassbookRecurringPriceChange(
-    val previousAmountPaise: Long,
-    val latestAmountPaise: Long,
     val deltaPaise: Long,
     val deltaPercent: Int,
 ) {
@@ -348,8 +346,6 @@ object PassbookRecurringCommitmentsEngine {
         val magnitudePct = ((abs(delta).toDouble() * 100.0) / previousAmountPaise.toDouble()).roundToInt()
         val signedPct = if (delta < 0L) -magnitudePct else magnitudePct
         return PassbookRecurringPriceChange(
-            previousAmountPaise = previousAmountPaise,
-            latestAmountPaise = latestAmountPaise,
             deltaPaise = delta,
             deltaPercent = signedPct,
         )

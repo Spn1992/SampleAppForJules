@@ -549,9 +549,7 @@ class PassbookMaskedAmountSemanticsTest {
                         PassbookMonthlySpendTrendPoint(YearMonth.of(2026, 10), "Oct 2026", 100_000L, 2, false),
                         PassbookMonthlySpendTrendPoint(YearMonth.of(2026, 11), "Nov 2026", 150_000L, 3, true),
                     ),
-                currentMonthSpendPaise = 150_000L,
                 previousMonthLabel = "Oct 2026",
-                previousMonthSpendPaise = 100_000L,
                 deltaPaise = 50_000L,
                 deltaPercent = 50,
             )
