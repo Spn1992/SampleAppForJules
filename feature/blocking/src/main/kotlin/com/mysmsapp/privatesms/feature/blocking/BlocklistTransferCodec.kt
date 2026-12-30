@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -362,7 +363,7 @@ private fun collectExistingSenderDedupKeys(
     return buildSet {
         for (item in existingRules) {
             if (item.kind == BlockingRuleKind.SENDER) {
-                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(item.pattern))
+                addAll(SystemBlocklistSyncCoordinator.extractSenderDedupKeys(item.pattern))
             }
         }
     }
@@ -390,7 +391,7 @@ private fun isDuplicatePreviewRule(
         (
             format == BlocklistImportFormat.SYSTEM_BLOCKLIST &&
                 rule.kind == BlockingRuleKind.SENDER &&
-                SystemBlocklistSyncHelper
+                SystemBlocklistSyncCoordinator
                     .extractSenderDedupKeys(rule.displayPattern)
                     .any { it in existingSenderDedupKeys }
         )

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.telephony.SystemBlocklistSyncCoordinator
 import java.util.UUID
 
 internal class BlocklistImportApplier(
@@ -71,7 +72,7 @@ internal class BlocklistImportApplier(
         for (candidate in parsed.rules) {
             val candidateSenderKeys =
                 if (existingSenderDedupKeys != null && candidate.kind == BlockingRuleKind.SENDER) {
-                    SystemBlocklistSyncHelper.extractSenderDedupKeys(candidate.displayPattern)
+                    SystemBlocklistSyncCoordinator.extractSenderDedupKeys(candidate.displayPattern)
                 } else {
                     emptySet()
                 }
@@ -97,8 +98,8 @@ internal class BlocklistImportApplier(
         val keys = HashSet<String>()
         for (rule in existingRules) {
             if (rule.ruleType == BlockingRuleKind.SENDER.storageType) {
-                keys.addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern))
-                keys.addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern))
+                keys.addAll(SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.pattern))
+                keys.addAll(SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.normalizedPattern))
             }
         }
         return keys

@@ -578,7 +578,7 @@ class BlockingRepository internal constructor(
                         !isRuleTrusted(rule, compiledTrustedSenders, trustedDedupKeys)
                 }.map { it.pattern }
         val numbersToPush =
-            SystemBlocklistSyncHelper.filterMissingLocalNumbersToPush(
+            SystemBlocklistSyncCoordinator.filterMissingLocalNumbersToPush(
                 enabledLocalNumericPatterns = localEnabledNumericPatterns,
                 systemEntries = nonTrustedEntries,
             )
@@ -631,7 +631,7 @@ class BlockingRepository internal constructor(
             )
         } else {
             val numbersToUnblock =
-                trustedEntries.mapNotNull(SystemBlocklistSyncHelper::selectPreferredNumericNumber)
+                trustedEntries.mapNotNull { SystemBlocklistSyncCoordinator.selectPreferredNumericNumber(it) }
             systemBlocklistSyncCoordinator.mirrorChangesIfEnabled(
                 numbersToUnblock = numbersToUnblock,
                 syncEnabledOverride = true,
@@ -1092,7 +1092,7 @@ class BlockingRepository internal constructor(
                 upserted
             }
         latestPreviewSnapshot = null
-        if (kind == BlockingRuleKind.SENDER && SystemBlocklistSyncHelper.isNumericSyncableSender(displayPattern)) {
+        if (kind == BlockingRuleKind.SENDER && SystemBlocklistSyncCoordinator.isNumericSyncableSender(displayPattern)) {
             mirrorSystemBlockIfEnabled(displayPattern)
         }
         return BlockRuleItem(
@@ -1564,7 +1564,7 @@ class BlockingRepository internal constructor(
     private fun buildTrustedSenderDedupKeys(trustedSenders: List<String>): Set<String> =
         buildSet(trustedSenders.size * 2) {
             for (sender in trustedSenders) {
-                addAll(SystemBlocklistSyncHelper.extractSenderDedupKeys(sender))
+                addAll(SystemBlocklistSyncCoordinator.extractSenderDedupKeys(sender))
             }
         }
 
@@ -1577,7 +1577,7 @@ class BlockingRepository internal constructor(
         if (compiledTrustedSenders.isTrusted(entry.originalNumber)) return true
         val e164 = entry.e164Number
         if (e164 != null && compiledTrustedSenders.isTrusted(e164)) return true
-        return SystemBlocklistSyncHelper.extractEntryDedupKeys(entry).any { it in trustedDedupKeys }
+        return SystemBlocklistSyncCoordinator.extractEntryDedupKeys(entry).any { it in trustedDedupKeys }
     }
 
     private fun isRuleTrusted(
@@ -1590,8 +1590,8 @@ class BlockingRepository internal constructor(
             return true
         }
         val keys =
-            SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern) +
-                SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern)
+            SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.pattern) +
+                SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.normalizedPattern)
         return keys.any { it in trustedDedupKeys }
     }
 
@@ -1608,16 +1608,16 @@ class BlockingRepository internal constructor(
                 .filter { rule ->
                     if (isRuleTrusted(rule, compiledTrustedSenders, trustedDedupKeys)) return@filter false
                     val keys =
-                        SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern) +
-                            SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern)
+                        SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.pattern) +
+                            SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.normalizedPattern)
                     keys.isNotEmpty() && keys.none { it in previousKeys }
                 }.map { it.pattern }
         val numbersToUnblock =
             previousEnabledNumericSenders
                 .filter { rule ->
                     val keys =
-                        SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.pattern) +
-                            SystemBlocklistSyncHelper.extractSenderDedupKeys(rule.normalizedPattern)
+                        SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.pattern) +
+                            SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rule.normalizedPattern)
                     keys.isNotEmpty() && keys.none { it in currentKeys }
                 }.map { it.pattern }
         mirrorSystemChangesIfEnabled(
@@ -1634,13 +1634,13 @@ class BlockingRepository internal constructor(
         val wasNumericSender = previous.isNumericSenderRule()
         val isNowNumericSender =
             newKind == BlockingRuleKind.SENDER &&
-                SystemBlocklistSyncHelper.isNumericSyncableSender(newDisplayPattern)
+                SystemBlocklistSyncCoordinator.isNumericSyncableSender(newDisplayPattern)
         val sameSender =
             wasNumericSender &&
                 isNowNumericSender &&
-                SystemBlocklistSyncHelper
+                SystemBlocklistSyncCoordinator
                     .extractSenderDedupKeys(previous.pattern)
-                    .any { it in SystemBlocklistSyncHelper.extractSenderDedupKeys(newDisplayPattern) }
+                    .any { it in SystemBlocklistSyncCoordinator.extractSenderDedupKeys(newDisplayPattern) }
         mirrorSystemChangesIfEnabled(
             numbersToBlock = if (isNowNumericSender && !sameSender) listOf(newDisplayPattern) else emptyList(),
             numbersToUnblock = if (wasNumericSender && !sameSender) listOf(previous.pattern) else emptyList(),

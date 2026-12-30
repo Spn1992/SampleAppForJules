@@ -25,52 +25,23 @@ data class SystemSyncIssueEvent(
 )
 
 /**
- * Pure offline helper for normalizing, filtering, and deduplicating numeric phone numbers
- * between local `block_rules` (`SENDER`) and Android's `BlockedNumberContract`.
+ * Pure offline adapter for converting Android `BlockedNumberContract` entries into
+ * `:feature:blocking` import candidates ([ParsedBlocklistImport] and [ImportedBlockRuleCandidate]).
  *
- * Delegates shared numeric eligibility, deduplication key extraction, and push filtering to
+ * Delegates shared numeric eligibility and deduplication key extraction to
  * [SystemBlocklistSyncCoordinator]. Strictly privacy-safe: never logs raw phone numbers.
  */
 internal object SystemBlocklistSyncHelper {
-    fun isNumericSyncableSender(rawPattern: String): Boolean = SystemBlocklistSyncCoordinator.isNumericSyncableSender(rawPattern)
-
-    fun extractSenderDedupKeys(rawPattern: String): Set<String> = SystemBlocklistSyncCoordinator.extractSenderDedupKeys(rawPattern)
-
-    fun extractEntryDedupKeys(entry: SystemBlockedNumberEntry): Set<String> = SystemBlocklistSyncCoordinator.extractEntryDedupKeys(entry)
-
-    fun selectPreferredNumericNumber(entry: SystemBlockedNumberEntry): String? =
-        SystemBlocklistSyncCoordinator.selectPreferredNumericNumber(entry)
-
     /**
      * Converts Android `BlockedNumberContract` entries into a [ParsedBlocklistImport] suitable
      * for [BlocklistTransferCodec.computePreview] and [BlocklistImportApplier].
      */
     fun toParsedBlocklistImport(entries: List<SystemBlockedNumberEntry>): ParsedBlocklistImport {
-        val seenKeys = HashSet<String>(entries.size * 2)
-        val rules = mutableListOf<ImportedBlockRuleCandidate>()
-        var duplicateCount = 0
-        var skippedInvalidCount = 0
-
-        for (entry in entries) {
-            val preferred = selectPreferredNumericNumber(entry)
-            if (preferred == null) {
-                skippedInvalidCount++
-                continue
-            }
-            val candidate = BlocklistTransferCodec.normalizeRule(BlockingRuleKind.SENDER, preferred)
-            if (candidate == null) {
-                skippedInvalidCount++
-                continue
-            }
-            val entryKeys = extractEntryDedupKeys(entry) + extractSenderDedupKeys(candidate.normalizedPattern)
-            if (entryKeys.any { it in seenKeys }) {
-                duplicateCount++
-                continue
-            }
-            seenKeys.addAll(entryKeys)
-            rules.add(candidate.copy(isEnabled = true))
-        }
-
+        val (rules, duplicateCount, skippedInvalidCount) =
+            filterNewImportCandidates(
+                entries = entries,
+                existingSenderDedupKeys = emptySet(),
+            )
         return ParsedBlocklistImport(
             format = BlocklistImportFormat.SYSTEM_BLOCKLIST,
             rules = rules,
@@ -88,13 +59,14 @@ internal object SystemBlocklistSyncHelper {
         entries: List<SystemBlockedNumberEntry>,
         existingSenderDedupKeys: Set<String>,
     ): Triple<List<ImportedBlockRuleCandidate>, Int, Int> {
-        val seenKeys = HashSet<String>(existingSenderDedupKeys)
+        val seenKeys = HashSet<String>(existingSenderDedupKeys.size + entries.size * 2)
+        seenKeys.addAll(existingSenderDedupKeys)
         val newCandidates = mutableListOf<ImportedBlockRuleCandidate>()
         var duplicateCount = 0
         var skippedInvalidCount = 0
 
         for (entry in entries) {
-            val preferred = selectPreferredNumericNumber(entry)
+            val preferred = SystemBlocklistSyncCoordinator.selectPreferredNumericNumber(entry)
             if (preferred == null) {
                 skippedInvalidCount++
                 continue
@@ -104,7 +76,9 @@ internal object SystemBlocklistSyncHelper {
                 skippedInvalidCount++
                 continue
             }
-            val entryKeys = extractEntryDedupKeys(entry) + extractSenderDedupKeys(candidate.normalizedPattern)
+            val entryKeys =
+                SystemBlocklistSyncCoordinator.extractEntryDedupKeys(entry) +
+                    SystemBlocklistSyncCoordinator.extractSenderDedupKeys(candidate.normalizedPattern)
             if (entryKeys.any { it in seenKeys }) {
                 duplicateCount++
                 continue
@@ -115,13 +89,4 @@ internal object SystemBlocklistSyncHelper {
 
         return Triple(newCandidates, duplicateCount, skippedInvalidCount)
     }
-
-    fun filterMissingLocalNumbersToPush(
-        enabledLocalNumericPatterns: List<String>,
-        systemEntries: List<SystemBlockedNumberEntry>,
-    ): List<String> =
-        SystemBlocklistSyncCoordinator.filterMissingLocalNumbersToPush(
-            enabledLocalNumericPatterns = enabledLocalNumericPatterns,
-            systemEntries = systemEntries,
-        )
 }
