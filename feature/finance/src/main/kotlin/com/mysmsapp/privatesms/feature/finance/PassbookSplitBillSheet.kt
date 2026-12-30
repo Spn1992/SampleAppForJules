@@ -75,6 +75,7 @@ object PassbookSplitBillTestTags {
     const val VALIDATION_STATUS = "passbook_split_validation_status"
     const val PERSISTENCE_ERROR = "passbook_split_persistence_error"
     const val SAVE_BUTTON = "passbook_split_save_button"
+    const val SHARE_SPLIT_BUTTON = "passbook_split_share_button"
     const val CLEAR_BUTTON = "passbook_split_clear_button"
     const val CANCEL_BUTTON = "passbook_split_cancel_button"
     const val UNSAVED_CHANGES_DIALOG = "passbook_split_unsaved_changes_dialog"
@@ -120,6 +121,7 @@ internal fun PassbookSplitBillSheet(
         allowDeleteSettledIouIds: Set<String>,
     ) -> PassbookSplitBatchSaveResult,
     onClearSplit: (allowDeleteSettledIouIds: Set<String>) -> PassbookSplitBatchSaveResult,
+    onShareSplitSummary: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
 
@@ -618,6 +620,40 @@ internal fun PassbookSplitBillSheet(
                             .fillMaxWidth()
                             .testTag(PassbookSplitBillTestTags.PERSISTENCE_ERROR),
                 )
+            }
+
+            if (onShareSplitSummary != null && calculationResult is PassbookSplitCalculationResult.Valid) {
+                PrivateSmsOutlinedButton(
+                    onClick = {
+                        val summaryItems =
+                            calculationResult.counterpartyAllocations.map { alloc ->
+                                PassbookSplitSummaryItem(
+                                    counterpartyName = alloc.counterpartyName,
+                                    amountPaise = alloc.amountPaise,
+                                )
+                            }
+                        val selfSharePaise =
+                            (totalAmountPaise - summaryItems.sumOf { it.amountPaise }).coerceAtLeast(0L)
+                        val shareText =
+                            PassbookIouTextFormatter.formatBillSplitDraftSummaryText(
+                                merchantName = transaction.merchantDisplayName,
+                                totalAmountPaise = totalAmountPaise,
+                                currencyCode = currencyCode,
+                                items = summaryItems,
+                                selfSharePaise = selfSharePaise,
+                                splitMode = splitMode,
+                                note = noteInput.trim().takeIf { it.isNotEmpty() },
+                            )
+                        onShareSplitSummary(shareText)
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookSplitBillTestTags.SHARE_SPLIT_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_detail_split_share_cta))
+                }
             }
 
             PassbookSheetActionFooter(

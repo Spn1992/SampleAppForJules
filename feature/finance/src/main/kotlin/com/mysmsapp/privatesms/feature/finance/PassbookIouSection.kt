@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,9 +61,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 object PassbookIouTestTags {
     const val SECTION_CARD = "passbook_iou_section_card"
@@ -77,6 +74,12 @@ object PassbookIouTestTags {
     const val FILTER_SETTLED = "passbook_iou_filter_settled"
     const val FILTER_ALL = "passbook_iou_filter_all"
     const val COUNTERPARTY_SHEET = "passbook_iou_counterparty_sheet"
+    const val COUNTERPARTY_SETTLE_ALL_BUTTON = "passbook_iou_counterparty_settle_all_button"
+    const val COUNTERPARTY_SETTLE_ALL_DIALOG = "passbook_iou_counterparty_settle_all_dialog"
+    const val COUNTERPARTY_SETTLE_ALL_CONFIRM_BUTTON = "passbook_iou_counterparty_settle_all_confirm_button"
+    const val COUNTERPARTY_SETTLE_ALL_CANCEL_BUTTON = "passbook_iou_counterparty_settle_all_cancel_button"
+    const val COUNTERPARTY_REMIND_SMS_BUTTON = "passbook_iou_counterparty_remind_sms_button"
+    const val COUNTERPARTY_SHARE_SUMMARY_BUTTON = "passbook_iou_counterparty_share_summary_button"
     const val EDITOR_DIALOG = "passbook_iou_editor_dialog"
     const val EDITOR_DIRECTION_LENT = "passbook_iou_editor_direction_lent"
     const val EDITOR_DIRECTION_BORROWED = "passbook_iou_editor_direction_borrowed"
@@ -104,6 +107,7 @@ object PassbookIouTestTags {
     const val SETTLEMENT_CANCEL_BUTTON = "passbook_iou_settlement_cancel_button"
     const val SETTLEMENT_SETTLED_NOTICE = "passbook_iou_settlement_settled_notice"
     const val DETAIL_MARK_IOU_BUTTON = "passbook_detail_mark_iou_button"
+    const val DETAIL_SHARE_SPLIT_BUTTON = "passbook_detail_share_split_button"
     const val DETAIL_IOU_SUMMARY = "passbook_detail_iou_summary"
 
     fun owedToYouValue(currencyCode: String): String = "${OWED_TO_YOU_VALUE}_${PassbookIouCalculator.normalizeCurrencyCode(currencyCode)}"
@@ -130,7 +134,6 @@ object PassbookIouTestTags {
     fun repaymentCandidateRow(transactionId: String): String = "passbook_iou_repayment_tx_$transactionId"
 }
 
-private val IOU_DISPLAY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 private const val MAX_REPAYMENT_CANDIDATES = 12
 
 @Suppress("LongMethod", "LongParameterList")
@@ -541,7 +544,13 @@ internal fun PassbookIouCounterpartySheet(
     onDismiss: () -> Unit,
     onEditEntry: (PassbookIouEntry) -> Unit,
     onOpenSettlement: (PassbookIouEntrySummary) -> Unit,
+    onSettleAll: ((normalizedCounterpartyKey: String, currencyCode: String) -> Unit)? = null,
+    onRemindViaSms: ((draftBody: String) -> Unit)? = null,
+    onShareSummary: ((summaryText: String) -> Unit)? = null,
 ) {
+    var showSettleAllConfirm by remember(counterparty.normalizedCounterpartyKey, counterparty.currencyCode) {
+        mutableStateOf(false)
+    }
     FlagSecureScreenEffect(enabled = true)
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -563,175 +572,45 @@ internal fun PassbookIouCounterpartySheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
+            if (onSettleAll != null || onRemindViaSms != null || onShareSummary != null) {
+                PassbookIouCounterpartyActionRow(
+                    counterparty = counterparty,
+                    onRequestSettleAll = if (onSettleAll != null) ({ showSettleAllConfirm = true }) else null,
+                    onRemindViaSms = onRemindViaSms,
+                    onShareSummary = onShareSummary,
+                )
+            }
             counterparty.entries.forEach { entrySummary ->
-                val entry = entrySummary.entry
-                val remainingDisplay =
-                    passbookMaskedAmountDisplay(
-                        paise = entrySummary.remainingPaise,
-                        hideBalances = hideBalances,
-                        currencyCode = entry.currencyCode,
-                    )
-                val principalDisplay =
-                    passbookMaskedAmountDisplay(
-                        paise = entrySummary.principalPaise,
-                        hideBalances = hideBalances,
-                        currencyCode = entry.currencyCode,
-                    )
-                val directionLabel =
-                    if (entry.direction == PassbookIouDirection.LENT) {
-                        stringResource(R.string.passbook_iou_direction_lent)
-                    } else {
-                        stringResource(R.string.passbook_iou_direction_borrowed)
-                    }
-                val statusLabel =
-                    if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
-                        stringResource(R.string.passbook_iou_status_settled)
-                    } else {
-                        stringResource(R.string.passbook_iou_status_open)
-                    }
-                val isEntrySettled =
-                    entrySummary.effectiveStatus == PassbookIouStatus.SETTLED ||
-                        entrySummary.remainingPaise == 0L
-                val entrySpokenAmount =
-                    if (isEntrySettled) {
-                        principalDisplay.spokenText
-                    } else {
-                        remainingDisplay.spokenText
-                    }
-                val dueDateText =
-                    entry.dueDateEpochMillis?.let { dueDateMillis ->
-                        Instant
-                            .ofEpochMilli(dueDateMillis)
-                            .atZone(ZoneId.systemDefault())
-                            .toLocalDate()
-                            .format(IOU_DISPLAY_DATE_FORMATTER)
-                    }
-                val actionDescriptions =
-                    passbookIouEntryActionDescriptions(
-                        directionLabel = directionLabel,
-                        counterpartyName = entry.counterpartyName,
-                        spokenAmount = entrySpokenAmount,
-                        dueDateText = dueDateText,
-                    )
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.entryCard(entry.iouId)),
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "$directionLabel · $statusLabel",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color =
-                                    if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else if (entry.direction == PassbookIouDirection.LENT) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.error
-                                    },
-                            )
-                            IconButton(
-                                onClick = { onEditEntry(entry) },
-                                modifier =
-                                    Modifier
-                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag(PassbookIouTestTags.editButton(entry.iouId)),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = actionDescriptions.edit,
-                                )
-                            }
-                        }
-                        PassbookMaskedText(
-                            visualText =
-                                stringResource(
-                                    R.string.passbook_iou_entry_remaining,
-                                    remainingDisplay.visualText,
-                                    principalDisplay.visualText,
-                                ),
-                            spokenText =
-                                stringResource(
-                                    R.string.passbook_iou_entry_remaining,
-                                    remainingDisplay.spokenText,
-                                    principalDisplay.spokenText,
-                                ),
-                            isMasked = hideBalances,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (dueDateText != null) {
-                            Text(
-                                text = stringResource(R.string.passbook_iou_entry_due_date, dueDateText),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (entry.sourceTransactionId != null) {
-                            Text(
-                                text = stringResource(R.string.passbook_iou_entry_linked_tx),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (!entry.note.isNullOrBlank()) {
-                            Text(
-                                text = entry.note,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (isEntrySettled) {
-                            PrivateSmsOutlinedButton(
-                                onClick = { onOpenSettlement(entrySummary) },
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .semantics { contentDescription = actionDescriptions.viewHistory }
-                                        .testTag(PassbookIouTestTags.viewHistoryButton(entry.iouId)),
-                            ) {
-                                Text(stringResource(R.string.passbook_iou_view_history_cta))
-                            }
-                        } else {
-                            PrivateSmsOutlinedButton(
-                                onClick = { onOpenSettlement(entrySummary) },
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .semantics { contentDescription = actionDescriptions.settle }
-                                        .testTag(PassbookIouTestTags.settleButton(entry.iouId)),
-                            ) {
-                                Text(stringResource(R.string.passbook_iou_settle_cta))
-                            }
-                        }
-                    }
-                }
+                PassbookIouCounterpartyEntryCard(
+                    entrySummary = entrySummary,
+                    hideBalances = hideBalances,
+                    onEditEntry = onEditEntry,
+                    onOpenSettlement = onOpenSettlement,
+                )
             }
         }
     }
+    if (showSettleAllConfirm && onSettleAll != null && counterparty.openEntryCount > 0) {
+        PassbookIouSettleAllConfirmDialog(
+            counterparty = counterparty,
+            hideBalances = hideBalances,
+            onDismiss = { showSettleAllConfirm = false },
+            onConfirm = {
+                showSettleAllConfirm = false
+                onSettleAll(counterparty.normalizedCounterpartyKey, counterparty.currencyCode)
+            },
+        )
+    }
 }
 
-private data class PassbookIouEntryActionDescriptions(
+internal data class PassbookIouEntryActionDescriptions(
     val edit: String,
     val settle: String,
     val viewHistory: String,
 )
 
 @Composable
-private fun passbookIouEntryActionDescriptions(
+internal fun passbookIouEntryActionDescriptions(
     directionLabel: String,
     counterpartyName: String,
     spokenAmount: String,
@@ -1547,6 +1426,7 @@ internal fun PassbookTransactionIouSection(
     isEffectivelyMasked: Boolean,
     onMarkOrEditIou: (() -> Unit)?,
     onSplitBill: (() -> Unit)? = null,
+    onShareSplitSummary: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val lentSummaries = linkedIouSummaries.filter { it.entry.direction == PassbookIouDirection.LENT }
@@ -1618,6 +1498,18 @@ internal fun PassbookTransactionIouSection(
                                 },
                             ),
                     )
+                }
+            }
+            if (onShareSplitSummary != null && linkedIouSummaries.isNotEmpty()) {
+                PrivateSmsOutlinedButton(
+                    onClick = onShareSplitSummary,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookIouTestTags.DETAIL_SHARE_SPLIT_BUTTON),
+                ) {
+                    Text(stringResource(R.string.passbook_detail_split_share_cta))
                 }
             }
         }

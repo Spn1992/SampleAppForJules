@@ -1,0 +1,319 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
+
+private val COUNTERPARTY_ENTRY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
+
+@Composable
+internal fun PassbookIouCounterpartyActionRow(
+    counterparty: PassbookIouCounterpartyBalance,
+    onRequestSettleAll: (() -> Unit)?,
+    onRemindViaSms: ((String) -> Unit)?,
+    onShareSummary: ((String) -> Unit)?,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (onRequestSettleAll != null) {
+            PrivateSmsOutlinedButton(
+                onClick = onRequestSettleAll,
+                enabled = counterparty.openEntryCount > 0,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_SETTLE_ALL_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_iou_settle_all_cta))
+            }
+        }
+        if (onRemindViaSms != null) {
+            PrivateSmsOutlinedButton(
+                onClick = {
+                    onRemindViaSms(PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty))
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_REMIND_SMS_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_iou_remind_sms_cta))
+            }
+        }
+        if (onShareSummary != null) {
+            PrivateSmsOutlinedButton(
+                onClick = {
+                    onShareSummary(PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty))
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_SHARE_SUMMARY_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_iou_share_summary_cta))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PassbookIouSettleAllConfirmDialog(
+    counterparty: PassbookIouCounterpartyBalance,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val netDisplay =
+        passbookMaskedAmountDisplay(
+            paise = abs(counterparty.netBalancePaise),
+            hideBalances = hideBalances,
+            currencyCode = counterparty.currencyCode,
+        )
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag(PassbookIouTestTags.COUNTERPARTY_SETTLE_ALL_DIALOG),
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.passbook_iou_settle_all_confirm_title, counterparty.displayName),
+        text = {
+            PassbookMaskedText(
+                visualText =
+                    stringResource(
+                        R.string.passbook_iou_settle_all_confirm_message,
+                        counterparty.openEntryCount,
+                        counterparty.currencyCode,
+                        counterparty.displayName,
+                        netDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_iou_settle_all_confirm_message,
+                        counterparty.openEntryCount,
+                        counterparty.currencyCode,
+                        counterparty.displayName,
+                        netDisplay.spokenText,
+                    ),
+                isMasked = hideBalances,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_SETTLE_ALL_CONFIRM_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_iou_settle_all_confirm_cta))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_SETTLE_ALL_CANCEL_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_iou_cancel_cta))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun PassbookIouCounterpartyEntryCard(
+    entrySummary: PassbookIouEntrySummary,
+    hideBalances: Boolean,
+    onEditEntry: (PassbookIouEntry) -> Unit,
+    onOpenSettlement: (PassbookIouEntrySummary) -> Unit,
+) {
+    val entry = entrySummary.entry
+    val remainingDisplay =
+        passbookMaskedAmountDisplay(
+            paise = entrySummary.remainingPaise,
+            hideBalances = hideBalances,
+            currencyCode = entry.currencyCode,
+        )
+    val principalDisplay =
+        passbookMaskedAmountDisplay(
+            paise = entrySummary.principalPaise,
+            hideBalances = hideBalances,
+            currencyCode = entry.currencyCode,
+        )
+    val directionLabel =
+        if (entry.direction == PassbookIouDirection.LENT) {
+            stringResource(R.string.passbook_iou_direction_lent)
+        } else {
+            stringResource(R.string.passbook_iou_direction_borrowed)
+        }
+    val statusLabel =
+        if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
+            stringResource(R.string.passbook_iou_status_settled)
+        } else {
+            stringResource(R.string.passbook_iou_status_open)
+        }
+    val isEntrySettled =
+        entrySummary.effectiveStatus == PassbookIouStatus.SETTLED ||
+            entrySummary.remainingPaise == 0L
+    val entrySpokenAmount =
+        if (isEntrySettled) {
+            principalDisplay.spokenText
+        } else {
+            remainingDisplay.spokenText
+        }
+    val dueDateText =
+        entry.dueDateEpochMillis?.let { dueDateMillis ->
+            Instant
+                .ofEpochMilli(dueDateMillis)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .format(COUNTERPARTY_ENTRY_DATE_FORMATTER)
+        }
+    val actionDescriptions =
+        passbookIouEntryActionDescriptions(
+            directionLabel = directionLabel,
+            counterpartyName = entry.counterpartyName,
+            spokenAmount = entrySpokenAmount,
+            dueDateText = dueDateText,
+        )
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag(PassbookIouTestTags.entryCard(entry.iouId)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "$directionLabel · $statusLabel",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                        if (entrySummary.effectiveStatus == PassbookIouStatus.SETTLED) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else if (entry.direction == PassbookIouDirection.LENT) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                )
+                IconButton(
+                    onClick = { onEditEntry(entry) },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag(PassbookIouTestTags.editButton(entry.iouId)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = actionDescriptions.edit,
+                    )
+                }
+            }
+            PassbookMaskedText(
+                visualText =
+                    stringResource(
+                        R.string.passbook_iou_entry_remaining,
+                        remainingDisplay.visualText,
+                        principalDisplay.visualText,
+                    ),
+                spokenText =
+                    stringResource(
+                        R.string.passbook_iou_entry_remaining,
+                        remainingDisplay.spokenText,
+                        principalDisplay.spokenText,
+                    ),
+                isMasked = hideBalances,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (dueDateText != null) {
+                Text(
+                    text = stringResource(R.string.passbook_iou_entry_due_date, dueDateText),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (entry.sourceTransactionId != null) {
+                Text(
+                    text = stringResource(R.string.passbook_iou_entry_linked_tx),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!entry.note.isNullOrBlank()) {
+                Text(
+                    text = entry.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (isEntrySettled) {
+                PrivateSmsOutlinedButton(
+                    onClick = { onOpenSettlement(entrySummary) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = actionDescriptions.viewHistory }
+                            .testTag(PassbookIouTestTags.viewHistoryButton(entry.iouId)),
+                ) {
+                    Text(stringResource(R.string.passbook_iou_view_history_cta))
+                }
+            } else {
+                PrivateSmsOutlinedButton(
+                    onClick = { onOpenSettlement(entrySummary) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = actionDescriptions.settle }
+                            .testTag(PassbookIouTestTags.settleButton(entry.iouId)),
+                ) {
+                    Text(stringResource(R.string.passbook_iou_settle_cta))
+                }
+            }
+        }
+    }
+}

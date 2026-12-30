@@ -1,9 +1,11 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.util.Locale
+import kotlin.math.abs
 
 enum class PassbookIouDirection {
     LENT,
@@ -354,4 +356,160 @@ object PassbookIouCalculator {
     const val MAX_COUNTERPARTY_NAME_LENGTH = 80
     const val MAX_IOU_NOTE_LENGTH = 240
     const val DEFAULT_MAX_REPAYMENT_CANDIDATES = 12
+}
+
+data class PassbookSplitSummaryItem(
+    val counterpartyName: String,
+    val amountPaise: Long,
+    val status: PassbookIouStatus? = null,
+)
+
+/**
+ * Pure-Kotlin plain-text formatters for draft-only SMS reminders and shareable IOU / bill-split
+ * summaries. Every user-provided label and note is redacted with [AccountMaskValidator] so raw
+ * account numbers are never exported.
+ */
+object PassbookIouTextFormatter {
+    fun formatCounterpartyReminderSms(counterparty: PassbookIouCounterpartyBalance): String {
+        val safeName =
+            PassbookIouCalculator
+                .sanitizeCounterpartyName(counterparty.displayName)
+                .ifEmpty { "there" }
+        val currencyCode = PassbookIouCalculator.normalizeCurrencyCode(counterparty.currencyCode)
+        val formattedAbsNet = InrCurrencyFormatter.formatAmount(abs(counterparty.netBalancePaise), currencyCode)
+        val openCount = counterparty.openEntryCount
+        val itemWord = if (openCount == 1) "open item" else "open items"
+        return when {
+            counterparty.netBalancePaise > 0L ->
+                "Hi $safeName, quick reminder about our shared balance: you owe $formattedAbsNet ($openCount $itemWord)."
+            counterparty.netBalancePaise < 0L ->
+                "Hi $safeName, quick update on our shared balance: I owe you $formattedAbsNet ($openCount $itemWord)."
+            openCount > 0 ->
+                "Hi $safeName, our $openCount $itemWord currently net to $formattedAbsNet."
+            else ->
+                "Hi $safeName, our shared IOU balance is settled."
+        }
+    }
+
+    fun formatCounterpartySummaryText(counterparty: PassbookIouCounterpartyBalance): String {
+        val safeName =
+            PassbookIouCalculator
+                .sanitizeCounterpartyName(counterparty.displayName)
+                .ifEmpty { "Counterparty" }
+        val currencyCode = PassbookIouCalculator.normalizeCurrencyCode(counterparty.currencyCode)
+        val formattedAbsNet = InrCurrencyFormatter.formatAmount(abs(counterparty.netBalancePaise), currencyCode)
+        val netLine =
+            when {
+                counterparty.netBalancePaise > 0L -> "Net balance: $safeName owes you $formattedAbsNet"
+                counterparty.netBalancePaise < 0L -> "Net balance: You owe $safeName $formattedAbsNet"
+                else -> "Net balance: Settled ($formattedAbsNet)"
+            }
+        return buildString {
+            appendLine("IOU summary with $safeName ($currencyCode)")
+            appendLine(netLine)
+            append("${counterparty.openEntryCount} open, ${counterparty.settledEntryCount} settled")
+            counterparty.entries.forEach { summary ->
+                val directionLabel =
+                    if (summary.entry.direction == PassbookIouDirection.LENT) "Lent" else "Borrowed"
+                val statusLabel =
+                    if (summary.effectiveStatus == PassbookIouStatus.SETTLED) "Settled" else "Open"
+                val remaining = InrCurrencyFormatter.formatAmount(summary.remainingPaise, currencyCode)
+                val principal = InrCurrencyFormatter.formatAmount(summary.principalPaise, currencyCode)
+                val safeNote = PassbookIouCalculator.sanitizeNote(summary.entry.note)
+                appendLine()
+                append("- $directionLabel ($statusLabel): $remaining remaining of $principal")
+                if (safeNote != null) {
+                    append(" — $safeNote")
+                }
+            }
+        }
+    }
+
+    @Suppress("LongParameterList")
+    fun formatBillSplitSummaryText(
+        merchantName: String?,
+        totalAmountPaise: Long,
+        currencyCode: String,
+        summaries: List<PassbookIouEntrySummary>,
+        splitMode: PassbookSplitMode? = null,
+        note: String? = null,
+    ): String {
+        val items =
+            summaries.map { summary ->
+                PassbookSplitSummaryItem(
+                    counterpartyName = summary.entry.counterpartyName,
+                    amountPaise = summary.principalPaise,
+                    status = summary.effectiveStatus,
+                )
+            }
+        val effectiveMode = splitMode ?: summaries.firstNotNullOfOrNull { it.entry.splitMode }
+        val effectiveNote = note ?: summaries.firstNotNullOfOrNull { it.entry.note }
+        val counterpartyTotalPaise = summaries.sumOf { it.principalPaise }
+        val selfSharePaise = (totalAmountPaise - counterpartyTotalPaise).coerceAtLeast(0L)
+        return formatBillSplitDraftSummaryText(
+            merchantName = merchantName,
+            totalAmountPaise = totalAmountPaise,
+            currencyCode = currencyCode,
+            items = items,
+            selfSharePaise = selfSharePaise,
+            splitMode = effectiveMode,
+            note = effectiveNote,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    fun formatBillSplitDraftSummaryText(
+        merchantName: String?,
+        totalAmountPaise: Long,
+        currencyCode: String,
+        items: List<PassbookSplitSummaryItem>,
+        selfSharePaise: Long = 0L,
+        splitMode: PassbookSplitMode? = null,
+        note: String? = null,
+    ): String {
+        val normalizedCurrency = PassbookIouCalculator.normalizeCurrencyCode(currencyCode)
+        val safeMerchant =
+            merchantName
+                ?.let { PassbookIouCalculator.sanitizeCounterpartyName(it) }
+                ?.takeIf { it.isNotEmpty() }
+                ?: "Shared expense"
+        val formattedTotal = InrCurrencyFormatter.formatAmount(totalAmountPaise.coerceAtLeast(0L), normalizedCurrency)
+        val safeNote = PassbookIouCalculator.sanitizeNote(note)
+        return buildString {
+            append("Split summary: $safeMerchant ($formattedTotal)")
+            if (splitMode != null) {
+                append(" · ${formatSplitModeName(splitMode)}")
+            }
+            if (selfSharePaise > 0L) {
+                val formattedSelf = InrCurrencyFormatter.formatAmount(selfSharePaise, normalizedCurrency)
+                appendLine()
+                append("- Your share: $formattedSelf")
+            }
+            items.forEach { item ->
+                val safeCounterparty =
+                    PassbookIouCalculator
+                        .sanitizeCounterpartyName(item.counterpartyName)
+                        .ifEmpty { "Participant" }
+                val formattedShare = InrCurrencyFormatter.formatAmount(item.amountPaise.coerceAtLeast(0L), normalizedCurrency)
+                appendLine()
+                append("- $safeCounterparty: $formattedShare")
+                item.status?.let { status ->
+                    val statusLabel = if (status == PassbookIouStatus.SETTLED) "Settled" else "Open"
+                    append(" ($statusLabel)")
+                }
+            }
+            if (safeNote != null) {
+                appendLine()
+                append("Note: $safeNote")
+            }
+        }
+    }
+
+    private fun formatSplitModeName(mode: PassbookSplitMode): String =
+        when (mode) {
+            PassbookSplitMode.EQUAL -> "Equal"
+            PassbookSplitMode.EXACT -> "Exact"
+            PassbookSplitMode.PERCENTAGE -> "Percentage"
+            PassbookSplitMode.SHARES -> "Shares"
+        }
 }
