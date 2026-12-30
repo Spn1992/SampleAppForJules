@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="promo_reenable_dialog_title">Re-enable promotional alerts?</string>
+    <string name="promo_reenable_dialog_body_stop_sent">Re-enabling alerts for %1$s removes only your local mute in this app. It does not revoke the carrier STOP SMS already sent, so the sender may continue honoring your STOP request.</string>
+    <string name="promo_reenable_dialog_body_stop_sent_generic">Re-enabling alerts removes only your local mute in this app. It does not revoke the carrier STOP SMS already sent, so the sender may continue honoring your STOP request.</string>
+    <string name="promo_reenable_dialog_body_local_mute">Promotional alerts from %1$s are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
+    <string name="promo_reenable_dialog_body_local_mute_generic">Promotional alerts from this sender are muted locally while messages still arrive silently. Re-enabling alerts will restore promotional notifications from this sender.</string>
+    <string name="promo_reenable_dialog_confirm_cta">Re-enable alerts</string>
+    <string name="promo_reenable_dialog_cancel_cta">Cancel</string>
+</resources>

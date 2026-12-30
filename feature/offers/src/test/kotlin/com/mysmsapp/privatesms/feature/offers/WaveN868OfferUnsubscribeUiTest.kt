@@ -1,22 +1,30 @@
 package com.mysmsapp.privatesms.feature.offers
 
 import android.content.Context
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.PromoOptOutStore
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.designsystem.component.PromoReenableDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.PromoUnsubscribeDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PromoOptOutClassifier
@@ -28,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -197,9 +206,11 @@ class WaveN868OfferUnsubscribeUiTest {
                                         optedOutAtEpochMillis = nowMillis,
                                     )
                             )
+                        true
                     },
                     onUndoPromoOptOut = { sender ->
                         optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                        true
                     },
                 )
             }
@@ -223,8 +234,15 @@ class WaveN868OfferUnsubscribeUiTest {
         composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BADGE).assertIsDisplayed()
 
-        // Undo clears opt-out state
-        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON).assertIsDisplayed().performClick()
+        // Re-enable alerts opens confirmation dialog before clearing opt-out state
+        composeRule
+            .onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON)
+            .assertIsDisplayed()
+            .assertTextContains("Re-enable alerts", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertCountEquals(0)
     }
@@ -274,23 +292,29 @@ class WaveN868OfferUnsubscribeUiTest {
                         PromoStopSendResult.Sent
                     },
                     onRecordPromoOptOut = { sender, mode ->
-                        viewModel.recordPromoOptOut(sender, mode)
-                        val key = PromoOptOutClassifier.normalizeSenderKey(sender)
-                        optedOutMap =
-                            optedOutMap +
-                            (
-                                key to
-                                    PromoOptOutRecord(
-                                        normalizedSenderKey = key,
-                                        rawSender = sender,
-                                        mode = mode,
-                                        optedOutAtEpochMillis = nowMillis,
-                                    )
-                            )
+                        val persisted = viewModel.recordPromoOptOut(sender, mode)
+                        if (persisted) {
+                            val key = PromoOptOutClassifier.normalizeSenderKey(sender)
+                            optedOutMap =
+                                optedOutMap +
+                                (
+                                    key to
+                                        PromoOptOutRecord(
+                                            normalizedSenderKey = key,
+                                            rawSender = sender,
+                                            mode = mode,
+                                            optedOutAtEpochMillis = nowMillis,
+                                        )
+                                )
+                        }
+                        persisted
                     },
                     onUndoPromoOptOut = { sender ->
-                        viewModel.undoPromoOptOut(sender)
-                        optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                        val cleared = viewModel.undoPromoOptOut(sender)
+                        if (cleared) {
+                            optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                        }
+                        cleared
                     },
                 )
             }
@@ -312,6 +336,9 @@ class WaveN868OfferUnsubscribeUiTest {
             .assertTextContains("SIM 1", substring = true)
 
         composeRule.onNodeWithTag(PromoUnsubscribeDialogTestTags.CONFIRM_SEND_STOP_BUTTON).performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            optedOutMap.containsKey(PromoOptOutClassifier.normalizeSenderKey("56161"))
+        }
         composeRule.waitForIdle()
 
         assertEquals(listOf("56161"), dispatchedStopTargets)
@@ -419,5 +446,144 @@ class WaveN868OfferUnsubscribeUiTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(Triple("56161", "sms:11", 2)), dispatchedRequests)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun offerDetailSheet_stopSmsSent_reenableAlertsOpensConfirmationDialog_andOnlyClearsOnConfirm() {
+        val offer = sampleOfferCard("offer-shortcode", "56161", "Deals Club", sourceSmsId = "sms:11")
+        val key = PromoOptOutClassifier.normalizeSenderKey("56161")
+        var optedOutMap by mutableStateOf(
+            mapOf(
+                key to
+                    PromoOptOutRecord(
+                        normalizedSenderKey = key,
+                        rawSender = "56161",
+                        mode = PromoOptOutMode.STOP_SMS_SENT,
+                        optedOutAtEpochMillis = nowMillis,
+                    ),
+            ),
+        )
+        var undoCalls = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                            optedOutSendersByKey = optedOutMap,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectBrand = {},
+                    onSelectCategory = {},
+                    onClearFilters = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onToggleBookmark = {},
+                    onRecordPromoOptOut = { _, _ -> true },
+                    onUndoPromoOptOut = { sender ->
+                        undoCalls += 1
+                        optedOutMap = optedOutMap - PromoOptOutClassifier.normalizeSenderKey(sender)
+                        true
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON)
+            .assertIsDisplayed()
+            .assertTextContains("Re-enable alerts", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.DIALOG).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PromoReenableDialogTestTags.BODY)
+            .assertIsDisplayed()
+            .assertTextContains("does not revoke the carrier STOP SMS", substring = true)
+        assertEquals(0, undoCalls)
+
+        // Cancel preserves opt-out state
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CANCEL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag(PromoReenableDialogTestTags.DIALOG).assertCountEquals(0)
+        assertEquals(0, undoCalls)
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertIsDisplayed()
+
+        // Confirm clears opt-out and shows snackbar
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PromoReenableDialogTestTags.CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, undoCalls)
+        composeRule.onAllNodesWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).assertCountEquals(0)
+        composeRule.onNodeWithText("Promotional opt-out removed.").assertIsDisplayed()
+    }
+
+    @Test
+    fun offerDetailSheet_optedOutBannerFlowRow_wrapsCleanlyAtLargeFontWithoutClipping() {
+        val offer = sampleOfferCard("offer-shortcode", "56161", "Deals Club", sourceSmsId = "sms:11")
+        val key = PromoOptOutClassifier.normalizeSenderKey("56161")
+        val record =
+            PromoOptOutRecord(
+                normalizedSenderKey = key,
+                rawSender = "56161",
+                mode = PromoOptOutMode.STOP_SMS_SENT,
+                optedOutAtEpochMillis = nowMillis,
+            )
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    OfferDetailSheet(
+                        offer = offer,
+                        onDismissSheet = {},
+                        onCopyCode = {},
+                        onOpenSourceSms = {},
+                        onToggleUsed = {},
+                        onDismissOffer = {},
+                        optOutRecord = record,
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bannerBounds = composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BANNER).getUnclippedBoundsInRoot()
+        val badgeBounds = composeRule.onNodeWithTag(OffersTestTags.SHEET_OPTED_OUT_BADGE).getUnclippedBoundsInRoot()
+        val undoBounds =
+            composeRule
+                .onNodeWithTag(OffersTestTags.SHEET_OPT_OUT_UNDO_BUTTON)
+                .assertHeightIsAtLeast(48.dp)
+                .getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected badge bounds ($badgeBounds) to stay within banner bounds ($bannerBounds)",
+            badgeBounds.left >= bannerBounds.left && badgeBounds.right <= bannerBounds.right,
+        )
+        assertTrue(
+            "Expected Re-enable alerts bounds ($undoBounds) to stay within banner bounds ($bannerBounds)",
+            undoBounds.left >= bannerBounds.left && undoBounds.right <= bannerBounds.right,
+        )
+        assertTrue(
+            "Expected Opted Out badge ($badgeBounds) and Re-enable alerts ($undoBounds) not to overlap",
+            undoBounds.left >= badgeBounds.right || undoBounds.top >= badgeBounds.bottom,
+        )
     }
 }
