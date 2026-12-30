@@ -37,28 +37,26 @@ internal sealed interface PassbookOptionalAmountResolution {
 @Stable
 internal class PassbookPrivacyAmountState(
     private val savedPaise: Long?,
-    hideBalances: Boolean,
+    private val hideBalances: Boolean,
     private val allowZero: Boolean = false,
     currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val currencyCode: String = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
     val isZeroDecimalCurrency: Boolean = InrCurrencyFormatter.isZeroDecimalCurrency(this.currencyCode)
-    private val isPrivacyProtected: Boolean = hideBalances && savedPaise != null
-    private val formattedSavedValue: String? =
-        savedPaise?.let { paise ->
-            if (allowZero) {
-                PassbookBudgetCalculator.formatNonNegativePaiseForInput(
-                    paise = paise,
-                    currencyCode = this.currencyCode,
-                )
-            } else {
-                PassbookBudgetCalculator.formatPaiseForInput(
-                    paise = paise,
-                    currencyCode = this.currencyCode,
-                )
-            }
-        }
-    private val initialText: String = if (isPrivacyProtected) "" else formattedSavedValue.orEmpty()
+    private val formattedSavedValue: String? = savedPaise?.let(::formatPaise)
+    private val initialText: String = if (hideBalances && savedPaise != null) "" else formattedSavedValue.orEmpty()
+
+    var pendingMaskedPaise: Long? by mutableStateOf(null)
+        private set
+
+    private val activeProtectedPaise: Long?
+        get() = pendingMaskedPaise ?: savedPaise
+
+    private val isPrivacyProtected: Boolean
+        get() = hideBalances && activeProtectedPaise != null
+
+    private val formattedProtectedValue: String?
+        get() = pendingMaskedPaise?.let(::formatPaise) ?: formattedSavedValue
 
     var isRevealed: Boolean by mutableStateOf(false)
         private set
@@ -76,11 +74,13 @@ internal class PassbookPrivacyAmountState(
         get() = isPrivacyProtected && !isRevealed
 
     val isShowingPrivacyHint: Boolean
-        get() = isMasked && !hasUserEdited && text.isBlank()
+        get() = isMasked && text.isBlank() && (!hasUserEdited || pendingMaskedPaise != null)
 
     val isDirty: Boolean
         get() =
-            if (isPrivacyProtected) {
+            if (pendingMaskedPaise != null) {
+                pendingMaskedPaise != savedPaise
+            } else if (hideBalances && savedPaise != null) {
                 hasUserEdited &&
                     text.trim() != (if (isRevealed) formattedSavedValue.orEmpty() else "")
             } else {
@@ -88,20 +88,32 @@ internal class PassbookPrivacyAmountState(
             }
 
     fun onValueChange(next: String) {
+        pendingMaskedPaise = null
         text = next
         hasUserEdited = true
+    }
+
+    fun applySuggestedPaise(paise: Long) {
+        hasUserEdited = true
+        if (hideBalances) {
+            pendingMaskedPaise = paise
+            text = if (isRevealed) formatPaise(paise) else ""
+        } else {
+            pendingMaskedPaise = null
+            text = formatPaise(paise)
+        }
     }
 
     fun toggleReveal() {
         if (!isPrivacyProtected) return
         if (isMasked) {
             isRevealed = true
-            if (!hasUserEdited && text.isBlank()) {
-                text = formattedSavedValue.orEmpty()
+            if (text.isBlank() && (!hasUserEdited || pendingMaskedPaise != null)) {
+                text = formattedProtectedValue.orEmpty()
             }
         } else {
             isRevealed = false
-            if (!hasUserEdited) {
+            if (!hasUserEdited || pendingMaskedPaise != null) {
                 text = ""
             }
         }
@@ -113,6 +125,9 @@ internal class PassbookPrivacyAmountState(
     }
 
     fun resolveRequiredPaise(): Long? {
+        if (pendingMaskedPaise != null && text.isBlank()) {
+            return pendingMaskedPaise
+        }
         if (!hasUserEdited && savedPaise != null) {
             return savedPaise
         }
@@ -130,6 +145,9 @@ internal class PassbookPrivacyAmountState(
     }
 
     fun resolveOptionalPaise(): PassbookOptionalAmountResolution {
+        if (pendingMaskedPaise != null && text.isBlank()) {
+            return PassbookOptionalAmountResolution.Valid(pendingMaskedPaise)
+        }
         if (!hasUserEdited && savedPaise != null) {
             return PassbookOptionalAmountResolution.Valid(savedPaise)
         }
@@ -155,6 +173,19 @@ internal class PassbookPrivacyAmountState(
             PassbookOptionalAmountResolution.Invalid
         }
     }
+
+    private fun formatPaise(paise: Long): String =
+        if (allowZero) {
+            PassbookBudgetCalculator.formatNonNegativePaiseForInput(
+                paise = paise,
+                currencyCode = currencyCode,
+            )
+        } else {
+            PassbookBudgetCalculator.formatPaiseForInput(
+                paise = paise,
+                currencyCode = currencyCode,
+            )
+        }
 }
 
 @Composable

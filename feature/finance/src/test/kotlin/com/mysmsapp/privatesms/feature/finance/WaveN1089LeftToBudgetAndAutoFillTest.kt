@@ -10,6 +10,8 @@ import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -478,44 +480,85 @@ class WaveN1089LeftToBudgetAndAutoFillTest {
 
     @Test
     fun editorDialog_hideBalances_masksAutoFillChipAmounts() {
-        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
-        val snapshots =
-            mapOf(
-                "2026-11" to PassbookMonthlySpendSnapshot(categoryTotalsByKeyPaise = mapOf(foodKey to 450_000L)),
-            )
-
-        composeRule.setContent {
-            MySmsTheme {
-                PassbookBudgetEditorDialog(
-                    initialCategory = PassbookExpenseCategory.FOOD_AND_DINING,
-                    monthLabel = "Dec 2026",
-                    activeYearMonth = "2026-12",
-                    existingBudgets = emptyList(),
-                    hideBalances = true,
-                    onDismiss = {},
-                    onSave = { _, _, _ -> },
-                    onClear = { _, _ -> },
-                    historicalSpendByYearMonth = snapshots,
-                )
-            }
-        }
-        composeRule.waitForIdle()
+        var savedPaise: Long? = null
+        composeRule.setBudgetEditorContent(
+            existingBudgets = emptyList(),
+            snapshots = sampleThreeMonthSnapshots(),
+            onSavePaise = { savedPaise = it },
+        )
 
         composeRule
             .onNodeWithText("Quick fill from history")
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        val cd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP)
-        assertTrue("Masked chip must start with visible label: $cd", cd.startsWith("Last Month"))
-        assertFalse("Masked chip must not leak amount digits: $cd", cd.contains("4,500") || cd.contains("4500"))
-        assertTrue("Masked chip must announce hidden amount: $cd", cd.contains("hidden", ignoreCase = true))
+        val lastMonthCd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP)
+        assertTrue("Masked chip must start with visible label: $lastMonthCd", lastMonthCd.startsWith("Last Month"))
+        assertFalse("Masked chip must not leak digits: $lastMonthCd", lastMonthCd.contains("4,500") || lastMonthCd.contains("4500"))
+        assertTrue("Masked chip must announce hidden amount: $lastMonthCd", lastMonthCd.contains("hidden", ignoreCase = true))
+
+        val avgCd = nodeContentDescription(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP)
+        assertTrue("Masked avg chip must start with visible label: $avgCd", avgCd.startsWith("3-Month Avg"))
+        assertFalse("Masked avg chip must not leak digits: $avgCd", avgCd.contains("6,000") || avgCd.contains("6000"))
 
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP).performClick()
         composeRule.waitForIdle()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("4500", "4,500")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertIsDisplayed()
         val maskedStatus = assertAutoFillPoliteStatus(expectedSubstring = "hidden")
+        assertFalse("Masked status must not leak digits: $maskedStatus", maskedStatus.contains("4,500") || maskedStatus.contains("4500"))
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("6000", "6,000", "4500", "4,500")
+        val maskedAvgStatus = assertAutoFillPoliteStatus(expectedSubstring = "hidden")
         assertFalse(
-            "Masked status must not leak amount digits: $maskedStatus",
-            maskedStatus.contains("4,500") || maskedStatus.contains("4500"),
+            "Masked avg status must not leak digits: $maskedAvgStatus",
+            maskedAvgStatus.contains("6,000") || maskedAvgStatus.contains("6000"),
         )
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("6000")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("6000", "6,000")
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(600_000L, savedPaise)
+    }
+
+    @Test
+    fun editorDialog_hideBalances_existingBudget_autoFillStaysMaskedAndScopeSwitchResets() {
+        val foodScope = PassbookMonthlyBudgetEntity.categoryScopeKey(PassbookExpenseCategory.FOOD_AND_DINING.name)
+        var savedPaise: Long? = null
+        composeRule.setBudgetEditorContent(
+            existingBudgets = listOf(PassbookBudgetConfig(foodScope, PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH, 1_000_000L)),
+            snapshots = sampleThreeMonthSnapshots(),
+            onSavePaise = { savedPaise = it },
+        )
+
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("10000", "10,000")
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_LAST_MONTH_CHIP).performClick()
+        composeRule.waitForIdle()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("4500", "4,500", "10000", "10,000")
+        assertAutoFillPoliteStatus(expectedSubstring = "hidden")
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(450_000L, savedPaise)
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AUTOFILL_THREE_MONTH_AVG_CHIP).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("6000", "6,000")
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.scopeTypeChip(PassbookBudgetScopeType.OVERALL)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DISCARD_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertDoesNotExist()
+        composeRule.assertBudgetAmountInputHasNoPlaintextDigits("6000", "6,000", "4500", "4,500", "10000", "10,000")
     }
 
     private fun nodeContentDescription(testTag: String): String =
@@ -599,4 +642,54 @@ class WaveN1089LeftToBudgetAndAutoFillTest {
             paymentRail = PaymentRail.UPI,
             direction = direction,
         )
+}
+
+private fun ComposeContentTestRule.setBudgetEditorContent(
+    existingBudgets: List<PassbookBudgetConfig>,
+    snapshots: Map<String, PassbookMonthlySpendSnapshot>,
+    onSavePaise: (Long) -> Unit,
+) {
+    setContent {
+        MySmsTheme {
+            PassbookBudgetEditorDialog(
+                initialCategory = PassbookExpenseCategory.FOOD_AND_DINING,
+                monthLabel = "Dec 2026",
+                activeYearMonth = "2026-12",
+                existingBudgets = existingBudgets,
+                hideBalances = true,
+                onDismiss = {},
+                onSave = { _, paise, _ -> onSavePaise(paise) },
+                onClear = { _, _ -> },
+                historicalSpendByYearMonth = snapshots,
+            )
+        }
+    }
+    waitForIdle()
+}
+
+private fun ComposeTestRule.assertBudgetAmountInputHasNoPlaintextDigits(vararg forbidden: String) {
+    val inputNode =
+        onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT)
+            .fetchSemanticsNode()
+    val editableText =
+        inputNode.config
+            .getOrNull(SemanticsProperties.EditableText)
+            ?.text
+            .orEmpty()
+    val displayText =
+        inputNode.config
+            .getOrNull(SemanticsProperties.Text)
+            ?.joinToString(" ") { it.text }
+            .orEmpty()
+    forbidden.forEach { token ->
+        assertFalse(
+            "BUDGET_AMOUNT_INPUT EditableText must not contain '$token', got: '$editableText'",
+            editableText.contains(token),
+        )
+        assertFalse(
+            "BUDGET_AMOUNT_INPUT Text must not contain '$token', got: '$displayText'",
+            displayText.contains(token),
+        )
+        onNodeWithText(token, substring = true).assertDoesNotExist()
+    }
 }

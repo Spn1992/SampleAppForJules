@@ -485,6 +485,7 @@
     <string name="passbook_budget_privacy_reveal_cd">Reveal hidden limit</string>
     <string name="passbook_budget_privacy_hide_cd">Hide saved limit</string>
     <string name="passbook_budget_privacy_preserved_hint">Saved limit hidden. Leave blank to keep existing limit.</string>
+    <string name="passbook_budget_privacy_autofill_hint">Suggested limit hidden. Tap Reveal to view or Save to apply.</string>
     <string name="passbook_amount_filter_min_privacy_reveal_cd">Reveal hidden minimum amount</string>
     <string name="passbook_amount_filter_min_privacy_hide_cd">Hide minimum amount</string>
     <string name="passbook_amount_filter_min_privacy_hint">Saved minimum hidden. Leave blank to keep existing bound.</string>
