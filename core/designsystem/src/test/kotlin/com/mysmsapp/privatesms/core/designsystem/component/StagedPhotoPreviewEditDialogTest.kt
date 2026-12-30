@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -231,14 +232,14 @@ class StagedPhotoPreviewEditDialogTest {
                 )
             }
         }
-        composeRule.waitForIdle()
+        waitForEditorImage("test_photo_editor")
 
         assertPrimaryEditorTalkBackLabels()
         saveActiveWindowScreenshot(File("/tmp/wave_n1087_photo_lightbox_preview.png"))
 
         // Rotate 90 degrees clockwise -> enables Reset and Save
         composeRule.onNodeWithTag("test_photo_editor_rotate").performClick()
-        composeRule.waitForIdle()
+        waitForEditorImage("test_photo_editor")
         composeRule.onNodeWithTag("test_photo_editor_reset").assertIsEnabled()
         composeRule.onNodeWithTag("test_photo_editor_save").assertIsEnabled()
 
@@ -254,16 +255,23 @@ class StagedPhotoPreviewEditDialogTest {
 
         // Reset clears rotation & crop, then rotate again and Save
         composeRule.onNodeWithTag("test_photo_editor_reset").performClick()
-        composeRule.waitForIdle()
+        waitForEditorImage("test_photo_editor")
         composeRule.onNodeWithTag("test_photo_editor_save").assertIsNotEnabled()
         composeRule.onNodeWithTag("test_photo_editor_rotate").performClick()
-        composeRule.waitForIdle()
+        waitForEditorImage("test_photo_editor")
         composeRule.onNodeWithTag("test_photo_editor_save").performClick()
         composeRule.waitForIdle()
 
         assertEquals(90, savedTransform?.normalizedRotationDegrees)
         assertTrue(dismissed)
         assertFalse(removedUris.isNotEmpty())
+    }
+
+    private fun waitForEditorImage(prefix: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("${prefix}_image").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun assertPrimaryEditorTalkBackLabels() {

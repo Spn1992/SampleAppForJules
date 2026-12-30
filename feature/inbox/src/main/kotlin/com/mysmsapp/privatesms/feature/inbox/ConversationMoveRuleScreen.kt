@@ -130,6 +130,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -9183,7 +9184,7 @@ private fun ConversationReplyBar(
                     onDismissQuotedReply = onDismissQuotedReply,
                 )
 
-                var previewPhotoIndex by remember { mutableStateOf<Int?>(null) }
+                var previewPhotoIndex by rememberSaveable { mutableStateOf<Int?>(null) }
                 val canPreviewAndEditAttachments = !isSendingReply
                 LaunchedEffect(canPreviewAndEditAttachments) {
                     if (!canPreviewAndEditAttachments) {

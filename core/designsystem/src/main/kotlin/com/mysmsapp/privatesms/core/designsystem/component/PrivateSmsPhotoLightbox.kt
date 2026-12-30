@@ -198,6 +198,7 @@ fun <T> PrivateSmsPhotoLightbox(
     onActivePageChanged: ((index: Int, item: T) -> Unit)? = null,
     pageOverlay: (@Composable BoxScope.(activeItem: T, imageSize: IntSize, viewportSize: IntSize) -> Unit)? = null,
     bottomOverlay: (@Composable BoxScope.(activeItem: T) -> Unit)? = null,
+    onActivePageLoadedChanged: ((Boolean) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
 
@@ -226,9 +227,14 @@ fun <T> PrivateSmsPhotoLightbox(
 
     val latestOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val latestOnActivePageChanged by rememberUpdatedState(onActivePageChanged)
+    val latestOnActivePageLoadedChanged by rememberUpdatedState(onActivePageLoadedChanged)
 
     LaunchedEffect(activeIndex, activeItem) {
         latestOnActivePageChanged?.invoke(activeIndex, activeItem)
+    }
+
+    LaunchedEffect(activePageLoaded) {
+        latestOnActivePageLoadedChanged?.invoke(activePageLoaded)
     }
 
     LaunchedEffect(gesturesEnabled) {

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -172,7 +173,7 @@ fun resizeNormalizedCropRect(
     return if (targetRatio == null) {
         resizeFreeFormCropRect(safe, handle, deltaX, deltaY, safeMin)
     } else {
-        resizeAspectLockedCropRect(safe, handle, deltaX, targetRatio, imageAspectRatio, safeMin)
+        resizeAspectLockedCropRect(safe, handle, deltaX, deltaY, targetRatio, imageAspectRatio, safeMin)
     }
 }
 
@@ -219,6 +220,7 @@ private fun resizeAspectLockedCropRect(
     safe: NormalizedCropRect,
     handle: CropHandle,
     deltaX: Float,
+    deltaY: Float,
     targetRatio: Float,
     imageAspectRatio: Float,
     safeMin: Float,
@@ -231,7 +233,15 @@ private fun resizeAspectLockedCropRect(
     val anchorY = if (isTopHandle) safe.bottom else safe.top
     val maxAvailableW = if (isLeftHandle) anchorX else 1f - anchorX
     val maxAvailableH = if (isTopHandle) anchorY else 1f - anchorY
-    val proposedW = if (isLeftHandle) safe.width - deltaX else safe.width + deltaX
+    val proposedW =
+        safe.width +
+            dominantAspectLockedDeltaW(
+                deltaX = deltaX,
+                deltaY = deltaY,
+                isLeftHandle = isLeftHandle,
+                isTopHandle = isTopHandle,
+                normalizedRatio = normalizedRatio,
+            )
 
     val maxWByHeight = maxAvailableH * normalizedRatio
     val effectiveMaxW = min(maxAvailableW, maxWByHeight).coerceAtLeast(safeMin)
@@ -244,6 +254,23 @@ private fun resizeAspectLockedCropRect(
     val top = if (isTopHandle) (anchorY - nextH).coerceIn(0f, 1f) else anchorY
     val bottom = if (isTopHandle) anchorY else (anchorY + nextH).coerceIn(0f, 1f)
     return NormalizedCropRect(left = left, top = top, right = right, bottom = bottom).clamped(safeMin)
+}
+
+private fun dominantAspectLockedDeltaW(
+    deltaX: Float,
+    deltaY: Float,
+    isLeftHandle: Boolean,
+    isTopHandle: Boolean,
+    normalizedRatio: Float,
+): Float {
+    val signedDeltaW = if (isLeftHandle) -deltaX else deltaX
+    val signedDeltaH = if (isTopHandle) -deltaY else deltaY
+    val deltaWFromHeight = signedDeltaH * normalizedRatio
+    return if (abs(signedDeltaW) >= abs(deltaWFromHeight)) {
+        signedDeltaW
+    } else {
+        deltaWFromHeight
+    }
 }
 
 /**
