@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeOption
@@ -126,6 +127,11 @@ internal fun PassbookActivityCalendarCard(
     modifier: Modifier = Modifier,
 ) {
     val locale = LocalLocale.current.platformLocale
+    val weekdays = remember(locale) { CalendarGridMath.weekdaysFor(locale) }
+    val leadingEmptyCellCount =
+        remember(calendarMonth.displayedYearMonth, locale) {
+            CalendarGridMath.leadingEmptyCellCount(calendarMonth.displayedYearMonth, locale)
+        }
     val monthTitle =
         remember(calendarMonth.displayedYearMonth, locale) {
             val monthStartMillis = SmsDateFormatter.monthEpochBounds(calendarMonth.displayedYearMonth).first
@@ -170,13 +176,14 @@ internal fun PassbookActivityCalendarCard(
         },
         weekdayHeader = {
             CalendarWeekdayHeaderRow(
+                weekdays = weekdays,
                 horizontalSpacing = 2.dp,
                 weekdayTestTag = PassbookActivityCalendarTestTags::weekdayHeaderTag,
             )
         },
         grid = {
             CalendarMonthGrid(
-                leadingEmptyCellCount = calendarMonth.leadingEmptyCellCount,
+                leadingEmptyCellCount = leadingEmptyCellCount,
                 days = calendarMonth.days,
                 horizontalSpacing = 2.dp,
                 verticalSpacing = 4.dp,

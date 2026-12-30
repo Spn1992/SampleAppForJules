@@ -159,14 +159,15 @@ private data class CalendarWeekdayHeaderLabel(
 )
 
 /**
- * Shared 7-column weekday header row that automatically switches from [TextStyle.SHORT_STANDALONE]
- * to [TextStyle.NARROW_STANDALONE] on tight widths (< 300dp) or large font scales (>= 1.3f)
- * while always announcing [TextStyle.FULL_STANDALONE] to TalkBack.
+ * Shared 7-column weekday header row that derives its default week-start ordering from
+ * [LocalLocale.current] via [CalendarGridMath.weekdaysFor], automatically switches from
+ * [TextStyle.SHORT_STANDALONE] to [TextStyle.NARROW_STANDALONE] on tight widths (< 300dp) or
+ * large font scales (>= 1.3f), and always announces [TextStyle.FULL_STANDALONE] to TalkBack.
  */
 @Composable
 fun CalendarWeekdayHeaderRow(
     modifier: Modifier = Modifier,
-    weekdays: List<DayOfWeek> = CalendarGridMath.SUNDAY_FIRST_WEEKDAYS,
+    weekdays: List<DayOfWeek> = CalendarGridMath.weekdaysFor(LocalLocale.current.platformLocale),
     horizontalSpacing: Dp = 2.dp,
     narrowWeekdayFontScaleThreshold: Float = CalendarDefaults.NARROW_WEEKDAY_FONT_SCALE_THRESHOLD,
     narrowWeekdayMaxWidthThreshold: Dp = CalendarDefaults.NARROW_WEEKDAY_MAX_WIDTH_THRESHOLD,

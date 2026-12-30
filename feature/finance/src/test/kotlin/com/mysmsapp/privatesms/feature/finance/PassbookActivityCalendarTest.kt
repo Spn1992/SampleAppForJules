@@ -776,4 +776,41 @@ class PassbookActivityCalendarTest {
             Locale.setDefault(originalLocale)
         }
     }
+
+    @Test
+    fun projectCalendarMonth_computesLocaleAwareLeadingEmptyCells() {
+        val baseIndex =
+            PassbookActivityCalendarCalculator.buildCalendarBaseIndex(
+                settledTransactions = emptyList(),
+                openUpcomingMandates = emptyList(),
+                recurringBills = emptyList(),
+                cardBillDueByAccountId = emptyMap(),
+                zoneId = indiaZone,
+            )
+
+        fun leadingEmptyCells(
+            yearMonth: YearMonth,
+            locale: Locale,
+        ): Int =
+            PassbookActivityCalendarCalculator
+                .projectCalendarMonth(
+                    baseIndex = baseIndex,
+                    periodScope = PassbookPeriodScope.Month,
+                    selectedYearMonth = yearMonth,
+                    referenceTimeMillis = istNoon(yearMonth.year, yearMonth.monthValue, 14),
+                    zoneId = indiaZone,
+                    locale = locale,
+                ).leadingEmptyCellCount
+
+        // March 1, 2026 is Sunday -> 0 leading empty cells in en-US, 6 in en-GB / fr-FR.
+        val march2026 = YearMonth.of(2026, 3)
+        assertEquals(0, leadingEmptyCells(march2026, Locale.US))
+        assertEquals(6, leadingEmptyCells(march2026, Locale.UK))
+        assertEquals(6, leadingEmptyCells(march2026, Locale.FRANCE))
+
+        // May 1, 2026 is Friday -> 5 leading empty cells in en-US, 4 in en-GB.
+        val may2026 = YearMonth.of(2026, 5)
+        assertEquals(5, leadingEmptyCells(may2026, Locale.US))
+        assertEquals(4, leadingEmptyCells(may2026, Locale.UK))
+    }
 }

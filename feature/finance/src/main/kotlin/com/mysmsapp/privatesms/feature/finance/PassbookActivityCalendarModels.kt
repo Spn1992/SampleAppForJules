@@ -442,6 +442,7 @@ object PassbookActivityCalendarCalculator {
         financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         referenceTimeMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = INDIA_ZONE,
+        locale: Locale = Locale.getDefault(),
     ): PassbookActivityCalendarMonth {
         val navigableMonths =
             if (selectedTrendYearMonth != null) {
@@ -497,7 +498,7 @@ object PassbookActivityCalendarCalculator {
                     bills = baseIndex.billsByDate[date].orEmpty(),
                 )
             }
-        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(displayedYearMonth)
+        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(displayedYearMonth, locale)
         return PassbookActivityCalendarMonth(
             displayedYearMonth = displayedYearMonth,
             navigableYearMonths = navigableMonths,

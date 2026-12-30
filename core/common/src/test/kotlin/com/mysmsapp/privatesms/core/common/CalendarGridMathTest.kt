@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 
 class CalendarGridMathTest {
     @Test
@@ -109,5 +110,58 @@ class CalendarGridMathTest {
         assertThrows(IllegalArgumentException::class.java) {
             CalendarGridMath.weekRowCount(leadingEmptyCellCount = 0, dayCount = -1)
         }
+    }
+
+    @Test
+    fun firstDayOfWeek_andWeekdaysFor_matchSundayFirstAndMondayFirstLocales() {
+        assertEquals(DayOfWeek.SUNDAY, CalendarGridMath.firstDayOfWeek(Locale.US))
+        assertEquals(CalendarGridMath.SUNDAY_FIRST_WEEKDAYS, CalendarGridMath.weekdaysFor(Locale.US))
+
+        val expectedMondayFirst =
+            listOf(
+                DayOfWeek.MONDAY,
+                DayOfWeek.TUESDAY,
+                DayOfWeek.WEDNESDAY,
+                DayOfWeek.THURSDAY,
+                DayOfWeek.FRIDAY,
+                DayOfWeek.SATURDAY,
+                DayOfWeek.SUNDAY,
+            )
+        assertEquals(DayOfWeek.MONDAY, CalendarGridMath.firstDayOfWeek(Locale.UK))
+        assertEquals(expectedMondayFirst, CalendarGridMath.weekdaysFor(Locale.UK))
+        assertEquals(DayOfWeek.MONDAY, CalendarGridMath.firstDayOfWeek(Locale.FRANCE))
+        assertEquals(expectedMondayFirst, CalendarGridMath.weekdaysFor(Locale.FRANCE))
+
+        assertEquals(
+            listOf(
+                DayOfWeek.SATURDAY,
+                DayOfWeek.SUNDAY,
+                DayOfWeek.MONDAY,
+                DayOfWeek.TUESDAY,
+                DayOfWeek.WEDNESDAY,
+                DayOfWeek.THURSDAY,
+                DayOfWeek.FRIDAY,
+            ),
+            CalendarGridMath.weekdaysFor(DayOfWeek.SATURDAY),
+        )
+    }
+
+    @Test
+    fun leadingEmptyCellCount_withLocale_alignsSundayFirstMondayFirstAndSaturdayFirst() {
+        // 2026-02-01 is Sunday: 0 for Sunday-first (en-US), 6 for Monday-first (en-GB / fr-FR), 1 for Saturday-first
+        assertEquals(0, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 2), Locale.US))
+        assertEquals(6, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 2), Locale.UK))
+        assertEquals(6, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 2), Locale.FRANCE))
+        assertEquals(1, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 2), DayOfWeek.SATURDAY))
+
+        // 2026-06-01 is Monday: 1 for Sunday-first (en-US), 0 for Monday-first (en-GB / fr-FR)
+        assertEquals(1, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 6), Locale.US))
+        assertEquals(0, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 6), Locale.UK))
+        assertEquals(0, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 6), Locale.FRANCE))
+
+        // 2026-05-01 is Friday: 5 for Sunday-first (en-US), 4 for Monday-first (en-GB / fr-FR)
+        assertEquals(5, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 5), Locale.US))
+        assertEquals(4, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 5), Locale.UK))
+        assertEquals(4, CalendarGridMath.leadingEmptyCellCount(YearMonth.of(2026, 5), Locale.FRANCE))
     }
 }

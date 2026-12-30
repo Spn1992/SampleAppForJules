@@ -195,6 +195,7 @@
     <string name="reminders_calendar_selected_day_header">%1$s (%2$d)</string>
     <string name="reminders_calendar_month_agenda_header">%1$s reminders (%2$d)</string>
     <string name="reminders_calendar_clear_day_action">Show month</string>
+    <string name="reminders_calendar_empty_show_full_month_action">Show full month</string>
     <string name="reminders_calendar_empty_day_title">No reminders on %1$s</string>
     <string name="reminders_calendar_empty_day_body">Tap another highlighted date or show the full month.</string>
     <string name="reminders_calendar_empty_month_title">No reminders in %1$s</string>
