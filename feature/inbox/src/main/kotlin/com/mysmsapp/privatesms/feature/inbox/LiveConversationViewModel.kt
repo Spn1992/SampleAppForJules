@@ -4507,11 +4507,14 @@ class LiveConversationViewModel(
     suspend fun searchForwardContacts(
         query: String,
         existingChats: List<ForwardRecentChatItem>,
+        isPrivateVaultLocked: Boolean = true,
     ): List<ForwardRecentChatItem> =
         RecentForwardChatsResolver.searchAdditionalContacts(
             query = query,
             existingChats = existingChats,
             contactsResolver = contactsResolver,
+            vaultMembershipResolver = vaultTrashDao?.let { VaultMembershipResolver(it, appMetadataDao) },
+            isPrivateVaultLocked = isPrivateVaultLocked,
             ioDispatcher = ioDispatcher,
         )
 

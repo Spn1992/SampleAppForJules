@@ -206,15 +206,27 @@ object RecentForwardChatsResolver {
             buildForwardChatItems(candidates, contactMap)
         }
 
+    @Suppress("LongParameterList")
     suspend fun searchAdditionalContacts(
         query: String,
         existingChats: List<ForwardRecentChatItem>,
         contactsResolver: ContactsResolver,
+        vaultMembershipResolver: VaultMembershipResolver? = null,
+        vaultedThreadLookupDao: VaultedThreadLookupDao? = null,
+        appMetadataDao: AppMetadataDao? = null,
+        isPrivateVaultLocked: Boolean = true,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): List<ForwardRecentChatItem> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
         return withContext(ioDispatcher) {
+            val vaultSnapshot =
+                loadVaultMembershipSnapshotOrNull(
+                    vaultMembershipResolver = vaultMembershipResolver,
+                    vaultedThreadLookupDao = vaultedThreadLookupDao,
+                    appMetadataDao = appMetadataDao,
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                ) ?: return@withContext emptyList()
             val contacts =
                 runCatching { contactsResolver.searchContacts(trimmed, limit = CONTACT_SEARCH_LIMIT) }
                     .getOrDefault(emptyList())
@@ -230,7 +242,8 @@ object RecentForwardChatsResolver {
             for (contact in contacts) {
                 val number = contact.phoneNumber.trim()
                 val key = normalizeRecipientKey(number)
-                if (number.isEmpty() || (key.isNotEmpty() && !existingSingleKeys.add(key))) continue
+                if (number.isEmpty() || vaultSnapshot.matchesVaultedAddressOrTokens(null, number)) continue
+                if (key.isNotEmpty() && !existingSingleKeys.add(key)) continue
                 val label = contact.displayName.trim().ifEmpty { number }
                 results +=
                     ForwardRecentChatItem(

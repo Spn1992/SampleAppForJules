@@ -722,7 +722,13 @@ private fun rememberConversationForwardCallbacks(
                     isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
                 )
             },
-            onSearchContacts = conversationViewModel::searchForwardContacts,
+            onSearchContacts = { query, existingChats ->
+                conversationViewModel.searchForwardContacts(
+                    query = query,
+                    existingChats = existingChats,
+                    isPrivateVaultLocked = callbacks.isPrivateVaultLocked(),
+                )
+            },
             onForwardToRecipients = onForwardToRecipients,
             onForwardToChats = onForwardToChats,
         )
