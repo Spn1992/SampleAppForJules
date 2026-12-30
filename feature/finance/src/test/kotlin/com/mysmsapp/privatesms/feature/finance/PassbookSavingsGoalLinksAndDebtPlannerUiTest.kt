@@ -24,6 +24,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -808,5 +810,204 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             .performScrollTo()
             .assertTextContains("¥", substring = true)
         assertPayoffRowShowsTexts("l-jpy", "¥100,000", "Interest: ¥")
+    }
+
+    private fun sampleNegativeAmortDebt(): PassbookManualAccount =
+        PassbookManualAccount(
+            accountId = "l-neg",
+            name = "Revolving Loan",
+            side = PassbookManualAccountSide.LIABILITY,
+            category = PassbookManualAccountCategory.PERSONAL_LOAN,
+            currentBalancePaise = 10_000_000L, // Rs 1,00,000
+            aprBps = 3_600, // 36% APR -> Rs 3,000/mo interest
+            minimumMonthlyPaymentPaise = 100_000L, // Rs 1,000/mo (< interest)
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+    private fun sampleCappedDebt(): PassbookManualAccount =
+        PassbookManualAccount(
+            accountId = "l-cap",
+            name = "Ultra Long Loan",
+            side = PassbookManualAccountSide.LIABILITY,
+            category = PassbookManualAccountCategory.HOME_LOAN,
+            currentBalancePaise = 100_000_000L, // Rs 10,00,000
+            aprBps = 0,
+            minimumMonthlyPaymentPaise = 100_000L, // 1,000 months -> capped at 600
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+        )
+
+    private fun emptyTrackersUiState(): PassbookUiState =
+        PassbookUiState(
+            isLoading = false,
+            messages = emptyList(),
+            summary =
+                MonthlyPassbookSummary(
+                    monthLabel = "Dec 2026",
+                    netSpendPaise = 0L,
+                    settledExpenseCount = 0,
+                    excludedInternalTransferPaise = 0L,
+                    excludedMandateCapPaise = 0L,
+                    accounts = emptyList(),
+                    openUpcomingMandates = emptyList(),
+                    expiredMandates = emptyList(),
+                    mandateRegistrations = emptyList(),
+                    allTransactions = emptyList(),
+                    settledActivity = emptyList(),
+                    syncedReminders = emptyList(),
+                    spendChartBuckets = emptyList(),
+                ),
+            referenceTimeMillis = now,
+            selectedTab = PassbookTab.TRACKERS,
+            manualAccounts = emptyList(),
+        )
+
+    @Test
+    fun `debt payoff planner separates negative amortization from 600-month cap in summary and rows`() {
+        var accounts by mutableStateOf(listOf(sampleNegativeAmortDebt()))
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = accounts,
+                    cardBillDues = emptyMap(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("Payment below interest", substring = false)
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("Not calculable", substring = false)
+        assertPayoffRowShowsTexts("l-neg", "Payment below interest · APR 36%", "Interest: Not calculable")
+        composeRule.onNodeWithText("600+ mo (capped)", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Not paid off within 600 mo", substring = true).assertDoesNotExist()
+
+        composeRule.runOnIdle { accounts = listOf(sampleCappedDebt()) }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("600+ mo (capped)", substring = false)
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.TOTAL_INTEREST_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("₹", substring = true)
+        assertPayoffRowShowsTexts("l-cap", "Not paid off within 600 mo · APR 0%")
+    }
+
+    @Test
+    fun `debt payoff planner shows inline error for invalid extra payment and clears on valid input`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = samplePlannerLiabilities(),
+                    cardBillDues = emptyMap(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                )
+            }
+        }
+
+        val extraInput = composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT)
+        extraInput.performScrollTo().performTextInput("abc")
+        composeRule.waitForIdle()
+        extraInput.assert(hasErrorSemantics())
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Enter a valid non-negative payment amount.", substring = true)
+
+        extraInput.performTextClearance()
+        extraInput.performTextInput("-100")
+        composeRule.waitForIdle()
+        extraInput.assert(hasErrorSemantics())
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        extraInput.performTextClearance()
+        extraInput.performTextInput("500")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val hasErrorOnValid =
+            extraInput
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Error) != null
+        assertFalse("Valid extra payment 500 should clear inline error", hasErrorOnValid)
+
+        extraInput.performTextClearance()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR, useUnmergedTree = true)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    fun `add manual liability from debt planner opens Liability mode and returns with planner state preserved`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookScreen(
+                    state = emptyTrackersUiState(),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                    onToggleAccountFilter = {},
+                    selectedTab = PassbookTab.TRACKERS,
+                    onSelectTab = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookNetWorthTestTags.DEBT_PAYOFF_PLANNER_CTA).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_SNOWBALL).performClick()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT).performScrollTo().performTextInput("2500")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.ADD_LIABILITY_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.SIDE_LIABILITY_CHIP).performScrollTo().assertIsSelected()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.APR_INPUT).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualAccountsTestTags.MIN_PAYMENT_INPUT).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("passbook_manage_accounts_done_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.SHEET).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_SNOWBALL).assertIsSelected()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT)
+            .performScrollTo()
+            .assert(
+                SemanticsMatcher("preserves extra payment text 2500") { node ->
+                    node.config.getOrNull(SemanticsProperties.EditableText)?.text == "2500"
+                },
+            )
     }
 }
