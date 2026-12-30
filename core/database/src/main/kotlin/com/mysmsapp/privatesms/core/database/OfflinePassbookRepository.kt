@@ -539,6 +539,14 @@ class OfflinePassbookRepository {
     suspend fun getUserOverridesSnapshot(): Map<String, UserTransactionOverride> =
         dao.getOverridesSnapshot().associate { entity -> entity.transactionId to entity.toDomain() }
 
+    suspend fun getUserOverridesByTransactionIds(transactionIds: Collection<String>): Map<String, UserTransactionOverride> {
+        val distinctIds = transactionIds.filter { it.isNotBlank() }.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
+        return dao.getOverridesByTransactionIds(distinctIds).associate { entity ->
+            entity.transactionId to entity.toDomain()
+        }
+    }
+
     suspend fun deleteMessagesByIds(smsIds: List<String>): Int {
         cleanupReceiptsForSourceSmsIds(smsIds)
         return dao.deleteMessagesAndDerivedByIds(smsIds)
