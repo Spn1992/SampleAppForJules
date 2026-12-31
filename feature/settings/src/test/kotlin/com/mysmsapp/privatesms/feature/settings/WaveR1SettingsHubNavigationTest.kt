@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
@@ -364,6 +365,60 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH).performClick()
         composeRule.navigateBackSettingsSubScreen()
         assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_PER_SIM_NOTIFICATION_CHANNELS, "On • 1 SIM channel")
+    }
+
+    @Test
+    fun notificationsPrivacy_updatesActionButtonsDrillDownSummaryAndSenderOnlyCopyAcrossPrivacyModes() {
+        val stateHolder = mutableStateOf(initialNotificationDrillDownState())
+        setInteractiveNotificationSettingsContent(stateHolder)
+
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS)
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.notificationPreviewPrivacyModeOption(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY))
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("quick actions, and bubbles.", substring = true)
+            .assertIsDisplayed()
+
+        // SHOW_FULL_PREVIEWS and HIDE_OTP_CODES show configured action slots without pause prefix
+        stateHolder.value = stateHolder.value.copy(notificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS)
+        composeRule.waitForIdle()
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS, "Reply · Mark as read · Delete")
+
+        stateHolder.value = stateHolder.value.copy(notificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_OTP_CODES)
+        composeRule.waitForIdle()
+        assertDrillDownCardSummary(SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS, "Reply · Mark as read · Delete")
+
+        // SHOW_SENDER_ONLY pauses shade actions in summary
+        stateHolder.value = stateHolder.value.copy(notificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY)
+        composeRule.waitForIdle()
+        assertDrillDownCardSummary(
+            SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            "Paused by Sender name only • Reply · Mark as read · Delete",
+        )
+
+        // HIDE_SENDER_AND_CONTENT pauses shade actions in summary (both with configured slots and empty slots)
+        stateHolder.value = stateHolder.value.copy(notificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+        composeRule.waitForIdle()
+        assertDrillDownCardSummary(
+            SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            "Paused by Hide sender and content • Reply · Mark as read · Delete",
+        )
+
+        stateHolder.value =
+            stateHolder.value.copy(
+                notificationActionSlots =
+                    NotificationActionSlotsConfig(
+                        slot1 = NotificationActionSlotOption.NONE,
+                        slot2 = NotificationActionSlotOption.NONE,
+                        slot3 = NotificationActionSlotOption.NONE,
+                    ),
+            )
+        composeRule.waitForIdle()
+        assertDrillDownCardSummary(
+            SettingsTestTags.SETTINGS_DRILLDOWN_NOTIFICATION_ACTION_BUTTONS,
+            "Paused by Hide sender and content",
+        )
     }
 
     private fun assertNotificationChildSubScreenParents() {

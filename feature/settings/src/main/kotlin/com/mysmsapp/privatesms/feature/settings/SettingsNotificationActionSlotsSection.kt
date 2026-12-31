@@ -46,6 +46,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -53,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
+import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
 
 @StringRes
@@ -84,6 +87,7 @@ internal fun SettingsNotificationActionSlotsSection(
     onSelectShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit,
     onResetToDefaults: () -> Unit,
     modifier: Modifier = Modifier,
+    previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
 ) {
     val normalized = config.normalize()
     var activePickerSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -108,7 +112,22 @@ internal fun SettingsNotificationActionSlotsSection(
             )
         }
 
-        NotificationShadePreviewCard(config = normalized)
+        if (previewPrivacyMode.hidesMessageContent) {
+            AccessibleStatusBanner(
+                message =
+                    stringResource(
+                        R.string.settings_notification_actions_privacy_paused_notice_format,
+                        stringResource(previewPrivacyMode.labelRes()),
+                    ),
+                severity = AccessibleStatusBannerSeverity.Info,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE),
+            )
+        }
+
+        NotificationShadePreviewCard(
+            config = normalized,
+            previewPrivacyMode = previewPrivacyMode,
+        )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             normalized.orderedSlots.forEachIndexed { slotIndex, selectedAction ->
@@ -182,31 +201,78 @@ internal fun SettingsNotificationActionSlotsSection(
     }
 }
 
+private data class NotificationShadePreviewPresentation(
+    @StringRes val senderRes: Int,
+    @StringRes val bodyRes: Int,
+    val showsActionButtons: Boolean,
+)
+
+private fun NotificationPreviewPrivacyMode.toShadePreviewPresentation(): NotificationShadePreviewPresentation =
+    when (this) {
+        NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS ->
+            NotificationShadePreviewPresentation(
+                senderRes = R.string.settings_notification_actions_preview_sender,
+                bodyRes = R.string.settings_notification_actions_preview_body,
+                showsActionButtons = true,
+            )
+        NotificationPreviewPrivacyMode.HIDE_OTP_CODES ->
+            NotificationShadePreviewPresentation(
+                senderRes = R.string.settings_notification_actions_preview_sender,
+                bodyRes = R.string.settings_notification_actions_preview_body_hide_otp,
+                showsActionButtons = true,
+            )
+        NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY ->
+            NotificationShadePreviewPresentation(
+                senderRes = R.string.settings_notification_actions_preview_sender,
+                bodyRes = R.string.settings_notification_actions_preview_body_redacted,
+                showsActionButtons = false,
+            )
+        NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT ->
+            NotificationShadePreviewPresentation(
+                senderRes = R.string.settings_notification_actions_preview_sender_hidden,
+                bodyRes = R.string.settings_notification_actions_preview_body_redacted,
+                showsActionButtons = false,
+            )
+    }
+
 @Composable
 private fun NotificationShadePreviewCard(
     config: NotificationActionSlotsConfig,
+    previewPrivacyMode: NotificationPreviewPrivacyMode,
     modifier: Modifier = Modifier,
 ) {
+    val presentation = previewPrivacyMode.toShadePreviewPresentation()
     val activeSlots =
         config.orderedSlots
             .mapIndexedNotNull { index, option ->
                 if (option == NotificationActionSlotOption.NONE) null else index to option
             }
     val previewLabel = stringResource(R.string.settings_notification_actions_preview_label)
+    val privacyModeLabel = stringResource(previewPrivacyMode.labelRes())
     val activeActionLabels = activeSlots.map { (_, option) -> stringResource(option.labelRes()) }
     val previewContentDescription =
-        if (activeActionLabels.isEmpty()) {
-            stringResource(
-                R.string.settings_notification_actions_preview_empty_cd_format,
-                previewLabel,
-                stringResource(R.string.settings_notification_actions_preview_no_actions),
-            )
-        } else {
-            stringResource(
-                R.string.settings_notification_actions_preview_actions_cd_format,
-                previewLabel,
-                activeActionLabels.joinToString(", "),
-            )
+        when {
+            !presentation.showsActionButtons ->
+                stringResource(
+                    R.string.settings_notification_actions_preview_empty_cd_format,
+                    previewLabel,
+                    privacyModeLabel,
+                    stringResource(R.string.settings_notification_actions_preview_actions_paused),
+                )
+            activeActionLabels.isEmpty() ->
+                stringResource(
+                    R.string.settings_notification_actions_preview_empty_cd_format,
+                    previewLabel,
+                    privacyModeLabel,
+                    stringResource(R.string.settings_notification_actions_preview_no_actions),
+                )
+            else ->
+                stringResource(
+                    R.string.settings_notification_actions_preview_actions_cd_format,
+                    previewLabel,
+                    privacyModeLabel,
+                    activeActionLabels.joinToString(", "),
+                )
         }
 
     Surface(
@@ -257,47 +323,57 @@ private fun NotificationShadePreviewCard(
             val relaxLineCaps = LocalDensity.current.fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = stringResource(R.string.settings_notification_actions_preview_sender),
+                    text = stringResource(presentation.senderRes),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = stringResource(R.string.settings_notification_actions_preview_body),
+                    text = stringResource(presentation.bodyRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (relaxLineCaps) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (activeSlots.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.settings_notification_actions_preview_no_actions),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    activeSlots.forEach { (slotIndex, option) ->
-                        Text(
-                            text = stringResource(option.labelRes()),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier =
-                                Modifier.testTag(
-                                    SettingsTestTags.notificationActionPreviewButton(slotIndex, option),
-                                ),
-                        )
+            when {
+                !presentation.showsActionButtons -> {
+                    Text(
+                        text = stringResource(R.string.settings_notification_actions_preview_actions_paused),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                activeSlots.isEmpty() -> {
+                    Text(
+                        text = stringResource(R.string.settings_notification_actions_preview_no_actions),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                else -> {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        activeSlots.forEach { (slotIndex, option) ->
+                            Text(
+                                text = stringResource(option.labelRes()),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = if (relaxLineCaps) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier =
+                                    Modifier.testTag(
+                                        SettingsTestTags.notificationActionPreviewButton(slotIndex, option),
+                                    ),
+                            )
+                        }
                     }
                 }
             }
