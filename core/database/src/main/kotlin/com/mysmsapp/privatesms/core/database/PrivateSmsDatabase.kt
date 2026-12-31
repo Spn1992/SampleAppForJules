@@ -4009,6 +4009,36 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v74 -> v75 (Wave N1251): Non-destructive idempotent index migration adding covering index
+     * `index_message_meta_thread_id_normalized_address` on
+     * `message_meta(thread_id, normalized_address)` and replacing
+     * `index_pinned_messages_thread_id_pinned_at_epoch_millis` with
+     * `index_pinned_messages_thread_id_pinned_at_epoch_millis_message_id` on
+     * `pinned_messages(thread_id ASC, pinned_at_epoch_millis DESC, message_id ASC)` so pinned
+     * message queries avoid correlated `message_meta` table lookups and temporary B-tree sorts.
+     */
+    val MIGRATION_74_75: Migration =
+        object : Migration(74, 75) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_thread_id_normalized_address` " +
+                        "ON `message_meta` (`thread_id`, `normalized_address`)",
+                )
+                db.execSQL(
+                    "DROP INDEX IF EXISTS " +
+                        "`index_pinned_messages_thread_id_pinned_at_epoch_millis`",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_pinned_messages_thread_id_pinned_at_epoch_millis_message_id` " +
+                        "ON `pinned_messages` " +
+                        "(`thread_id` ASC, `pinned_at_epoch_millis` DESC, `message_id` ASC)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4084,6 +4114,7 @@ object DatabaseMigrations {
             MIGRATION_71_72,
             MIGRATION_72_73,
             MIGRATION_73_74,
+            MIGRATION_74_75,
         )
 }
 
@@ -4144,7 +4175,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 74,
+    version = 75,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -39,6 +39,7 @@ import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.CustomQuickRepliesStore
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PinnedMessageDao
 import com.mysmsapp.privatesms.core.database.PinnedMessageEntity
@@ -59,6 +60,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
+import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.CustomFolderPresentation
@@ -1776,13 +1778,14 @@ class LiveConversationViewModel(
                 combine(
                     dao.observePinnedMessages(resolvedThreadId),
                     preRegisteredVaultFlow,
-                ) { entities, _ -> entities }
+                ) { entities, preRegisteredRawJson -> entities to preRegisteredRawJson }
+                    .distinctUntilChanged()
                     .flowOn(ioDispatcher)
                     .catch {
                         if (bindGeneration.get() == expectedGeneration) {
                             _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
                         }
-                    }.collect { entities ->
+                    }.collect { (entities, _) ->
                         handleObservedPinnedEntities(
                             dao = dao,
                             entities = entities,
@@ -1794,6 +1797,7 @@ class LiveConversationViewModel(
             }
     }
 
+    @Suppress("TooGenericExceptionCaught", "ReturnCount")
     private suspend fun handleObservedPinnedEntities(
         dao: PinnedMessageDao,
         entities: List<PinnedMessageEntity>,
@@ -1803,30 +1807,47 @@ class LiveConversationViewModel(
     ) {
         if (bindGeneration.get() != expectedGeneration) return
         if (entities.isEmpty()) {
-            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
-            return
-        }
-        val isThreadVaulted =
-            vaultMembershipResolver != null &&
-                withContext(ioDispatcher) {
-                    vaultMembershipResolver.isThreadOrAddressVaulted(
-                        threadId = resolvedThreadId,
-                        address = boundSenderAddress,
-                        failClosed = true,
-                    )
-                }
-        if (bindGeneration.get() != expectedGeneration) return
-        if (isThreadVaulted) {
-            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
+            clearDisplayedPinnedMessagesIfCurrent(expectedGeneration)
             return
         }
         val resolved =
-            withContext(ioDispatcher) {
-                entities.mapNotNull { entity ->
-                    resolveObservedPinnedMessage(dao, entity, resolvedThreadId, vaultMembershipResolver)
+            try {
+                withContext(ioDispatcher) {
+                    val vaultSnapshot = vaultMembershipResolver?.loadSnapshot()
+                    if (
+                        vaultSnapshot != null &&
+                        vaultSnapshot.isVaulted(threadId = resolvedThreadId, address = boundSenderAddress)
+                    ) {
+                        null
+                    } else {
+                        resolveObservedPinnedMessagesBatch(
+                            dao = dao,
+                            entities = entities,
+                            vaultSnapshot = vaultSnapshot,
+                        )
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                clearDisplayedPinnedMessagesIfCurrent(expectedGeneration)
+                return
             }
         if (bindGeneration.get() != expectedGeneration) return
+        if (resolved == null) {
+            clearDisplayedPinnedMessagesIfCurrent(expectedGeneration)
+            return
+        }
+        applyResolvedPinnedMessages(resolved)
+    }
+
+    private fun clearDisplayedPinnedMessagesIfCurrent(expectedGeneration: Long) {
+        if (bindGeneration.get() == expectedGeneration) {
+            _uiState.update { it.copy(pinnedMessages = emptyList(), activePinnedMessageIndex = 0) }
+        }
+    }
+
+    private fun applyResolvedPinnedMessages(resolved: List<PinnedConversationMessageUiModel>) {
         val currentPinIds = _uiState.value.pinnedMessages.map { it.messageId }
         if (resolved.map { it.messageId } != currentPinIds) {
             hasJumpedToActivePinnedMessage = false
@@ -1845,55 +1866,131 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun resolveObservedPinnedMessage(
+    private suspend fun resolveObservedPinnedMessagesBatch(
         dao: PinnedMessageDao,
-        entity: PinnedMessageEntity,
-        resolvedThreadId: Long,
-        vaultMembershipResolver: VaultMembershipResolver? = null,
-    ): PinnedConversationMessageUiModel? {
-        val inLoaded = hasLoadedRecordWithId(loadedThreadRecords, entity.messageId)
+        entities: List<PinnedMessageEntity>,
+        vaultSnapshot: VaultMembershipSnapshot?,
+    ): List<PinnedConversationMessageUiModel> {
         val isInitialLoading = _uiState.value.isInitialLoading
+        val loadedRecordsSnapshot = loadedThreadRecords
+        val missingLoadedAllowedToUnpin =
+            !isInitialLoading && (!hasMoreOlderMessages || loadedRecordsSnapshot.isEmpty())
         val trashDao = vaultTrashDao
-        if (trashDao != null) {
-            if (isPinnedMessageVaulted(trashDao, entity.messageId, vaultMembershipResolver)) {
-                return null
-            }
-            val isVisible =
-                isPinnedMessageProviderBackedAndUnsuppressed(
-                    vaultTrashDao = trashDao,
-                    messageId = entity.messageId,
-                    inLoadedRecords = inLoaded,
+        val staleMessageIdsToUnpin = ArrayList<String>()
+        val resolved =
+            if (trashDao != null) {
+                resolvePinnedEntitiesWithVaultTrash(
+                    trashDao = trashDao,
+                    entities = entities,
+                    vaultSnapshot = vaultSnapshot,
+                    loadedRecordsSnapshot = loadedRecordsSnapshot,
+                    missingLoadedAllowedToUnpin = missingLoadedAllowedToUnpin,
+                    staleMessageIdsToUnpin = staleMessageIdsToUnpin,
                 )
-            val missingFromLoaded = !isInitialLoading && !inLoaded && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())
-            if (!isVisible || missingFromLoaded) {
-                dao.unpinIfMatches(resolvedThreadId, entity.messageId)
-                return null
+            } else {
+                resolvePinnedEntitiesWithoutVaultTrash(
+                    entities = entities,
+                    loadedRecordsSnapshot = loadedRecordsSnapshot,
+                    missingLoadedAllowedToUnpin = missingLoadedAllowedToUnpin,
+                    staleMessageIdsToUnpin = staleMessageIdsToUnpin,
+                )
             }
-            return entity.toUiModel(isVerifiedProviderBacked = true)
+        if (staleMessageIdsToUnpin.isNotEmpty()) {
+            dao.unpinByMessageIds(staleMessageIdsToUnpin)
         }
-        if (inLoaded) {
-            return entity.toUiModel(isVerifiedProviderBacked = true)
-        }
-        if (!isInitialLoading && (!hasMoreOlderMessages || loadedThreadRecords.isEmpty())) {
-            dao.unpinIfMatches(resolvedThreadId, entity.messageId)
-            return null
-        }
-        return entity.toUiModel(isVerifiedProviderBacked = false)
+        return resolved
     }
 
-    private suspend fun isPinnedMessageVaulted(
-        vaultTrashDao: VaultTrashDao,
-        messageId: String,
-        vaultMembershipResolver: VaultMembershipResolver?,
-    ): Boolean {
-        val resolver = vaultMembershipResolver ?: return false
-        val (protocol, providerId) = parseCanonicalPinnedMessageId(messageId) ?: return false
-        val meta = vaultTrashDao.findByProviderMessage(protocol, providerId) ?: return false
-        return resolver.isThreadOrAddressVaulted(
-            threadId = meta.threadId,
-            address = meta.address,
-            failClosed = true,
-        )
+    @Suppress("LongParameterList")
+    private suspend fun resolvePinnedEntitiesWithVaultTrash(
+        trashDao: VaultTrashDao,
+        entities: List<PinnedMessageEntity>,
+        vaultSnapshot: VaultMembershipSnapshot?,
+        loadedRecordsSnapshot: List<ThreadSmsRecord>,
+        missingLoadedAllowedToUnpin: Boolean,
+        staleMessageIdsToUnpin: MutableList<String>,
+    ): List<PinnedConversationMessageUiModel> {
+        val parsedByMessageId = entities.associate { it.messageId to parseCanonicalPinnedMessageId(it.messageId) }
+        val metaByKey = HashMap<Pair<MessageProtocol, Long>, MessageMetaEntity>()
+        val suppressedKeys = HashSet<Pair<MessageProtocol, Long>>()
+        for (protocol in listOf(MessageProtocol.SMS, MessageProtocol.MMS)) {
+            val providerIds =
+                parsedByMessageId.values
+                    .mapNotNull { pair -> pair?.takeIf { it.first == protocol }?.second }
+                    .toSet()
+            loadPinnedProviderBatchState(trashDao, protocol, providerIds, metaByKey, suppressedKeys)
+        }
+
+        val resolved = ArrayList<PinnedConversationMessageUiModel>(entities.size)
+        for (entity in entities) {
+            val inLoaded = hasLoadedRecordWithId(loadedRecordsSnapshot, entity.messageId)
+            val parsed = parsedByMessageId[entity.messageId]
+            val meta = parsed?.let { metaByKey[it] }
+            if (isMetaVaultedInSnapshot(meta, vaultSnapshot)) {
+                continue
+            }
+            val isVisible = isBatchedPinnedMessageVisible(parsed, meta, suppressedKeys, inLoaded)
+            if (!isVisible || (!inLoaded && missingLoadedAllowedToUnpin)) {
+                staleMessageIdsToUnpin += entity.messageId
+            } else {
+                resolved += entity.toUiModel(isVerifiedProviderBacked = true)
+            }
+        }
+        return resolved
+    }
+
+    private fun isMetaVaultedInSnapshot(
+        meta: MessageMetaEntity?,
+        vaultSnapshot: VaultMembershipSnapshot?,
+    ): Boolean = meta != null && vaultSnapshot != null && vaultSnapshot.isVaulted(meta.threadId, meta.address)
+
+    private fun isBatchedPinnedMessageVisible(
+        parsed: Pair<MessageProtocol, Long>?,
+        meta: MessageMetaEntity?,
+        suppressedKeys: Set<Pair<MessageProtocol, Long>>,
+        inLoaded: Boolean,
+    ): Boolean =
+        when {
+            parsed == null -> false
+            parsed in suppressedKeys -> false
+            meta != null -> meta.storageState == MessageStorageState.PROVIDER_BACKED
+            else -> inLoaded
+        }
+
+    private fun resolvePinnedEntitiesWithoutVaultTrash(
+        entities: List<PinnedMessageEntity>,
+        loadedRecordsSnapshot: List<ThreadSmsRecord>,
+        missingLoadedAllowedToUnpin: Boolean,
+        staleMessageIdsToUnpin: MutableList<String>,
+    ): List<PinnedConversationMessageUiModel> {
+        val resolved = ArrayList<PinnedConversationMessageUiModel>(entities.size)
+        for (entity in entities) {
+            val inLoaded = hasLoadedRecordWithId(loadedRecordsSnapshot, entity.messageId)
+            when {
+                inLoaded -> resolved += entity.toUiModel(isVerifiedProviderBacked = true)
+                missingLoadedAllowedToUnpin -> staleMessageIdsToUnpin += entity.messageId
+                else -> resolved += entity.toUiModel(isVerifiedProviderBacked = false)
+            }
+        }
+        return resolved
+    }
+
+    private suspend fun loadPinnedProviderBatchState(
+        trashDao: VaultTrashDao,
+        protocol: MessageProtocol,
+        providerIds: Set<Long>,
+        metaByKey: MutableMap<Pair<MessageProtocol, Long>, MessageMetaEntity>,
+        suppressedKeys: MutableSet<Pair<MessageProtocol, Long>>,
+    ) {
+        if (providerIds.isEmpty()) return
+        val idList = providerIds.toList()
+        for (meta in trashDao.findByProviderMessages(protocol, idList)) {
+            val providerId = meta.providerMessageId ?: continue
+            metaByKey.putIfAbsent(meta.protocol to providerId, meta)
+        }
+        for (tombstone in trashDao.findTombstonesByProviderIds(protocol, idList)) {
+            suppressedKeys += tombstone.protocol to tombstone.suppressedProviderId
+        }
     }
 
     private suspend fun isPinnedMessageProviderBackedAndUnsuppressed(

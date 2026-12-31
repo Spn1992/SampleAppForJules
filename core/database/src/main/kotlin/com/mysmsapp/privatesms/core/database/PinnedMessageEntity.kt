@@ -17,14 +17,14 @@ internal const val VISIBLE_PINNED_MESSAGE_SQL = """
     WHERE pm.thread_id = :threadId
       AND NOT EXISTS (
           SELECT 1 FROM vaulted_thread_rule vtr
-          WHERE vtr.thread_id = pm.thread_id
+          WHERE vtr.thread_id = :threadId
       )
       AND NOT EXISTS (
           SELECT 1 FROM message_meta mm
           INNER JOIN vaulted_thread_rule vtr
               ON mm.normalized_address != ''
               AND vtr.normalized_address_key = mm.normalized_address
-          WHERE mm.thread_id = pm.thread_id
+          WHERE mm.thread_id = :threadId
       )
       AND NOT EXISTS (
           SELECT 1 FROM suppression_tombstone st
@@ -47,20 +47,20 @@ internal const val VISIBLE_PINNED_MESSAGE_WITH_EXCLUDED_ADDRESSES_SQL = """
     WHERE pm.thread_id = :threadId
       AND NOT EXISTS (
           SELECT 1 FROM vaulted_thread_rule vtr
-          WHERE vtr.thread_id = pm.thread_id
+          WHERE vtr.thread_id = :threadId
       )
       AND NOT EXISTS (
           SELECT 1 FROM message_meta mm
           INNER JOIN vaulted_thread_rule vtr
               ON mm.normalized_address != ''
               AND vtr.normalized_address_key = mm.normalized_address
-          WHERE mm.thread_id = pm.thread_id
+          WHERE mm.thread_id = :threadId
       )
       AND (
           :hasExcludedVaultAddresses = 0
           OR NOT EXISTS (
               SELECT 1 FROM message_meta mm
-              WHERE mm.thread_id = pm.thread_id
+              WHERE mm.thread_id = :threadId
                 AND mm.normalized_address != ''
                 AND mm.normalized_address IN (:excludedVaultAddresses)
           )
@@ -92,7 +92,10 @@ internal const val VISIBLE_PINNED_MESSAGE_WITH_EXCLUDED_ADDRESSES_SQL = """
     tableName = "pinned_messages",
     primaryKeys = ["thread_id", "message_id"],
     indices = [
-        Index(value = ["thread_id", "pinned_at_epoch_millis"]),
+        Index(
+            value = ["thread_id", "pinned_at_epoch_millis", "message_id"],
+            orders = [Index.Order.ASC, Index.Order.DESC, Index.Order.ASC],
+        ),
         Index(value = ["message_id"]),
         Index(value = ["pinned_at_epoch_millis"]),
     ],
