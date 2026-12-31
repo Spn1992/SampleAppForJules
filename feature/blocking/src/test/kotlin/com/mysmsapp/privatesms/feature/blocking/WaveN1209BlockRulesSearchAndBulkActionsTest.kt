@@ -122,6 +122,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
                 assertEquals(setOf("r-sender-1"), viewModel.uiState.value.selectedRuleIds)
 
                 viewModel.selectRuleKindFilter(BlockingRuleKind.KEYWORD)
+                advanceUntilIdle()
                 assertTrue(viewModel.uiState.value.contentState is BlockingContentState.FilteredEmpty)
                 assertTrue(
                     viewModel.uiState.value.selectedRuleIds
@@ -129,6 +130,7 @@ class WaveN1209BlockRulesSearchAndBulkActionsTest {
                 )
 
                 viewModel.clearRuleFilters()
+                advanceUntilIdle()
                 assertEquals("", viewModel.uiState.value.ruleSearchQuery)
                 assertNull(viewModel.uiState.value.effectiveFilterKind)
                 assertEquals(3, (viewModel.uiState.value.contentState as BlockingContentState.Populated).rules.size)

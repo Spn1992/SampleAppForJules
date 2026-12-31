@@ -100,6 +100,8 @@ interface BlockRuleDao {
     @Query("SELECT * FROM block_rules WHERE rule_type = :ruleType ORDER BY created_at_epoch_millis DESC")
     suspend fun getRulesByType(ruleType: String): List<BlockRuleEntity>
 
+    suspend fun getRulesByTypeUnordered(ruleType: String): List<BlockRuleEntity> = getRulesByType(ruleType)
+
     @Query("SELECT * FROM block_rules WHERE rule_id = :ruleId LIMIT 1")
     suspend fun getRuleById(ruleId: String): BlockRuleEntity?
 
@@ -231,6 +233,13 @@ interface BlockRuleDao {
         ruleType: String,
         normalizedPattern: String,
     )
+}
+
+@Dao
+@Suppress("OptionalAbstractKeyword", "TooManyFunctions")
+internal interface RoomBlockRuleDao : BlockRuleDao {
+    @Query("SELECT * FROM block_rules WHERE rule_type = :ruleType")
+    abstract override suspend fun getRulesByTypeUnordered(ruleType: String): List<BlockRuleEntity>
 }
 
 @Dao
