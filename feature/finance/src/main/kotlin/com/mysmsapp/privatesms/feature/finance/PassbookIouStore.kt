@@ -161,7 +161,6 @@ class InMemoryPassbookIouStore(
                 entries = _entries.value,
                 settlementLinks = _settlementLinks.value,
                 clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 iouId = iouId,
                 counterpartyName = counterpartyName,
                 direction = direction,
@@ -181,8 +180,6 @@ class InMemoryPassbookIouStore(
             PassbookIouStateTransitions.deleteEntry(
                 entries = _entries.value,
                 settlementLinks = _settlementLinks.value,
-                clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 iouId = iouId,
             )
         if (transition.value) {
@@ -226,7 +223,6 @@ class InMemoryPassbookIouStore(
                 entries = _entries.value,
                 settlementLinks = _settlementLinks.value,
                 clockMillis = clockMillis,
-                idGenerator = idGenerator,
                 settlementId = settlementId,
             )
         if (transition.value) {
@@ -411,7 +407,6 @@ class RoomPassbookIouStore(
                     entries = _entries.value,
                     settlementLinks = _settlementLinks.value,
                     clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     iouId = iouId,
                     counterpartyName = counterpartyName,
                     direction = direction,
@@ -437,8 +432,6 @@ class RoomPassbookIouStore(
                 PassbookIouStateTransitions.deleteEntry(
                     entries = _entries.value,
                     settlementLinks = _settlementLinks.value,
-                    clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     iouId = iouId,
                 )
             val deletedEntry = transition.affectedEntry ?: return@withLock false
@@ -497,7 +490,6 @@ class RoomPassbookIouStore(
                     entries = _entries.value,
                     settlementLinks = _settlementLinks.value,
                     clockMillis = clockMillis,
-                    idGenerator = idGenerator,
                     settlementId = settlementId,
                 )
             val deletedSettlement = transition.affectedSettlementLink ?: return@withLock false
@@ -718,12 +710,11 @@ private object PassbookIouStateTransitions {
         )
     }
 
-    @Suppress("LongParameterList", "UnusedParameter")
+    @Suppress("LongParameterList")
     fun updateEntry(
         entries: List<PassbookIouEntry>,
         settlementLinks: List<PassbookIouSettlementLink>,
         clockMillis: () -> Long,
-        idGenerator: () -> String,
         iouId: String,
         counterpartyName: String,
         direction: PassbookIouDirection,
@@ -762,12 +753,9 @@ private object PassbookIouStateTransitions {
         )
     }
 
-    @Suppress("UnusedParameter")
     fun deleteEntry(
         entries: List<PassbookIouEntry>,
         settlementLinks: List<PassbookIouSettlementLink>,
-        clockMillis: () -> Long,
-        idGenerator: () -> String,
         iouId: String,
     ): IouTransitionResult<Boolean> {
         val normalizedId = iouId.trim()
@@ -837,12 +825,10 @@ private object PassbookIouStateTransitions {
         )
     }
 
-    @Suppress("UnusedParameter")
     fun deleteSettlement(
         entries: List<PassbookIouEntry>,
         settlementLinks: List<PassbookIouSettlementLink>,
         clockMillis: () -> Long,
-        idGenerator: () -> String,
         settlementId: String,
     ): IouTransitionResult<Boolean> {
         val normalizedId = settlementId.trim()
