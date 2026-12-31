@@ -38,6 +38,7 @@ object PassbookCsvImportEngine {
     const val ERROR_REPORT_HEADER: String = "line_number,error_reason,raw_row"
     private const val UNKNOWN_LAST4: String = PassbookDuplicateMatcher.UNKNOWN_LAST4
     internal const val DEFAULT_IMPORTED_INSTITUTION: String = "Imported Statement"
+    internal const val DUPLICATE_SCOPE_PADDING_MILLIS: Long = 48L * 60L * 60L * 1000L
     private const val SAMPLE_PREVIEW_ROW_LIMIT: Int = 5
     private const val FORMAT_SNIFF_BUFFER_BYTES: Int = 4096
     private const val UTF8_BOM_CHAR: Char = '\uFEFF'
@@ -154,6 +155,82 @@ object PassbookCsvImportEngine {
         val preview: CsvImportDryRunPreview? = null,
     )
 
+    internal data class ParsedStatementImport(
+        val format: StatementImportFormat,
+        val csvRecords: List<CsvStreamRecord> = emptyList(),
+        val qifRecords: List<QifRawRecord> = emptyList(),
+        val unannotatedPreview: CsvImportDryRunPreview? = null,
+    )
+
+    internal data class DuplicateQueryScope(
+        val startInclusiveMillis: Long,
+        val endExclusiveMillis: Long,
+        val rrns: Set<String>,
+    ) {
+        fun covers(other: DuplicateQueryScope): Boolean =
+            startInclusiveMillis <= other.startInclusiveMillis &&
+                endExclusiveMillis >= other.endExclusiveMillis &&
+                rrns.containsAll(other.rrns)
+    }
+
+    internal fun computeDuplicateQueryScope(
+        candidates: List<CsvParsedRowCandidate>,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): DuplicateQueryScope? {
+        if (candidates.isEmpty()) return null
+        var minOccurredAt = Long.MAX_VALUE
+        var maxOccurredAt = Long.MIN_VALUE
+        val rrns = LinkedHashSet<String>()
+        for (candidate in candidates) {
+            val occurredAt = candidate.occurredAtEpochMillis
+            if (occurredAt < minOccurredAt) minOccurredAt = occurredAt
+            if (occurredAt > maxOccurredAt) maxOccurredAt = occurredAt
+            candidate.rrn
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let(rrns::add)
+        }
+        val minPaddedByHours =
+            if (minOccurredAt <= Long.MIN_VALUE + DUPLICATE_SCOPE_PADDING_MILLIS) {
+                Long.MIN_VALUE
+            } else {
+                minOccurredAt - DUPLICATE_SCOPE_PADDING_MILLIS
+            }
+        val minLocalDateStart =
+            Instant
+                .ofEpochMilli(minOccurredAt)
+                .atZone(zoneId)
+                .toLocalDate()
+                .minusDays(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val startInclusiveMillis = minOf(minPaddedByHours, minLocalDateStart)
+
+        val maxPaddedByHoursExclusive =
+            if (maxOccurredAt >= Long.MAX_VALUE - DUPLICATE_SCOPE_PADDING_MILLIS - 1L) {
+                Long.MAX_VALUE
+            } else {
+                maxOccurredAt + DUPLICATE_SCOPE_PADDING_MILLIS + 1L
+            }
+        val maxLocalDateEndExclusive =
+            Instant
+                .ofEpochMilli(maxOccurredAt)
+                .atZone(zoneId)
+                .toLocalDate()
+                .plusDays(2)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val endExclusiveMillis = maxOf(maxPaddedByHoursExclusive, maxLocalDateEndExclusive)
+
+        return DuplicateQueryScope(
+            startInclusiveMillis = startInclusiveMillis,
+            endExclusiveMillis = endExclusiveMillis,
+            rrns = rrns,
+        )
+    }
+
     fun sniffStatementFormat(
         fileName: String,
         leadingBytes: ByteArray,
@@ -210,13 +287,12 @@ object PassbookCsvImportEngine {
         val maxBytes: Long = Rfc4180StreamingCsvReader.MAX_TOTAL_INPUT_BYTES,
     )
 
-    internal fun parseAndBuildDryRunPreview(
+    internal fun parseStatementForPreview(
         fileName: String,
         inputStream: InputStream,
-        existingIndex: DuplicateLookupIndex,
         zoneId: ZoneId = ZoneId.systemDefault(),
         limits: StatementImportLimits = StatementImportLimits(),
-    ): LoadedStatementImport {
+    ): ParsedStatementImport {
         val maxRows = limits.maxRows
         val maxBytes = limits.maxBytes
         val bounded = Rfc4180StreamingCsvReader.boundedInputStream(inputStream = inputStream, maxBytes = maxBytes)
@@ -246,17 +322,16 @@ object PassbookCsvImportEngine {
                     if (parsedRecords.size <= 1) {
                         null
                     } else {
-                        buildDryRunPreview(
+                        parseCsvPreviewWithoutDuplicateCheck(
                             fileName = fileName,
                             records = parsedRecords,
-                            existingIndex = existingIndex,
                             zoneId = zoneId,
                         )
                     }
-                LoadedStatementImport(
+                ParsedStatementImport(
                     format = format,
                     csvRecords = parsedRecords,
-                    preview = preview,
+                    unannotatedPreview = preview,
                 )
             }
             StatementImportFormat.OFX_QFX -> {
@@ -271,16 +346,14 @@ object PassbookCsvImportEngine {
                     if (parsed.totalTransactionBlocks == 0) {
                         null
                     } else {
-                        buildOfxDryRunPreview(
+                        buildOfxPreviewWithoutDuplicateCheck(
                             fileName = fileName,
                             parseResult = parsed,
-                            existingIndex = existingIndex,
-                            zoneId = zoneId,
                         )
                     }
-                LoadedStatementImport(
+                ParsedStatementImport(
                     format = format,
-                    preview = preview,
+                    unannotatedPreview = preview,
                 )
             }
             StatementImportFormat.QIF -> {
@@ -294,31 +367,68 @@ object PassbookCsvImportEngine {
                     if (qifRecords.isEmpty()) {
                         null
                     } else {
-                        buildQifDryRunPreview(
+                        parseQifPreviewWithoutDuplicateCheck(
                             fileName = fileName,
                             qifRecords = qifRecords,
-                            existingIndex = existingIndex,
                             dateOrderOverride = CsvDateOrder.AUTO,
                             zoneId = zoneId,
                         )
                     }
-                LoadedStatementImport(
+                ParsedStatementImport(
                     format = format,
                     qifRecords = qifRecords,
-                    preview = preview,
+                    unannotatedPreview = preview,
                 )
             }
         }
     }
 
-    internal fun buildOfxDryRunPreview(
+    internal fun parseAndBuildDryRunPreview(
         fileName: String,
-        parseResult: OfxParseResult,
+        inputStream: InputStream,
+        existingIndex: DuplicateLookupIndex,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        limits: StatementImportLimits = StatementImportLimits(),
+    ): LoadedStatementImport {
+        val parsed =
+            parseStatementForPreview(
+                fileName = fileName,
+                inputStream = inputStream,
+                zoneId = zoneId,
+                limits = limits,
+            )
+        val preview =
+            parsed.unannotatedPreview?.let { unannotated ->
+                annotateDryRunPreview(
+                    preview = unannotated,
+                    existingIndex = existingIndex,
+                    zoneId = zoneId,
+                )
+            }
+        return LoadedStatementImport(
+            format = parsed.format,
+            csvRecords = parsed.csvRecords,
+            qifRecords = parsed.qifRecords,
+            preview = preview,
+        )
+    }
+
+    internal fun annotateDryRunPreview(
+        preview: CsvImportDryRunPreview,
         existingIndex: DuplicateLookupIndex,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): CsvImportDryRunPreview {
+        if (preview.candidates.isEmpty()) return preview
+        return preview.copy(
+            candidates = annotateCandidatesWithDuplicates(preview.candidates, existingIndex, zoneId),
+        )
+    }
+
+    internal fun buildOfxPreviewWithoutDuplicateCheck(
+        fileName: String,
+        parseResult: OfxParseResult,
+    ): CsvImportDryRunPreview {
         val safeFileName = AccountMaskValidator.redactAccountRuns(fileName.trim().ifEmpty { "statement.ofx" })
-        val annotated = annotateCandidatesWithDuplicates(parseResult.candidates, existingIndex, zoneId)
         return CsvImportDryRunPreview(
             fileName = safeFileName,
             detectedPreset = CsvImportSourcePreset.OFX_QFX,
@@ -326,16 +436,27 @@ object PassbookCsvImportEngine {
             sampleRows = emptyList(),
             mapping = CsvColumnMapping(),
             totalDataRows = parseResult.totalTransactionBlocks,
-            candidates = annotated,
+            candidates = parseResult.candidates,
             errors = parseResult.errors,
             hasAmbiguousDates = false,
         )
     }
 
-    internal fun buildQifDryRunPreview(
+    internal fun buildOfxDryRunPreview(
+        fileName: String,
+        parseResult: OfxParseResult,
+        existingIndex: DuplicateLookupIndex,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview =
+        annotateDryRunPreview(
+            preview = buildOfxPreviewWithoutDuplicateCheck(fileName = fileName, parseResult = parseResult),
+            existingIndex = existingIndex,
+            zoneId = zoneId,
+        )
+
+    internal fun parseQifPreviewWithoutDuplicateCheck(
         fileName: String,
         qifRecords: List<QifRawRecord>,
-        existingIndex: DuplicateLookupIndex,
         dateOrderOverride: CsvDateOrder = CsvDateOrder.AUTO,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): CsvImportDryRunPreview {
@@ -352,7 +473,6 @@ object PassbookCsvImportEngine {
                 dateOrder = effectiveDateOrder,
                 zoneId = zoneId,
             )
-        val annotated = annotateCandidatesWithDuplicates(rawCandidates, existingIndex, zoneId)
         return CsvImportDryRunPreview(
             fileName = safeFileName,
             detectedPreset = CsvImportSourcePreset.QIF,
@@ -360,11 +480,30 @@ object PassbookCsvImportEngine {
             sampleRows = emptyList(),
             mapping = CsvColumnMapping(dateOrder = dateOrderOverride),
             totalDataRows = qifRecords.size,
-            candidates = annotated,
+            candidates = rawCandidates,
             errors = errors,
             hasAmbiguousDates = inference.isAmbiguous,
         )
     }
+
+    internal fun buildQifDryRunPreview(
+        fileName: String,
+        qifRecords: List<QifRawRecord>,
+        existingIndex: DuplicateLookupIndex,
+        dateOrderOverride: CsvDateOrder = CsvDateOrder.AUTO,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview =
+        annotateDryRunPreview(
+            preview =
+                parseQifPreviewWithoutDuplicateCheck(
+                    fileName = fileName,
+                    qifRecords = qifRecords,
+                    dateOrderOverride = dateOrderOverride,
+                    zoneId = zoneId,
+                ),
+            existingIndex = existingIndex,
+            zoneId = zoneId,
+        )
 
     private fun annotateCandidatesWithDuplicates(
         rawCandidates: List<CsvParsedRowCandidate>,
@@ -425,11 +564,9 @@ object PassbookCsvImportEngine {
             zoneId = zoneId,
         )
 
-    @Suppress("LongMethod")
-    fun buildDryRunPreview(
+    internal fun parseCsvPreviewWithoutDuplicateCheck(
         fileName: String,
         records: List<CsvStreamRecord>,
-        existingIndex: DuplicateLookupIndex,
         mappingOverride: CsvColumnMapping? = null,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): CsvImportDryRunPreview {
@@ -462,33 +599,12 @@ object PassbookCsvImportEngine {
                 CsvDateOrder.DMY, CsvDateOrder.MDY -> activeMapping.dateOrder
             }
 
-        val intraFileIndex = DuplicateLookupIndex()
         val candidates = ArrayList<CsvParsedRowCandidate>(dataRecords.size)
         val errors = ArrayList<CsvRowValidationError>()
 
         for (record in dataRecords) {
             when (val parsed = parseRow(record, activeMapping, detectedPreset, zoneId, effectiveDateOrder)) {
-                is RowParseOutcome.Valid -> {
-                    val candidate = parsed.candidate
-                    val candidateFp = DuplicateFingerprint.fromCandidate(candidate, zoneId)
-                    val duplicateMatch =
-                        detectDuplicate(
-                            candidateFp = candidateFp,
-                            existingIndex = existingIndex,
-                            intraFileIndex = intraFileIndex,
-                        )
-                    val annotated =
-                        if (duplicateMatch != null) {
-                            candidate.copy(
-                                duplicateReason = duplicateMatch.first,
-                                includeInImport = false,
-                            )
-                        } else {
-                            candidate.copy(includeInImport = true)
-                        }
-                    candidates.add(annotated)
-                    intraFileIndex.add(candidateFp)
-                }
+                is RowParseOutcome.Valid -> candidates.add(parsed.candidate)
                 is RowParseOutcome.Error -> {
                     errors.add(
                         CsvRowValidationError(
@@ -512,6 +628,25 @@ object PassbookCsvImportEngine {
             errors = errors,
         )
     }
+
+    fun buildDryRunPreview(
+        fileName: String,
+        records: List<CsvStreamRecord>,
+        existingIndex: DuplicateLookupIndex,
+        mappingOverride: CsvColumnMapping? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): CsvImportDryRunPreview =
+        annotateDryRunPreview(
+            preview =
+                parseCsvPreviewWithoutDuplicateCheck(
+                    fileName = fileName,
+                    records = records,
+                    mappingOverride = mappingOverride,
+                    zoneId = zoneId,
+                ),
+            existingIndex = existingIndex,
+            zoneId = zoneId,
+        )
 
     fun writeStarterTemplateToStream(outputStream: OutputStream): Int {
         val sampleRows =

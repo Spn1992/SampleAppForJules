@@ -1010,12 +1010,24 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
     fun viewModel_updateCsvColumnMapping_reusesCachedDuplicateIndexAndCancelsStaleJobs() =
         runTest(testDispatcher) {
             val delegateStore = InMemoryPassbookCsvImportStore()
-            var snapshotQueryCount = 0
+            var fullSnapshotQueryCount = 0
+            var windowSnapshotQueryCount = 0
             val countingStore =
                 object : PassbookCsvImportStore by delegateStore {
                     override suspend fun getAllTransactionsSnapshot(): List<ImportedCsvTransactionRecord> {
-                        snapshotQueryCount++
+                        fullSnapshotQueryCount++
                         return delegateStore.getAllTransactionsSnapshot()
+                    }
+
+                    override suspend fun getTransactionsInWindowSnapshot(
+                        startInclusiveMillis: Long,
+                        endExclusiveMillis: Long,
+                    ): List<ImportedCsvTransactionRecord> {
+                        windowSnapshotQueryCount++
+                        return delegateStore.getTransactionsInWindowSnapshot(
+                            startInclusiveMillis = startInclusiveMillis,
+                            endExclusiveMillis = endExclusiveMillis,
+                        )
                     }
                 }
             val vm =
@@ -1036,13 +1048,14 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
             }
             advanceUntilIdle()
 
-            assertEquals(1, snapshotQueryCount)
+            assertEquals(0, fullSnapshotQueryCount)
+            assertEquals(1, windowSnapshotQueryCount)
             assertTrue(vm.cachedCsvDuplicateIndex != null)
             val initialMapping =
                 vm.uiState.value.csvImportState.preview!!
                     .mapping
 
-            // 5 rapid mapping updates should never re-query transaction snapshots and should update mapping optimistically.
+            // 5 rapid mapping updates should never re-query transaction snapshots when scope is unchanged and should update mapping optimistically.
             val m1 = initialMapping.copy(dateOrder = CsvDateOrder.DMY, invertSign = true)
             val m2 = initialMapping.copy(dateOrder = CsvDateOrder.MDY, invertSign = false)
             vm.updateCsvColumnMapping(m1)
@@ -1064,7 +1077,8 @@ class WaveN717PassbookCsvImportViewModelAndUiTest {
 
             advanceUntilIdle()
 
-            assertEquals(1, snapshotQueryCount)
+            assertEquals(0, fullSnapshotQueryCount)
+            assertEquals(1, windowSnapshotQueryCount)
             val finalPreview = vm.uiState.value.csvImportState.preview!!
             assertEquals(m2, finalPreview.mapping)
             assertEquals(TransactionDirection.DEBIT, finalPreview.candidates[0].direction)

@@ -238,6 +238,23 @@ interface PassbookCsvImportDao {
 
     @Query(
         "SELECT * FROM imported_financial_transactions " +
+            "WHERE occurred_at_epoch_millis >= :startInclusiveMillis " +
+            "AND occurred_at_epoch_millis < :endExclusiveMillis " +
+            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
+    )
+    suspend fun getTransactionsInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<ImportedFinancialTransactionEntity>
+
+    suspend fun getTransactionsByRrns(rrns: List<String>): List<ImportedFinancialTransactionEntity> {
+        val targets = rrns.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
+        if (targets.isEmpty()) return emptyList()
+        return getAllTransactionsSnapshot().filter { it.rrn?.trim() in targets }
+    }
+
+    @Query(
+        "SELECT * FROM imported_financial_transactions " +
             "WHERE account_id = :accountId " +
             "ORDER BY occurred_at_epoch_millis DESC, id DESC",
     )
@@ -353,6 +370,24 @@ internal interface RoomPassbookCsvImportDao : PassbookCsvImportDao {
         }
         return distinctIds.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
             getExistingTransactionIdsChunk(chunk)
+        }
+    }
+
+    @Query(
+        "SELECT * FROM imported_financial_transactions " +
+            "WHERE rrn IN (:rrns) " +
+            "ORDER BY occurred_at_epoch_millis DESC, id DESC",
+    )
+    suspend fun getTransactionsByRrnsChunk(rrns: List<String>): List<ImportedFinancialTransactionEntity>
+
+    override suspend fun getTransactionsByRrns(rrns: List<String>): List<ImportedFinancialTransactionEntity> {
+        val distinctRrns = rrns.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.distinct()
+        if (distinctRrns.isEmpty()) return emptyList()
+        if (distinctRrns.size <= CSV_IMPORT_LOOKUP_CHUNK_SIZE) {
+            return getTransactionsByRrnsChunk(distinctRrns)
+        }
+        return distinctRrns.chunked(CSV_IMPORT_LOOKUP_CHUNK_SIZE).flatMap { chunk ->
+            getTransactionsByRrnsChunk(chunk)
         }
     }
 }
