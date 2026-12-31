@@ -118,6 +118,7 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
                 "pref_unanswered_nudges_enabled",
                 "pref_inbox_preview_lines",
                 "pref_inbox_sort_mode",
+                "pref_keep_archived_chats_archived",
                 "long_sms_to_mms_mode",
                 "long_sms_to_mms_custom_threshold",
                 "sms_send_delay_seconds",
@@ -150,6 +151,17 @@ class WaveN39PreferencesAndCustomizationsBackupTest {
         assertEquals(
             "newest_first",
             BackupSettingsAllowlist.normalizeAllowedValue(BackupSettingsAllowlist.INBOX_SORT_MODE_KEY, "invalid_sort"),
+        )
+        assertEquals(
+            "true",
+            BackupSettingsAllowlist.normalizeAllowedValue("pref_keep_archived_chats_archived", " TRUE "),
+        )
+        assertEquals(
+            "false",
+            BackupSettingsAllowlist.normalizeAllowedValue("pref_keep_archived_chats_archived", "false"),
+        )
+        assertNull(
+            BackupSettingsAllowlist.normalizeAllowedValue("pref_keep_archived_chats_archived", "yes"),
         )
     }
 

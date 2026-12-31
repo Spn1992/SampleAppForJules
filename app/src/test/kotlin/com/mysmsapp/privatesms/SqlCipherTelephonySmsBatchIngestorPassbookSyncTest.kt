@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionSmsIdPairProjection
@@ -646,6 +647,109 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             assertEquals(1, countingTriageDao.getByThreadKeysMapCalls.get())
             assertFalse(passbookDb.threadTriageStateDao().getByThreadKey("thread:701")!!.isArchived)
             assertTrue(passbookDb.threadTriageStateDao().getByThreadKey("thread:702")!!.isArchived)
+        }
+
+    @Test
+    fun `autoUnarchiveThreadsForNewMessages keeps thread archived when keepArchivedChatsArchived is enabled`() =
+        runTest {
+            val baseTime = 1_793_950_000_000L
+            val metadataDao = passbookDb.appMetadataDao()
+            val ingestorWithMetadata =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = scopedInboxRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    threadTriageStateDao = countingTriageDao,
+                    appMetadataDao = metadataDao,
+                )
+
+            passbookDb.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "thread:711",
+                    isArchived = true,
+                    updatedAtMillis = baseTime,
+                ),
+            )
+            metadataDao.upsertValue(
+                key = KEY_KEEP_ARCHIVED_CHATS_ARCHIVED,
+                value = "true",
+                nowMillis = baseTime,
+            )
+            countingTriageDao.resetCounters()
+
+            ingestorWithMetadata.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:keep-archived-711",
+                        threadId = 711L,
+                        senderAddress = "+919876543212",
+                        body = "New message while keep archived is enabled",
+                        timestampEpochMs = baseTime + 5_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertEquals(0, countingTriageDao.getByThreadKeysMapCalls.get())
+            assertTrue(passbookDb.threadTriageStateDao().getByThreadKey("thread:711")!!.isArchived)
+        }
+
+    @Test
+    fun `autoUnarchiveThreadsForNewMessages unarchives when keepArchivedChatsArchived is disabled or malformed`() =
+        runTest {
+            val baseTime = 1_793_960_000_000L
+            val metadataDao = passbookDb.appMetadataDao()
+            val ingestorWithMetadata =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = scopedInboxRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    threadTriageStateDao = countingTriageDao,
+                    appMetadataDao = metadataDao,
+                )
+
+            passbookDb.threadTriageStateDao().upsertAll(
+                listOf(
+                    ThreadTriageStateEntity(threadKey = "thread:711", isArchived = true, updatedAtMillis = baseTime),
+                    ThreadTriageStateEntity(threadKey = "thread:712", isArchived = true, updatedAtMillis = baseTime),
+                ),
+            )
+            countingTriageDao.resetCounters()
+
+            metadataDao.upsertValue(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, "unexpected", nowMillis = baseTime + 1_000L)
+            ingestorWithMetadata.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:unarchive-711-malformed",
+                        threadId = 711L,
+                        senderAddress = "+919876543212",
+                        body = "New message with malformed pref",
+                        timestampEpochMs = baseTime + 5_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertFalse(passbookDb.threadTriageStateDao().getByThreadKey("thread:711")!!.isArchived)
+
+            metadataDao.upsertValue(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED, "false", nowMillis = baseTime + 6_000L)
+            ingestorWithMetadata.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:unarchive-712-false",
+                        threadId = 712L,
+                        senderAddress = "+919876543213",
+                        body = "New message with disabled pref",
+                        timestampEpochMs = baseTime + 9_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertFalse(passbookDb.threadTriageStateDao().getByThreadKey("thread:712")!!.isArchived)
         }
 
     @Test

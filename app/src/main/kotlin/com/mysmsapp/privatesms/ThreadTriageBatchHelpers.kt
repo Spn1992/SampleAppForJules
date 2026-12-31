@@ -24,8 +24,9 @@ internal suspend fun autoUnarchiveThreadsWithNewActivityInDao(
     dao: ThreadTriageStateDao,
     archivedThreads: List<InboxThreadSummary>,
     now: Long = System.currentTimeMillis(),
+    keepArchivedChatsArchived: Boolean = false,
 ): Boolean {
-    if (archivedThreads.isEmpty()) return false
+    if (keepArchivedChatsArchived || archivedThreads.isEmpty()) return false
     val existingByKey = dao.getByThreadKeysMap(archivedThreads.map { it.threadKey })
     val toUnarchive =
         archivedThreads.mapNotNull { thread ->

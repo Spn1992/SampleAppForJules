@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
 import com.mysmsapp.privatesms.core.common.KEY_CONVERSATION_DOUBLE_TAP_ACTION
 import com.mysmsapp.privatesms.core.common.KEY_ENTER_KEY_SENDS_MESSAGE
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.common.PendingSendDelayEntry
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS
@@ -24,6 +25,7 @@ import com.mysmsapp.privatesms.core.common.SendDelayCountdownCoordinator
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.common.parseEnterKeySendsMessage
+import com.mysmsapp.privatesms.core.common.parseKeepArchivedChatsArchived
 import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -3223,6 +3225,11 @@ class LiveConversationViewModel(
         if (candidateKeys.isEmpty()) return
         val unarchivedAny =
             withContext(ioDispatcher) {
+                val keepArchivedChatsArchived =
+                    parseKeepArchivedChatsArchived(
+                        appMetadataDao?.getByKey(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue,
+                    )
+                if (keepArchivedChatsArchived) return@withContext false
                 val now = System.currentTimeMillis()
                 val updatedRows =
                     dao

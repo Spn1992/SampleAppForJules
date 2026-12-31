@@ -581,6 +581,8 @@
     <string name="settings_iphone_reactions_subtitle">Fold SMS tapback texts like \"Liked…\" into emoji chips on the matching message offline.</string>
     <string name="settings_unanswered_nudges_title">Unanswered message nudges</string>
     <string name="settings_unanswered_nudges_subtitle">Show gentle on-device reminders for personal conversations waiting for a reply or follow-up.</string>
+    <string name="settings_keep_archived_chats_title">Keep chats archived</string>
+    <string name="settings_keep_archived_chats_subtitle">Archived conversations stay in Archived when new messages arrive. Replying still moves them back to the inbox.</string>
 
     <!-- Wave N2: Localization, pluralization, and plain-language status copy -->
     <string name="offboarding_thread_subtitle_format">%1$s · %2$s · %3$s</string>
@@ -706,6 +708,8 @@
     <string name="settings_status_iphone_reactions_original">iPhone SMS reactions shown as original text.</string>
     <string name="settings_status_unanswered_nudges_enabled">Unanswered message nudges enabled.</string>
     <string name="settings_status_unanswered_nudges_disabled">Unanswered message nudges disabled.</string>
+    <string name="settings_status_keep_archived_chats_enabled">Archived conversations will stay archived on new messages.</string>
+    <string name="settings_status_keep_archived_chats_disabled">Archived conversations will return to the inbox on new messages.</string>
     <string name="settings_status_inbox_preview_density_set_format">Inbox preview density set to %1$s.</string>
     <string name="settings_status_inbox_sort_mode_set_format">Inbox sort order set to %1$s.</string>
     <string name="settings_status_delivery_reports_enabled">SMS delivery reports enabled.</string>

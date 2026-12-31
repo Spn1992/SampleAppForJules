@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms
 
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
+import com.mysmsapp.privatesms.core.common.parseKeepArchivedChatsArchived
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
@@ -76,6 +79,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     private val customSmsParserRuleRepository: CustomSmsParserRuleRepository? = null,
     private val blockRuleMatcher: BlockRuleMatcher = scopedInboxRepository.blockRuleMatcher,
+    private val appMetadataDao: AppMetadataDao? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -91,6 +95,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         deletionCleanupCoordinator: MessageDeletionCleanupCoordinator,
         customSmsParserRuleRepository: CustomSmsParserRuleRepository,
         blockRuleMatcher: BlockRuleMatcher,
+        appMetadataDao: AppMetadataDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -108,6 +113,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         zoneIdProvider = ZoneId::systemDefault,
         customSmsParserRuleRepository = customSmsParserRuleRepository,
         blockRuleMatcher = blockRuleMatcher,
+        appMetadataDao = appMetadataDao,
     )
 
     private val passbookDeltaCoordinator =
@@ -233,6 +239,11 @@ class SqlCipherTelephonySmsBatchIngestor(
         nowMs: Long,
     ) {
         val dao = threadTriageStateDao ?: return
+        val keepArchivedChatsArchived =
+            parseKeepArchivedChatsArchived(
+                appMetadataDao?.getByKey(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue,
+            )
+        if (keepArchivedChatsArchived) return
         val maxTimestampByKey = buildMaxTimestampByThreadKey(messages)
         if (maxTimestampByKey.isEmpty()) return
         val existingByKey = dao.getByThreadKeysMap(maxTimestampByKey.keys.toList())

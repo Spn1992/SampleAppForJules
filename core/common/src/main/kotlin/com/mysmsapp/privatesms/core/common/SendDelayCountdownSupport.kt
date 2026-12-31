@@ -16,9 +16,23 @@ const val KEY_ENTER_KEY_SENDS_MESSAGE: String = "enter_key_sends_message"
 const val KEY_CONVERSATION_DOUBLE_TAP_ACTION: String = "conversation_double_tap_action"
 
 /**
+ * Shared encrypted `AppMetadataDao` key matching `InboxPreferencesStore.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED`.
+ */
+const val KEY_KEEP_ARCHIVED_CHATS_ARCHIVED: String = "pref_keep_archived_chats_archived"
+
+/**
  * Parses persisted `enter_key_sends_message` values into a boolean flag (defaulting to `false`).
  */
 fun parseEnterKeySendsMessage(raw: String?): Boolean =
+    raw
+        ?.trim()
+        ?.equals("true", ignoreCase = true) == true
+
+/**
+ * Parses persisted `pref_keep_archived_chats_archived` values strictly into a boolean flag
+ * (defaulting to `false` when missing or malformed).
+ */
+fun parseKeepArchivedChatsArchived(raw: String?): Boolean =
     raw
         ?.trim()
         ?.equals("true", ignoreCase = true) == true

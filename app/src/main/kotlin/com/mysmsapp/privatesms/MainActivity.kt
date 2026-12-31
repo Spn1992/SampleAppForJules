@@ -162,8 +162,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import androidx.room.withTransaction
+import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.launchGuarded
+import com.mysmsapp.privatesms.core.common.parseKeepArchivedChatsArchived
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -4014,8 +4016,20 @@ class MainActivity : FragmentActivity() {
 
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
         if (archivedThreads.isEmpty()) return
-        val dao = runSuspendCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
-        if (autoUnarchiveThreadsWithNewActivityInDao(dao = dao, archivedThreads = archivedThreads)) {
+        val db = runSuspendCatching { privateSmsDatabase.get() }.getOrNull() ?: return
+        val keepArchivedChatsArchived =
+            runSuspendCatching {
+                parseKeepArchivedChatsArchived(
+                    db.appMetadataDao().getByKey(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue,
+                )
+            }.getOrDefault(false)
+        if (
+            autoUnarchiveThreadsWithNewActivityInDao(
+                dao = db.threadTriageStateDao(),
+                archivedThreads = archivedThreads,
+                keepArchivedChatsArchived = keepArchivedChatsArchived,
+            )
+        ) {
             backgroundInboxSorter.refreshInboxIfAuthorized()
         }
     }

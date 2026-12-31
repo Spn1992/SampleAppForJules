@@ -843,6 +843,7 @@ fun SettingsRoute(
             onSelectInboxSortMode = viewModel::onSelectInboxSortMode,
             onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = viewModel::onToggleUnansweredNudges,
+            onToggleKeepArchivedChatsArchived = viewModel::onToggleKeepArchivedChatsArchived,
             onToggleAwayModeEnabled = viewModel::onToggleAwayModeEnabled,
             onConfirmAwayModeCarrierCostAndEnable = viewModel::onConfirmAwayModeCarrierCostAndEnable,
             onSelectAwayModePreset = viewModel::onSelectAwayModePreset,
@@ -1041,6 +1042,7 @@ fun SettingsScreen(
     onSelectInboxSortMode: (InboxSortMode) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
     onToggleUnansweredNudges: (Boolean) -> Unit = {},
+    onToggleKeepArchivedChatsArchived: (Boolean) -> Unit = {},
     onToggleAwayModeEnabled: (Boolean) -> Unit = {},
     onConfirmAwayModeCarrierCostAndEnable: () -> Unit = {},
     onSelectAwayModePreset: (AwayModePreset) -> Unit = {},
@@ -1545,6 +1547,7 @@ fun SettingsScreen(
                         onSelectInboxSortMode = onSelectInboxSortMode,
                         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
+                        onToggleKeepArchivedChatsArchived = onToggleKeepArchivedChatsArchived,
                         onOpenSmartSorting = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.SMART_SORTING_RULES,
