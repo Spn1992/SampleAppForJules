@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.content.ContentResolver
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
@@ -57,9 +58,13 @@ internal object BackupDeviceDataReader {
             readRow = { c, cols -> readSmsRow(c, cols).record },
         )
 
-    fun openTelephonySmsStreamWithThreadId(contentResolver: ContentResolver): CloseableSequence<SmsRecordWithThread> =
+    fun openTelephonySmsStreamWithThreadId(
+        contentResolver: ContentResolver,
+        selection: String? = null,
+        selectionArgs: Array<String>? = null,
+    ): CloseableSequence<SmsRecordWithThread> =
         CursorBackedSmsRecordStream(
-            cursor = querySmsCursor(contentResolver),
+            cursor = querySmsCursor(contentResolver, selection, selectionArgs),
             readRow = ::readSmsRow,
         )
 
@@ -169,24 +174,54 @@ internal object BackupDeviceDataReader {
         }
     }
 
-    private fun querySmsCursor(contentResolver: ContentResolver): Cursor? =
+    private fun querySmsCursor(
+        contentResolver: ContentResolver,
+        selection: String? = null,
+        selectionArgs: Array<String>? = null,
+    ): Cursor? {
         try {
-            contentResolver.query(
+            return contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
                 SMS_PROJECTION,
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${Telephony.Sms.DATE} ASC",
             )
         } catch (_: IllegalArgumentException) {
-            contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                null,
-                null,
-                null,
-                null,
-            )
+            // Fall back below when an OEM TelephonyProvider rejects SQL selection or projection.
+        } catch (_: SQLiteException) {
+            // Fall back below when an OEM TelephonyProvider rejects SQL selection or projection.
         }
+        return querySmsCursorFallback(contentResolver, hadSelection = selection != null)
+    }
+
+    private fun querySmsCursorFallback(
+        contentResolver: ContentResolver,
+        hadSelection: Boolean,
+    ): Cursor? {
+        if (hadSelection) {
+            try {
+                return contentResolver.query(
+                    Telephony.Sms.CONTENT_URI,
+                    SMS_PROJECTION,
+                    null,
+                    null,
+                    "${Telephony.Sms.DATE} ASC",
+                )
+            } catch (_: IllegalArgumentException) {
+                // Fall back to unfiltered null projection below.
+            } catch (_: SQLiteException) {
+                // Fall back to unfiltered null projection below.
+            }
+        }
+        return contentResolver.query(
+            Telephony.Sms.CONTENT_URI,
+            null,
+            null,
+            null,
+            null,
+        )
+    }
 
     private data class SmsCursorColumns(
         val idCol: Int,

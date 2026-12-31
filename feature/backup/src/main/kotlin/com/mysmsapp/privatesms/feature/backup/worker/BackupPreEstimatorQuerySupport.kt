@@ -115,13 +115,16 @@ private const val VAULT_ESTIMATE_PAGE_SIZE = 100
 
 private val SMS_ESTIMATE_PROJECTION =
     arrayOf(
+        Telephony.Sms._ID,
         Telephony.Sms.THREAD_ID,
+        Telephony.Sms.ADDRESS,
         Telephony.Sms.DATE,
         Telephony.Sms.DATE_SENT,
     )
 
 private val SMS_CONVERSATION_PROJECTION =
     arrayOf(
+        Telephony.Sms._ID,
         Telephony.Sms.THREAD_ID,
         Telephony.Sms.ADDRESS,
         Telephony.Sms.DATE,
@@ -157,8 +160,10 @@ internal suspend fun accumulateTelephonySmsEstimate(
     contentResolver: ContentResolver,
     scopeFilter: BackupScopeFilter,
     acc: MutableEstimateAccumulator,
+    awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter = { TelephonySuppressionFilter.EMPTY },
 ) {
     val context = currentCoroutineContext()
+    var resolvedFilter: TelephonySuppressionFilter? = null
     for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
         context.ensureActive()
         val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope)
@@ -171,11 +176,14 @@ internal suspend fun accumulateTelephonySmsEstimate(
                 selectionArgs = predicate.selectionArgs,
             ) ?: continue
         cursor.use { c ->
+            val suppressionFilter = resolvedFilter ?: awaitSuppressionFilter().also { resolvedFilter = it }
+            if (suppressionFilter.failClosed) return
             BackupPreEstimatorCursorSupport.accumulateSmsCursor(
                 cursor = c,
                 scopeFilter = chunkScope,
                 acc = acc,
                 ensureActive = { context.ensureActive() },
+                suppressionFilter = suppressionFilter,
             )
         }
     }
@@ -186,10 +194,12 @@ internal suspend fun accumulateTelephonyMmsEstimate(
     scopeFilter: BackupScopeFilter,
     includeMmsAttachments: Boolean,
     acc: MutableEstimateAccumulator,
+    awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter = { TelephonySuppressionFilter.EMPTY },
 ) {
     val context = currentCoroutineContext()
     val pendingChunk = LinkedHashMap<Long, Long>(MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE)
     var collectionPartQuerySupported = true
+    var resolvedFilter: TelephonySuppressionFilter? = null
     for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
         context.ensureActive()
         val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope)
@@ -202,19 +212,24 @@ internal suspend fun accumulateTelephonyMmsEstimate(
                 selectionArgs = predicate.selectionArgs,
             ) ?: continue
         cursor.use { c ->
+            val suppressionFilter = resolvedFilter ?: awaitSuppressionFilter().also { resolvedFilter = it }
+            if (suppressionFilter.failClosed) return
             BackupPreEstimatorCursorSupport.accumulateMmsCursor(
                 cursor = c,
                 scopeFilter = chunkScope,
                 includeMmsAttachments = includeMmsAttachments,
                 acc = acc,
+                suppressionFilter = suppressionFilter,
                 onMatchingMms = { mmsId, pduMessageSize ->
                     pendingChunk[mmsId] = pduMessageSize
                     if (pendingChunk.size >= MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE) {
                         collectionPartQuerySupported =
-                            accumulateMmsPartMetadataBatchChunk(
+                            MmsEstimateChunkFlusher.flush(
                                 contentResolver = contentResolver,
                                 pendingChunk = pendingChunk,
+                                includeMmsAttachments = includeMmsAttachments,
                                 collectionPartQuerySupported = collectionPartQuerySupported,
+                                suppressionFilter = suppressionFilter,
                                 acc = acc,
                             )
                         pendingChunk.clear()
@@ -223,14 +238,50 @@ internal suspend fun accumulateTelephonyMmsEstimate(
             )
         }
     }
-    if (includeMmsAttachments && pendingChunk.isNotEmpty()) {
-        accumulateMmsPartMetadataBatchChunk(
+    if (pendingChunk.isNotEmpty()) {
+        val suppressionFilter = resolvedFilter ?: awaitSuppressionFilter()
+        if (!suppressionFilter.failClosed) {
+            MmsEstimateChunkFlusher.flush(
+                contentResolver = contentResolver,
+                pendingChunk = pendingChunk,
+                includeMmsAttachments = includeMmsAttachments,
+                collectionPartQuerySupported = collectionPartQuerySupported,
+                suppressionFilter = suppressionFilter,
+                acc = acc,
+            )
+        }
+        pendingChunk.clear()
+    }
+}
+
+private object MmsEstimateChunkFlusher {
+    @Suppress("LongParameterList")
+    suspend fun flush(
+        contentResolver: ContentResolver,
+        pendingChunk: Map<Long, Long>,
+        includeMmsAttachments: Boolean,
+        collectionPartQuerySupported: Boolean,
+        suppressionFilter: TelephonySuppressionFilter,
+        acc: MutableEstimateAccumulator,
+    ): Boolean {
+        val activeChunk =
+            if (suppressionFilter.hasVaultedAddresses) {
+                val vaultedIds = suppressionFilter.findVaultedMmsIdsByAddress(contentResolver, pendingChunk.keys)
+                val filtered = pendingChunk.filterKeys { it !in vaultedIds }
+                acc.mmsCount += filtered.size
+                filtered
+            } else {
+                pendingChunk
+            }
+        if (!includeMmsAttachments || activeChunk.isEmpty()) {
+            return collectionPartQuerySupported
+        }
+        return accumulateMmsPartMetadataBatchChunk(
             contentResolver = contentResolver,
-            pendingChunk = pendingChunk,
+            pendingChunk = activeChunk,
             collectionPartQuerySupported = collectionPartQuerySupported,
             acc = acc,
         )
-        pendingChunk.clear()
     }
 }
 
@@ -322,17 +373,23 @@ internal suspend fun accumulateVaultTrashEstimate(
 internal suspend fun collectTelephonySmsConversations(
     contentResolver: ContentResolver,
     byThread: MutableMap<Long, MutableConversationSummary>,
+    awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter = { TelephonySuppressionFilter.EMPTY },
 ) {
     val cursor = querySafe(contentResolver, Telephony.Sms.CONTENT_URI, SMS_CONVERSATION_PROJECTION) ?: return
     cursor.use { c ->
+        val suppressionFilter = awaitSuppressionFilter()
+        if (suppressionFilter.failClosed) return
+        val idCol = c.getColumnIndex(Telephony.Sms._ID)
         val threadIdCol = c.getColumnIndex(Telephony.Sms.THREAD_ID)
         val addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS)
         val dateCol = c.getColumnIndex(Telephony.Sms.DATE)
         val dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT)
         while (c.moveToNext()) {
             currentCoroutineContext().ensureActive()
+            val smsId = c.getLongOrNull(idCol)
             val threadId = c.getLongOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
             val address = c.getStringOrNull(addressCol).orEmpty().trim()
+            if (suppressionFilter.isSmsSuppressed(smsId, threadId, address)) continue
             val date = c.getLongOrNull(dateCol) ?: 0L
             val effectiveDate = if (date > 0L) date else (c.getLongOrNull(dateSentCol) ?: 0L)
             byThread
@@ -342,23 +399,105 @@ internal suspend fun collectTelephonySmsConversations(
     }
 }
 
-internal suspend fun collectTelephonyMmsConversations(
-    contentResolver: ContentResolver,
-    byThread: MutableMap<Long, MutableConversationSummary>,
-) {
-    val cursor = querySafe(contentResolver, Telephony.Mms.CONTENT_URI, MMS_ESTIMATE_PROJECTION) ?: return
-    cursor.use { c ->
-        val threadIdCol = c.getColumnIndex(Telephony.Mms.THREAD_ID)
-        val dateCol = c.getColumnIndex(Telephony.Mms.DATE)
-        while (c.moveToNext()) {
+private data class PendingMmsConversationRow(
+    val mmsId: Long,
+    val threadId: Long,
+    val timestampMs: Long,
+)
+
+private object MmsConversationCollector {
+    suspend fun collect(
+        contentResolver: ContentResolver,
+        byThread: MutableMap<Long, MutableConversationSummary>,
+        awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter,
+    ) {
+        val cursor = querySafe(contentResolver, Telephony.Mms.CONTENT_URI, MMS_ESTIMATE_PROJECTION) ?: return
+        var suppressionFilter: TelephonySuppressionFilter? = null
+        var pendingRows: ArrayList<PendingMmsConversationRow>? = null
+        cursor.use { c ->
+            val resolvedFilter = awaitSuppressionFilter().also { suppressionFilter = it }
+            if (resolvedFilter.failClosed) return
+            pendingRows =
+                if (resolvedFilter.hasVaultedAddresses) {
+                    ArrayList(MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE)
+                } else {
+                    null
+                }
+            drainCursor(contentResolver, c, resolvedFilter, pendingRows, byThread)
+        }
+        val remaining = pendingRows
+        val resolvedFilter = suppressionFilter
+        if (!remaining.isNullOrEmpty() && resolvedFilter != null) {
+            flushPending(contentResolver, remaining, resolvedFilter, byThread)
+            remaining.clear()
+        }
+    }
+
+    private suspend fun drainCursor(
+        contentResolver: ContentResolver,
+        cursor: Cursor,
+        suppressionFilter: TelephonySuppressionFilter,
+        pendingRows: ArrayList<PendingMmsConversationRow>?,
+        byThread: MutableMap<Long, MutableConversationSummary>,
+    ) {
+        val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
+        val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+        val dateCol = cursor.getColumnIndex(Telephony.Mms.DATE)
+        while (cursor.moveToNext()) {
             currentCoroutineContext().ensureActive()
-            val threadId = c.getLongOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
-            val timestampMs = EpochMillis.fromMmsProvider(c.getLongOrNull(dateCol) ?: 0L).value
+            val mmsId = cursor.getLongOrNull(idCol)
+            val threadId = cursor.getLongOrNull(threadIdCol)?.takeIf { it > 0L } ?: continue
+            if (suppressionFilter.isMmsHeaderSuppressed(mmsId, threadId)) continue
+            val timestampMs = EpochMillis.fromMmsProvider(cursor.getLongOrNull(dateCol) ?: 0L).value
+            recordOrEnqueue(contentResolver, mmsId, threadId, timestampMs, suppressionFilter, pendingRows, byThread)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun recordOrEnqueue(
+        contentResolver: ContentResolver,
+        mmsId: Long?,
+        threadId: Long,
+        timestampMs: Long,
+        suppressionFilter: TelephonySuppressionFilter,
+        pendingRows: ArrayList<PendingMmsConversationRow>?,
+        byThread: MutableMap<Long, MutableConversationSummary>,
+    ) {
+        if (pendingRows != null && mmsId != null && mmsId > 0L) {
+            pendingRows.add(PendingMmsConversationRow(mmsId, threadId, timestampMs))
+            if (pendingRows.size >= MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE) {
+                flushPending(contentResolver, pendingRows, suppressionFilter, byThread)
+                pendingRows.clear()
+            }
+        } else {
             byThread
                 .getOrPut(threadId) { MutableConversationSummary(threadId, "", "") }
                 .recordMessage("", "", timestampMs)
         }
     }
+
+    private fun flushPending(
+        contentResolver: ContentResolver,
+        rows: List<PendingMmsConversationRow>,
+        suppressionFilter: TelephonySuppressionFilter,
+        byThread: MutableMap<Long, MutableConversationSummary>,
+    ) {
+        val vaultedIds = suppressionFilter.findVaultedMmsIdsByAddress(contentResolver, rows.map { it.mmsId })
+        for (row in rows) {
+            if (row.mmsId in vaultedIds) continue
+            byThread
+                .getOrPut(row.threadId) { MutableConversationSummary(row.threadId, "", "") }
+                .recordMessage("", "", row.timestampMs)
+        }
+    }
+}
+
+internal suspend fun collectTelephonyMmsConversations(
+    contentResolver: ContentResolver,
+    byThread: MutableMap<Long, MutableConversationSummary>,
+    awaitSuppressionFilter: suspend () -> TelephonySuppressionFilter = { TelephonySuppressionFilter.EMPTY },
+) {
+    MmsConversationCollector.collect(contentResolver, byThread, awaitSuppressionFilter)
 }
 
 internal suspend fun collectVaultTrashConversations(

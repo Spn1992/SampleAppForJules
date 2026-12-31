@@ -539,6 +539,8 @@ private class StreamingOnlyFallbackDataSource(
         includeVaultAndTrash: Boolean,
         dateRangeFilter: ExportDateRangeFilter?,
         isRealVaultExportAuthorized: () -> Boolean,
+        threadId: Long?,
+        includedThreadIds: Set<Long>,
     ): Int? = null
 }
 

@@ -102,6 +102,18 @@ data class ReminderLifecycleMetadata(
     val updatedAtEpochMillis: Long? = null,
 )
 
+data class PlaintextExportQueryFilter(
+    val dateRangeFilter: ExportDateRangeFilter? = null,
+    val threadId: Long? = null,
+    val includedThreadIds: Set<Long> = emptySet(),
+) {
+    val isUnfiltered: Boolean
+        get() =
+            (dateRangeFilter == null || dateRangeFilter.isUnfiltered) &&
+                threadId == null &&
+                includedThreadIds.isEmpty()
+}
+
 /**
  * Lazy, bounded-memory source of backup records streamed into `PSMSBK01` NDJSON + sidecar blobs.
  */
@@ -219,11 +231,30 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> = emptyFlow()
 
+    val filtersSuppressedAndVaultedInPlaintextExport: Boolean get() = false
+
+    fun smsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter = PlaintextExportQueryFilter()): Flow<SmsMessageRecord> =
+        smsMessages()
+
+    fun mmsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter = PlaintextExportQueryFilter()): Flow<MmsMessageBackupSource> =
+        mmsMessages()
+
+    fun vaultTrashSmsMessagesForPlaintextExport(
+        filter: PlaintextExportQueryFilter = PlaintextExportQueryFilter(),
+    ): Flow<VaultTrashSmsRecord> = vaultTrashSmsMessages()
+
+    fun vaultTrashMmsMessagesForPlaintextExport(
+        filter: PlaintextExportQueryFilter = PlaintextExportQueryFilter(),
+    ): Flow<VaultTrashMmsBackupSource> = vaultTrashMmsMessages()
+
+    @Suppress("LongParameterList")
     suspend fun countPlaintextExportMessages(
         includeMms: Boolean,
         includeVaultAndTrash: Boolean,
         dateRangeFilter: ExportDateRangeFilter? = null,
         isRealVaultExportAuthorized: () -> Boolean = { true },
+        threadId: Long? = null,
+        includedThreadIds: Set<Long> = emptySet(),
     ): Int? = null
 
     suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? = null

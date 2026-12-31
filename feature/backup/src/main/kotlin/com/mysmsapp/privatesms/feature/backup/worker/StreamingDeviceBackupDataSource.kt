@@ -86,6 +86,7 @@ import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBacku
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PinnedMessageBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PlaintextExportQueryFilter
 import com.mysmsapp.privatesms.feature.backup.ReminderLifecycleMetadata
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
@@ -1496,40 +1497,186 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> =
         flow {
-            val dao = database.vaultTrashDao()
             val (smsMetas, _) = getHiddenMetasByProtocol()
-            for (chunk in smsMetas.chunked(HIDDEN_PAGE_SIZE)) {
-                currentCoroutineContext().ensureActive()
-                val ids = chunk.map { it.messageMetaId }
-                val envelopesById =
-                    dao.getArchivedSmsByIds(ids).associateBy { it.messageMetaId }
-                for (meta in chunk) {
-                    currentCoroutineContext().ensureActive()
-                    val envelope = envelopesById[meta.messageMetaId] ?: continue
-                    emit(meta.toVaultTrashSmsRecord(envelope))
-                }
-            }
+            emitHiddenSmsMetas(database.vaultTrashDao(), smsMetas)
         }
 
     override fun vaultTrashMmsMessages(): Flow<VaultTrashMmsBackupSource> =
         flow {
-            val dao = database.vaultTrashDao()
             val (_, mmsMetas) = getHiddenMetasByProtocol()
-            for (chunk in mmsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+            emitHiddenMmsMetas(database.vaultTrashDao(), mmsMetas)
+        }
+
+    override val filtersSuppressedAndVaultedInPlaintextExport: Boolean = true
+
+    override fun smsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter): Flow<SmsMessageRecord> {
+        val effectiveThreadIds =
+            StreamingDeviceBackupPlaintextSupport.resolveEffectiveThreadIds(filter.threadId, filter.includedThreadIds)
+        if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) {
+            return emptyFlow()
+        }
+        return flow {
+            val suppressionFilter = TelephonySuppressionFilter.loadFromDatabase(database)
+            if (suppressionFilter.failClosed) return@flow
+            val scopeFilter =
+                StreamingDeviceBackupPlaintextSupport.toScopeFilter(
+                    dateRangeFilter = filter.dateRangeFilter,
+                    effectiveThreadIds = effectiveThreadIds,
+                )
+            val batch = ArrayList<SmsRecordWithThread>(SMS_AUDIT_BATCH_SIZE)
+            for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
                 currentCoroutineContext().ensureActive()
-                val ids = chunk.map { it.messageMetaId }
-                val pdusById = dao.getArchivedMmsPdusByIds(ids).associateBy { it.messageMetaId }
-                val addrsById = dao.getArchivedMmsAddrsByIds(ids).groupBy { it.messageMetaId }
-                val partsById = dao.getArchivedMmsPartsByIds(ids).groupBy { it.messageMetaId }
-                for (meta in chunk) {
-                    currentCoroutineContext().ensureActive()
-                    val pdu = pdusById[meta.messageMetaId] ?: continue
-                    val addrs = addrsById[meta.messageMetaId].orEmpty()
-                    val parts = partsById[meta.messageMetaId].orEmpty()
-                    emit(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
-                }
+                val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope)
+                BackupDeviceDataReader
+                    .openTelephonySmsStreamWithThreadId(
+                        contentResolver = context.contentResolver,
+                        selection = predicate.selection,
+                        selectionArgs = predicate.selectionArgs,
+                    ).use { stream ->
+                        for (item in stream.asSequence()) {
+                            currentCoroutineContext().ensureActive()
+                            if (suppressionFilter.isSmsSuppressed(
+                                    providerMessageId = item.record.providerMessageId,
+                                    threadId = item.threadId,
+                                    address = item.record.address,
+                                )
+                            ) {
+                                continue
+                            }
+                            if (!chunkScope.matchesMessage(item.record.timestampEpochMs, item.threadId)) {
+                                continue
+                            }
+                            batch.add(item)
+                            if (batch.size >= SMS_AUDIT_BATCH_SIZE) {
+                                emitEnrichedSmsBatch(batch)
+                                batch.clear()
+                            }
+                        }
+                    }
+            }
+            if (batch.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                emitEnrichedSmsBatch(batch)
+                batch.clear()
             }
         }
+    }
+
+    override fun mmsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter): Flow<MmsMessageBackupSource> {
+        val gateway = providerGateway ?: return emptyFlow()
+        val effectiveThreadIds =
+            StreamingDeviceBackupPlaintextSupport.resolveEffectiveThreadIds(filter.threadId, filter.includedThreadIds)
+        if (effectiveThreadIds != null && effectiveThreadIds.isEmpty()) {
+            return emptyFlow()
+        }
+        return flow {
+            val suppressionFilter = TelephonySuppressionFilter.loadFromDatabase(database)
+            if (suppressionFilter.failClosed) return@flow
+            val scopeFilter =
+                StreamingDeviceBackupPlaintextSupport.toScopeFilter(
+                    dateRangeFilter = filter.dateRangeFilter,
+                    effectiveThreadIds = effectiveThreadIds,
+                )
+            for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
+                currentCoroutineContext().ensureActive()
+                val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope)
+                gateway
+                    .openMmsRecordStream(
+                        selection = predicate.selection,
+                        selectionArgs = predicate.selectionArgs,
+                    ).use { stream ->
+                        for (record in stream.asSequence()) {
+                            currentCoroutineContext().ensureActive()
+                            val rowThreadId = record.pdu.originalThreadId.takeIf { it > 0L }
+                            if (suppressionFilter.isMmsSuppressed(
+                                    providerPduId = record.pdu.originalPduId,
+                                    threadId = rowThreadId,
+                                    addresses = record.addresses.map { it.address },
+                                )
+                            ) {
+                                continue
+                            }
+                            val mmsDateMs = EpochMillis.fromMmsProvider(record.pdu.dateSeconds).value
+                            if (!chunkScope.matchesMessage(mmsDateMs, rowThreadId)) {
+                                continue
+                            }
+                            emit(record.toBackupSource(gateway))
+                        }
+                    }
+            }
+        }
+    }
+
+    override fun vaultTrashSmsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter): Flow<VaultTrashSmsRecord> =
+        flow {
+            val smsMetas =
+                StreamingDeviceBackupPlaintextSupport.loadFilteredHiddenSmsMetas(
+                    database = database,
+                    filter = filter,
+                    pageSize = HIDDEN_PAGE_SIZE,
+                )
+            emitHiddenSmsMetas(database.vaultTrashDao(), smsMetas)
+        }
+
+    override fun vaultTrashMmsMessagesForPlaintextExport(filter: PlaintextExportQueryFilter): Flow<VaultTrashMmsBackupSource> =
+        flow {
+            val mmsMetas =
+                StreamingDeviceBackupPlaintextSupport.loadFilteredHiddenMmsMetas(
+                    database = database,
+                    filter = filter,
+                    pageSize = HIDDEN_PAGE_SIZE,
+                )
+            emitHiddenMmsMetas(database.vaultTrashDao(), mmsMetas)
+        }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<SmsMessageRecord>.emitEnrichedSmsBatch(batch: List<SmsRecordWithThread>) {
+        for (enriched in enrichSmsBatchWithAudits(
+            database = database,
+            batch = batch,
+            currentBatchCustomFolders = currentBatchSmsCustomFolders,
+            currentBatchThreadIds = currentBatchSmsThreadIds,
+        )) {
+            currentCoroutineContext().ensureActive()
+            emit(enriched)
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<VaultTrashSmsRecord>.emitHiddenSmsMetas(
+        dao: VaultTrashDao,
+        smsMetas: List<MessageMetaEntity>,
+    ) {
+        for (chunk in smsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+            currentCoroutineContext().ensureActive()
+            val ids = chunk.map { it.messageMetaId }
+            val envelopesById =
+                dao.getArchivedSmsByIds(ids).associateBy { it.messageMetaId }
+            for (meta in chunk) {
+                currentCoroutineContext().ensureActive()
+                val envelope = envelopesById[meta.messageMetaId] ?: continue
+                emit(meta.toVaultTrashSmsRecord(envelope))
+            }
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<VaultTrashMmsBackupSource>.emitHiddenMmsMetas(
+        dao: VaultTrashDao,
+        mmsMetas: List<MessageMetaEntity>,
+    ) {
+        for (chunk in mmsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+            currentCoroutineContext().ensureActive()
+            val ids = chunk.map { it.messageMetaId }
+            val pdusById = dao.getArchivedMmsPdusByIds(ids).associateBy { it.messageMetaId }
+            val addrsById = dao.getArchivedMmsAddrsByIds(ids).groupBy { it.messageMetaId }
+            val partsById = dao.getArchivedMmsPartsByIds(ids).groupBy { it.messageMetaId }
+            for (meta in chunk) {
+                currentCoroutineContext().ensureActive()
+                val pdu = pdusById[meta.messageMetaId] ?: continue
+                val addrs = addrsById[meta.messageMetaId].orEmpty()
+                val parts = partsById[meta.messageMetaId].orEmpty()
+                emit(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
+            }
+        }
+    }
 
     override fun vaultedThreads(): Flow<VaultedThreadRecord> =
         flow {
@@ -1552,31 +1699,20 @@ internal class StreamingDeviceBackupDataSource(
         includeVaultAndTrash: Boolean,
         dateRangeFilter: ExportDateRangeFilter?,
         isRealVaultExportAuthorized: () -> Boolean,
-    ): Int {
-        currentCoroutineContext().ensureActive()
-        var total = BackupDeviceDataReader.countTelephonySmsMessages(context.contentResolver, dateRangeFilter)
-        if (includeMms && providerGateway != null) {
-            currentCoroutineContext().ensureActive()
-            total +=
-                StreamingDeviceBackupLightweightSupport.countTelephonyMmsMessages(
-                    contentResolver = context.contentResolver,
-                    dateRangeFilter = dateRangeFilter,
-                )
-        }
-        if (includeVaultAndTrash && isRealVaultExportAuthorized()) {
-            val (startEpochMs, endEpochMs) = dateRangeFilter?.normalizedBounds ?: (null to null)
-            val vaultDao = database.vaultTrashDao()
-            currentCoroutineContext().ensureActive()
-            if (isRealVaultExportAuthorized()) {
-                total += vaultDao.countHiddenSmsMessages(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
-            }
-            if (includeMms && isRealVaultExportAuthorized()) {
-                currentCoroutineContext().ensureActive()
-                total += vaultDao.countHiddenMmsMessages(startEpochMs = startEpochMs, endEpochMs = endEpochMs)
-            }
-        }
-        return total
-    }
+        threadId: Long?,
+        includedThreadIds: Set<Long>,
+    ): Int =
+        StreamingDeviceBackupPlaintextSupport.countPlaintextExportMessages(
+            contentResolver = context.contentResolver,
+            database = database,
+            hasMmsGateway = providerGateway != null,
+            includeMms = includeMms,
+            includeVaultAndTrash = includeVaultAndTrash,
+            dateRangeFilter = dateRangeFilter,
+            isRealVaultExportAuthorized = isRealVaultExportAuthorized,
+            threadId = threadId,
+            includedThreadIds = includedThreadIds,
+        )
 
     override suspend fun computeLightweightChangeWatermark(contentSelection: BackupContentSelection): String? {
         lightweightWatermarkMode = true
