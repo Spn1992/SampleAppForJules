@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
@@ -1287,6 +1288,135 @@ class IncrementalSyncAndReconciliationTest {
         )
     }
 
+    @Test
+    fun `cursor parsing preserves SMS timestamp fallback, draft read flag, and MMS box flags across paginated and thread syncs`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val smsProvider = Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms")
+            val mmsProvider = Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            smsProvider.rows.clear()
+            mmsProvider.clear()
+            val smsDateSentMs = 1_700_000_001_000L
+            val mmsDateSentSec = 1_700_000_010L
+            smsProvider.rows[1L] = PagedSmsRow(1L, 10L, "+919800000010", "Fallback SMS", dateMs = 0L, dateSentMs = smsDateSentMs)
+            smsProvider.rows[2L] =
+                PagedSmsRow(
+                    id = 2L,
+                    threadId = 10L,
+                    address = "+919800000010",
+                    body = "Unread draft",
+                    dateMs = 0L,
+                    read = 0,
+                    dateSentMs = 1_700_000_002_000L,
+                    type = Telephony.Sms.MESSAGE_TYPE_DRAFT,
+                )
+            smsProvider.rows[3L] = PagedSmsRow(3L, 10L, "+919800000010", "Delete me SMS", dateMs = 1_700_000_003_000L)
+            mmsProvider.mmsRows[101L] =
+                BatchedMmsRow(101L, 20L, 0L, "Failed MMS", 512L, mmsDateSentSec, Telephony.Mms.MESSAGE_BOX_FAILED)
+            mmsProvider.addrRows += BatchedAddrRow(101L, 137, "+919800000020")
+            mmsProvider.partRows += BatchedPartRow(101L, 0, "text/plain", "MMS body")
+            smsProvider.rows[4L] = PagedSmsRow(4L, 20L, "+919800000020", "Delete me thread 20", dateMs = 1_700_000_020_000L)
+            mmsProvider.mmsRows[102L] =
+                BatchedMmsRow(102L, 30L, 0L, "Paged failed MMS", 256L, mmsDateSentSec, Telephony.Mms.MESSAGE_BOX_FAILED)
+            mmsProvider.addrRows += BatchedAddrRow(102L, 137, "+919800000030")
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = authorizedGuard(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    batchIngestor = reconcilingIngestor(),
+                    watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                )
+            val initial = loader.loadThreadsReadOnly()
+            assertEquals(0, initial.first { it.threadId == 10L }.unreadCount)
+            val pagedMmsThread = initial.first { it.threadId == 30L }
+            assertEquals(mmsDateSentSec * 1_000L, pagedMmsThread.timestampEpochMs)
+            assertEquals(true, pagedMmsThread.isLatestMessageOutbound)
+            assertTrue(pagedMmsThread.hasFailedMessage)
+
+            smsProvider.rows.remove(3L)
+            smsProvider.rows.remove(4L)
+            val refreshed = loader.loadThreadsReadOnly()
+            val refreshedSmsThread = refreshed.first { it.threadId == 10L }
+            assertEquals(1_700_000_002_000L, refreshedSmsThread.timestampEpochMs)
+            assertEquals("Unread draft", refreshedSmsThread.snippet)
+            assertEquals(0, refreshedSmsThread.unreadCount)
+            val refreshedMmsThread = refreshed.first { it.threadId == 20L }
+            assertEquals(mmsDateSentSec * 1_000L, refreshedMmsThread.timestampEpochMs)
+            assertEquals(true, refreshedMmsThread.isLatestMessageOutbound)
+            assertTrue(refreshedMmsThread.hasFailedMessage)
+        }
+
+    private fun reconcilingIngestor(): TelephonySmsBatchIngestor {
+        val storedIds = linkedSetOf<String>()
+        return object : TelephonySmsBatchIngestor {
+            override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
+                messages.forEach { storedIds += it.smsId }
+                return emptyMap()
+            }
+
+            override suspend fun reconcileDeletedTelephonyIdsDetailed(
+                pageSize: Int,
+                findPresentIds: suspend (chunk: List<String>) -> Set<String>?,
+            ): DeletedTelephonyReconciliationResult {
+                val present = findPresentIds(storedIds.toList()) ?: return DeletedTelephonyReconciliationResult()
+                val missing = storedIds.filter { it !in present }.toSet()
+                storedIds.removeAll(missing)
+                return DeletedTelephonyReconciliationResult(missing.size, missing)
+            }
+        }
+    }
+
+    @Test
+    fun `MMS refresh by ID preserves timestamp fallback and message box flags`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            Robolectric.setupContentProvider(PagedSmsContentProvider::class.java, "sms").rows.clear()
+            val mmsProvider = Robolectric.setupContentProvider(BatchedMmsContentProvider::class.java, "mms")
+            mmsProvider.clear()
+            mmsProvider.mmsRows[201L] =
+                BatchedMmsRow(
+                    id = 201L,
+                    threadId = 40L,
+                    dateSec = 0L,
+                    subject = "Pending MMS",
+                    size = 1024L,
+                    dateSentSec = 1_700_000_030L,
+                    msgBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                    messageType = TelephonyCustodyContract.MMS_MESSAGE_TYPE_NOTIFICATION_IND,
+                    status = TelephonyCustodyContract.MMS_STATUS_DOWNLOADING,
+                )
+            mmsProvider.addrRows += BatchedAddrRow(201L, 137, "+919800000040")
+
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = authorizedGuard(),
+                    ioDispatcher = StandardTestDispatcher(testScheduler),
+                    watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                )
+            val initial = loader.loadThreadsReadOnly().single { it.threadId == 40L }
+            assertEquals(1_700_000_030_000L, initial.timestampEpochMs)
+            assertEquals(false, initial.isLatestMessageOutbound)
+
+            mmsProvider.mmsRows[201L] =
+                BatchedMmsRow(
+                    id = 201L,
+                    threadId = 40L,
+                    dateSec = 0L,
+                    subject = "Refreshed MMS",
+                    size = 1024L,
+                    dateSentSec = 1_700_000_040L,
+                    msgBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                    messageType = 132,
+                    status = 128,
+                )
+            val refreshed = loader.loadThreadsReadOnly().single { it.threadId == 40L }
+            assertEquals(1_700_000_040_000L, refreshed.timestampEpochMs)
+            assertEquals(true, refreshed.isLatestMessageOutbound)
+            assertTrue(refreshed.hasFailedMessage)
+        }
+
     private fun authorizedGuard(): TelephonyAccessGuard =
         TelephonyAccessGuard(
             onboardingStateStore = TestOnboardingStore(OnboardingCompletionState.Completed),
@@ -1401,6 +1531,8 @@ data class PagedSmsRow(
     val body: String,
     val dateMs: Long,
     var read: Int = 1,
+    val dateSentMs: Long = dateMs,
+    val type: Int = Telephony.Sms.MESSAGE_TYPE_INBOX,
 )
 
 class PagedSmsContentProvider : ContentProvider() {
@@ -1464,9 +1596,9 @@ class PagedSmsContentProvider : ContentProvider() {
                         Telephony.Sms.ADDRESS -> row.address
                         Telephony.Sms.BODY -> row.body
                         Telephony.Sms.DATE -> row.dateMs
-                        Telephony.Sms.DATE_SENT -> row.dateMs
+                        Telephony.Sms.DATE_SENT -> row.dateSentMs
                         Telephony.Sms.READ -> row.read
-                        Telephony.Sms.TYPE -> Telephony.Sms.MESSAGE_TYPE_INBOX
+                        Telephony.Sms.TYPE -> row.type
                         Telephony.Sms.SUBSCRIPTION_ID -> 1
                         else -> null
                     }
@@ -1521,6 +1653,10 @@ data class BatchedMmsRow(
     val dateSec: Long,
     val subject: String,
     val size: Long,
+    val dateSentSec: Long = dateSec,
+    val msgBox: Int = Telephony.Mms.MESSAGE_BOX_INBOX,
+    val messageType: Int = 132,
+    val status: Int = 128,
 )
 
 data class BatchedAddrRow(
@@ -1599,13 +1735,13 @@ class BatchedMmsContentProvider : ContentProvider() {
                                 BaseColumns._ID -> row.id
                                 Telephony.Mms.THREAD_ID -> row.threadId
                                 Telephony.Mms.DATE -> row.dateSec
-                                Telephony.Mms.DATE_SENT -> row.dateSec
+                                Telephony.Mms.DATE_SENT -> row.dateSentSec
                                 Telephony.Mms.READ -> 1
-                                Telephony.Mms.MESSAGE_BOX -> Telephony.Mms.MESSAGE_BOX_INBOX
-                                Telephony.Mms.MESSAGE_TYPE -> 132
+                                Telephony.Mms.MESSAGE_BOX -> row.msgBox
+                                Telephony.Mms.MESSAGE_TYPE -> row.messageType
                                 Telephony.Mms.SUBJECT -> row.subject
                                 Telephony.Mms.MESSAGE_SIZE -> row.size
-                                Telephony.Mms.STATUS -> 128
+                                Telephony.Mms.STATUS -> row.status
                                 Telephony.Mms.SUBSCRIPTION_ID -> 1
                                 else -> null
                             }
