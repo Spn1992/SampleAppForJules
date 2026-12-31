@@ -803,6 +803,16 @@
     <string name="backup_viewer_message_copied_snackbar">Message copied to clipboard</string>
     <string name="backup_viewer_message_copy_failed_snackbar">Could not copy message to clipboard</string>
     <string name="backup_viewer_restore_conversation_btn">Restore this conversation</string>
+    <string name="backup_viewer_export_thread_btn">Export thread</string>
+    <string name="backup_viewer_export_thread_dialog_title">Export conversation unencrypted?</string>
+    <string name="backup_viewer_export_thread_dialog_warning">Warning: This exported file is unencrypted. Anyone with access to the saved file can read messages in this conversation. Detected OTP codes are automatically redacted as ••••••.</string>
+    <string name="backup_viewer_export_thread_confirm_btn">Export unencrypted</string>
+    <string name="backup_viewer_export_thread_progress_cd">Exporting archived conversation</string>
+    <string name="backup_viewer_export_thread_starting">Exporting %1$s (OTPs redacted)…</string>
+    <string name="backup_viewer_export_thread_cancelling">Cancelling export…</string>
+    <string name="backup_viewer_export_thread_vault_locked">Private Vault locked. Unencrypted export was cancelled.</string>
+    <string name="backup_viewer_export_thread_no_matches">No visible messages available to export.</string>
+    <string name="backup_viewer_export_thread_status_dismiss_cd">Dismiss export status</string>
     <string name="backup_viewer_back_to_conversations_cd">Back to archive conversations</string>
     <string name="backup_viewer_vault_locked_banner">Private Vault &amp; Recycle Bin messages are hidden until you unlock Vault.</string>
     <string name="backup_viewer_unlock_vault_btn">Unlock Vault</string>

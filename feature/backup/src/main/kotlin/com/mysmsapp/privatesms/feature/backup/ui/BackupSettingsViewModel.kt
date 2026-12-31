@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportResult
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -196,6 +197,7 @@ class BackupSettingsViewModel
         private var archiveViewerSearchJob: Job? = null
         private var archiveViewerVaultRefreshJob: Job? = null
         private var archiveViewerHandoffJob: Job? = null
+        private var archiveViewerExportJob: Job? = null
         private var defaultSmsRoleResumeRefreshJob: Job? = null
         private var xmlImportRoleCheckJob: Job? = null
 
@@ -2622,20 +2624,28 @@ class BackupSettingsViewModel
             }
         }
 
-        fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
+        fun onRevokeBackupAuthState(
+            preservePendingPlaintextExport: Boolean = false,
+            preserveArchiveViewerForExport: Boolean = false,
+        ) {
             cancelRecoveryKeyLoad()
             if (!preservePendingPlaintextExport) {
                 activePlaintextPreviewCountJob?.cancel()
                 activePlaintextPrecheckJob?.cancel()
             }
             authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
-            closeActiveArchiveViewerSession(preserveHandoff = false)
+            if (!preserveArchiveViewerForExport) {
+                closeActiveArchiveViewerSession(preserveHandoff = false)
+            }
             var revokedConfirmation: PendingRestoreConfirmation? = null
             var revokedPreview: PendingRestorePreview? = null
             _uiState.update { state ->
                 revokedConfirmation = state.pendingRestoreConfirmation
                 revokedPreview = state.pendingRestorePreview
-                state.clearSensitiveDialogs(preservePendingPlaintextExport = preservePendingPlaintextExport)
+                state.clearSensitiveDialogs(
+                    preservePendingPlaintextExport = preservePendingPlaintextExport,
+                    preserveArchiveViewer = preserveArchiveViewerForExport,
+                )
             }
             clearPendingRestoreConfirmation(revokedConfirmation)
             clearPendingRestorePreview(revokedPreview)
@@ -3574,8 +3584,19 @@ class BackupSettingsViewModel
         private fun scrubArchiveViewerStateForVaultLock(
             viewer: BackupArchiveViewerUiState,
             showUnlockBanner: Boolean,
-        ): BackupArchiveViewerUiState =
-            viewer.copy(
+        ): BackupArchiveViewerUiState {
+            val exportAbortedMessage =
+                if (viewer.isExportingThread || viewer.showThreadExportDialog) {
+                    resources.resolveString(
+                        R.string.backup_viewer_export_thread_vault_locked,
+                        "Private Vault locked. Unencrypted export was cancelled.",
+                    )
+                } else {
+                    null
+                }
+            val statusMessage = exportAbortedMessage ?: viewer.threadExportStatusMessage
+            val isStatusError = if (exportAbortedMessage != null) true else viewer.isThreadExportStatusError
+            return viewer.copy(
                 errorMessage = null,
                 isVaultUnlocked = false,
                 showVaultUnlockBanner = showUnlockBanner,
@@ -3596,7 +3617,15 @@ class BackupSettingsViewModel
                 threadTotalMessageCount = 0,
                 hasMoreThreadMessages = false,
                 isLoadingMoreMessages = false,
+                showThreadExportDialog = false,
+                isExportingThread = false,
+                threadExportProgressCount = 0,
+                threadExportFormat = null,
+                isThreadExportCancelling = false,
+                threadExportStatusMessage = statusMessage,
+                isThreadExportStatusError = isStatusError,
             )
+        }
 
         private fun resetArchiveViewerQueryScope(): Long {
             val generation = archiveViewerVaultAccessGeneration.incrementAndGet()
@@ -3605,6 +3634,8 @@ class BackupSettingsViewModel
             archiveViewerSearchJob = null
             archiveViewerVaultRefreshJob?.cancel()
             archiveViewerVaultRefreshJob = null
+            archiveViewerExportJob?.cancel()
+            archiveViewerExportJob = null
             archiveViewerQueryScopeJob = archiveViewerSessionJob?.let { SupervisorJob(it) }
             return generation
         }
@@ -4071,21 +4102,25 @@ class BackupSettingsViewModel
         }
 
         fun onArchiveViewerBackToConversations() {
+            archiveViewerExportJob?.cancel()
+            archiveViewerExportJob = null
             lastFailedArchiveViewerAction = null
             _uiState.update { state ->
                 val viewer = state.archiveViewer ?: return@update state
                 state.copy(
                     archiveViewer =
-                        viewer.copy(
-                            errorMessage = null,
-                            selectedConversationKey = null,
-                            selectedConversationLabel = "",
-                            threadHighlightQuery = "",
-                            threadMessages = emptyList(),
-                            threadTotalMessageCount = 0,
-                            hasMoreThreadMessages = false,
-                            isLoadingMoreMessages = false,
-                        ),
+                        viewer
+                            .clearingThreadExportState()
+                            .copy(
+                                errorMessage = null,
+                                selectedConversationKey = null,
+                                selectedConversationLabel = "",
+                                threadHighlightQuery = "",
+                                threadMessages = emptyList(),
+                                threadTotalMessageCount = 0,
+                                hasMoreThreadMessages = false,
+                                isLoadingMoreMessages = false,
+                            ),
                 )
             }
         }
@@ -4288,11 +4323,24 @@ class BackupSettingsViewModel
             if (!ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)) return
             var committed = false
             _uiState.update { state ->
-                if (!canCommitArchiveViewerResult(session, generation, isVaultUnlocked) || state.archiveViewer == null) {
+                val existingViewer = state.archiveViewer
+                if (!canCommitArchiveViewerResult(session, generation, isVaultUnlocked) || existingViewer == null) {
                     return@update state
                 }
                 committed = true
-                state.copy(archiveViewer = refreshedViewer)
+                state.copy(
+                    archiveViewer =
+                        refreshedViewer.copy(
+                            threadExportStatusMessage =
+                                refreshedViewer.threadExportStatusMessage ?: existingViewer.threadExportStatusMessage,
+                            isThreadExportStatusError =
+                                if (refreshedViewer.threadExportStatusMessage != null) {
+                                    refreshedViewer.isThreadExportStatusError
+                                } else {
+                                    existingViewer.isThreadExportStatusError
+                                },
+                        ),
+                )
             }
             if (!committed) {
                 ensureArchiveViewerResultOrSyncLock(session, generation, isVaultUnlocked)
@@ -4430,6 +4478,476 @@ class BackupSettingsViewModel
             )
         }
 
+        fun onArchiveViewerOpenThreadExportDialog() {
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
+            val viewer = _uiState.value.archiveViewer ?: return
+            if (!viewer.canExportThread || viewer.isExportingThread) return
+            val wasVaultUnlocked = archiveViewerVaultUnlocked
+            val effectiveUnlocked = effectiveArchiveViewerVaultUnlocked()
+            if (wasVaultUnlocked && !effectiveUnlocked) {
+                return
+            }
+            if (!isArchiveViewerSessionActive(session)) return
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            showThreadExportDialog = true,
+                            threadExportStatusMessage = null,
+                            isThreadExportStatusError = false,
+                        ),
+                )
+            }
+        }
+
+        fun onDismissArchiveViewerThreadExportDialog() {
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(archiveViewer = current.copy(showThreadExportDialog = false))
+            }
+        }
+
+        fun onDismissArchiveViewerThreadExportStatus() {
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            threadExportStatusMessage = null,
+                            isThreadExportStatusError = false,
+                        ),
+                )
+            }
+        }
+
+        fun onConfirmArchiveViewerThreadExport(
+            format: PlaintextExportFormat,
+            onReadyToLaunchPicker: (PendingArchiveViewerThreadExportRequest) -> Unit,
+        ) {
+            if (format !in ARCHIVE_VIEWER_THREAD_EXPORT_FORMATS) return
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed } ?: return
+            val viewer = _uiState.value.archiveViewer ?: return
+            val conversationKey = viewer.selectedConversationKey ?: return
+            if (!viewer.canExportThread || viewer.isExportingThread) return
+
+            val wasVaultUnlocked = archiveViewerVaultUnlocked || viewer.isVaultUnlocked
+            val effectiveUnlocked = effectiveArchiveViewerVaultUnlocked()
+            if (wasVaultUnlocked && !effectiveUnlocked) {
+                val lockedMessage =
+                    resources.resolveString(
+                        R.string.backup_viewer_export_thread_vault_locked,
+                        "Private Vault locked. Unencrypted export was cancelled.",
+                    )
+                _uiState.update { state ->
+                    val current = state.archiveViewer ?: return@update state
+                    state.copy(
+                        archiveViewer =
+                            current.copy(
+                                showThreadExportDialog = false,
+                                threadExportStatusMessage = lockedMessage,
+                                isThreadExportStatusError = true,
+                            ),
+                    )
+                }
+                return
+            }
+
+            if (!isArchiveViewerSessionActive(session)) return
+            val generation = archiveViewerVaultAccessGeneration.get()
+            val suggestedFileName =
+                buildArchiveViewerExportFileName(
+                    conversationLabel = viewer.selectedConversationLabel,
+                    conversationKey = conversationKey,
+                    format = format,
+                )
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            showThreadExportDialog = false,
+                            threadExportStatusMessage = null,
+                            isThreadExportStatusError = false,
+                        ),
+                )
+            }
+            onReadyToLaunchPicker(
+                PendingArchiveViewerThreadExportRequest(
+                    conversationKey = conversationKey,
+                    conversationLabel = viewer.selectedConversationLabel,
+                    format = format,
+                    includeProtected = effectiveUnlocked,
+                    generation = generation,
+                    suggestedFileName = suggestedFileName,
+                ),
+            )
+        }
+
+        fun onCancelArchiveViewerThreadExportPicker() {
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(archiveViewer = current.copy(showThreadExportDialog = false))
+            }
+        }
+
+        @Suppress("LongParameterList")
+        fun onExportArchiveViewerThreadToStream(
+            conversationKey: String,
+            format: PlaintextExportFormat,
+            includeProtected: Boolean,
+            generation: Long,
+            openOutputStream: () -> OutputStream?,
+            onDeleteEmptyDestination: (() -> Unit)? = null,
+        ) {
+            val activeSession =
+                resolveAuthorizedArchiveViewerExportSession(
+                    format = format,
+                    includeProtected = includeProtected,
+                    generation = generation,
+                    onDeleteEmptyDestination = onDeleteEmptyDestination,
+                ) ?: return
+            markArchiveViewerThreadExportStarted(format)
+            archiveViewerExportJob =
+                viewModelScope.launch {
+                    val currentJob = coroutineContext[Job]
+                    try {
+                        runArchiveViewerThreadExportJob(
+                            activeSession = activeSession,
+                            conversationKey = conversationKey,
+                            format = format,
+                            includeProtected = includeProtected,
+                            generation = generation,
+                            openOutputStream = openOutputStream,
+                            onDeleteEmptyDestination = onDeleteEmptyDestination,
+                        )
+                    } finally {
+                        if (archiveViewerExportJob === currentJob) {
+                            archiveViewerExportJob = null
+                        }
+                    }
+                }
+        }
+
+        private fun resolveAuthorizedArchiveViewerExportSession(
+            format: PlaintextExportFormat,
+            includeProtected: Boolean,
+            generation: Long,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ): ActiveArchiveViewerSession? {
+            if (format !in ARCHIVE_VIEWER_THREAD_EXPORT_FORMATS) {
+                deleteAbortedArchiveViewerDestinationAsync(onDeleteEmptyDestination)
+                return null
+            }
+            val session = activeArchiveViewerSession?.takeUnless { it.isClosed }
+            val isAuthorized =
+                session != null &&
+                    isArchiveViewerThreadExportAuthorized(
+                        session = session,
+                        generation = generation,
+                        includeProtected = includeProtected,
+                    )
+            if (!isAuthorized || archiveViewerExportJob?.isActive == true) {
+                deleteAbortedArchiveViewerDestinationAsync(onDeleteEmptyDestination)
+                if (includeProtected && (!archiveViewerVaultUnlocked || !canAccessRealVault())) {
+                    effectiveArchiveViewerVaultUnlocked()
+                    updateArchiveViewerThreadExportFailure(
+                        message =
+                            resources.resolveString(
+                                R.string.backup_viewer_export_thread_vault_locked,
+                                "Private Vault locked. Unencrypted export was cancelled.",
+                            ),
+                    )
+                }
+                return null
+            }
+            return session
+        }
+
+        private fun markArchiveViewerThreadExportStarted(format: PlaintextExportFormat) {
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            showThreadExportDialog = false,
+                            isExportingThread = true,
+                            threadExportProgressCount = 0,
+                            threadExportFormat = format,
+                            isThreadExportCancelling = false,
+                            threadExportStatusMessage = null,
+                            isThreadExportStatusError = false,
+                        ),
+                )
+            }
+        }
+
+        @Suppress("LongParameterList")
+        private suspend fun runArchiveViewerThreadExportJob(
+            activeSession: ActiveArchiveViewerSession,
+            conversationKey: String,
+            format: PlaintextExportFormat,
+            includeProtected: Boolean,
+            generation: Long,
+            openOutputStream: () -> OutputStream?,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ) {
+            var exportCompletedCleanly = false
+            val exportAuthorizationCheck: () -> Boolean = {
+                isArchiveViewerThreadExportAuthorized(
+                    session = activeSession,
+                    generation = generation,
+                    includeProtected = includeProtected,
+                )
+            }
+            try {
+                val result =
+                    streamArchiveViewerThreadExport(
+                        activeSession = activeSession,
+                        conversationKey = conversationKey,
+                        format = format,
+                        includeProtected = includeProtected,
+                        generation = generation,
+                        openOutputStream = openOutputStream,
+                        exportAuthorizationCheck = exportAuthorizationCheck,
+                    )
+                if (!exportAuthorizationCheck()) {
+                    throw ArchiveViewerExportVaultLockedException()
+                }
+                exportCompletedCleanly =
+                    applyArchiveViewerThreadExportOutcome(
+                        result = result,
+                        format = format,
+                        onDeleteEmptyDestination = onDeleteEmptyDestination,
+                    )
+            } catch (_: ArchiveViewerExportVaultLockedException) {
+                handleArchiveViewerThreadExportVaultLocked(onDeleteEmptyDestination)
+            } catch (_: CancellationException) {
+                handleArchiveViewerThreadExportCancelled(
+                    includeProtected = includeProtected,
+                    onDeleteEmptyDestination = onDeleteEmptyDestination,
+                )
+            } catch (e: Exception) {
+                handleArchiveViewerThreadExportError(
+                    error = e,
+                    exportCompletedCleanly = exportCompletedCleanly,
+                    onDeleteEmptyDestination = onDeleteEmptyDestination,
+                )
+            }
+        }
+
+        private suspend fun handleArchiveViewerThreadExportVaultLocked(onDeleteEmptyDestination: (() -> Unit)?) {
+            val lockedMessage =
+                resources.resolveString(
+                    R.string.backup_viewer_export_thread_vault_locked,
+                    "Private Vault locked. Unencrypted export was cancelled.",
+                )
+            effectiveArchiveViewerVaultUnlocked()
+            updateArchiveViewerThreadExportFailure(message = lockedMessage)
+            deleteAbortedArchiveViewerDestination(onDeleteEmptyDestination)
+        }
+
+        private suspend fun handleArchiveViewerThreadExportCancelled(
+            includeProtected: Boolean,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ) {
+            val locked = includeProtected && (!archiveViewerVaultUnlocked || !canAccessRealVault())
+            val message =
+                if (locked) {
+                    resources.resolveString(
+                        R.string.backup_viewer_export_thread_vault_locked,
+                        "Private Vault locked. Unencrypted export was cancelled.",
+                    )
+                } else {
+                    resources.resolveString(
+                        R.string.backup_plaintext_export_cancelled,
+                        "Unencrypted export cancelled.",
+                    )
+                }
+            updateArchiveViewerThreadExportFailure(message = message)
+            deleteAbortedArchiveViewerDestination(onDeleteEmptyDestination)
+        }
+
+        private suspend fun handleArchiveViewerThreadExportError(
+            error: Exception,
+            exportCompletedCleanly: Boolean,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ) {
+            if (!exportCompletedCleanly) {
+                deleteAbortedArchiveViewerDestination(onDeleteEmptyDestination)
+            }
+            val fallback =
+                resources.resolveString(
+                    R.string.backup_plaintext_export_error,
+                    "Unencrypted export could not be completed. Please try again.",
+                )
+            updateArchiveViewerThreadExportFailure(
+                message = sanitizeBackupErrorMessage(error.message, fallback),
+            )
+        }
+
+        @Suppress("LongParameterList")
+        private suspend fun streamArchiveViewerThreadExport(
+            activeSession: ActiveArchiveViewerSession,
+            conversationKey: String,
+            format: PlaintextExportFormat,
+            includeProtected: Boolean,
+            generation: Long,
+            openOutputStream: () -> OutputStream?,
+            exportAuthorizationCheck: () -> Boolean,
+        ): PlaintextExportResult =
+            withContext(effectiveIoDispatcher) {
+                if (!exportAuthorizationCheck()) {
+                    throw ArchiveViewerExportVaultLockedException()
+                }
+                val output =
+                    openOutputStream()
+                        ?: throw IOException(
+                            resources.resolveString(
+                                R.string.backup_plaintext_open_destination_error,
+                                "Could not open destination file",
+                            ),
+                        )
+                val dataSource =
+                    buildArchiveViewerThreadExportDataSource(
+                        store = activeSession.indexed.store,
+                        conversationKey = conversationKey,
+                        includeProtected = includeProtected,
+                        createdAtEpochMs = clockEpochMs(),
+                        isExportAuthorized = exportAuthorizationCheck,
+                    )
+                dataSource.use { source ->
+                    output.use { out ->
+                        PlaintextMessageExporter().exportStream(
+                            dataSource = source,
+                            format = format,
+                            outputStream = out,
+                            includeVaultAndTrash = false,
+                            onProgress = { progress ->
+                                updateArchiveViewerThreadExportProgress(
+                                    session = activeSession,
+                                    generation = generation,
+                                    exportedCount = progress.exportedCount,
+                                    format = format,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+        private suspend fun applyArchiveViewerThreadExportOutcome(
+            result: PlaintextExportResult,
+            format: PlaintextExportFormat,
+            onDeleteEmptyDestination: (() -> Unit)?,
+        ): Boolean {
+            if (result.abortedNoMatches || result.exportedCount == 0) {
+                deleteAbortedArchiveViewerDestination(onDeleteEmptyDestination)
+                updateArchiveViewerThreadExportFailure(
+                    message =
+                        resources.resolveString(
+                            R.string.backup_viewer_export_thread_no_matches,
+                            "No visible messages available to export.",
+                        ),
+                )
+                return false
+            }
+            val formatUpper = format.extension.uppercase(java.util.Locale.ROOT)
+            val successMessage =
+                resources?.getQuantityString(
+                    R.plurals.backup_plaintext_export_complete,
+                    result.exportedCount,
+                    result.exportedCount,
+                    formatUpper,
+                ) ?: "Exported ${result.exportedCount} messages to unencrypted $formatUpper (OTPs redacted)."
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            isExportingThread = false,
+                            threadExportProgressCount = result.exportedCount,
+                            threadExportFormat = format,
+                            isThreadExportCancelling = false,
+                            threadExportStatusMessage = successMessage,
+                            isThreadExportStatusError = false,
+                        ),
+                )
+            }
+            return true
+        }
+
+        fun onCancelArchiveViewerThreadExport() {
+            val activeJob = archiveViewerExportJob ?: return
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                if (!current.isExportingThread) return@update state
+                state.copy(archiveViewer = current.copy(isThreadExportCancelling = true))
+            }
+            activeJob.cancel()
+        }
+
+        private fun isArchiveViewerThreadExportAuthorized(
+            session: ActiveArchiveViewerSession,
+            generation: Long,
+            includeProtected: Boolean,
+        ): Boolean =
+            isArchiveViewerSessionActive(session) &&
+                generation == archiveViewerVaultAccessGeneration.get() &&
+                (!includeProtected || (archiveViewerVaultUnlocked && canAccessRealVault()))
+
+        private fun updateArchiveViewerThreadExportProgress(
+            session: ActiveArchiveViewerSession,
+            generation: Long,
+            exportedCount: Int,
+            format: PlaintextExportFormat,
+        ) {
+            if (!isArchiveViewerSessionActive(session) || generation != archiveViewerVaultAccessGeneration.get()) {
+                return
+            }
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                if (!current.isExportingThread) return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            threadExportProgressCount = exportedCount,
+                            threadExportFormat = format,
+                        ),
+                )
+            }
+        }
+
+        private fun updateArchiveViewerThreadExportFailure(message: String) {
+            _uiState.update { state ->
+                val current = state.archiveViewer ?: return@update state
+                state.copy(
+                    archiveViewer =
+                        current.copy(
+                            showThreadExportDialog = false,
+                            isExportingThread = false,
+                            isThreadExportCancelling = false,
+                            threadExportStatusMessage = message,
+                            isThreadExportStatusError = true,
+                        ),
+                )
+            }
+        }
+
+        private suspend fun deleteAbortedArchiveViewerDestination(onDeleteEmptyDestination: (() -> Unit)?) {
+            if (onDeleteEmptyDestination == null) return
+            withContext(NonCancellable + effectiveIoDispatcher) {
+                runCatching { onDeleteEmptyDestination.invoke() }
+            }
+        }
+
+        private fun deleteAbortedArchiveViewerDestinationAsync(onDeleteEmptyDestination: (() -> Unit)?) {
+            if (onDeleteEmptyDestination == null) return
+            archiveViewerCleanupScope.launch(effectiveIoDispatcher) {
+                runCatching { onDeleteEmptyDestination.invoke() }
+            }
+        }
+
         fun onCloseArchiveViewer() {
             closeActiveArchiveViewerSession(preserveHandoff = false)
             _uiState.update { it.copy(archiveViewer = null) }
@@ -4449,6 +4967,8 @@ class BackupSettingsViewModel
             archiveViewerVaultRefreshJob = null
             archiveViewerHandoffJob?.cancel()
             archiveViewerHandoffJob = null
+            archiveViewerExportJob?.cancel()
+            archiveViewerExportJob = null
             lastFailedArchiveViewerAction = null
             val sessionToClose = activeArchiveViewerSession
             activeArchiveViewerSession = null
@@ -4985,7 +5505,10 @@ private fun BackupSettingsUiState.applyPassphraseSaved(resources: Resources?): B
         failedOperation = null,
     )
 
-private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintextExport: Boolean = false): BackupSettingsUiState =
+private fun BackupSettingsUiState.clearSensitiveDialogs(
+    preservePendingPlaintextExport: Boolean = false,
+    preserveArchiveViewer: Boolean = false,
+): BackupSettingsUiState =
     copy(
         showRecoveryKeyDialog = false,
         printableRecoveryKey = "",
@@ -4997,7 +5520,7 @@ private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintext
         showDeleteAllDriveDialog = false,
         pendingRestoreConfirmation = null,
         pendingRestorePreview = null,
-        archiveViewer = null,
+        archiveViewer = if (preserveArchiveViewer) archiveViewer else null,
     )
 
 private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =

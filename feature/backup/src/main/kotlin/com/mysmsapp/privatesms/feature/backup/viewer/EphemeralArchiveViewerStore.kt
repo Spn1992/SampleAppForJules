@@ -13,6 +13,10 @@ import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationKeyNormalizer
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreConversationSummary
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -439,6 +443,25 @@ class EphemeralArchiveViewerStore private constructor(
             )
         }
 
+    internal fun readConversationMessagesBatch(
+        conversationKey: String,
+        includeProtected: Boolean,
+        afterTimestampMs: Long?,
+        afterId: Long,
+        limit: Int,
+    ): List<ArchiveViewerMessage> =
+        withOpenReadLock {
+            queryConversationMessagesBatch(
+                db = helper.readableDatabase,
+                conversationKey = conversationKey,
+                includeProtected = includeProtected,
+                afterTimestampMs = afterTimestampMs,
+                afterId = afterId,
+                limit = limit,
+                uncachedPreviewMediaKeys = uncachedPreviewMediaKeys,
+            )
+        }
+
     fun searchMessages(
         query: String,
         includeProtected: Boolean,
@@ -685,7 +708,8 @@ class EphemeralArchiveViewerStore private constructor(
         const val DEFAULT_CONVERSATION_PAGE_SIZE = 50
         const val DEFAULT_MESSAGE_PAGE_SIZE = 60
         const val DEFAULT_SEARCH_PAGE_SIZE = 40
-        private const val MAX_PAGE_SIZE = 200
+        const val DEFAULT_EXPORT_BATCH_SIZE = 100
+        internal const val MAX_PAGE_SIZE = 200
 
         private const val COL_CONV_KEY = 1
         private const val COL_SENDER_LABEL = 2
@@ -1349,3 +1373,68 @@ private const val REPLACE_ARCHIVE_STATS_SQL =
         MAX(CASE WHEN timestamp_ms > 0 THEN timestamp_ms END)
     FROM viewer_messages
     """
+
+@Suppress("LongParameterList")
+private fun queryConversationMessagesBatch(
+    db: SupportSQLiteDatabase,
+    conversationKey: String,
+    includeProtected: Boolean,
+    afterTimestampMs: Long?,
+    afterId: Long,
+    limit: Int,
+    uncachedPreviewMediaKeys: Set<String>,
+): List<ArchiveViewerMessage> {
+    val scopeClause = scopeWhereClause(includeProtected)
+    val keysetClause =
+        if (afterTimestampMs != null) "AND (timestamp_ms > ? OR (timestamp_ms = ? AND id > ?))" else ""
+    val sql =
+        "SELECT id, conversation_key, sender_label, sender_address, timestamp_ms, " +
+            "is_incoming, protocol, body, subject, sim_slot, sim_label, storage_scope, attachments_json " +
+            "FROM viewer_messages WHERE conversation_key = ? AND $scopeClause $keysetClause " +
+            "ORDER BY timestamp_ms ASC, id ASC LIMIT ?"
+    val args: Array<Any> =
+        if (afterTimestampMs != null) {
+            arrayOf(conversationKey, afterTimestampMs, afterTimestampMs, afterId, limit)
+        } else {
+            arrayOf(conversationKey, limit)
+        }
+    val items = ArrayList<ArchiveViewerMessage>(limit)
+    db.query(sql, args).use { cursor ->
+        while (cursor.moveToNext()) {
+            items += readMessageRow(cursor, uncachedPreviewMediaKeys)
+        }
+    }
+    return items
+}
+
+fun EphemeralArchiveViewerStore.streamConversationMessages(
+    conversationKey: String,
+    includeProtected: Boolean,
+    batchSize: Int = EphemeralArchiveViewerStore.DEFAULT_EXPORT_BATCH_SIZE,
+): Flow<ArchiveViewerMessage> {
+    val safeBatchSize = batchSize.coerceIn(1, EphemeralArchiveViewerStore.MAX_PAGE_SIZE)
+    return flow {
+        var lastTimestampMs: Long? = null
+        var lastId = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val batch =
+                readConversationMessagesBatch(
+                    conversationKey = conversationKey,
+                    includeProtected = includeProtected,
+                    afterTimestampMs = lastTimestampMs,
+                    afterId = lastId,
+                    limit = safeBatchSize,
+                )
+            if (batch.isEmpty()) break
+            for (message in batch) {
+                currentCoroutineContext().ensureActive()
+                emit(message)
+            }
+            val last = batch.last()
+            lastTimestampMs = last.timestampEpochMs
+            lastId = last.id
+            if (batch.size < safeBatchSize) break
+        }
+    }
+}
