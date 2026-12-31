@@ -8,15 +8,13 @@ import com.mysmsapp.privatesms.core.model.PassbookCashWalletOpeningBalanceWireRe
 import com.mysmsapp.privatesms.core.model.PassbookCategorySplitWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookMergedDuplicateLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.decodeAccountReconciliationCheckpoints
 import com.mysmsapp.privatesms.core.model.encodeAccountReconciliationCheckpoints
 import com.mysmsapp.privatesms.core.model.normalizeReconciliationStatus
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
 
 internal enum class PassbookMetadataDomain {
     MANUAL_EXPENSES,
@@ -578,67 +576,29 @@ internal object PassbookLocalMetadataCodec {
             )
         }
 
-    fun encodeMergedDuplicateLinks(links: List<PassbookDuplicateMergeLink>): String {
-        val array = JSONArray()
-        normalizeMergedDuplicateLinks(links).forEach { link ->
-            array.put(
-                JSONObject()
-                    .put("keptId", link.keptTransactionId)
-                    .put("droppedId", link.droppedTransactionId)
-                    .put("mergedAt", link.mergedAtEpochMillis),
+    fun encodeMergedDuplicateLinks(links: List<PassbookDuplicateMergeLink>): String =
+        PassbookLocalMetadataJsonCodec.encodeMergedDuplicateLinks(
+            links.map { link ->
+                PassbookMergedDuplicateLinkWireRecord(
+                    keptTransactionId = link.keptTransactionId,
+                    droppedTransactionId = link.droppedTransactionId,
+                    mergedAtEpochMillis = link.mergedAtEpochMillis,
+                )
+            },
+        )
+
+    fun decodeMergedDuplicateLinks(rawJson: String?): List<PassbookDuplicateMergeLink> =
+        PassbookLocalMetadataJsonCodec.decodeMergedDuplicateLinks(rawJson).map { wire ->
+            PassbookDuplicateMergeLink(
+                keptTransactionId = wire.keptTransactionId,
+                droppedTransactionId = wire.droppedTransactionId,
+                mergedAtEpochMillis = wire.mergedAtEpochMillis,
             )
         }
-        return array.toString()
-    }
 
-    fun decodeMergedDuplicateLinks(rawJson: String?): List<PassbookDuplicateMergeLink> {
-        if (rawJson.isNullOrBlank()) return emptyList()
-        return try {
-            val array = JSONArray(rawJson)
-            val parsed = ArrayList<PassbookDuplicateMergeLink>(array.length())
-            for (index in 0 until array.length()) {
-                val obj = array.optJSONObject(index) ?: continue
-                val keptId = obj.optString("keptId", "").trim()
-                val droppedId = obj.optString("droppedId", "").trim()
-                val mergedAt = obj.optLong("mergedAt", 0L).coerceAtLeast(0L)
-                if (keptId.isNotEmpty() && droppedId.isNotEmpty() && keptId != droppedId) {
-                    parsed.add(
-                        PassbookDuplicateMergeLink(
-                            keptTransactionId = keptId,
-                            droppedTransactionId = droppedId,
-                            mergedAtEpochMillis = mergedAt,
-                        ),
-                    )
-                }
-            }
-            normalizeMergedDuplicateLinks(parsed)
-        } catch (_: JSONException) {
-            emptyList()
-        }
-    }
+    fun encodeDismissedDuplicatePairKeys(pairKeys: Set<String>): String =
+        PassbookLocalMetadataJsonCodec.encodeDismissedDuplicatePairKeys(pairKeys)
 
-    fun encodeDismissedDuplicatePairKeys(pairKeys: Set<String>): String {
-        val array = JSONArray()
-        normalizeDismissedDuplicatePairKeys(pairKeys).sorted().forEach { key ->
-            array.put(key)
-        }
-        return array.toString()
-    }
-
-    fun decodeDismissedDuplicatePairKeys(rawJson: String?): Set<String> {
-        if (rawJson.isNullOrBlank()) return emptySet()
-        return try {
-            val array = JSONArray(rawJson)
-            val parsed = LinkedHashSet<String>(array.length())
-            for (index in 0 until array.length()) {
-                val key = array.optString(index, "").trim()
-                if (key.isNotEmpty()) {
-                    parsed.add(key)
-                }
-            }
-            normalizeDismissedDuplicatePairKeys(parsed)
-        } catch (_: JSONException) {
-            emptySet()
-        }
-    }
+    fun decodeDismissedDuplicatePairKeys(rawJson: String?): Set<String> =
+        PassbookLocalMetadataJsonCodec.decodeDismissedDuplicatePairKeys(rawJson)
 }

@@ -783,6 +783,8 @@ internal object PassbookBackupWatermarkHasher {
         if (dataSource is PassbookRefundLinkBackupDataSource) {
             digest.hashSerializedFlow("passbookRefundLinks", dataSource.passbookRefundLinks(), json)
         }
+        digest.hashSerializedFlow("passbookMergedDuplicateLinks", dataSource.passbookMergedDuplicateLinks(), json)
+        digest.hashSerializedFlow("passbookDismissedDuplicatePairs", dataSource.passbookDismissedDuplicatePairs(), json)
         digest.hashSerializedFlow("passbookRecurringCommitments", dataSource.passbookRecurringCommitments(), json)
     }
 

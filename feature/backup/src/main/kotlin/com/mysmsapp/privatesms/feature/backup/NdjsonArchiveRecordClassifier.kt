@@ -59,6 +59,8 @@ object NdjsonArchiveRecordClassifier {
             is NdjsonArchiveRecord.PassbookHiddenAccount,
             is NdjsonArchiveRecord.PassbookAccountNickname,
             is NdjsonArchiveRecord.PassbookRefundLink,
+            is NdjsonArchiveRecord.PassbookMergedDuplicateLink,
+            is NdjsonArchiveRecord.PassbookDismissedDuplicatePair,
             is NdjsonArchiveRecord.PassbookRecurringCommitment,
             is NdjsonArchiveRecord.PassbookManualRecurringTemplate,
             is NdjsonArchiveRecord.PassbookManualRecurringOccurrence,

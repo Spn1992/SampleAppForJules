@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookCategorySplitBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportBatchBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCsvImportedTransactionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookDismissedDuplicatePairBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
@@ -68,6 +69,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringOccurrenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualRecurringTemplateBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMergedDuplicateLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookNetWorthSnapshotBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookReceiptAttachmentBackupRecord
@@ -942,6 +944,44 @@ internal class StreamingDeviceBackupDataSource(
                         debitTransactionId = wire.debitTransactionId,
                         appliedAmountPaise = wire.appliedAmountPaise,
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookMergedDuplicateLinks(): Flow<PassbookMergedDuplicateLinkBackupRecord> =
+        flow {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS)
+                    ?.metadataValue
+            for (wire in PassbookLocalMetadataJsonCodec.decodeMergedDuplicateLinks(raw)) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookMergedDuplicateLinkBackupRecord(
+                        keptTransactionId = wire.keptTransactionId,
+                        droppedTransactionId = wire.droppedTransactionId,
+                        mergedAtEpochMillis = wire.mergedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookDismissedDuplicatePairs(): Flow<PassbookDismissedDuplicatePairBackupRecord> =
+        flow {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
+                    ?.metadataValue
+            for (pairKey in PassbookLocalMetadataJsonCodec.decodeDismissedDuplicatePairKeys(raw).sorted()) {
+                currentCoroutineContext().ensureActive()
+                val (firstId, secondId) = PassbookLocalMetadataJsonCodec.parseDuplicatePairKey(pairKey) ?: continue
+                emit(
+                    PassbookDismissedDuplicatePairBackupRecord(
+                        firstTransactionId = firstId,
+                        secondTransactionId = secondId,
                     ),
                 )
             }

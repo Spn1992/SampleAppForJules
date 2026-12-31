@@ -81,6 +81,13 @@ data class PassbookRefundLinkWireRecord(
 )
 
 @Serializable
+data class PassbookMergedDuplicateLinkWireRecord(
+    val keptTransactionId: String,
+    val droppedTransactionId: String,
+    val mergedAtEpochMillis: Long = 0L,
+)
+
+@Serializable
 data class PassbookCashWalletOpeningBalanceWireRecord(
     val openingBalancePaise: Long,
     val effectiveDateEpochMillis: Long,
@@ -102,6 +109,8 @@ object PassbookLocalMetadataJsonCodec {
     const val MIN_FINANCIAL_MONTH_START_DAY: Int = 1
     const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
     const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
+    const val METADATA_KEY_MERGED_DUPLICATE_LINKS: String = "passbook_local_merged_duplicate_links_json"
+    const val METADATA_KEY_DISMISSED_DUPLICATE_PAIRS: String = "passbook_local_dismissed_duplicate_pairs_json"
     const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
     const val METADATA_KEY_OFFLINE_FX_RATES: String = "passbook_local_offline_fx_rates_json"
     const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String = "passbook_local_reconciliation_checkpoints_json"
@@ -413,6 +422,118 @@ object PassbookLocalMetadataJsonCodec {
                             put("updatedAtEpochMillis", link.updatedAtEpochMillis)
                         },
                     )
+                }
+            }
+        return array.toString()
+    }
+
+    /**
+     * Canonical order-independent sorted `a|b` pair key for persisted dismissed duplicate pairs.
+     */
+    fun canonicalDuplicatePairKey(
+        firstId: String,
+        secondId: String,
+    ): String {
+        val a = firstId.trim()
+        val b = secondId.trim()
+        if (a.isEmpty() || b.isEmpty() || a == b) return ""
+        return if (a < b) "$a|$b" else "$b|$a"
+    }
+
+    /**
+     * Parses a canonical `a|b` duplicate pair key into two distinct, sorted, trimmed transaction IDs.
+     */
+    fun parseDuplicatePairKey(rawKey: String?): Pair<String, String>? {
+        val trimmed = rawKey?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val separatorIndex = trimmed.indexOf('|')
+        if (separatorIndex <= 0 || separatorIndex != trimmed.lastIndexOf('|')) return null
+        val first = trimmed.substring(0, separatorIndex).trim()
+        val second = trimmed.substring(separatorIndex + 1).trim()
+        if (first.isEmpty() || second.isEmpty() || first == second) return null
+        return if (first < second) first to second else second to first
+    }
+
+    fun normalizeMergedDuplicateLinks(
+        links: Collection<PassbookMergedDuplicateLinkWireRecord>,
+    ): List<PassbookMergedDuplicateLinkWireRecord> {
+        if (links.isEmpty()) return emptyList()
+        val byDroppedId = LinkedHashMap<String, PassbookMergedDuplicateLinkWireRecord>(links.size)
+        for (link in links) {
+            val kept = link.keptTransactionId.trim()
+            val dropped = link.droppedTransactionId.trim()
+            if (kept.isNotEmpty() && dropped.isNotEmpty() && kept != dropped) {
+                byDroppedId[dropped] =
+                    link.copy(
+                        keptTransactionId = kept,
+                        droppedTransactionId = dropped,
+                        mergedAtEpochMillis = link.mergedAtEpochMillis.coerceAtLeast(0L),
+                    )
+            }
+        }
+        return byDroppedId.values.sortedWith(
+            compareByDescending<PassbookMergedDuplicateLinkWireRecord> { it.mergedAtEpochMillis }
+                .thenBy { it.droppedTransactionId },
+        )
+    }
+
+    fun decodeMergedDuplicateLinks(rawJson: String?): List<PassbookMergedDuplicateLinkWireRecord> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
+        val parsed = ArrayList<PassbookMergedDuplicateLinkWireRecord>(array.size)
+        for (element in array) {
+            val obj = element as? JsonObject ?: continue
+            parseMergedDuplicateLinkObject(obj)?.let(parsed::add)
+        }
+        return normalizeMergedDuplicateLinks(parsed)
+    }
+
+    fun encodeMergedDuplicateLinks(links: Collection<PassbookMergedDuplicateLinkWireRecord>): String {
+        val array =
+            buildJsonArray {
+                normalizeMergedDuplicateLinks(links).forEach { link ->
+                    add(
+                        buildJsonObject {
+                            put("keptId", link.keptTransactionId)
+                            put("droppedId", link.droppedTransactionId)
+                            put("mergedAt", link.mergedAtEpochMillis)
+                        },
+                    )
+                }
+            }
+        return array.toString()
+    }
+
+    fun normalizeDismissedDuplicatePairKeys(pairKeys: Collection<String>): Set<String> {
+        if (pairKeys.isEmpty()) return emptySet()
+        val normalized = LinkedHashSet<String>(pairKeys.size)
+        for (raw in pairKeys) {
+            val trimmed = raw.trim()
+            if (trimmed.isNotEmpty()) {
+                normalized.add(trimmed)
+            }
+        }
+        return normalized
+    }
+
+    fun decodeDismissedDuplicatePairKeys(rawJson: String?): Set<String> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptySet()
+        val parsed = LinkedHashSet<String>(array.size)
+        for (element in array) {
+            val primitive = element as? JsonPrimitive ?: continue
+            if (!primitive.isString) continue
+            val key = primitive.content.trim()
+            if (key.isNotEmpty()) {
+                parsed.add(key)
+            }
+        }
+        return normalizeDismissedDuplicatePairKeys(parsed)
+    }
+
+    fun encodeDismissedDuplicatePairKeys(pairKeys: Collection<String>): String {
+        val array =
+            buildJsonArray {
+                normalizeDismissedDuplicatePairKeys(pairKeys).sorted().forEach { key ->
+                    add(JsonPrimitive(key))
                 }
             }
         return array.toString()
@@ -732,6 +853,18 @@ object PassbookLocalMetadataJsonCodec {
             debitTransactionId = debitId,
             appliedAmountPaise = appliedPaise,
             updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
+        )
+    }
+
+    private fun parseMergedDuplicateLinkObject(obj: JsonObject): PassbookMergedDuplicateLinkWireRecord? {
+        val keptId = obj.optTrimmedString("keptId")
+        val droppedId = obj.optTrimmedString("droppedId")
+        if (keptId.isEmpty() || droppedId.isEmpty() || keptId == droppedId) return null
+        val mergedAt = obj.optLong("mergedAt", 0L).coerceAtLeast(0L)
+        return PassbookMergedDuplicateLinkWireRecord(
+            keptTransactionId = keptId,
+            droppedTransactionId = droppedId,
+            mergedAtEpochMillis = mergedAt,
         )
     }
 

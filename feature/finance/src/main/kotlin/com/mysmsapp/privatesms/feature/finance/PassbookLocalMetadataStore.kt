@@ -2107,8 +2107,10 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_CASH_WALLET_OPENING_BALANCE
         internal const val METADATA_KEY_OFFLINE_FX_RATES: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_OFFLINE_FX_RATES
-        internal const val METADATA_KEY_MERGED_DUPLICATE_LINKS: String = "passbook_local_merged_duplicate_links_json"
-        internal const val METADATA_KEY_DISMISSED_DUPLICATE_PAIRS: String = "passbook_local_dismissed_duplicate_pairs_json"
+        internal const val METADATA_KEY_MERGED_DUPLICATE_LINKS: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_MERGED_DUPLICATE_LINKS
+        internal const val METADATA_KEY_DISMISSED_DUPLICATE_PAIRS: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS
         internal const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_RECONCILIATION_CHECKPOINTS
 

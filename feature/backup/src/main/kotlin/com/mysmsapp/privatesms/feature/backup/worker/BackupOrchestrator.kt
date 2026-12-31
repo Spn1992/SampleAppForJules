@@ -387,6 +387,18 @@ class BackupOrchestrator
                                         } else {
                                             emptyList()
                                         }
+                                    val passbookMergedDuplicateLinks =
+                                        if (contentSelection.includeFinance) {
+                                            dataSource.passbookMergedDuplicateLinks().toList()
+                                        } else {
+                                            emptyList()
+                                        }
+                                    val passbookDismissedDuplicatePairs =
+                                        if (contentSelection.includeFinance) {
+                                            dataSource.passbookDismissedDuplicatePairs().toList()
+                                        } else {
+                                            emptyList()
+                                        }
                                     val passbookSmartReminders =
                                         if (contentSelection.includeFinance) {
                                             dataSource.passbookSmartReminders().toList()
@@ -485,6 +497,20 @@ class BackupOrchestrator
                                                 referencedMmsProviderIds,
                                             )
                                         }
+                                    }
+                                    for (mergedLink in passbookMergedDuplicateLinks) {
+                                        collectMergedDuplicateLinkReferencedProviderIds(
+                                            mergedLink = mergedLink,
+                                            referencedSmsProviderIds = referencedSmsProviderIds,
+                                            referencedMmsProviderIds = referencedMmsProviderIds,
+                                        )
+                                    }
+                                    for (dismissedPair in passbookDismissedDuplicatePairs) {
+                                        collectDismissedDuplicatePairReferencedProviderIds(
+                                            dismissedPair = dismissedPair,
+                                            referencedSmsProviderIds = referencedSmsProviderIds,
+                                            referencedMmsProviderIds = referencedMmsProviderIds,
+                                        )
                                     }
                                     for (smartReminder in passbookSmartReminders) {
                                         collectSmartReminderReferencedProviderIds(
@@ -1089,6 +1115,44 @@ class BackupOrchestrator
                                                 continue
                                             }
                                             ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(enriched))
+                                        }
+                                        for (mergedLink in passbookMergedDuplicateLinks) {
+                                            val enriched =
+                                                enrichMergedDuplicateLinkRecord(
+                                                    mergedLink = mergedLink,
+                                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                )
+                                            if (!shouldExportMergedDuplicateLink(
+                                                    mergedLink = mergedLink,
+                                                    enriched = enriched,
+                                                    scopeFilter = scopeFilter,
+                                                    exportedSmsProviderIds = exportedSmsProviderIds,
+                                                    exportedMmsProviderIds = exportedMmsProviderIds,
+                                                )
+                                            ) {
+                                                continue
+                                            }
+                                            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMergedDuplicateLink(enriched))
+                                        }
+                                        for (dismissedPair in passbookDismissedDuplicatePairs) {
+                                            val enriched =
+                                                enrichDismissedDuplicatePairRecord(
+                                                    dismissedPair = dismissedPair,
+                                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                )
+                                            if (!shouldExportDismissedDuplicatePair(
+                                                    dismissedPair = dismissedPair,
+                                                    enriched = enriched,
+                                                    scopeFilter = scopeFilter,
+                                                    exportedSmsProviderIds = exportedSmsProviderIds,
+                                                    exportedMmsProviderIds = exportedMmsProviderIds,
+                                                )
+                                            ) {
+                                                continue
+                                            }
+                                            ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookDismissedDuplicatePair(enriched))
                                         }
                                         dataSource.passbookRecurringCommitments().collect { commitment ->
                                             if (!matchesScopedStandaloneRecord(commitment.updatedAtEpochMillis, scopeFilter)) {

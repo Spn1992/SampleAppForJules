@@ -69,6 +69,8 @@ class WaveN534RestoreSummaryFormattingTest {
                 R.plurals.backup_restore_org_thread_customizations,
                 R.plurals.backup_restore_org_trai_1909_reports,
                 R.plurals.backup_restore_org_refund_links,
+                R.plurals.backup_restore_org_merged_duplicate_links,
+                R.plurals.backup_restore_org_dismissed_duplicate_pairs,
                 R.plurals.backup_restore_org_recurring_commitments,
                 R.plurals.backup_restore_org_manual_recurring_templates,
                 R.plurals.backup_restore_org_manual_recurring_occurrences,
@@ -256,6 +258,12 @@ class WaveN534RestoreSummaryFormattingTest {
                 "savedOfferBookmarksRestored" to { n -> RestoredOrganizationCounts(savedOfferBookmarksRestored = n) },
                 "threadCustomizationsRestored" to { n -> RestoredOrganizationCounts(threadCustomizationsRestored = n) },
                 "passbookRefundLinksRestored" to { n -> RestoredOrganizationCounts(passbookRefundLinksRestored = n) },
+                "passbookMergedDuplicateLinksRestored" to { n ->
+                    RestoredOrganizationCounts(passbookMergedDuplicateLinksRestored = n)
+                },
+                "passbookDismissedDuplicatePairsRestored" to { n ->
+                    RestoredOrganizationCounts(passbookDismissedDuplicatePairsRestored = n)
+                },
                 "passbookRecurringCommitmentsRestored" to { n ->
                     RestoredOrganizationCounts(passbookRecurringCommitmentsRestored = n)
                 },

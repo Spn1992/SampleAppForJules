@@ -283,7 +283,7 @@ internal object RestoreStatusFormatter {
                 "IOU settlement",
                 "IOU settlements",
             ),
-        ) + passbookNetWorthAndCsvSpecs(counts)
+        ) + passbookDuplicateSpecs(counts) + passbookNetWorthAndCsvSpecs(counts)
 
     private fun passbookNetWorthAndCsvSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
         listOf(
@@ -552,4 +552,20 @@ internal fun BackupSettingsUiState.withSelectedDriveArchive(archive: DriveRemote
             ),
         statusMessage = null,
         statusKind = BackupStatusKind.INFO,
+    )
+
+private fun passbookDuplicateSpecs(counts: RestoredOrganizationCounts): List<RestoredPluralSpec> =
+    listOf(
+        RestoredPluralSpec(
+            counts.passbookMergedDuplicateLinksRestored,
+            R.plurals.backup_restore_org_merged_duplicate_links,
+            "merged duplicate",
+            "merged duplicates",
+        ),
+        RestoredPluralSpec(
+            counts.passbookDismissedDuplicatePairsRestored,
+            R.plurals.backup_restore_org_dismissed_duplicate_pairs,
+            "dismissed duplicate",
+            "dismissed duplicates",
+        ),
     )

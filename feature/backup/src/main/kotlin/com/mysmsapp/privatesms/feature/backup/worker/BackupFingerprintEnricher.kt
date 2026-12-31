@@ -6,8 +6,10 @@ import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
+import com.mysmsapp.privatesms.feature.backup.PassbookDismissedDuplicatePairBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouEntryBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookIouSettlementLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookMergedDuplicateLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookSavingsGoalContributionBackupRecord
@@ -191,6 +193,66 @@ internal fun shouldExportRefundLink(
                     isCanonicalFingerprint(enriched.debitSourceMessageFingerprint)
             )
     return refundInScope && debitInScope
+}
+
+internal fun shouldExportMergedDuplicateLink(
+    mergedLink: PassbookMergedDuplicateLinkBackupRecord,
+    enriched: PassbookMergedDuplicateLinkBackupRecord,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsedKept = CanonicalMessageIdCodec.parseTransactionId(mergedLink.keptTransactionId)
+    val parsedDropped = CanonicalMessageIdCodec.parseTransactionId(mergedLink.droppedTransactionId)
+    val keptTelephony = parsedKept != null || !mergedLink.keptProtocol.isNullOrBlank()
+    val droppedTelephony = parsedDropped != null || !mergedLink.droppedProtocol.isNullOrBlank()
+    if (!keptTelephony && !droppedTelephony) {
+        return matchesScopedStandaloneRecord(mergedLink.mergedAtEpochMillis, scopeFilter)
+    }
+    val keptInScope =
+        !keptTelephony ||
+            (
+                isParsedMessageExported(parsedKept, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.keptSourceMessageFingerprint)
+            )
+    val droppedInScope =
+        !droppedTelephony ||
+            (
+                isParsedMessageExported(parsedDropped, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.droppedSourceMessageFingerprint)
+            )
+    return keptInScope && droppedInScope
+}
+
+internal fun shouldExportDismissedDuplicatePair(
+    dismissedPair: PassbookDismissedDuplicatePairBackupRecord,
+    enriched: PassbookDismissedDuplicatePairBackupRecord,
+    scopeFilter: BackupScopeFilter,
+    exportedSmsProviderIds: Set<Long>,
+    exportedMmsProviderIds: Set<Long>,
+): Boolean {
+    if (scopeFilter.isUnfiltered) return true
+    val parsedFirst = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.firstTransactionId)
+    val parsedSecond = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.secondTransactionId)
+    val firstTelephony = parsedFirst != null || !dismissedPair.firstProtocol.isNullOrBlank()
+    val secondTelephony = parsedSecond != null || !dismissedPair.secondProtocol.isNullOrBlank()
+    if (!firstTelephony && !secondTelephony) {
+        return !scopeFilter.hasThreadFilter
+    }
+    val firstInScope =
+        !firstTelephony ||
+            (
+                isParsedMessageExported(parsedFirst, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.firstSourceMessageFingerprint)
+            )
+    val secondInScope =
+        !secondTelephony ||
+            (
+                isParsedMessageExported(parsedSecond, exportedSmsProviderIds, exportedMmsProviderIds) &&
+                    isCanonicalFingerprint(enriched.secondSourceMessageFingerprint)
+            )
+    return firstInScope && secondInScope
 }
 
 internal fun shouldExportSmartReminder(
@@ -396,6 +458,106 @@ internal fun enrichRefundLinkRecord(
         refundProtocol = refundProtocol,
         debitSourceMessageFingerprint = debitFp,
         debitProtocol = debitProtocol,
+    )
+}
+
+internal fun collectMergedDuplicateLinkReferencedProviderIds(
+    mergedLink: PassbookMergedDuplicateLinkBackupRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (!isCanonicalFingerprint(mergedLink.keptSourceMessageFingerprint)) {
+        collectReferencedProviderId(
+            CanonicalMessageIdCodec.parseTransactionId(mergedLink.keptTransactionId),
+            referencedSmsProviderIds,
+            referencedMmsProviderIds,
+        )
+    }
+    if (!isCanonicalFingerprint(mergedLink.droppedSourceMessageFingerprint)) {
+        collectReferencedProviderId(
+            CanonicalMessageIdCodec.parseTransactionId(mergedLink.droppedTransactionId),
+            referencedSmsProviderIds,
+            referencedMmsProviderIds,
+        )
+    }
+}
+
+internal fun enrichMergedDuplicateLinkRecord(
+    mergedLink: PassbookMergedDuplicateLinkBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookMergedDuplicateLinkBackupRecord {
+    val (keptFp, keptProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = mergedLink.keptSourceMessageFingerprint,
+            existingProtocol = mergedLink.keptProtocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(mergedLink.keptTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    val (droppedFp, droppedProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = mergedLink.droppedSourceMessageFingerprint,
+            existingProtocol = mergedLink.droppedProtocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(mergedLink.droppedTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    return mergedLink.copy(
+        keptSourceMessageFingerprint = keptFp,
+        keptProtocol = keptProtocol,
+        droppedSourceMessageFingerprint = droppedFp,
+        droppedProtocol = droppedProtocol,
+    )
+}
+
+internal fun collectDismissedDuplicatePairReferencedProviderIds(
+    dismissedPair: PassbookDismissedDuplicatePairBackupRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (!isCanonicalFingerprint(dismissedPair.firstSourceMessageFingerprint)) {
+        collectReferencedProviderId(
+            CanonicalMessageIdCodec.parseTransactionId(dismissedPair.firstTransactionId),
+            referencedSmsProviderIds,
+            referencedMmsProviderIds,
+        )
+    }
+    if (!isCanonicalFingerprint(dismissedPair.secondSourceMessageFingerprint)) {
+        collectReferencedProviderId(
+            CanonicalMessageIdCodec.parseTransactionId(dismissedPair.secondTransactionId),
+            referencedSmsProviderIds,
+            referencedMmsProviderIds,
+        )
+    }
+}
+
+internal fun enrichDismissedDuplicatePairRecord(
+    dismissedPair: PassbookDismissedDuplicatePairBackupRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): PassbookDismissedDuplicatePairBackupRecord {
+    val (firstFp, firstProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = dismissedPair.firstSourceMessageFingerprint,
+            existingProtocol = dismissedPair.firstProtocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.firstTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    val (secondFp, secondProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = dismissedPair.secondSourceMessageFingerprint,
+            existingProtocol = dismissedPair.secondProtocol,
+            parsed = CanonicalMessageIdCodec.parseTransactionId(dismissedPair.secondTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    return dismissedPair.copy(
+        firstSourceMessageFingerprint = firstFp,
+        firstProtocol = firstProtocol,
+        secondSourceMessageFingerprint = secondFp,
+        secondProtocol = secondProtocol,
     )
 }
 
