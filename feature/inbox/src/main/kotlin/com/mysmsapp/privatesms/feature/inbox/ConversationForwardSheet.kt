@@ -88,6 +88,7 @@ object ConversationForwardSheetTestTags {
     const val VAULT_WARNING_CONFIRM_BUTTON = "conversation_forward_vault_warning_confirm_button"
     const val VAULT_WARNING_CANCEL_BUTTON = "conversation_forward_vault_warning_cancel_button"
     const val SIM_SELECTION_STEP = "conversation_forward_sim_selection_step"
+    const val SIM_SELECTION_EMPTY_STATE = "conversation_forward_sim_selection_empty_state"
     const val SIM_SELECTION_CANCEL_BUTTON = "conversation_forward_sim_selection_cancel_button"
     const val COUNTDOWN_STEP = "conversation_forward_countdown_step"
     const val COUNTDOWN_TEXT = "conversation_forward_countdown_text"
@@ -122,6 +123,7 @@ data class ForwardRecentChatItem(
     val subtitle: String? = null,
     val isGroup: Boolean = false,
     val timestampEpochMs: Long = 0L,
+    val isVaultOwned: Boolean = false,
 ) {
     val recipientsArg: String
         get() = recipientAddresses.joinToString(", ")
@@ -243,10 +245,23 @@ object RecentForwardChatsResolver {
                     .flatMap { it.recipientAddresses.asSequence() }
                     .distinct()
                     .toList()
+            val vaultTagSnapshot =
+                resolveVaultTagSnapshot(
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                    vaultSnapshot = vaultSnapshot,
+                    loadLockedSnapshot = {
+                        loadVaultMembershipSnapshotOrNull(
+                            vaultMembershipResolver = vaultMembershipResolver,
+                            vaultedThreadLookupDao = vaultedThreadLookupDao,
+                            appMetadataDao = appMetadataDao,
+                            isPrivateVaultLocked = true,
+                        )
+                    },
+                )
             val contactMap =
                 runCatching { contactsResolver.lookupBatchByPhoneNumbers(allAddresses) }
                     .getOrDefault(emptyMap())
-            buildForwardChatItems(candidates, contactMap)
+            buildForwardChatItems(candidates, contactMap, vaultTagSnapshot)
         }
 
     @Suppress("LongParameterList")
@@ -282,6 +297,19 @@ object RecentForwardChatsResolver {
                     .map { normalizeRecipientKey(it.recipientAddresses.first()) }
                     .filter { it.isNotEmpty() }
                     .toHashSet()
+            val vaultTagSnapshot =
+                resolveVaultTagSnapshot(
+                    isPrivateVaultLocked = isPrivateVaultLocked,
+                    vaultSnapshot = vaultSnapshot,
+                    loadLockedSnapshot = {
+                        loadVaultMembershipSnapshotOrNull(
+                            vaultMembershipResolver = vaultMembershipResolver,
+                            vaultedThreadLookupDao = vaultedThreadLookupDao,
+                            appMetadataDao = appMetadataDao,
+                            isPrivateVaultLocked = true,
+                        )
+                    },
+                )
             val results = ArrayList<ForwardRecentChatItem>(contacts.size)
             for (contact in contacts) {
                 val number = contact.phoneNumber.trim()
@@ -298,6 +326,7 @@ object RecentForwardChatsResolver {
                         subtitle = number.takeIf { label != number },
                         isGroup = false,
                         timestampEpochMs = 0L,
+                        isVaultOwned = vaultTagSnapshot.matchesVaultedAddressOrTokens(null, number),
                     )
             }
             results
@@ -454,10 +483,17 @@ object RecentForwardChatsResolver {
     private fun buildForwardChatItems(
         candidates: List<ResolvedCandidateThread>,
         contactMap: Map<String, ContactSummary?>,
+        vaultTagSnapshot: VaultMembershipSnapshot = VaultMembershipSnapshot.EMPTY,
     ): List<ForwardRecentChatItem> =
         candidates.map { candidate ->
             val recipients = candidate.recipientAddresses
             val isGroup = recipients.size > 1
+            val isVaultOwned =
+                vaultTagSnapshot.matchesVaultedAddressOrTokens(
+                    candidate.summary.threadId,
+                    candidate.summary.senderAddress,
+                ) ||
+                    recipients.any { address -> vaultTagSnapshot.matchesVaultedAddressOrTokens(null, address) }
             if (isGroup) {
                 val label =
                     recipients.joinToString(", ") { address ->
@@ -471,6 +507,7 @@ object RecentForwardChatsResolver {
                     subtitle = null,
                     isGroup = true,
                     timestampEpochMs = candidate.summary.timestampEpochMs,
+                    isVaultOwned = isVaultOwned,
                 )
             } else {
                 val address = recipients.first()
@@ -483,6 +520,7 @@ object RecentForwardChatsResolver {
                     subtitle = address.takeIf { contactName != null && contactName != address },
                     isGroup = false,
                     timestampEpochMs = candidate.summary.timestampEpochMs,
+                    isVaultOwned = isVaultOwned,
                 )
             }
         }

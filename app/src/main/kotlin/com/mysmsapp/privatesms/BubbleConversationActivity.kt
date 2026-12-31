@@ -189,6 +189,7 @@ class BubbleConversationActivity : FragmentActivity() {
         val themeState by themePreferenceStore.themeState.collectAsStateWithLifecycle()
         val target by conversationTarget.collectAsStateWithLifecycle()
         val authSessionManager = remember { vaultAuthSessionManager.get() }
+        val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
         val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
         val otpClipboardAutoClearSeconds by
             securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
@@ -236,6 +237,7 @@ class BubbleConversationActivity : FragmentActivity() {
                     backgroundInboxSorter = backgroundInboxSorter,
                     snackbarHostState = snackbarHostState,
                     privateSmsDatabase = privateSmsDatabase,
+                    isPrivateVaultLocked = !isVaultUnlocked,
                 )
             }
         }
@@ -544,6 +546,7 @@ internal fun BubbleConversationContent(
     appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     privateSmsDatabase: Lazy<PrivateSmsDatabase>? = null,
+    isPrivateVaultLocked: Boolean = actions.isPrivateVaultLocked(),
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -669,6 +672,7 @@ internal fun BubbleConversationContent(
             effectiveChatFontScaleState.markLocalPinch()
             conversationViewModel.onChatFontScaleChanged(scale)
         },
+        isPrivateVaultLocked = isPrivateVaultLocked,
         conversationViewModel = conversationViewModel,
     )
 }

@@ -3388,6 +3388,7 @@ class MainActivity : FragmentActivity() {
                                             effectiveChatFontScaleState.markLocalPinch()
                                             conversationViewModel.onChatFontScaleChanged(scale)
                                         },
+                                        isPrivateVaultLocked = !isVaultUnlocked,
                                         conversationViewModel = conversationViewModel,
                                     )
                                 }
