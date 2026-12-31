@@ -1240,7 +1240,6 @@ fun BackupSettingsScreen(
                     onLoadMoreConversations = onArchiveViewerLoadMoreConversations,
                     onLoadMoreSearchHits = onArchiveViewerLoadMoreSearchHits,
                     onOpenConversation = onArchiveViewerOpenConversation,
-                    onBackToConversations = onArchiveViewerBackToConversations,
                     onLoadMoreMessages = onArchiveViewerLoadMoreMessages,
                     onRestoreConversation = onArchiveViewerRestoreConversation,
                     onRequestUnlockVault = onArchiveViewerUnlockVault,
