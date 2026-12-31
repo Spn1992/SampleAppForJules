@@ -1,11 +1,9 @@
 package com.mysmsapp.privatesms.feature.compose
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -13,16 +11,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,7 +28,7 @@ import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.VaultMembershipResolver
 import com.mysmsapp.privatesms.core.database.VaultMembershipSnapshot
 import com.mysmsapp.privatesms.core.database.VaultPreRegisteredContactsStore
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveTonalSurface
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import kotlinx.coroutines.CancellationException
@@ -83,21 +78,14 @@ internal fun ExistingConversationJumpBanner(
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(ComposeTestTags.EXISTING_CONVERSATION_BANNER)
-                .semantics {
-                    liveRegion = LiveRegionMode.Polite
-                },
+                .testTag(ComposeTestTags.EXISTING_CONVERSATION_BANNER),
     ) {
-        Surface(
+        PrivateSmsInteractiveTonalSurface(
             onClick = { onOpenConversation(target) },
             shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder),
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
                     .testTag(ComposeTestTags.OPEN_EXISTING_CONVERSATION_BUTTON)
                     .semantics {
                         contentDescription = contentDesc
