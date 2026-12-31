@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.OperationApplicationException
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.RemoteException
 import android.provider.Telephony
@@ -119,6 +120,11 @@ interface TelephonyProviderGateway {
     fun listAllMmsRecords(): List<ProviderMmsRecord>
 
     fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> = CloseableSequence.from(listAllMmsRecords())
+
+    fun openMmsRecordStream(
+        selection: String?,
+        selectionArgs: Array<String>?,
+    ): CloseableSequence<ProviderMmsRecord> = openMmsRecordStream()
 
     fun listSmsMetadata(): List<ProviderMessageMetadata> =
         listAllSmsEnvelopes().map { sms ->
@@ -494,15 +500,13 @@ class AndroidTelephonyProviderGateway(
         }
     }
 
-    override fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> {
-        val cursor =
-            resolver.query(
-                Telephony.Mms.CONTENT_URI,
-                MMS_PDU_PROJECTION,
-                null,
-                null,
-                "${Telephony.Mms.DATE} ASC",
-            )
+    override fun openMmsRecordStream(): CloseableSequence<ProviderMmsRecord> = openMmsRecordStream(selection = null, selectionArgs = null)
+
+    override fun openMmsRecordStream(
+        selection: String?,
+        selectionArgs: Array<String>?,
+    ): CloseableSequence<ProviderMmsRecord> {
+        val cursor = queryMmsStreamCursor(resolver, MMS_PDU_PROJECTION, selection, selectionArgs)
         val addrCollectionSupported = AtomicBoolean(true)
         val partCollectionSupported = AtomicBoolean(true)
         return CursorBackedMmsRecordStream(
@@ -1455,4 +1459,44 @@ private fun deleteProviderRowsByIdsBatch(
         totalDeleted += resolver.delete(uri, selection, selectionArgs)
     }
     return totalDeleted
+}
+
+private fun queryMmsStreamCursor(
+    resolver: ContentResolver,
+    projection: Array<String>,
+    selection: String?,
+    selectionArgs: Array<String>?,
+): Cursor? {
+    val sortOrder = "${Telephony.Mms.DATE} ASC"
+    return try {
+        resolver.query(Telephony.Mms.CONTENT_URI, projection, selection, selectionArgs, sortOrder)
+    } catch (_: IllegalArgumentException) {
+        queryMmsStreamCursorFallback(resolver, projection, hadSelection = selection != null, sortOrder = sortOrder)
+    } catch (_: SQLiteException) {
+        queryMmsStreamCursorFallback(resolver, projection, hadSelection = selection != null, sortOrder = sortOrder)
+    }
+}
+
+private fun queryMmsStreamCursorFallback(
+    resolver: ContentResolver,
+    projection: Array<String>,
+    hadSelection: Boolean,
+    sortOrder: String,
+): Cursor? {
+    if (hadSelection) {
+        try {
+            return resolver.query(Telephony.Mms.CONTENT_URI, projection, null, null, sortOrder)
+        } catch (_: IllegalArgumentException) {
+            // Fall through to null projection fallback.
+        } catch (_: SQLiteException) {
+            // Fall through to null projection fallback.
+        }
+    }
+    return try {
+        resolver.query(Telephony.Mms.CONTENT_URI, null, null, null, null)
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: SQLiteException) {
+        null
+    }
 }

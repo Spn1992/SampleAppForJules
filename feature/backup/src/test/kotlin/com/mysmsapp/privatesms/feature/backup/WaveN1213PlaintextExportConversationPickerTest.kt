@@ -105,7 +105,7 @@ class WaveN1213PlaintextExportConversationPickerTest {
         }
 
     @Test
-    fun exporter_preservesLightweightCountOnlyWhenIncludedThreadIdsIsEmpty() =
+    fun exporter_usesLightweightCountForIncludedThreadIdsAndFallsBackForSenderThreadKey() =
         runTest {
             val lightweightCalls = AtomicInteger(0)
             val dataSource = buildRichMultiThreadDataSource(onLightweightCount = { lightweightCalls.incrementAndGet() })
@@ -128,8 +128,18 @@ class WaveN1213PlaintextExportConversationPickerTest {
                     includeVaultAndTrash = false,
                     includedThreadIds = setOf(THREAD_ALICE),
                 )
-            assertEquals(1, filteredCount)
-            assertEquals(1, lightweightCalls.get())
+            assertEquals(99, filteredCount)
+            assertEquals(2, lightweightCalls.get())
+
+            val senderKeyFilteredCount =
+                exporter.countMatchingMessages(
+                    dataSource = dataSource,
+                    format = PlaintextExportFormat.TXT,
+                    includeVaultAndTrash = false,
+                    threadKey = "+14155550101",
+                )
+            assertEquals(1, senderKeyFilteredCount)
+            assertEquals(2, lightweightCalls.get())
         }
 
     @Test
@@ -534,6 +544,8 @@ private class MultiThreadTestBackupDataSource(
         includeVaultAndTrash: Boolean,
         dateRangeFilter: ExportDateRangeFilter?,
         isRealVaultExportAuthorized: () -> Boolean,
+        threadId: Long?,
+        includedThreadIds: Set<Long>,
     ): Int? {
         onLightweightCount?.invoke()
         return if (onLightweightCount != null) 99 else null

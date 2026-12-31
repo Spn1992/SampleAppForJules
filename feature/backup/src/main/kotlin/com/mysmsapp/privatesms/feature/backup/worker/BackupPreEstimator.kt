@@ -10,6 +10,8 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -109,51 +111,56 @@ class DeviceBackupPreEstimator(
         withContext(dispatcherProvider.io) {
             val canReadSms = !requireReadSmsPermissionCheck || hasReadSmsPermission()
             val includeVaultMetadata = includeVaultAndTrash && canIncludeVaultMetadata()
-            val byThread =
-                coroutineScope {
-                    val smsDeferred =
-                        if (canReadSms) {
-                            async(dispatcherProvider.io) {
-                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
-                                    collectTelephonySmsConversations(context.contentResolver, map)
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    val mmsDeferred =
-                        if (canReadSms) {
-                            async(dispatcherProvider.io) {
-                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
-                                    collectTelephonyMmsConversations(context.contentResolver, map)
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    val vaultTrashDeferred =
-                        if (includeVaultAndTrash) {
-                            async(dispatcherProvider.io) {
-                                LinkedHashMap<Long, MutableConversationSummary>().also { map ->
-                                    collectVaultTrashConversations(
-                                        database = databaseProvider.get(),
-                                        includeVaultMetadata = includeVaultMetadata,
-                                        byThread = map,
-                                    )
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    mergeConversationMaps(
-                        smsDeferred?.await(),
-                        mmsDeferred?.await(),
-                        vaultTrashDeferred?.await(),
-                    )
-                }
+            val byThread = collectConversationsConcurrently(canReadSms, includeVaultAndTrash, includeVaultMetadata)
             byThread.values
                 .map { it.toImmutable() }
                 .sortedByDescending { it.latestTimestampEpochMs }
+        }
+
+    private suspend fun collectConversationsConcurrently(
+        canReadSms: Boolean,
+        includeVaultAndTrash: Boolean,
+        includeVaultMetadata: Boolean,
+    ): Map<Long, MutableConversationSummary> =
+        coroutineScope {
+            val suppressionDeferred = CompletableDeferred<TelephonySuppressionFilter>()
+            val smsDeferred =
+                if (canReadSms) {
+                    async(dispatcherProvider.io) {
+                        LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                            collectTelephonySmsConversations(context.contentResolver, map) { suppressionDeferred.await() }
+                        }
+                    }
+                } else {
+                    null
+                }
+            val mmsDeferred =
+                if (canReadSms) {
+                    async(dispatcherProvider.io) {
+                        LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                            collectTelephonyMmsConversations(context.contentResolver, map) { suppressionDeferred.await() }
+                        }
+                    }
+                } else {
+                    null
+                }
+            val vaultTrashDeferred =
+                if (canReadSms || includeVaultAndTrash) {
+                    async(dispatcherProvider.io) {
+                        val db = loadDatabaseAndCompleteSuppression(canReadSms, suppressionDeferred)
+                        if (includeVaultAndTrash) {
+                            LinkedHashMap<Long, MutableConversationSummary>().also { map ->
+                                collectVaultTrashConversations(db, includeVaultMetadata, map)
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    suppressionDeferred.complete(TelephonySuppressionFilter.EMPTY)
+                    null
+                }
+            mergeConversationMaps(smsDeferred?.await(), mmsDeferred?.await(), vaultTrashDeferred?.await())
         }
 
     private suspend fun collectEstimateSourcesConcurrently(
@@ -163,11 +170,14 @@ class DeviceBackupPreEstimator(
         includeVaultMetadata: Boolean,
     ): Pair<MutableEstimateAccumulator, Long?> =
         coroutineScope {
+            val suppressionDeferred = CompletableDeferred<TelephonySuppressionFilter>()
             val smsDeferred =
                 if (canReadSms) {
                     async(dispatcherProvider.io) {
                         MutableEstimateAccumulator().also { acc ->
-                            accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, acc)
+                            accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, acc) {
+                                suppressionDeferred.await()
+                            }
                         }
                     }
                 } else {
@@ -178,11 +188,11 @@ class DeviceBackupPreEstimator(
                     async(dispatcherProvider.io) {
                         MutableEstimateAccumulator().also { acc ->
                             accumulateTelephonyMmsEstimate(
-                                contentResolver = context.contentResolver,
-                                scopeFilter = scopeFilter,
-                                includeMmsAttachments = includeMmsAttachments,
-                                acc = acc,
-                            )
+                                context.contentResolver,
+                                scopeFilter,
+                                includeMmsAttachments,
+                                acc,
+                            ) { suppressionDeferred.await() }
                         }
                     }
                 } else {
@@ -190,14 +200,9 @@ class DeviceBackupPreEstimator(
                 }
             val vaultTrashDeferred =
                 async(dispatcherProvider.io) {
+                    val db = loadDatabaseAndCompleteSuppression(canReadSms, suppressionDeferred)
                     MutableEstimateAccumulator().also { acc ->
-                        accumulateVaultTrashEstimate(
-                            database = databaseProvider.get(),
-                            scopeFilter = scopeFilter,
-                            includeMmsAttachments = includeMmsAttachments,
-                            includeVaultMetadata = includeVaultMetadata,
-                            acc = acc,
-                        )
+                        accumulateVaultTrashEstimate(db, scopeFilter, includeMmsAttachments, includeVaultMetadata, acc)
                     }
                 }
             val storageDeferred =
@@ -205,13 +210,31 @@ class DeviceBackupPreEstimator(
                     currentCoroutineContext().ensureActive()
                     storageSpaceProvider.availableBytes()
                 }
-            val counts =
-                mergeEstimateAccumulators(
-                    smsDeferred?.await(),
-                    mmsDeferred?.await(),
-                    vaultTrashDeferred.await(),
-                )
+            val counts = mergeEstimateAccumulators(smsDeferred?.await(), mmsDeferred?.await(), vaultTrashDeferred.await())
             counts to storageDeferred.await()
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun loadDatabaseAndCompleteSuppression(
+        canReadSms: Boolean,
+        suppressionDeferred: CompletableDeferred<TelephonySuppressionFilter>,
+    ): PrivateSmsDatabase =
+        try {
+            val db = databaseProvider.get()
+            val filter =
+                if (canReadSms) {
+                    TelephonySuppressionFilter.loadFromDatabase(db)
+                } else {
+                    TelephonySuppressionFilter.EMPTY
+                }
+            suppressionDeferred.complete(filter)
+            db
+        } catch (ce: CancellationException) {
+            suppressionDeferred.cancel(ce)
+            throw ce
+        } catch (t: Throwable) {
+            suppressionDeferred.complete(TelephonySuppressionFilter.FAIL_CLOSED)
+            throw t
         }
 
     private fun canIncludeVaultMetadata(): Boolean {

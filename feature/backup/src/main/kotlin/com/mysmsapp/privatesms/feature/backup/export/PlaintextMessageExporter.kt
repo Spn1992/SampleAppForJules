@@ -12,13 +12,14 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
+import com.mysmsapp.privatesms.feature.backup.PlaintextExportQueryFilter
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
+import com.mysmsapp.privatesms.feature.backup.worker.TelephonySuppressionFilter
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
@@ -157,38 +158,41 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
     }
 
     private class StreamingPdfPaginator(
-        title: String,
-        outputStream: OutputStream,
+        private val title: String,
+        private val outputStream: OutputStream,
     ) {
-        private val session = StreamingPdfSession(outputStream)
+        private var session: StreamingPdfSession? = null
         private val maxY = PDF_PAGE_HEIGHT - PDF_MARGIN_BOTTOM
         private var y = PDF_MARGIN_TOP + PDF_LINE_HEIGHT * 2f
         private var count = 0
 
-        init {
-            session.writeDocumentPrologue()
-            session.drawBoldLine(title, PDF_MARGIN_TOP)
-        }
+        private fun ensureSession(): StreamingPdfSession =
+            session ?: StreamingPdfSession(outputStream).also {
+                it.writeDocumentPrologue()
+                it.drawBoldLine(title, PDF_MARGIN_TOP)
+                session = it
+            }
 
         fun writeEntry(
             headerLine: String,
             wrappedLines: List<String>,
             onEntryWritten: (Int) -> Unit,
         ) {
+            val activeSession = ensureSession()
             val fullEntryHeight = PDF_LINE_HEIGHT * (wrappedLines.size + 1)
             if (shouldBreakBeforeEntry(y = y, fullEntryHeight = fullEntryHeight, maxY = maxY)) {
-                session.flushCurrentPage()
+                activeSession.flushCurrentPage()
                 y = PDF_MARGIN_TOP
             }
 
-            session.drawBoldLine(headerLine.take(PDF_MAX_CHARS_PER_LINE), y)
+            activeSession.drawBoldLine(headerLine.take(PDF_MAX_CHARS_PER_LINE), y)
             y += PDF_LINE_HEIGHT
             for (line in wrappedLines) {
                 if (y + PDF_LINE_HEIGHT > maxY) {
-                    session.flushCurrentPage()
+                    activeSession.flushCurrentPage()
                     y = PDF_MARGIN_TOP
                 }
-                session.drawBodyLine(line, y)
+                activeSession.drawBodyLine(line, y)
                 y += PDF_LINE_HEIGHT
             }
             y += PDF_MESSAGE_GAP
@@ -197,8 +201,9 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
         }
 
         fun finish(): Int {
-            session.flushCurrentPage()
-            session.finishDocument()
+            val activeSession = session ?: return 0
+            activeSession.flushCurrentPage()
+            activeSession.finishDocument()
             return count
         }
     }
@@ -380,18 +385,6 @@ class PlaintextMessageExporter(
         includedThreadIds: Set<Long> = emptySet(),
     ): Int {
         val dateRangeFilter = buildOptionalDateRangeFilter(startEpochMs, endEpochMs)
-        if (threadId == null && threadKey == null && includedThreadIds.isEmpty()) {
-            val lightweightCount =
-                dataSource.countPlaintextExportMessages(
-                    includeMms = format == PlaintextExportFormat.XML,
-                    includeVaultAndTrash = includeVaultAndTrash,
-                    dateRangeFilter = dateRangeFilter,
-                    isRealVaultExportAuthorized = isRealVaultExportAuthorized,
-                )
-            if (lightweightCount != null) {
-                return lightweightCount
-            }
-        }
         val filter =
             ConversationExportFilter.from(
                 threadId = threadId,
@@ -400,13 +393,32 @@ class PlaintextMessageExporter(
                 dateRangeFilter = dateRangeFilter,
                 includedThreadIds = includedThreadIds,
             )
+        if (filter?.isInvalid == true) {
+            return 0
+        }
+        if (filter == null || filter.canUseLightweightSqlCount) {
+            val lightweightCount =
+                dataSource.countPlaintextExportMessages(
+                    includeMms = format == PlaintextExportFormat.XML,
+                    includeVaultAndTrash = includeVaultAndTrash,
+                    dateRangeFilter = dateRangeFilter,
+                    isRealVaultExportAuthorized = isRealVaultExportAuthorized,
+                    threadId = filter?.resolvedThreadId ?: threadId,
+                    includedThreadIds = includedThreadIds,
+                )
+            if (lightweightCount != null) {
+                return lightweightCount
+            }
+        }
+        val queryFilter = filter.toQueryFilter(dateRangeFilter)
+        val suppressionFilter = loadFallbackSuppressionFilter(dataSource)
         val canStreamVaultAndTrash: () -> Boolean = {
             includeVaultAndTrash && isRealVaultExportAuthorized()
         }
-        val smsCount = countMatchingSms(dataSource, filter, canStreamVaultAndTrash)
+        val smsCount = countMatchingSms(dataSource, queryFilter, filter, suppressionFilter, canStreamVaultAndTrash)
         val mmsCount =
             if (format == PlaintextExportFormat.XML) {
-                countMatchingMms(dataSource, filter, canStreamVaultAndTrash)
+                countMatchingMms(dataSource, queryFilter, filter, suppressionFilter, canStreamVaultAndTrash)
             } else {
                 0
             }
@@ -437,6 +449,16 @@ class PlaintextMessageExporter(
                 dateRangeFilter = dateRangeFilter,
                 includedThreadIds = includedThreadIds,
             )
+        if (filter?.isInvalid == true) {
+            return PlaintextExportResult(
+                exportedCount = 0,
+                format = format,
+                includedVaultAndTrash = false,
+                abortedNoMatches = true,
+            )
+        }
+        val queryFilter = filter.toQueryFilter(dateRangeFilter)
+        val suppressionFilter = loadFallbackSuppressionFilter(dataSource)
         var vaultExportAuthorized = false
         val canStreamVaultAndTrash: () -> Boolean = {
             val allowed = includeVaultAndTrash && isRealVaultExportAuthorized()
@@ -445,34 +467,23 @@ class PlaintextMessageExporter(
             }
             allowed
         }
-        val messageFlow = buildMessageFlow(dataSource, filter, canStreamVaultAndTrash)
+        val messageFlow = buildMessageFlow(dataSource, queryFilter, filter, suppressionFilter, canStreamVaultAndTrash)
         val xmlMediaAccumulator = XmlMmsMediaAccumulator()
         val count =
-            when (format) {
-                PlaintextExportFormat.TXT -> writeTxt(messageFlow, outputStream, onProgress)
-                PlaintextExportFormat.CSV -> writeCsv(messageFlow, outputStream, onProgress)
-                PlaintextExportFormat.JSON -> writeJson(messageFlow, outputStream, onProgress)
-                PlaintextExportFormat.PDF ->
-                    if (hasAnyMatchingSms(dataSource, filter, canStreamVaultAndTrash)) {
-                        writePdf(messageFlow, outputStream, onProgress)
-                    } else {
-                        0
-                    }
-                PlaintextExportFormat.XML ->
-                    if (hasAnyMatchingXmlRecord(dataSource, filter, canStreamVaultAndTrash)) {
-                        writeXml(dataSource, filter, canStreamVaultAndTrash, outputStream, includeMmsMedia, xmlMediaAccumulator, onProgress)
-                    } else {
-                        0
-                    }
-                PlaintextExportFormat.HTML ->
-                    writeHtml(
-                        messages = messageFlow,
-                        outputStream = outputStream,
-                        exportedAtEpochMs = dataSource.createdAtEpochMs,
-                        dateRangeLabel = dateRangeFilter?.formatSummaryLabel(),
-                        onProgress = onProgress,
-                    )
-            }
+            writeFormattedExport(
+                format = format,
+                dataSource = dataSource,
+                messageFlow = messageFlow,
+                queryFilter = queryFilter,
+                filter = filter,
+                suppressionFilter = suppressionFilter,
+                canStreamVaultAndTrash = canStreamVaultAndTrash,
+                outputStream = outputStream,
+                dateRangeFilter = dateRangeFilter,
+                includeMmsMedia = includeMmsMedia,
+                xmlMediaAccumulator = xmlMediaAccumulator,
+                onProgress = onProgress,
+            )
         return PlaintextExportResult(
             exportedCount = count,
             format = format,
@@ -482,6 +493,48 @@ class PlaintextMessageExporter(
             omittedMediaCount = xmlMediaAccumulator.omittedMediaCount,
         )
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun writeFormattedExport(
+        format: PlaintextExportFormat,
+        dataSource: StreamingBackupDataSource,
+        messageFlow: Flow<SmsMessageRecord>,
+        queryFilter: PlaintextExportQueryFilter,
+        filter: ConversationExportFilter?,
+        suppressionFilter: TelephonySuppressionFilter,
+        canStreamVaultAndTrash: () -> Boolean,
+        outputStream: OutputStream,
+        dateRangeFilter: ExportDateRangeFilter?,
+        includeMmsMedia: Boolean,
+        xmlMediaAccumulator: XmlMmsMediaAccumulator,
+        onProgress: ((PlaintextExportProgress) -> Unit)?,
+    ): Int =
+        when (format) {
+            PlaintextExportFormat.TXT -> writeTxt(messageFlow, outputStream, onProgress)
+            PlaintextExportFormat.CSV -> writeCsv(messageFlow, outputStream, onProgress)
+            PlaintextExportFormat.JSON -> writeJson(messageFlow, outputStream, onProgress)
+            PlaintextExportFormat.PDF -> writePdf(messageFlow, outputStream, onProgress)
+            PlaintextExportFormat.XML ->
+                writeXml(
+                    dataSource = dataSource,
+                    queryFilter = queryFilter,
+                    filter = filter,
+                    suppressionFilter = suppressionFilter,
+                    canIncludeVaultAndTrash = canStreamVaultAndTrash,
+                    outputStream = outputStream,
+                    includeMmsMedia = includeMmsMedia,
+                    mediaAccumulator = xmlMediaAccumulator,
+                    onProgress = onProgress,
+                )
+            PlaintextExportFormat.HTML ->
+                writeHtml(
+                    messages = messageFlow,
+                    outputStream = outputStream,
+                    exportedAtEpochMs = dataSource.createdAtEpochMs,
+                    dateRangeLabel = dateRangeFilter?.formatSummaryLabel(),
+                    onProgress = onProgress,
+                )
+        }
 
     private suspend fun writeTxt(
         messages: Flow<SmsMessageRecord>,
@@ -636,7 +689,9 @@ class PlaintextMessageExporter(
                     }
                 },
             )
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.PDF))
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.PDF))
+        }
         return count
     }
 
@@ -688,7 +743,9 @@ class PlaintextMessageExporter(
     @Suppress("LongParameterList")
     private suspend fun writeXml(
         dataSource: StreamingBackupDataSource,
+        queryFilter: PlaintextExportQueryFilter,
         filter: ConversationExportFilter?,
+        suppressionFilter: TelephonySuppressionFilter,
         canIncludeVaultAndTrash: () -> Boolean,
         outputStream: OutputStream,
         includeMmsMedia: Boolean,
@@ -696,32 +753,32 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
-        val bufferedOut = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
-        val serializer = XmlExportSupport.createXmlSerializer()
-        serializer.setOutput(bufferedOut, Charsets.UTF_8.name())
-        serializer.startDocument(Charsets.UTF_8.name(), true)
-        serializer.text("\n")
-        serializer.startTag(null, "smses")
-        serializer.attribute(null, "backup_date", dataSource.createdAtEpochMs.toString())
-        serializer.attribute(null, "generator", "MySMSApp")
-        serializer.text("\n")
+        val lazySession =
+            LazyXmlDocumentSession(
+                outputStream = outputStream,
+                backupDateEpochMs = dataSource.createdAtEpochMs,
+            )
 
         count =
-            writeXmlSmsRecords(
-                serializer = serializer,
+            XmlSmsRecordWriter.writeAll(
+                lazySession = lazySession,
                 dataSource = dataSource,
+                queryFilter = queryFilter,
                 filter = filter,
+                suppressionFilter = suppressionFilter,
                 canIncludeVaultAndTrash = canIncludeVaultAndTrash,
                 initialCount = count,
+                progressStep = PROGRESS_STEP,
                 onProgress = onProgress,
             )
 
         count =
             writeXmlMmsRecords(
-                serializer = serializer,
-                rawOut = bufferedOut,
+                lazySession = lazySession,
                 dataSource = dataSource,
+                queryFilter = queryFilter,
                 filter = filter,
+                suppressionFilter = suppressionFilter,
                 canIncludeVaultAndTrash = canIncludeVaultAndTrash,
                 includeMmsMedia = includeMmsMedia,
                 mediaAccumulator = mediaAccumulator,
@@ -729,72 +786,20 @@ class PlaintextMessageExporter(
                 onProgress = onProgress,
             )
 
-        serializer.endTag(null, "smses")
-        serializer.text("\n")
-        serializer.endDocument()
-        serializer.flush()
-        bufferedOut.flush()
-        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
-        return count
-    }
-
-    @Suppress("LongParameterList")
-    private suspend fun writeXmlSmsRecords(
-        serializer: XmlSerializer,
-        dataSource: StreamingBackupDataSource,
-        filter: ConversationExportFilter?,
-        canIncludeVaultAndTrash: () -> Boolean,
-        initialCount: Int,
-        onProgress: ((PlaintextExportProgress) -> Unit)?,
-    ): Int {
-        var count = initialCount
-        dataSource.smsMessages().collect { sms ->
-            currentCoroutineContext().ensureActive()
-            if (filter == null || filter.matchesSms(sms, dataSource)) {
-                XmlElementWriter.writeSms(
-                    serializer = serializer,
-                    address = sms.address,
-                    timestampEpochMs = sms.timestampEpochMs,
-                    smsType = sms.smsType ?: if (sms.isIncoming) 1 else 2,
-                    isRead = true,
-                    simSlot = sms.simSlot,
-                    body = sms.body,
-                )
-                count++
-                if (count % PROGRESS_STEP == 0) {
-                    onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
-                }
-            }
-        }
-        if (canIncludeVaultAndTrash()) {
-            dataSource.vaultTrashSmsMessages().collect { hidden ->
-                currentCoroutineContext().ensureActive()
-                if (canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
-                    XmlElementWriter.writeSms(
-                        serializer = serializer,
-                        address = hidden.address,
-                        timestampEpochMs = hidden.timestampMillis,
-                        smsType = hidden.smsType,
-                        isRead = hidden.isRead,
-                        simSlot = hidden.simSlot ?: 1,
-                        body = hidden.body,
-                    )
-                    count++
-                    if (count % PROGRESS_STEP == 0) {
-                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
-                    }
-                }
-            }
+        lazySession.finish()
+        if (count > 0) {
+            onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
         }
         return count
     }
 
     @Suppress("LongParameterList")
     private suspend fun writeXmlMmsRecords(
-        serializer: XmlSerializer,
-        rawOut: OutputStream,
+        lazySession: LazyXmlDocumentSession,
         dataSource: StreamingBackupDataSource,
+        queryFilter: PlaintextExportQueryFilter,
         filter: ConversationExportFilter?,
+        suppressionFilter: TelephonySuppressionFilter,
         canIncludeVaultAndTrash: () -> Boolean,
         includeMmsMedia: Boolean,
         mediaAccumulator: XmlMmsMediaAccumulator,
@@ -802,33 +807,41 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = initialCount
-        dataSource.mmsMessages().collect { mms ->
-            currentCoroutineContext().ensureActive()
-            val written =
-                (filter == null || filter.matchesMms(mms)) &&
-                    XmlElementWriter.writeMms(
-                        serializer = serializer,
-                        rawOut = rawOut,
-                        mms = mms,
-                        includeMmsMedia = includeMmsMedia,
-                        accumulator = mediaAccumulator,
+        if (!suppressionFilter.failClosed) {
+            dataSource.mmsMessagesForPlaintextExport(queryFilter).collect { mms ->
+                currentCoroutineContext().ensureActive()
+                if (suppressionFilter.isMmsSuppressed(
+                        providerPduId = mms.providerMessageId,
+                        threadId = mms.threadId,
+                        addresses = mms.addresses.map { it.address },
                     )
-            if (written) {
-                count++
-                if (count % PROGRESS_STEP == 0) {
-                    onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                ) {
+                    return@collect
+                }
+                val written =
+                    (filter == null || filter.matchesMms(mms)) &&
+                        XmlElementWriter.writeMms(
+                            lazySession = lazySession,
+                            mms = mms,
+                            includeMmsMedia = includeMmsMedia,
+                            accumulator = mediaAccumulator,
+                        )
+                if (written) {
+                    count++
+                    if (count % PROGRESS_STEP == 0) {
+                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                    }
                 }
             }
         }
         if (canIncludeVaultAndTrash()) {
-            dataSource.vaultTrashMmsMessages().collect { hidden ->
+            dataSource.vaultTrashMmsMessagesForPlaintextExport(queryFilter).collect { hidden ->
                 currentCoroutineContext().ensureActive()
                 val allowed = canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))
                 val written =
                     allowed &&
                         XmlElementWriter.writeVaultTrashMms(
-                            serializer = serializer,
-                            rawOut = rawOut,
+                            lazySession = lazySession,
                             hidden = hidden,
                             includeMmsMedia = includeMmsMedia,
                             canIncludeVaultAndTrash = canIncludeVaultAndTrash,
@@ -845,17 +858,165 @@ class PlaintextMessageExporter(
         return count
     }
 
+    private object XmlSmsRecordWriter {
+        @Suppress("LongParameterList")
+        suspend fun writeAll(
+            lazySession: LazyXmlDocumentSession,
+            dataSource: StreamingBackupDataSource,
+            queryFilter: PlaintextExportQueryFilter,
+            filter: ConversationExportFilter?,
+            suppressionFilter: TelephonySuppressionFilter,
+            canIncludeVaultAndTrash: () -> Boolean,
+            initialCount: Int,
+            progressStep: Int,
+            onProgress: ((PlaintextExportProgress) -> Unit)?,
+        ): Int {
+            var count = initialCount
+            if (!suppressionFilter.failClosed) {
+                count =
+                    writePublic(
+                        lazySession = lazySession,
+                        dataSource = dataSource,
+                        queryFilter = queryFilter,
+                        filter = filter,
+                        suppressionFilter = suppressionFilter,
+                        initialCount = count,
+                        progressStep = progressStep,
+                        onProgress = onProgress,
+                    )
+            }
+            if (canIncludeVaultAndTrash()) {
+                count =
+                    writeHidden(
+                        lazySession = lazySession,
+                        dataSource = dataSource,
+                        queryFilter = queryFilter,
+                        filter = filter,
+                        canIncludeVaultAndTrash = canIncludeVaultAndTrash,
+                        initialCount = count,
+                        progressStep = progressStep,
+                        onProgress = onProgress,
+                    )
+            }
+            return count
+        }
+
+        @Suppress("LongParameterList")
+        private suspend fun writePublic(
+            lazySession: LazyXmlDocumentSession,
+            dataSource: StreamingBackupDataSource,
+            queryFilter: PlaintextExportQueryFilter,
+            filter: ConversationExportFilter?,
+            suppressionFilter: TelephonySuppressionFilter,
+            initialCount: Int,
+            progressStep: Int,
+            onProgress: ((PlaintextExportProgress) -> Unit)?,
+        ): Int {
+            var count = initialCount
+            dataSource.smsMessagesForPlaintextExport(queryFilter).collect { sms ->
+                currentCoroutineContext().ensureActive()
+                val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
+                if (suppressionFilter.isSmsSuppressed(sms.providerMessageId, resolvedThreadId, sms.address)) {
+                    return@collect
+                }
+                if (filter == null || filter.matchesSms(sms, dataSource)) {
+                    XmlElementWriter.writeSms(
+                        serializer = lazySession.ensureStarted(),
+                        address = sms.address,
+                        timestampEpochMs = sms.timestampEpochMs,
+                        smsType = sms.smsType ?: if (sms.isIncoming) 1 else 2,
+                        isRead = true,
+                        simSlot = sms.simSlot,
+                        body = sms.body,
+                    )
+                    count++
+                    if (count % progressStep == 0) {
+                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                    }
+                }
+            }
+            return count
+        }
+
+        @Suppress("LongParameterList")
+        private suspend fun writeHidden(
+            lazySession: LazyXmlDocumentSession,
+            dataSource: StreamingBackupDataSource,
+            queryFilter: PlaintextExportQueryFilter,
+            filter: ConversationExportFilter?,
+            canIncludeVaultAndTrash: () -> Boolean,
+            initialCount: Int,
+            progressStep: Int,
+            onProgress: ((PlaintextExportProgress) -> Unit)?,
+        ): Int {
+            var count = initialCount
+            dataSource.vaultTrashSmsMessagesForPlaintextExport(queryFilter).collect { hidden ->
+                currentCoroutineContext().ensureActive()
+                if (canIncludeVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
+                    XmlElementWriter.writeSms(
+                        serializer = lazySession.ensureStarted(),
+                        address = hidden.address,
+                        timestampEpochMs = hidden.timestampMillis,
+                        smsType = hidden.smsType,
+                        isRead = hidden.isRead,
+                        simSlot = hidden.simSlot ?: 1,
+                        body = hidden.body,
+                    )
+                    count++
+                    if (count % progressStep == 0) {
+                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                    }
+                }
+            }
+            return count
+        }
+    }
+
+    private class LazyXmlDocumentSession(
+        private val outputStream: OutputStream,
+        private val backupDateEpochMs: Long,
+    ) {
+        private var bufferedOut: BufferedOutputStream? = null
+        private var serializer: XmlSerializer? = null
+
+        val rawOut: OutputStream
+            get() = requireNotNull(bufferedOut) { "LazyXmlDocumentSession must be started before accessing rawOut" }
+
+        fun ensureStarted(): XmlSerializer {
+            serializer?.let { return it }
+            val out = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
+            val created = XmlExportSupport.createXmlSerializer()
+            created.setOutput(out, Charsets.UTF_8.name())
+            created.startDocument(Charsets.UTF_8.name(), true)
+            created.text("\n")
+            created.startTag(null, "smses")
+            created.attribute(null, "backup_date", backupDateEpochMs.toString())
+            created.attribute(null, "generator", "MySMSApp")
+            created.text("\n")
+            bufferedOut = out
+            serializer = created
+            return created
+        }
+
+        fun finish() {
+            val activeSerializer = serializer ?: return
+            activeSerializer.endTag(null, "smses")
+            activeSerializer.text("\n")
+            activeSerializer.endDocument()
+            activeSerializer.flush()
+            bufferedOut?.flush()
+        }
+    }
+
     private object XmlElementWriter {
         suspend fun writeMms(
-            serializer: XmlSerializer,
-            rawOut: OutputStream,
+            lazySession: LazyXmlDocumentSession,
             mms: MmsMessageBackupSource,
             includeMmsMedia: Boolean,
             accumulator: XmlMmsMediaAccumulator,
         ): Boolean =
             writeMmsPayload(
-                serializer = serializer,
-                rawOut = rawOut,
+                lazySession = lazySession,
                 mms =
                     XmlMmsPayload(
                         timestampEpochMs = mms.timestampEpochMs,
@@ -891,16 +1052,14 @@ class PlaintextMessageExporter(
 
         @Suppress("LongParameterList")
         suspend fun writeVaultTrashMms(
-            serializer: XmlSerializer,
-            rawOut: OutputStream,
+            lazySession: LazyXmlDocumentSession,
             hidden: VaultTrashMmsBackupSource,
             includeMmsMedia: Boolean,
             canIncludeVaultAndTrash: () -> Boolean,
             accumulator: XmlMmsMediaAccumulator,
         ): Boolean =
             writeMmsPayload(
-                serializer = serializer,
-                rawOut = rawOut,
+                lazySession = lazySession,
                 mms =
                     XmlMmsPayload(
                         timestampEpochMs = hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * MILLIS_PER_SECOND),
@@ -964,8 +1123,7 @@ class PlaintextMessageExporter(
 
         @Suppress("LongParameterList")
         private suspend fun writeMmsPayload(
-            serializer: XmlSerializer,
-            rawOut: OutputStream,
+            lazySession: LazyXmlDocumentSession,
             mms: XmlMmsPayload,
             includeMmsMedia: Boolean,
             canOpenBinaryStream: () -> Boolean,
@@ -978,6 +1136,7 @@ class PlaintextMessageExporter(
                 }
             if (validAddrs.isEmpty() && mms.parts.isEmpty()) return false
 
+            val serializer = lazySession.ensureStarted()
             serializer.text("  ")
             serializer.startTag(null, "mms")
             serializer.attribute(null, "date", mms.timestampEpochMs.toString())
@@ -995,7 +1154,7 @@ class PlaintextMessageExporter(
 
             XmlMmsPartStreamWriter.writeParts(
                 serializer = serializer,
-                rawOut = rawOut,
+                rawOut = lazySession.rawOut,
                 parts = mms.parts,
                 includeMmsMedia = includeMmsMedia,
                 canOpenBinaryStream = canOpenBinaryStream,
@@ -1095,6 +1254,22 @@ private class ConversationExportFilter private constructor(
     private val normalizer: SenderAddressNormalizer,
     private val dateRangeFilter: ExportDateRangeFilter?,
 ) {
+    val isInvalid: Boolean
+        get() = targets.invalidThreadKey
+
+    val resolvedThreadId: Long?
+        get() = targets.targetThreadId
+
+    val canUseLightweightSqlCount: Boolean
+        get() = !targets.invalidThreadKey && targets.targetNormalizedSender == null
+
+    fun toQueryFilter(fallbackDateRangeFilter: ExportDateRangeFilter?): PlaintextExportQueryFilter =
+        PlaintextExportQueryFilter(
+            dateRangeFilter = dateRangeFilter ?: fallbackDateRangeFilter,
+            threadId = if (targets.targetNormalizedSender == null) targets.targetThreadId else null,
+            includedThreadIds = targets.includedThreadIds,
+        )
+
     private fun matchesTimestamp(timestampEpochMs: Long): Boolean = dateRangeFilter == null || dateRangeFilter.matches(timestampEpochMs)
 
     private fun matchesIncludedThreadId(threadId: Long?): Boolean =
@@ -1265,20 +1440,39 @@ private fun buildOptionalDateRangeFilter(
         null
     }
 
+private fun ConversationExportFilter?.toQueryFilter(fallbackDateRangeFilter: ExportDateRangeFilter?): PlaintextExportQueryFilter =
+    this?.toQueryFilter(fallbackDateRangeFilter)
+        ?: PlaintextExportQueryFilter(dateRangeFilter = fallbackDateRangeFilter)
+
+private suspend fun loadFallbackSuppressionFilter(dataSource: StreamingBackupDataSource): TelephonySuppressionFilter =
+    if (dataSource.filtersSuppressedAndVaultedInPlaintextExport) {
+        TelephonySuppressionFilter.EMPTY
+    } else {
+        TelephonySuppressionFilter.loadFromDataSource(dataSource)
+    }
+
 private fun buildMessageFlow(
     dataSource: StreamingBackupDataSource,
+    queryFilter: PlaintextExportQueryFilter,
     filter: ConversationExportFilter?,
+    suppressionFilter: TelephonySuppressionFilter,
     canStreamVaultAndTrash: () -> Boolean,
 ): Flow<SmsMessageRecord> =
     flow {
-        dataSource.smsMessages().collect { sms ->
-            currentCoroutineContext().ensureActive()
-            if (filter == null || filter.matchesSms(sms, dataSource)) {
-                emit(sms)
+        if (!suppressionFilter.failClosed) {
+            dataSource.smsMessagesForPlaintextExport(queryFilter).collect { sms ->
+                currentCoroutineContext().ensureActive()
+                val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
+                if (suppressionFilter.isSmsSuppressed(sms.providerMessageId, resolvedThreadId, sms.address)) {
+                    return@collect
+                }
+                if (filter == null || filter.matchesSms(sms, dataSource)) {
+                    emit(sms)
+                }
             }
         }
         if (canStreamVaultAndTrash()) {
-            dataSource.vaultTrashSmsMessages().collect { hidden ->
+            dataSource.vaultTrashSmsMessagesForPlaintextExport(queryFilter).collect { hidden ->
                 currentCoroutineContext().ensureActive()
                 if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
                     emit(
@@ -1299,18 +1493,26 @@ private fun buildMessageFlow(
 
 private suspend fun countMatchingSms(
     dataSource: StreamingBackupDataSource,
+    queryFilter: PlaintextExportQueryFilter,
     filter: ConversationExportFilter?,
+    suppressionFilter: TelephonySuppressionFilter,
     canStreamVaultAndTrash: () -> Boolean,
 ): Int {
     var count = 0
-    dataSource.smsMessages().collect { sms ->
-        currentCoroutineContext().ensureActive()
-        if (filter == null || filter.matchesSms(sms, dataSource)) {
-            count++
+    if (!suppressionFilter.failClosed) {
+        dataSource.smsMessagesForPlaintextExport(queryFilter).collect { sms ->
+            currentCoroutineContext().ensureActive()
+            val resolvedThreadId = sms.providerMessageId?.let { dataSource.smsThreadId(it) }
+            if (suppressionFilter.isSmsSuppressed(sms.providerMessageId, resolvedThreadId, sms.address)) {
+                return@collect
+            }
+            if (filter == null || filter.matchesSms(sms, dataSource)) {
+                count++
+            }
         }
     }
     if (canStreamVaultAndTrash()) {
-        dataSource.vaultTrashSmsMessages().collect { hidden ->
+        dataSource.vaultTrashSmsMessagesForPlaintextExport(queryFilter).collect { hidden ->
             currentCoroutineContext().ensureActive()
             if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))) {
                 count++
@@ -1322,18 +1524,30 @@ private suspend fun countMatchingSms(
 
 private suspend fun countMatchingMms(
     dataSource: StreamingBackupDataSource,
+    queryFilter: PlaintextExportQueryFilter,
     filter: ConversationExportFilter?,
+    suppressionFilter: TelephonySuppressionFilter,
     canStreamVaultAndTrash: () -> Boolean,
 ): Int {
     var count = 0
-    dataSource.mmsMessages().collect { mms ->
-        currentCoroutineContext().ensureActive()
-        if (filter == null || filter.matchesMms(mms)) {
-            count++
+    if (!suppressionFilter.failClosed) {
+        dataSource.mmsMessagesForPlaintextExport(queryFilter).collect { mms ->
+            currentCoroutineContext().ensureActive()
+            if (suppressionFilter.isMmsSuppressed(
+                    providerPduId = mms.providerMessageId,
+                    threadId = mms.threadId,
+                    addresses = mms.addresses.map { it.address },
+                )
+            ) {
+                return@collect
+            }
+            if (filter == null || filter.matchesMms(mms)) {
+                count++
+            }
         }
     }
     if (canStreamVaultAndTrash()) {
-        dataSource.vaultTrashMmsMessages().collect { hidden ->
+        dataSource.vaultTrashMmsMessagesForPlaintextExport(queryFilter).collect { hidden ->
             currentCoroutineContext().ensureActive()
             if (canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))) {
                 count++
@@ -1341,49 +1555,4 @@ private suspend fun countMatchingMms(
         }
     }
     return count
-}
-
-private suspend fun hasAnyMatchingSms(
-    dataSource: StreamingBackupDataSource,
-    filter: ConversationExportFilter?,
-    canStreamVaultAndTrash: () -> Boolean,
-): Boolean {
-    val hasRegular =
-        dataSource
-            .smsMessages()
-            .firstOrNull { sms ->
-                currentCoroutineContext().ensureActive()
-                filter == null || filter.matchesSms(sms, dataSource)
-            } != null
-    if (hasRegular) return true
-    if (!canStreamVaultAndTrash()) return false
-    return dataSource
-        .vaultTrashSmsMessages()
-        .firstOrNull { hidden ->
-            currentCoroutineContext().ensureActive()
-            canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashSms(hidden))
-        } != null
-}
-
-private suspend fun hasAnyMatchingXmlRecord(
-    dataSource: StreamingBackupDataSource,
-    filter: ConversationExportFilter?,
-    canStreamVaultAndTrash: () -> Boolean,
-): Boolean {
-    if (hasAnyMatchingSms(dataSource, filter, canStreamVaultAndTrash)) return true
-    val hasRegularMms =
-        dataSource
-            .mmsMessages()
-            .firstOrNull { mms ->
-                currentCoroutineContext().ensureActive()
-                filter == null || filter.matchesMms(mms)
-            } != null
-    if (hasRegularMms) return true
-    if (!canStreamVaultAndTrash()) return false
-    return dataSource
-        .vaultTrashMmsMessages()
-        .firstOrNull { hidden ->
-            currentCoroutineContext().ensureActive()
-            canStreamVaultAndTrash() && (filter == null || filter.matchesVaultTrashMms(hidden))
-        } != null
 }

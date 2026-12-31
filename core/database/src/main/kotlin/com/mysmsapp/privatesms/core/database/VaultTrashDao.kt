@@ -487,6 +487,246 @@ interface VaultTrashDao : VaultedThreadLookupDao {
 
     @Query(
         """
+        SELECT COUNT(*) FROM message_meta m
+        INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'SMS'
+          AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
+          AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
+          AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
+        """,
+    )
+    suspend fun countHiddenSmsMessagesForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int
+
+    @Query(
+        """
+        SELECT m.message_meta_id FROM message_meta m
+        INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'SMS'
+          AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
+          AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
+          AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
+        """,
+    )
+    suspend fun getHiddenSmsMessageMetaIdsForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<Long>
+
+    suspend fun countHiddenSmsMessagesForThreads(
+        threadIds: Collection<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int {
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        if (distinctIds.size <= DUAL_IN_CLAUSE_CHUNK_SIZE) {
+            return countHiddenSmsMessagesForThreadsChunk(distinctIds, startEpochMs, endEpochMs)
+        }
+        val matchedIds = HashSet<Long>()
+        for (chunk in distinctIds.chunked(DUAL_IN_CLAUSE_CHUNK_SIZE)) {
+            matchedIds.addAll(getHiddenSmsMessageMetaIdsForThreadsChunk(chunk, startEpochMs, endEpochMs))
+        }
+        return matchedIds.size
+    }
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM message_meta m
+        INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'MMS'
+          AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
+          AND (
+              :startEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
+          )
+          AND (
+              :endEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) <= :endEpochMs
+          )
+        """,
+    )
+    suspend fun countHiddenMmsMessagesForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int
+
+    @Query(
+        """
+        SELECT m.message_meta_id FROM message_meta m
+        INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'MMS'
+          AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
+          AND (
+              :startEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
+          )
+          AND (
+              :endEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) <= :endEpochMs
+          )
+        """,
+    )
+    suspend fun getHiddenMmsMessageMetaIdsForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<Long>
+
+    suspend fun countHiddenMmsMessagesForThreads(
+        threadIds: Collection<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): Int {
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.isEmpty()) return 0
+        if (distinctIds.size <= DUAL_IN_CLAUSE_CHUNK_SIZE) {
+            return countHiddenMmsMessagesForThreadsChunk(distinctIds, startEpochMs, endEpochMs)
+        }
+        val matchedIds = HashSet<Long>()
+        for (chunk in distinctIds.chunked(DUAL_IN_CLAUSE_CHUNK_SIZE)) {
+            matchedIds.addAll(getHiddenMmsMessageMetaIdsForThreadsChunk(chunk, startEpochMs, endEpochMs))
+        }
+        return matchedIds.size
+    }
+
+    @Query(
+        """
+        SELECT m.* FROM message_meta m
+        INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'SMS'
+          AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
+          AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
+          AND m.message_meta_id > :afterMessageMetaId
+        ORDER BY m.message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getHiddenSmsMessageMetasFilteredPage(
+        afterMessageMetaId: Long,
+        limit: Int,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM message_meta m
+        INNER JOIN archived_sms_envelope e ON e.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'SMS'
+          AND (m.thread_id IN (:threadIds) OR e.original_thread_id IN (:threadIds))
+          AND (:startEpochMs IS NULL OR m.timestamp_millis >= :startEpochMs)
+          AND (:endEpochMs IS NULL OR m.timestamp_millis <= :endEpochMs)
+        ORDER BY m.message_meta_id ASC
+        """,
+    )
+    suspend fun getHiddenSmsMessageMetasForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity>
+
+    suspend fun getHiddenSmsMessageMetasForThreads(
+        threadIds: Collection<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity> {
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= DUAL_IN_CLAUSE_CHUNK_SIZE) {
+            return getHiddenSmsMessageMetasForThreadsChunk(distinctIds, startEpochMs, endEpochMs)
+        }
+        val byId = LinkedHashMap<Long, MessageMetaEntity>()
+        for (chunk in distinctIds.chunked(DUAL_IN_CLAUSE_CHUNK_SIZE)) {
+            for (meta in getHiddenSmsMessageMetasForThreadsChunk(chunk, startEpochMs, endEpochMs)) {
+                byId[meta.messageMetaId] = meta
+            }
+        }
+        return byId.values.sortedBy { it.messageMetaId }
+    }
+
+    @Query(
+        """
+        SELECT m.* FROM message_meta m
+        INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'MMS'
+          AND (
+              :startEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
+          )
+          AND (
+              :endEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) <= :endEpochMs
+          )
+          AND m.message_meta_id > :afterMessageMetaId
+        ORDER BY m.message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getHiddenMmsMessageMetasFilteredPage(
+        afterMessageMetaId: Long,
+        limit: Int,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT m.* FROM message_meta m
+        INNER JOIN archived_mms_pdu p ON p.message_meta_id = m.message_meta_id
+        WHERE m.storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+          AND m.protocol = 'MMS'
+          AND (m.thread_id IN (:threadIds) OR p.original_thread_id IN (:threadIds))
+          AND (
+              :startEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) >= :startEpochMs
+          )
+          AND (
+              :endEpochMs IS NULL
+              OR (CASE WHEN m.timestamp_millis > 0 THEN m.timestamp_millis ELSE p.date_seconds * 1000 END) <= :endEpochMs
+          )
+        ORDER BY m.message_meta_id ASC
+        """,
+    )
+    suspend fun getHiddenMmsMessageMetasForThreadsChunk(
+        threadIds: List<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity>
+
+    suspend fun getHiddenMmsMessageMetasForThreads(
+        threadIds: Collection<Long>,
+        startEpochMs: Long? = null,
+        endEpochMs: Long? = null,
+    ): List<MessageMetaEntity> {
+        val distinctIds = threadIds.distinct()
+        if (distinctIds.isEmpty()) return emptyList()
+        if (distinctIds.size <= DUAL_IN_CLAUSE_CHUNK_SIZE) {
+            return getHiddenMmsMessageMetasForThreadsChunk(distinctIds, startEpochMs, endEpochMs)
+        }
+        val byId = LinkedHashMap<Long, MessageMetaEntity>()
+        for (chunk in distinctIds.chunked(DUAL_IN_CLAUSE_CHUNK_SIZE)) {
+            for (meta in getHiddenMmsMessageMetasForThreadsChunk(chunk, startEpochMs, endEpochMs)) {
+                byId[meta.messageMetaId] = meta
+            }
+        }
+        return byId.values.sortedBy { it.messageMetaId }
+    }
+
+    @Query(
+        """
         SELECT * FROM message_meta
         WHERE storage_state = 'TRASH_OWNED'
           AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
@@ -2055,6 +2295,7 @@ internal const val OBSERVE_ARCHIVED_MMS_PDUS_FOR_VAULT_THREAD_SQL =
     """
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
+private const val DUAL_IN_CLAUSE_CHUNK_SIZE = 400
 
 private suspend inline fun <T> chunkedIdQuery(
     ids: List<Long>,

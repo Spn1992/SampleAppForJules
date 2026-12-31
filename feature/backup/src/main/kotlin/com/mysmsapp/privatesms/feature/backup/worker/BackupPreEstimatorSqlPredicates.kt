@@ -200,13 +200,20 @@ internal object BackupPreEstimatorCursorSupport {
         scopeFilter: BackupScopeFilter,
         acc: MutableEstimateAccumulator,
         ensureActive: () -> Unit,
+        suppressionFilter: TelephonySuppressionFilter = TelephonySuppressionFilter.EMPTY,
     ) {
+        if (suppressionFilter.failClosed) return
+        val idCol = cursor.getColumnIndex(Telephony.Sms._ID)
         val threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+        val addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
         val dateCol = cursor.getColumnIndex(Telephony.Sms.DATE)
         val dateSentCol = cursor.getColumnIndex(Telephony.Sms.DATE_SENT)
         while (cursor.moveToNext()) {
             ensureActive()
+            val smsId = longOrNull(cursor, idCol)
             val threadId = longOrNull(cursor, threadIdCol)?.takeIf { it > 0L }
+            val address = stringOrNull(cursor, addressCol)?.trim()
+            if (suppressionFilter.isSmsSuppressed(smsId, threadId, address)) continue
             val date = longOrNull(cursor, dateCol) ?: 0L
             val effectiveDate = if (date > 0L) date else (longOrNull(cursor, dateSentCol) ?: 0L)
             if (scopeFilter.matchesMessage(effectiveDate, threadId)) {
@@ -215,27 +222,34 @@ internal object BackupPreEstimatorCursorSupport {
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun accumulateMmsCursor(
         cursor: Cursor,
         scopeFilter: BackupScopeFilter,
         includeMmsAttachments: Boolean,
         acc: MutableEstimateAccumulator,
+        suppressionFilter: TelephonySuppressionFilter = TelephonySuppressionFilter.EMPTY,
         onMatchingMms: suspend (mmsId: Long, pduMessageSize: Long) -> Unit,
     ) {
+        if (suppressionFilter.failClosed) return
         val context = currentCoroutineContext()
         val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
         val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
         val dateCol = cursor.getColumnIndex(Telephony.Mms.DATE)
         val msgSizeCol = cursor.getColumnIndex(Telephony.Mms.MESSAGE_SIZE)
+        val deferMmsCountForAddressCheck = suppressionFilter.hasVaultedAddresses
         while (cursor.moveToNext()) {
             context.ensureActive()
             val mmsId = longOrNull(cursor, idCol) ?: continue
             val threadId = longOrNull(cursor, threadIdCol)?.takeIf { it > 0L }
+            if (suppressionFilter.isMmsHeaderSuppressed(mmsId, threadId)) continue
             val dateSeconds = longOrNull(cursor, dateCol) ?: 0L
             val timestampMs = EpochMillis.fromMmsProvider(dateSeconds).value
             if (!scopeFilter.matchesMessage(timestampMs, threadId)) continue
-            acc.mmsCount++
-            if (includeMmsAttachments) {
+            if (!deferMmsCountForAddressCheck) {
+                acc.mmsCount++
+            }
+            if (includeMmsAttachments || deferMmsCountForAddressCheck) {
                 val pduMessageSize = (longOrNull(cursor, msgSizeCol) ?: 0L).coerceAtLeast(0L)
                 onMatchingMms(mmsId, pduMessageSize)
             }
