@@ -1,14 +1,20 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -16,13 +22,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -33,14 +48,70 @@ import kotlin.math.abs
 
 private val COUNTERPARTY_ENTRY_DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy")
 
+@StringRes
+internal fun passbookIouShareErrorResId(result: ActivityLaunchResult): Int? =
+    when (result) {
+        ActivityLaunchResult.LaunchedPrimary,
+        ActivityLaunchResult.LaunchedFallback,
+        -> null
+        ActivityLaunchResult.Unavailable -> R.string.passbook_iou_share_error_unavailable
+        ActivityLaunchResult.SecurityDenied -> R.string.passbook_iou_share_error_security_denied
+    }
+
+@StringRes
+private fun passbookIouMaskedNoticeResId(
+    hasRemind: Boolean,
+    hasShare: Boolean,
+): Int =
+    when {
+        hasRemind && hasShare -> R.string.passbook_iou_actions_masked_notice
+        hasRemind -> R.string.passbook_iou_remind_masked_notice
+        else -> R.string.passbook_iou_share_masked_notice
+    }
+
+@Composable
+internal fun PassbookIouMaskedActionsNotice(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.VisibilityOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun PassbookIouCounterpartyActionRow(
     counterparty: PassbookIouCounterpartyBalance,
     hideBalances: Boolean,
     onRequestSettleAll: (() -> Unit)?,
     onRemindViaSms: ((String) -> Unit)?,
-    onShareSummary: ((String) -> Unit)?,
+    onShareSummary: ((String) -> ActivityLaunchResult)?,
 ) {
+    val resources = LocalResources.current
+    var shareErrorResId by remember(counterparty.normalizedCounterpartyKey, counterparty.currencyCode, hideBalances) {
+        mutableStateOf<Int?>(null)
+    }
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -62,7 +133,7 @@ internal fun PassbookIouCounterpartyActionRow(
             PrivateSmsOutlinedButton(
                 onClick = {
                     if (!hideBalances) {
-                        onRemindViaSms(PassbookIouTextFormatter.formatCounterpartyReminderSms(counterparty))
+                        onRemindViaSms(PassbookIouTextFormatter.formatCounterpartyReminderSms(resources, counterparty))
                     }
                 },
                 enabled = !hideBalances,
@@ -79,7 +150,8 @@ internal fun PassbookIouCounterpartyActionRow(
             PrivateSmsOutlinedButton(
                 onClick = {
                     if (!hideBalances) {
-                        onShareSummary(PassbookIouTextFormatter.formatCounterpartySummaryText(counterparty))
+                        val summaryText = PassbookIouTextFormatter.formatCounterpartySummaryText(resources, counterparty)
+                        shareErrorResId = passbookIouShareErrorResId(onShareSummary(summaryText))
                     }
                 },
                 enabled = !hideBalances,
@@ -91,6 +163,28 @@ internal fun PassbookIouCounterpartyActionRow(
             ) {
                 Text(stringResource(R.string.passbook_iou_share_summary_cta))
             }
+        }
+        if (hideBalances && (onRemindViaSms != null || onShareSummary != null)) {
+            PassbookIouMaskedActionsNotice(
+                text =
+                    stringResource(
+                        passbookIouMaskedNoticeResId(
+                            hasRemind = onRemindViaSms != null,
+                            hasShare = onShareSummary != null,
+                        ),
+                    ),
+                modifier = Modifier.testTag(PassbookIouTestTags.COUNTERPARTY_MASKED_ACTIONS_NOTICE),
+            )
+        }
+        shareErrorResId?.let { errorResId ->
+            AccessibleInlineStatusText(
+                text = stringResource(errorResId),
+                tone = AccessibleInlineStatusTone.Error,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(PassbookIouTestTags.COUNTERPARTY_SHARE_ERROR),
+            )
         }
     }
 }

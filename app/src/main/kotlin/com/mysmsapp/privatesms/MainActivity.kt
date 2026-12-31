@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -163,6 +162,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.KEY_KEEP_ARCHIVED_CHATS_ARCHIVED
+import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.launchGuarded
 import com.mysmsapp.privatesms.core.common.parseKeepArchivedChatsArchived
@@ -2386,11 +2386,10 @@ class MainActivity : FragmentActivity() {
                                                             sendIntent,
                                                             getString(R.string.passbook_iou_share_chooser_title),
                                                         )
-                                                    try {
-                                                        startActivity(chooser)
-                                                    } catch (_: ActivityNotFoundException) {
-                                                        // No share target available on this device.
-                                                    }
+                                                    SafeActivityLauncher.startActivity(
+                                                        context = this@MainActivity,
+                                                        primaryIntent = chooser,
+                                                    )
                                                 },
                                                 passbookReceiptViewModel = hiltViewModel(),
                                             )

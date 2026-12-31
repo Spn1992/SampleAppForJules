@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +47,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusTone
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveEqualButtonRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -81,6 +84,8 @@ object PassbookIouTestTags {
     const val COUNTERPARTY_SETTLE_ALL_CANCEL_BUTTON = "passbook_iou_counterparty_settle_all_cancel_button"
     const val COUNTERPARTY_REMIND_SMS_BUTTON = "passbook_iou_counterparty_remind_sms_button"
     const val COUNTERPARTY_SHARE_SUMMARY_BUTTON = "passbook_iou_counterparty_share_summary_button"
+    const val COUNTERPARTY_MASKED_ACTIONS_NOTICE = "passbook_iou_counterparty_masked_actions_notice"
+    const val COUNTERPARTY_SHARE_ERROR = "passbook_iou_counterparty_share_error"
     const val EDITOR_DIALOG = "passbook_iou_editor_dialog"
     const val EDITOR_DIRECTION_LENT = "passbook_iou_editor_direction_lent"
     const val EDITOR_DIRECTION_BORROWED = "passbook_iou_editor_direction_borrowed"
@@ -109,6 +114,8 @@ object PassbookIouTestTags {
     const val SETTLEMENT_SETTLED_NOTICE = "passbook_iou_settlement_settled_notice"
     const val DETAIL_MARK_IOU_BUTTON = "passbook_detail_mark_iou_button"
     const val DETAIL_SHARE_SPLIT_BUTTON = "passbook_detail_share_split_button"
+    const val DETAIL_SHARE_MASKED_NOTICE = "passbook_detail_split_share_masked_notice"
+    const val DETAIL_SHARE_ERROR = "passbook_detail_split_share_error"
     const val DETAIL_IOU_SUMMARY = "passbook_detail_iou_summary"
 
     fun owedToYouValue(currencyCode: String): String = "${OWED_TO_YOU_VALUE}_${PassbookIouCalculator.normalizeCurrencyCode(currencyCode)}"
@@ -551,9 +558,9 @@ internal fun PassbookIouCounterpartySheet(
     onOpenSettlement: (PassbookIouEntrySummary) -> Unit,
     onSettleAll: ((normalizedCounterpartyKey: String, currencyCode: String) -> Unit)? = null,
     onRemindViaSms: ((draftBody: String) -> Unit)? = null,
-    onShareSummary: ((summaryText: String) -> Unit)? = null,
+    onShareSummary: ((summaryText: String) -> ActivityLaunchResult)? = null,
 ) {
-    var showSettleAllConfirm by remember(counterparty.normalizedCounterpartyKey, counterparty.currencyCode) {
+    var showSettleAllConfirm by rememberSaveable(counterparty.normalizedCounterpartyKey, counterparty.currencyCode) {
         mutableStateOf(false)
     }
     FlagSecureScreenEffect(enabled = true)
@@ -577,16 +584,17 @@ internal fun PassbookIouCounterpartySheet(
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.semantics { heading() },
             )
-            val hasVisibleAction =
+            val hasActionOrPrivacyNotice =
                 onSettleAll != null ||
-                    (!hideBalances && (onRemindViaSms != null || onShareSummary != null))
-            if (hasVisibleAction) {
+                    onRemindViaSms != null ||
+                    onShareSummary != null
+            if (hasActionOrPrivacyNotice) {
                 PassbookIouCounterpartyActionRow(
                     counterparty = counterparty,
                     hideBalances = hideBalances,
                     onRequestSettleAll = if (onSettleAll != null) ({ showSettleAllConfirm = true }) else null,
-                    onRemindViaSms = if (!hideBalances) onRemindViaSms else null,
-                    onShareSummary = if (!hideBalances) onShareSummary else null,
+                    onRemindViaSms = onRemindViaSms,
+                    onShareSummary = onShareSummary,
                 )
             }
             counterparty.entries.forEach { entrySummary ->
@@ -1393,9 +1401,12 @@ internal fun PassbookTransactionIouSection(
     isEffectivelyMasked: Boolean,
     onMarkOrEditIou: (() -> Unit)?,
     onSplitBill: (() -> Unit)? = null,
-    onShareSplitSummary: (() -> Unit)? = null,
+    onShareSplitSummary: (() -> ActivityLaunchResult)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var shareErrorResId by remember(linkedIouSummaries, isEffectivelyMasked) {
+        mutableStateOf<Int?>(null)
+    }
     val lentSummaries = linkedIouSummaries.filter { it.entry.direction == PassbookIouDirection.LENT }
     val borrowedSummaries = linkedIouSummaries.filter { it.entry.direction == PassbookIouDirection.BORROWED }
     val isMultiPersonSplit =
@@ -1467,21 +1478,38 @@ internal fun PassbookTransactionIouSection(
                     )
                 }
             }
-            if (onShareSplitSummary != null && linkedIouSummaries.isNotEmpty() && !isEffectivelyMasked) {
-                PrivateSmsOutlinedButton(
-                    onClick = {
-                        if (!isEffectivelyMasked) {
-                            onShareSplitSummary()
-                        }
-                    },
-                    enabled = !isEffectivelyMasked,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookIouTestTags.DETAIL_SHARE_SPLIT_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_detail_split_share_cta))
+            if (onShareSplitSummary != null && linkedIouSummaries.isNotEmpty()) {
+                if (isEffectivelyMasked) {
+                    PassbookIouMaskedActionsNotice(
+                        text = stringResource(R.string.passbook_detail_split_share_masked_notice),
+                        modifier = Modifier.testTag(PassbookIouTestTags.DETAIL_SHARE_MASKED_NOTICE),
+                    )
+                } else {
+                    PrivateSmsOutlinedButton(
+                        onClick = {
+                            if (!isEffectivelyMasked) {
+                                shareErrorResId = passbookIouShareErrorResId(onShareSplitSummary())
+                            }
+                        },
+                        enabled = !isEffectivelyMasked,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookIouTestTags.DETAIL_SHARE_SPLIT_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_detail_split_share_cta))
+                    }
+                    shareErrorResId?.let { errorResId ->
+                        AccessibleInlineStatusText(
+                            text = stringResource(errorResId),
+                            tone = AccessibleInlineStatusTone.Error,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag(PassbookIouTestTags.DETAIL_SHARE_ERROR),
+                        )
+                    }
                 }
             }
         }

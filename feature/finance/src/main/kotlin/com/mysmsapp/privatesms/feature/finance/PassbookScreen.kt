@@ -117,6 +117,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
@@ -301,7 +302,7 @@ fun PassbookScreen(
     onDeleteIouSettlement: ((String) -> Unit)? = null,
     onSettleAllCounterpartyIous: ((String, String, String?) -> Unit)? = null,
     onDraftIouReminderSms: ((String) -> Unit)? = null,
-    onShareIouSummary: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> ActivityLaunchResult)? = null,
     onSaveTransactionBillSplit: (
         (
             String,
@@ -3358,7 +3359,7 @@ private fun PassbookTransactionDetailHost(
     onUnlinkRefund: (String, String) -> Unit,
     onMarkOrEditIou: (PassbookIouEntry?, FinancialTransaction?) -> Unit,
     onSplitBill: (FinancialTransaction) -> Unit,
-    onShareIouSummary: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> ActivityLaunchResult)? = null,
     onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)?,
     onSetCategoryOverride: ((String, PassbookExpenseCategory?) -> Unit)?,
     effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit,
@@ -3394,6 +3395,7 @@ private fun PassbookTransactionDetailHost(
     receiptPickerLaunchers: PassbookReceiptPickerLaunchers,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val selectedManualExpense =
         remember(state.manualCashExpenses, selectedTxn.id) {
             state.manualCashExpenses.firstOrNull { it.id == selectedTxn.id }
@@ -3457,12 +3459,15 @@ private fun PassbookTransactionDetailHost(
                     if (!hideBalances || isSheetRevealed) {
                         onShareIouSummary(
                             PassbookIouTextFormatter.formatBillSplitSummaryText(
+                                resources = resources,
                                 merchantName = selectedTxn.merchantDisplayName,
                                 totalAmountPaise = selectedTxn.amountPaise,
                                 currencyCode = selectedTxn.currencyCode,
                                 summaries = linkedIouSummaries,
                             ),
                         )
+                    } else {
+                        ActivityLaunchResult.SecurityDenied
                     }
                 }
             } else {
@@ -3693,7 +3698,7 @@ private fun PassbookIouAndSplitModalsHost(
     onDeleteIouSettlement: (String) -> Unit,
     onSettleAllCounterpartyIous: (String, String, String?) -> Unit,
     onDraftIouReminderSms: ((String) -> Unit)? = null,
-    onShareIouSummary: ((String) -> Unit)? = null,
+    onShareIouSummary: ((String) -> ActivityLaunchResult)? = null,
     onSaveTransactionBillSplit: (
         String,
         Long,
@@ -5741,7 +5746,7 @@ private fun TransactionDetailOverlay(
     linkedIouSummaries: List<PassbookIouEntrySummary> = emptyList(),
     onMarkOrEditIou: (() -> Unit)? = null,
     onSplitBill: (() -> Unit)? = null,
-    onShareSplitSummary: ((isSheetRevealed: Boolean) -> Unit)? = null,
+    onShareSplitSummary: ((isSheetRevealed: Boolean) -> ActivityLaunchResult)? = null,
     onOpenPairedTransaction: (String) -> Unit = {},
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
     onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
@@ -6540,7 +6545,7 @@ private fun TransactionDetailOverlay(
                     onMarkOrEditIou = onMarkOrEditIou,
                     onSplitBill = onSplitBill,
                     onShareSplitSummary =
-                        if (!isEffectivelyMasked && onShareSplitSummary != null) {
+                        if (onShareSplitSummary != null) {
                             { onShareSplitSummary(isSheetRevealed) }
                         } else {
                             null
@@ -7176,7 +7181,7 @@ private fun TransactionDetailMoreDetailsSection(
     linkedIouSummaries: List<PassbookIouEntrySummary> = emptyList(),
     onMarkOrEditIou: (() -> Unit)? = null,
     onSplitBill: (() -> Unit)? = null,
-    onShareSplitSummary: (() -> Unit)? = null,
+    onShareSplitSummary: (() -> ActivityLaunchResult)? = null,
     onOpenPairedTransaction: (String) -> Unit,
     onSetSheetRevealed: (Boolean) -> Unit,
     onRequestOpenSourceSms: () -> Unit,

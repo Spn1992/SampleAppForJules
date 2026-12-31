@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -60,7 +61,10 @@ class WaveN1151PassbookIouActionsTest {
                     onOpenSettlement = {},
                     onSettleAll = { key, currency -> settledPair = key to currency },
                     onRemindViaSms = { draft -> reminderDraft = draft },
-                    onShareSummary = { text -> sharedSummary = text },
+                    onShareSummary = { text ->
+                        sharedSummary = text
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
@@ -151,7 +155,10 @@ class WaveN1151PassbookIouActionsTest {
                     isEffectivelyMasked = false,
                     onMarkOrEditIou = {},
                     onSplitBill = {},
-                    onShareSplitSummary = { detailShareClicked = true },
+                    onShareSplitSummary = {
+                        detailShareClicked = true
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
@@ -208,7 +215,10 @@ class WaveN1151PassbookIouActionsTest {
                     onDismiss = {},
                     onSaveSplit = { _, _, _, _ -> PassbookSplitBatchSaveResult.Invalid },
                     onClearSplit = { PassbookSplitBatchSaveResult.Invalid },
-                    onShareSplitSummary = { text -> sharedSplitText = text },
+                    onShareSplitSummary = { text ->
+                        sharedSplitText = text
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
@@ -254,7 +264,10 @@ class WaveN1151PassbookIouActionsTest {
                     onOpenSettlement = {},
                     onSettleAll = { key, currency -> settledPair = key to currency },
                     onRemindViaSms = { draft -> reminderDraft = draft },
-                    onShareSummary = { text -> sharedSummary = text },
+                    onShareSummary = { text ->
+                        sharedSummary = text
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
@@ -297,7 +310,10 @@ class WaveN1151PassbookIouActionsTest {
                     isEffectivelyMasked = true,
                     onMarkOrEditIou = {},
                     onSplitBill = {},
-                    onShareSplitSummary = { detailShareClicked = true },
+                    onShareSplitSummary = {
+                        detailShareClicked = true
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
@@ -350,7 +366,10 @@ class WaveN1151PassbookIouActionsTest {
                     onDismiss = {},
                     onSaveSplit = { _, _, _, _ -> PassbookSplitBatchSaveResult.Invalid },
                     onClearSplit = { PassbookSplitBatchSaveResult.Invalid },
-                    onShareSplitSummary = { text -> sharedSplitText = text },
+                    onShareSplitSummary = { text ->
+                        sharedSplitText = text
+                        ActivityLaunchResult.LaunchedPrimary
+                    },
                 )
             }
         }
