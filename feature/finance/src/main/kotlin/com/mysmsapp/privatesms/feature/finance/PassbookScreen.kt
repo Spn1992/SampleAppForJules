@@ -3296,6 +3296,27 @@ fun PassbookScreen(
     }
 }
 
+private fun hasRecurringCommitmentOverride(
+    item: PassbookRecurringBillItem,
+    activeOverride: PassbookRecurringCommitmentOverride?,
+): Boolean {
+    val itemHasOverride =
+        item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+            item.remainingInstallments != null ||
+            !item.reminderEnabled ||
+            item.reminderLeadDays != null
+    val persistedHasOverride =
+        activeOverride?.let {
+            it.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
+                it.remainingInstallments != null ||
+                it.cadenceOverride != null ||
+                it.commitmentKindOverride != null ||
+                !it.reminderEnabled ||
+                it.reminderLeadDays != null
+        } == true
+    return itemHasOverride || persistedHasOverride
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun PassbookRecurringAndMonthStartModalsHost(
@@ -3313,19 +3334,14 @@ private fun PassbookRecurringAndMonthStartModalsHost(
     if (isFinanceLocked) return
     if (managingRecurringCommitment != null) {
         val activeOverride = effectiveState.recurringCommitmentOverrides[managingRecurringCommitment.merchantKey]
-        val hasRecurringOverride =
-            managingRecurringCommitment.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
-                managingRecurringCommitment.remainingInstallments != null ||
-                activeOverride?.let {
-                    it.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
-                        it.remainingInstallments != null ||
-                        it.cadenceOverride != null ||
-                        it.commitmentKindOverride != null
-                } == true
+        val hasRecurringOverride = hasRecurringCommitmentOverride(managingRecurringCommitment, activeOverride)
+        val context = androidx.compose.ui.platform.LocalContext.current
         PassbookRecurringCommitmentSheet(
             item = managingRecurringCommitment,
             hideBalances = hideBalances,
             initialCadenceOverride = activeOverride?.cadenceOverride,
+            initialReminderEnabled = activeOverride?.reminderEnabled ?: managingRecurringCommitment.reminderEnabled,
+            initialReminderLeadDays = activeOverride?.reminderLeadDays ?: managingRecurringCommitment.reminderLeadDays,
             hasOverride = hasRecurringOverride,
             onDismiss = onDismissRecurringCommitment,
             onSave = { lifecycleState, remainingInstallments ->
@@ -3343,6 +3359,15 @@ private fun PassbookRecurringAndMonthStartModalsHost(
                     remainingInstallments,
                     cadenceOverride,
                 )
+            },
+            onSaveReminderSettings = { reminderEnabled, reminderLeadDays ->
+                PassbookRecurringCommitmentStoreRegistry
+                    .getOrCreate(context)
+                    .setReminderSettings(
+                        merchantKey = managingRecurringCommitment.merchantKey,
+                        reminderEnabled = reminderEnabled,
+                        reminderLeadDays = reminderLeadDays,
+                    )
             },
             onReset = { onClearRecurringOverride(managingRecurringCommitment.merchantKey) },
         )

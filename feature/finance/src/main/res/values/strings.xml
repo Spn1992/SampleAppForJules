@@ -1730,4 +1730,15 @@
     <string name="passbook_amount_calc_evaluate_cd">Calculate amount</string>
     <string name="passbook_amount_calc_preview">= %1$s</string>
     <string name="passbook_amount_calc_preview_cd">Calculated total %1$s</string>
+
+    <!-- Recurring Renewal Reminder Alerts -->
+    <string name="passbook_recurring_reminder_section_label">Renewal reminder</string>
+    <string name="passbook_recurring_reminder_toggle_on">Reminder on</string>
+    <string name="passbook_recurring_reminder_toggle_off">Reminder off</string>
+    <string name="passbook_recurring_reminder_lead_label">Notify before due date</string>
+    <string name="passbook_recurring_reminder_lead_same_day">Same day</string>
+    <string name="passbook_recurring_reminder_lead_1_day">1 day</string>
+    <string name="passbook_recurring_reminder_lead_3_days">3 days</string>
+    <string name="passbook_recurring_reminder_lead_7_days">7 days</string>
+    <string name="passbook_recurring_reminder_hint">Offline local reminder posted on your Bill Reminders channel before the next renewal date.</string>
 </resources>

@@ -62,6 +62,8 @@ data class ManualRecurringTemplate(
     val lastProcessedDueDate: LocalDate? = null,
     val createdAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = 0L,
+    val reminderEnabled: Boolean = true,
+    val reminderLeadDays: Int? = null,
 ) {
     val merchantKey: String
         get() = merchantName.trim().lowercase(Locale.ROOT)

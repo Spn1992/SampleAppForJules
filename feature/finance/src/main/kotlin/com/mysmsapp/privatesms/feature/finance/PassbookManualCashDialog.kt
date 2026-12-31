@@ -299,6 +299,8 @@ internal fun PassbookManualCashEditorSheet(
     var showRepeatEndDatePicker by remember { mutableStateOf(false) }
     var remainingCountText by remember(stateKey) { mutableStateOf("") }
     var showRemainingCountError by remember(stateKey) { mutableStateOf(false) }
+    var repeatReminderEnabled by remember(stateKey) { mutableStateOf(true) }
+    var repeatReminderLeadDays by remember(stateKey) { mutableStateOf<Int?>(null) }
 
     val isTransfer = selectedDirection == TransactionDirection.NEUTRAL
     val repeatStartDate = PassbookManualRecurringScheduleEngine.localDateOf(selectedEpochMillis)
@@ -390,6 +392,8 @@ internal fun PassbookManualCashEditorSheet(
                             endDate = repeatEndDate,
                             remainingCount = parsedRemaining,
                             postingMode = selectedPostingMode,
+                            reminderEnabled = repeatReminderEnabled,
+                            reminderLeadDays = repeatReminderLeadDays,
                         )
                     onSaveRecurringTemplate(template)
                     onDismiss()
@@ -561,6 +565,10 @@ internal fun PassbookManualCashEditorSheet(
                     },
                     showRemainingError = showRemainingCountError,
                     showEndDateError = showRepeatEndDateError,
+                    reminderEnabled = repeatReminderEnabled,
+                    onToggleReminderEnabled = { repeatReminderEnabled = it },
+                    selectedReminderLeadDays = repeatReminderLeadDays,
+                    onSelectReminderLeadDays = { repeatReminderLeadDays = it },
                 )
             }
         }

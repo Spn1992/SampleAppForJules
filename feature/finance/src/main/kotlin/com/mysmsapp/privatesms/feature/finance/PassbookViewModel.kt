@@ -6505,6 +6505,20 @@ class PassbookViewModel(
         syncRecurringCommitmentOverrides()
     }
 
+    fun setRecurringCommitmentReminderSettings(
+        merchantKey: String,
+        reminderEnabled: Boolean,
+        reminderLeadDays: Int?,
+    ) {
+        if (isFinanceMutationBlocked()) return
+        recurringCommitmentStore.setReminderSettings(
+            merchantKey = merchantKey,
+            reminderEnabled = reminderEnabled,
+            reminderLeadDays = reminderLeadDays,
+        )
+        syncRecurringCommitmentOverrides()
+    }
+
     fun clearRecurringCommitmentOverride(merchantKey: String) {
         if (isFinanceMutationBlocked()) return
         recurringCommitmentStore.clearOverride(merchantKey)

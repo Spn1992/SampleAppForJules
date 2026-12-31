@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,12 +57,16 @@ object PassbookRecurringSheetTestTags {
     const val RESET_CONFIRM_BUTTON = "passbook_recurring_reset_confirm_button"
     const val RESET_CANCEL_BUTTON = "passbook_recurring_reset_cancel_button"
     const val CADENCE_AUTO_CHIP = "passbook_recurring_cadence_chip_AUTO"
+    const val REMINDER_TOGGLE_CHIP = "passbook_recurring_reminder_toggle"
 
     fun lifecycleChip(state: PassbookCommitmentLifecycleState): String = "passbook_recurring_lifecycle_chip_${state.name}"
 
     fun cadenceChip(cadence: PassbookRecurringCadence): String = "passbook_recurring_cadence_chip_${cadence.name}"
+
+    fun reminderLeadDaysChip(days: Int): String = "passbook_recurring_reminder_lead_$days"
 }
 
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookRecurringCommitmentSheet(
     item: PassbookRecurringBillItem,
@@ -70,12 +75,17 @@ internal fun PassbookRecurringCommitmentSheet(
     onSave: (PassbookCommitmentLifecycleState, Int?) -> Unit,
     onReset: () -> Unit,
     initialCadenceOverride: PassbookRecurringCadence? = null,
+    initialReminderEnabled: Boolean = item.reminderEnabled,
+    initialReminderLeadDays: Int? = item.reminderLeadDays,
     hasOverride: Boolean =
         item.lifecycleState != PassbookCommitmentLifecycleState.ACTIVE ||
             item.remainingInstallments != null ||
-            initialCadenceOverride != null,
+            initialCadenceOverride != null ||
+            !initialReminderEnabled ||
+            initialReminderLeadDays != null,
     onSaveCadenceOverride: ((PassbookRecurringCadence?) -> Unit)? = null,
     onSaveAll: ((PassbookCommitmentLifecycleState, Int?, PassbookRecurringCadence?) -> Unit)? = null,
+    onSaveReminderSettings: ((Boolean, Int?) -> Unit)? = null,
 ) {
     val initialLifecycle = item.lifecycleState
     val initialInstallmentsText = item.remainingInstallments?.toString().orEmpty()
@@ -88,6 +98,12 @@ internal fun PassbookRecurringCommitmentSheet(
     var selectedCadenceOverride by remember(item.merchantKey, initialCadenceOverride) {
         mutableStateOf(initialCadenceOverride)
     }
+    var reminderEnabled by remember(item.merchantKey, initialReminderEnabled) {
+        mutableStateOf(initialReminderEnabled)
+    }
+    var selectedReminderLeadDays by remember(item.merchantKey, initialReminderLeadDays) {
+        mutableStateOf(initialReminderLeadDays)
+    }
     var installmentsText by remember(item.merchantKey, item.remainingInstallments) {
         mutableStateOf(initialInstallmentsText)
     }
@@ -98,6 +114,8 @@ internal fun PassbookRecurringCommitmentSheet(
     val hasUnsavedChanges =
         selectedLifecycle != initialLifecycle ||
             selectedCadenceOverride != initialCadenceOverride ||
+            reminderEnabled != initialReminderEnabled ||
+            selectedReminderLeadDays != initialReminderLeadDays ||
             (showInstallmentsField && installmentsText.trim() != initialInstallmentsText)
 
     val requestDismiss: () -> Unit = {
@@ -116,6 +134,13 @@ internal fun PassbookRecurringCommitmentSheet(
     val effectiveCadence = selectedCadenceOverride ?: item.cadence
     val cadenceLabel = stringResource(effectiveCadence.labelResId)
 
+    val scrollState = rememberScrollState()
+    LaunchedEffect(inputError) {
+        if (inputError) {
+            scrollState.scrollTo(0)
+        }
+    }
+
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
         testTag = PassbookRecurringSheetTestTags.SHEET,
@@ -125,7 +150,7 @@ internal fun PassbookRecurringCommitmentSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .imePadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -145,11 +170,6 @@ internal fun PassbookRecurringCommitmentSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            RecurringLifecycleStatusSection(
-                selectedLifecycle = selectedLifecycle,
-                onSelectLifecycle = { selectedLifecycle = it },
-            )
-
             if (showInstallmentsField) {
                 RecurringEmiInstallmentsField(
                     installmentsText = installmentsText,
@@ -164,6 +184,20 @@ internal fun PassbookRecurringCommitmentSheet(
             RecurringCadenceSection(
                 selectedCadenceOverride = selectedCadenceOverride,
                 onSelectCadenceOverride = { selectedCadenceOverride = it },
+            )
+
+            RecurringLifecycleStatusSection(
+                selectedLifecycle = selectedLifecycle,
+                onSelectLifecycle = { selectedLifecycle = it },
+            )
+
+            PassbookRenewalReminderControls(
+                reminderEnabled = reminderEnabled,
+                onToggleReminderEnabled = { reminderEnabled = it },
+                selectedLeadDays = selectedReminderLeadDays,
+                onSelectLeadDays = { selectedReminderLeadDays = it },
+                toggleTestTag = PassbookRecurringSheetTestTags.REMINDER_TOGGLE_CHIP,
+                leadDaysChipTestTag = PassbookRecurringSheetTestTags::reminderLeadDaysChip,
             )
 
             RecurringSheetActionArea(
@@ -188,6 +222,12 @@ internal fun PassbookRecurringCommitmentSheet(
                             onSaveCadenceOverride = onSaveCadenceOverride,
                             onSaveAll = onSaveAll,
                         )
+                        if (
+                            reminderEnabled != initialReminderEnabled ||
+                            selectedReminderLeadDays != initialReminderLeadDays
+                        ) {
+                            onSaveReminderSettings?.invoke(reminderEnabled, selectedReminderLeadDays)
+                        }
                         onDismiss()
                     }
                 },

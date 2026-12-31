@@ -84,8 +84,11 @@ object PassbookManualRecurringTestTags {
     const val DELETE_CONFIRM_BUTTON = "passbook_manual_recurring_delete_confirm_btn"
     const val DELETE_CANCEL_BUTTON = "passbook_manual_recurring_delete_cancel_btn"
     const val REPEAT_TOGGLE_CHIP = "passbook_manual_cash_repeat_toggle"
+    const val REMINDER_TOGGLE_CHIP = "passbook_manual_recurring_reminder_toggle"
     const val DUE_PROMPT_CARD = "passbook_manual_recurring_due_card"
     const val INCOME_SECTION = "passbook_manual_recurring_income_section"
+
+    fun reminderLeadDaysChip(days: Int): String = "passbook_manual_recurring_reminder_lead_$days"
 
     fun cadenceChip(cadence: PassbookRecurringCadence): String = "passbook_manual_recurring_cadence_${cadence.name}"
 
@@ -337,6 +340,7 @@ private fun DueRecurringOccurrenceRow(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun ManualRecurringScheduleFields(
     selectedCadence: PassbookRecurringCadence,
@@ -350,6 +354,10 @@ internal fun ManualRecurringScheduleFields(
     onRemainingCountChange: (String) -> Unit,
     showRemainingError: Boolean,
     showEndDateError: Boolean = false,
+    reminderEnabled: Boolean = true,
+    onToggleReminderEnabled: ((Boolean) -> Unit)? = null,
+    selectedReminderLeadDays: Int? = null,
+    onSelectReminderLeadDays: ((Int) -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -363,6 +371,16 @@ internal fun ManualRecurringScheduleFields(
             selectedPostingMode = selectedPostingMode,
             onSelectPostingMode = onSelectPostingMode,
         )
+        if (onToggleReminderEnabled != null && onSelectReminderLeadDays != null) {
+            PassbookRenewalReminderControls(
+                reminderEnabled = reminderEnabled,
+                onToggleReminderEnabled = onToggleReminderEnabled,
+                selectedLeadDays = selectedReminderLeadDays,
+                onSelectLeadDays = onSelectReminderLeadDays,
+                toggleTestTag = PassbookManualRecurringTestTags.REMINDER_TOGGLE_CHIP,
+                leadDaysChipTestTag = PassbookManualRecurringTestTags::reminderLeadDaysChip,
+            )
+        }
         val endDateEpoch = endDate?.let(PassbookManualRecurringScheduleEngine::dueDateNoonEpochMillis)
         val unsetPlaceholder = stringResource(R.string.passbook_manual_recurring_end_date_none)
         PassbookDateSelectorField(
@@ -567,6 +585,10 @@ internal fun PassbookManualRecurringTemplateSheet(
     val initialPostingMode =
         existingTemplate?.postingMode ?: PassbookManualRecurringPostingMode.CONFIRM_ON_DUE
     var selectedPostingMode by remember(stateKey) { mutableStateOf(initialPostingMode) }
+    val initialReminderEnabled = existingTemplate?.reminderEnabled ?: true
+    var reminderEnabled by remember(stateKey) { mutableStateOf(initialReminderEnabled) }
+    val initialReminderLeadDays = existingTemplate?.reminderLeadDays
+    var selectedReminderLeadDays by remember(stateKey) { mutableStateOf(initialReminderLeadDays) }
     val initialLifecycle = existingTemplate?.lifecycleState ?: PassbookCommitmentLifecycleState.ACTIVE
     var selectedLifecycle by remember(stateKey) { mutableStateOf(initialLifecycle) }
     val initialNote = existingTemplate?.note.orEmpty()
@@ -595,6 +617,8 @@ internal fun PassbookManualRecurringTemplateSheet(
             endDate != existingTemplate?.endDate ||
             remainingCountText.trim() != initialRemainingText.trim() ||
             selectedPostingMode != initialPostingMode ||
+            reminderEnabled != initialReminderEnabled ||
+            selectedReminderLeadDays != initialReminderLeadDays ||
             selectedLifecycle != initialLifecycle ||
             noteText.trim() != initialNote.trim() ||
             parseTransactionTags(tagsText) != initialTags
@@ -642,6 +666,8 @@ internal fun PassbookManualRecurringTemplateSheet(
                             remainingCount = parsedRemaining,
                             postingMode = selectedPostingMode,
                             lifecycleState = selectedLifecycle,
+                            reminderEnabled = reminderEnabled,
+                            reminderLeadDays = selectedReminderLeadDays,
                         )
                     } else {
                         buildActiveManualRecurringTemplate(
@@ -656,6 +682,8 @@ internal fun PassbookManualRecurringTemplateSheet(
                             endDate = endDate,
                             remainingCount = parsedRemaining,
                             postingMode = selectedPostingMode,
+                            reminderEnabled = reminderEnabled,
+                            reminderLeadDays = selectedReminderLeadDays,
                         )
                     }
                 onSave(template)
@@ -739,6 +767,10 @@ internal fun PassbookManualRecurringTemplateSheet(
             },
             showRemainingError = showRemainingError,
             showEndDateError = showEndDateError,
+            reminderEnabled = reminderEnabled,
+            onToggleReminderEnabled = { reminderEnabled = it },
+            selectedReminderLeadDays = selectedReminderLeadDays,
+            onSelectReminderLeadDays = { selectedReminderLeadDays = it },
         )
 
         if (isEditing) {
