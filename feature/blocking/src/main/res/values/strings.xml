@@ -451,11 +451,27 @@
     <string name="blocking_starter_packs_menu_item">Starter spam packs</string>
     <string name="blocking_starter_packs_sheet_subtitle">Apply curated offline rule packs without replacing your existing rules.</string>
     <string name="blocking_starter_pack_apply_cta">Apply pack</string>
+    <string name="blocking_starter_pack_add_remaining_cta">Add remaining rules</string>
+    <string name="blocking_starter_pack_applied_cta">Applied</string>
     <string name="blocking_starter_pack_applying">Applying…</string>
-    <string name="blocking_starter_pack_apply_cd_format">Apply %1$s starter spam pack</string>
+    <string name="blocking_starter_pack_status_not_applied">Not applied</string>
+    <string name="blocking_starter_pack_status_partial_format">%1$d of %2$d active</string>
+    <string name="blocking_starter_pack_status_applied">Applied</string>
+    <string name="blocking_starter_pack_show_rules_cta">Show rules</string>
+    <string name="blocking_starter_pack_hide_rules_cta">Hide rules</string>
+    <string name="blocking_starter_pack_rule_active">Active</string>
+    <string name="blocking_starter_pack_rule_inactive">Not active</string>
+    <string name="blocking_starter_pack_rule_note_trai_140">India TRAI 140 telemarketer prefix</string>
+    <string name="blocking_starter_pack_rule_note_safe_sender_regex">Matches message text; saved contacts and verified bank/service headers are exempt</string>
+    <string name="blocking_starter_packs_done">Done</string>
+    <string name="blocking_starter_packs_view_rules">View rules</string>
     <plurals name="blocking_starter_pack_rule_count">
         <item quantity="one">%1$d rule</item>
         <item quantity="other">%1$d rules</item>
+    </plurals>
+    <plurals name="blocking_count_reenabled_rules">
+        <item quantity="one">%1$d rule re-enabled</item>
+        <item quantity="other">%1$d rules re-enabled</item>
     </plurals>
     <string name="blocking_starter_pack_loan_offers_title">Loan offers</string>
     <string name="blocking_starter_pack_loan_offers_desc">Blocks instant loan, pre-approved credit, and loan header spam.</string>
@@ -467,8 +483,10 @@
     <string name="blocking_starter_pack_political_desc">Blocks unsolicited campaign, rally, donation, and voting texts.</string>
     <string name="blocking_status_starter_pack_applied_format">Applied %1$s: added %2$s.</string>
     <string name="blocking_status_starter_pack_applied_with_duplicates_format">Applied %1$s: added %2$s, skipped %3$s.</string>
+    <string name="blocking_status_starter_pack_applied_detailed_format">Applied %1$s: %2$s.</string>
     <string name="blocking_status_starter_pack_all_duplicates_format">%1$s already active: skipped %2$s.</string>
     <string name="blocking_status_starter_pack_undone_format">Undid %1$s: removed %2$s.</string>
+    <string name="blocking_status_starter_pack_undone_session_format">Undid starter packs: reverted %1$s.</string>
     <string name="blocking_error_starter_pack_apply">Could not apply starter spam pack. Please try again.</string>
     <string name="blocking_error_starter_pack_undo">Could not undo starter spam pack. Please try again.</string>
 </resources>

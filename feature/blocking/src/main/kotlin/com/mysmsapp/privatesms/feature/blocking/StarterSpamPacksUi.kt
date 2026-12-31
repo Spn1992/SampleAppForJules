@@ -16,23 +16,31 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -40,6 +48,7 @@ internal fun StarterSpamPacksSection(
     applyingPackId: StarterSpamPackId?,
     onApplyStarterPack: (StarterSpamPackId) -> Unit,
     modifier: Modifier = Modifier,
+    starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -75,6 +84,7 @@ internal fun StarterSpamPacksSection(
         StarterSpamPacks.allPacks.forEach { pack ->
             StarterSpamPackCard(
                 pack = pack,
+                status = starterPackStatuses[pack.id],
                 isApplyingThisPack = applyingPackId == pack.id,
                 isAnyPackApplying = applyingPackId != null,
                 onApplyClick = { onApplyStarterPack(pack.id) },
@@ -83,30 +93,45 @@ internal fun StarterSpamPacksSection(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun StarterSpamPacksSheetHost(
     activeOverlay: BlockingOverlayState,
     applyingPackId: StarterSpamPackId?,
     onApplyStarterPack: (StarterSpamPackId) -> Unit,
     onDismiss: () -> Unit,
+    starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
+    sheetFeedbackMessage: String? = null,
+    sheetFeedbackRes: BlockingTextResource? = null,
+    showViewRulesAction: Boolean = false,
 ) {
     if (activeOverlay is BlockingOverlayState.StarterSpamPacks) {
         StarterSpamPacksSheet(
             applyingPackId = applyingPackId,
             onApplyStarterPack = onApplyStarterPack,
             onDismiss = onDismiss,
+            starterPackStatuses = starterPackStatuses,
+            sheetFeedbackMessage = sheetFeedbackMessage,
+            sheetFeedbackRes = sheetFeedbackRes,
+            showViewRulesAction = showViewRulesAction,
         )
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun StarterSpamPacksSheet(
     applyingPackId: StarterSpamPackId?,
     onApplyStarterPack: (StarterSpamPackId) -> Unit,
     onDismiss: () -> Unit,
+    starterPackStatuses: Map<StarterSpamPackId, StarterSpamPackStatus> = emptyMap(),
+    sheetFeedbackMessage: String? = null,
+    sheetFeedbackRes: BlockingTextResource? = null,
+    showViewRulesAction: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val isApplying = applyingPackId != null
+    val resolvedFeedback = sheetFeedbackRes?.resolve() ?: sheetFeedbackMessage
     MySmsModalBottomSheet(
         onDismissRequest = { if (!isApplying) onDismiss() },
         allowScrimDismiss = !isApplying,
@@ -134,9 +159,28 @@ internal fun StarterSpamPacksSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
+            if (!resolvedFeedback.isNullOrBlank()) {
+                Surface(
+                    color = colors.secondaryContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("blocking_starter_packs_sheet_feedback"),
+                ) {
+                    Text(
+                        text = resolvedFeedback,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
             StarterSpamPacks.allPacks.forEach { pack ->
                 StarterSpamPackCard(
                     pack = pack,
+                    status = starterPackStatuses[pack.id],
                     isApplyingThisPack = applyingPackId == pack.id,
                     isAnyPackApplying = isApplying,
                     onApplyClick = { onApplyStarterPack(pack.id) },
@@ -144,8 +188,21 @@ internal fun StarterSpamPacksSheet(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (showViewRulesAction) {
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isApplying,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocking_starter_packs_sheet_view_rules"),
+                    ) {
+                        Text(stringResource(R.string.blocking_starter_packs_view_rules))
+                    }
+                }
                 TextButton(
                     onClick = onDismiss,
                     enabled = !isApplying,
@@ -154,7 +211,7 @@ internal fun StarterSpamPacksSheet(
                             .heightIn(min = 48.dp)
                             .testTag("blocking_starter_packs_sheet_dismiss"),
                 ) {
-                    Text(stringResource(R.string.blocking_dismiss))
+                    Text(stringResource(R.string.blocking_starter_packs_done))
                 }
             }
         }
@@ -164,6 +221,7 @@ internal fun StarterSpamPacksSheet(
 @Composable
 private fun StarterSpamPackCard(
     pack: StarterSpamPack,
+    status: StarterSpamPackStatus?,
     isApplyingThisPack: Boolean,
     isAnyPackApplying: Boolean,
     onApplyClick: () -> Unit,
@@ -171,13 +229,32 @@ private fun StarterSpamPackCard(
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
     val packTitle = stringResource(pack.titleRes)
-    val applyCd = stringResource(R.string.blocking_starter_pack_apply_cd_format, packTitle)
+    val effectiveStatus =
+        status ?: StarterSpamPackStatus(
+            packId = pack.id,
+            activeRuleCount = 0,
+            totalRuleCount = pack.ruleCount,
+        )
     val ruleCountText =
         pluralStringResource(
             R.plurals.blocking_starter_pack_rule_count,
             pack.ruleCount,
             pack.ruleCount,
         )
+    val buttonLabel =
+        when {
+            isApplyingThisPack -> stringResource(R.string.blocking_starter_pack_applying)
+            effectiveStatus.isFullyApplied -> stringResource(R.string.blocking_starter_pack_applied_cta)
+            effectiveStatus.isPartiallyApplied -> stringResource(R.string.blocking_starter_pack_add_remaining_cta)
+            else -> stringResource(R.string.blocking_starter_pack_apply_cta)
+        }
+    var isRulesExpanded by rememberSaveable(pack.id) { mutableStateOf(false) }
+    val toggleRulesLabel =
+        if (isRulesExpanded) {
+            stringResource(R.string.blocking_starter_pack_hide_rules_cta)
+        } else {
+            stringResource(R.string.blocking_starter_pack_show_rules_cta)
+        }
 
     Surface(
         color = colors.surfaceContainerLow,
@@ -192,11 +269,26 @@ private fun StarterSpamPackCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = packTitle,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = packTitle,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterVertically)
+                            .padding(end = 8.dp),
+                )
+                StarterSpamPackStatusBadge(
+                    packId = pack.id,
+                    status = effectiveStatus,
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                )
+            }
             Text(
                 text = stringResource(pack.descriptionRes),
                 style = MaterialTheme.typography.bodySmall,
@@ -207,32 +299,158 @@ private fun StarterSpamPackCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = ruleCountText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier =
-                        Modifier
-                            .align(Alignment.CenterVertically)
-                            .padding(end = 8.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                ) {
+                    Text(
+                        text = ruleCountText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+                    TextButton(
+                        onClick = { isRulesExpanded = !isRulesExpanded },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .accessibleLabelWithContext(
+                                    visibleLabel = toggleRulesLabel,
+                                    supplementalContext = packTitle,
+                                ).testTag("blocking_starter_pack_preview_toggle_${pack.id.tagKey}"),
+                    ) {
+                        Text(text = toggleRulesLabel)
+                    }
+                }
                 Button(
                     onClick = onApplyClick,
-                    enabled = !isAnyPackApplying,
+                    enabled = !isAnyPackApplying && !effectiveStatus.isFullyApplied,
                     shape = CircleShape,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .semantics { contentDescription = applyCd }
-                            .testTag("blocking_starter_pack_apply_${pack.id.tagKey}"),
+                            .accessibleLabelWithContext(
+                                visibleLabel = buttonLabel,
+                                supplementalContext = packTitle,
+                            ).testTag("blocking_starter_pack_apply_${pack.id.tagKey}"),
+                ) {
+                    Text(text = buttonLabel)
+                }
+            }
+            if (isRulesExpanded) {
+                HorizontalDivider(color = controlBorder)
+                StarterSpamPackRulePreviewList(
+                    pack = pack,
+                    status = effectiveStatus,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarterSpamPackStatusBadge(
+    packId: StarterSpamPackId,
+    status: StarterSpamPackStatus,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val (containerColor, contentColor, label) =
+        when (status.state) {
+            StarterSpamPackApplyState.APPLIED ->
+                Triple(
+                    colors.primaryContainer,
+                    colors.onPrimaryContainer,
+                    stringResource(R.string.blocking_starter_pack_status_applied),
+                )
+
+            StarterSpamPackApplyState.PARTIALLY_APPLIED ->
+                Triple(
+                    colors.secondaryContainer,
+                    colors.onSecondaryContainer,
+                    stringResource(
+                        R.string.blocking_starter_pack_status_partial_format,
+                        status.activeRuleCount,
+                        status.totalRuleCount,
+                    ),
+                )
+
+            StarterSpamPackApplyState.NOT_APPLIED ->
+                Triple(
+                    colors.surfaceContainerHighest,
+                    colors.onSurfaceVariant,
+                    stringResource(R.string.blocking_starter_pack_status_not_applied),
+                )
+        }
+    Surface(
+        color = containerColor,
+        shape = CircleShape,
+        modifier = modifier.testTag("blocking_starter_pack_status_${packId.tagKey}"),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun StarterSpamPackRulePreviewList(
+    pack: StarterSpamPack,
+    status: StarterSpamPackStatus,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("blocking_starter_pack_rules_${pack.id.tagKey}"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        pack.rules.forEach { spec ->
+            val isRuleActive =
+                StarterSpamPacks.normalizedRuleKey(spec)?.let { it in status.activeRuleKeys } == true
+            val kindLabel = stringResource(spec.kind.labelRes)
+            val activeLabel =
+                if (isRuleActive) {
+                    stringResource(R.string.blocking_starter_pack_rule_active)
+                } else {
+                    stringResource(R.string.blocking_starter_pack_rule_inactive)
+                }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text =
-                            if (isApplyingThisPack) {
-                                stringResource(R.string.blocking_starter_pack_applying)
-                            } else {
-                                stringResource(R.string.blocking_starter_pack_apply_cta)
-                            },
+                        text = kindLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.primary,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                    Text(
+                        text = activeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isRuleActive) colors.primary else colors.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = spec.pattern,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.onSurface,
+                )
+                if (spec.noteRes != null) {
+                    Text(
+                        text = stringResource(spec.noteRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
                     )
                 }
             }
@@ -247,6 +465,29 @@ internal fun BlockingTextResource.StarterPackAppliedSummary.resolveStarterPackAp
         pluralStringResource(R.plurals.blocking_count_block_rules, addedRulesCount, addedRulesCount)
     val duplicateText =
         pluralStringResource(R.plurals.blocking_count_duplicates, duplicateCount, duplicateCount)
+    if (reEnabledRulesCount > 0) {
+        val reEnabledText =
+            pluralStringResource(
+                R.plurals.blocking_count_reenabled_rules,
+                reEnabledRulesCount,
+                reEnabledRulesCount,
+            )
+        val parts =
+            buildList {
+                if (addedRulesCount > 0) {
+                    add("added $addedText")
+                }
+                add(reEnabledText)
+                if (duplicateCount > 0) {
+                    add("skipped $duplicateText")
+                }
+            }
+        return stringResource(
+            R.string.blocking_status_starter_pack_applied_detailed_format,
+            packTitle,
+            parts.joinToString(separator = ", "),
+        )
+    }
     return when {
         addedRulesCount > 0 && duplicateCount > 0 ->
             stringResource(
@@ -274,12 +515,19 @@ internal fun BlockingTextResource.StarterPackAppliedSummary.resolveStarterPackAp
 
 @Composable
 internal fun BlockingTextResource.StarterPackUndone.resolveStarterPackUndone(): String {
+    val totalReverted = removedRulesCount + reEnabledRevertedCount
+    val revertedText =
+        pluralStringResource(R.plurals.blocking_count_block_rules, totalReverted, totalReverted)
+    if (appliedPackCount > 1) {
+        return stringResource(
+            R.string.blocking_status_starter_pack_undone_session_format,
+            revertedText,
+        )
+    }
     val packTitle = stringResource(packId.titleRes)
-    val removedText =
-        pluralStringResource(R.plurals.blocking_count_block_rules, removedRulesCount, removedRulesCount)
     return stringResource(
         R.string.blocking_status_starter_pack_undone_format,
         packTitle,
-        removedText,
+        revertedText,
     )
 }

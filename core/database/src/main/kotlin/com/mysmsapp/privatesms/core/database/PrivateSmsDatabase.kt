@@ -4107,6 +4107,74 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v77 -> v78 (Wave N1319): Non-destructive idempotent schema migration adding nullable
+     * `source_thread_id` and `normalized_sender_key` columns and supporting indexes to
+     * `extracted_offers`, and backfilling `normalized_sender_key` for existing rows so
+     * `OFFER_NOT_SUPPRESSED_SQL` enforces full parity with `REMINDER_NOT_SUPPRESSED_SQL`
+     * across `block_rules`, `vaulted_thread_rule`, and `classification_audit_records`.
+     */
+    val MIGRATION_77_78: Migration =
+        object : Migration(77, 78) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = readTableColumns(db, "extracted_offers")
+                if ("source_thread_id" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `extracted_offers` ADD COLUMN `source_thread_id` INTEGER")
+                }
+                if ("normalized_sender_key" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `extracted_offers` ADD COLUMN `normalized_sender_key` TEXT")
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_source_thread_id` " +
+                        "ON `extracted_offers` (`source_thread_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_extracted_offers_normalized_sender_key` " +
+                        "ON `extracted_offers` (`normalized_sender_key`)",
+                )
+                backfillOfferNormalizedSenderKeys(db)
+            }
+        }
+
+    private fun readTableColumns(
+        db: SupportSQLiteDatabase,
+        tableName: String,
+    ): Set<String> {
+        val columns = mutableSetOf<String>()
+        db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext() && nameIndex >= 0) {
+                columns += cursor.getString(nameIndex)
+            }
+        }
+        return columns
+    }
+
+    private fun backfillOfferNormalizedSenderKeys(db: SupportSQLiteDatabase) {
+        val backfillPairs = mutableListOf<Pair<String, String>>()
+        db
+            .query(
+                "SELECT `offer_id`, `sender_address` FROM `extracted_offers` " +
+                    "WHERE `normalized_sender_key` IS NULL AND `sender_address` IS NOT NULL",
+            ).use { cursor ->
+                val idIdx = cursor.getColumnIndex("offer_id")
+                val senderIdx = cursor.getColumnIndex("sender_address")
+                while (cursor.moveToNext() && idIdx >= 0 && senderIdx >= 0) {
+                    val offerId = cursor.getString(idIdx)
+                    val normalized = ExtractedOfferEntity.normalizeSenderKey(cursor.getString(senderIdx))
+                    if (offerId != null && normalized != null) {
+                        backfillPairs += offerId to normalized
+                    }
+                }
+            }
+        for ((offerId, normalizedSenderKey) in backfillPairs) {
+            db.execSQL(
+                "UPDATE `extracted_offers` SET `normalized_sender_key` = ? WHERE `offer_id` = ?",
+                arrayOf<Any>(normalizedSenderKey, offerId),
+            )
+        }
+    }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4185,6 +4253,7 @@ object DatabaseMigrations {
             MIGRATION_74_75,
             MIGRATION_75_76,
             MIGRATION_76_77,
+            MIGRATION_77_78,
         )
 }
 
@@ -4245,7 +4314,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 77,
+    version = 78,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -21,6 +21,21 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * Lightweight offline callback for checking whether an incoming sender belongs to the user's
+ * saved phonebook contacts without coupling `:core:notifications` or `:core:database` to
+ * Android `ContactsContract` / `:core:telephony`.
+ */
+fun interface SavedContactMembershipChecker {
+    fun isSavedContact(senderAddress: String): Boolean
+
+    fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> = addresses.associateWith { isSavedContact(it) }
+
+    companion object {
+        val EMPTY: SavedContactMembershipChecker = SavedContactMembershipChecker { false }
+    }
+}
+
+/**
  * Input candidate for batched incoming notification / widget privacy evaluation via
  * [MessageNotificationPrivacyFilter.evaluateIncomingNotifications].
  */
@@ -48,9 +63,28 @@ class MessageNotificationPrivacyFilter private constructor(
     private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
     private val appMetadataDao: AppMetadataDao? = null,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        threadTriageStateDao: ThreadTriageStateDao,
+        blockRuleMatcher: BlockRuleMatcher,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+        appMetadataDao: AppMetadataDao,
+        savedContactMembershipChecker: SavedContactMembershipChecker,
+    ) : this(
+        dao = dao,
+        threadTriageStateDao = threadTriageStateDao,
+        blockRuleMatcher = blockRuleMatcher,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        appMetadataDao = appMetadataDao,
+        clockMillis = System::currentTimeMillis,
+        savedContactMembershipChecker = savedContactMembershipChecker,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         threadTriageStateDao: ThreadTriageStateDao,
@@ -64,6 +98,7 @@ class MessageNotificationPrivacyFilter private constructor(
         conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
         appMetadataDao = appMetadataDao,
         clockMillis = System::currentTimeMillis,
+        savedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
         internalMarker = 0,
     )
 
@@ -90,6 +125,7 @@ class MessageNotificationPrivacyFilter private constructor(
         conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
         appMetadataDao: AppMetadataDao?,
         clockMillis: () -> Long = System::currentTimeMillis,
+        savedContactMembershipChecker: SavedContactMembershipChecker = SavedContactMembershipChecker.EMPTY,
     ) : this(
         dao = dao,
         threadTriageStateDao = threadTriageStateDao,
@@ -97,6 +133,7 @@ class MessageNotificationPrivacyFilter private constructor(
         conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
         appMetadataDao = appMetadataDao,
         clockMillis = clockMillis,
+        savedContactMembershipChecker = savedContactMembershipChecker,
         internalMarker = 0,
     )
 
@@ -198,7 +235,7 @@ class MessageNotificationPrivacyFilter private constructor(
         if (isThreadOrSenderMuted(threadId, senderAddress, preloadedMetadataByKey = preloadedMetadata)) {
             return false
         }
-        if (blockRuleMatcher?.isBlocked(senderAddress, messageBody) == true) {
+        if (isMessageBlockedByRule(blockRuleMatcher, savedContactMembershipChecker, senderAddress, messageBody)) {
             return false
         }
         if (!providerMessageUri.isNullOrBlank()) {
@@ -242,6 +279,7 @@ class MessageNotificationPrivacyFilter private constructor(
             conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
             appMetadataDao = appMetadataDao,
             clockMillis = clockMillis,
+            savedContactMembershipChecker = savedContactMembershipChecker,
         ).evaluate(candidates)
 
     /**
@@ -268,7 +306,7 @@ class MessageNotificationPrivacyFilter private constructor(
         if (isThreadOrSenderMuted(threadId, senderAddress, preloadedMetadataByKey = preloadedMetadata)) {
             return false
         }
-        if (blockRuleMatcher?.isBlocked(senderAddress, messageBody) == true) {
+        if (isMessageBlockedByRule(blockRuleMatcher, savedContactMembershipChecker, senderAddress, messageBody)) {
             return false
         }
         var isVaultOwnedMeta = false
@@ -491,6 +529,18 @@ class MessageNotificationPrivacyFilter private constructor(
                 MessageStorageState.TRASH_OWNED,
             )
     }
+}
+
+private suspend fun isMessageBlockedByRule(
+    blockRuleMatcher: BlockRuleMatcher?,
+    savedContactMembershipChecker: SavedContactMembershipChecker,
+    senderAddress: String?,
+    messageBody: String?,
+): Boolean {
+    val matcher = blockRuleMatcher ?: return false
+    val isSavedContact =
+        !senderAddress.isNullOrBlank() && savedContactMembershipChecker.isSavedContact(senderAddress)
+    return matcher.isBlocked(senderAddress, messageBody, isSavedContact = isSavedContact)
 }
 
 private fun buildTriageCandidateKeys(

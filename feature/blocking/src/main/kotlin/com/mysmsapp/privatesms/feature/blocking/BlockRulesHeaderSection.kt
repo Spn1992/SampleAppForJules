@@ -315,6 +315,7 @@ internal fun BlockRulesEmptyStateWithAllowlist(
         StarterSpamPacksSection(
             applyingPackId = state.applyingStarterPackId,
             onApplyStarterPack = onApplyStarterPack,
+            starterPackStatuses = state.starterPackStatuses,
         )
     }
     TrustedSendersAllowlistCard(

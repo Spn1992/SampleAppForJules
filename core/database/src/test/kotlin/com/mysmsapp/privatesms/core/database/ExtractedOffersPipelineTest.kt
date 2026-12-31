@@ -227,7 +227,7 @@ class ExtractedOffersPipelineTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `observeVisibleOffers excludes dismissed offers and orders live and used offers ahead of expired active offers`() =
+    fun `observeVisibleOffers excludes dismissed offers and orders active offers ahead of used and expired active offers`() =
         runTest {
             val smsIds = listOf("sms:v1", "sms:v2", "sms:v3", "sms:v4", "sms:v5")
             database.passbookDao().upsertSmsMessages(
@@ -257,11 +257,11 @@ class ExtractedOffersPipelineTest {
 
             val visible = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 10).first()
             assertEquals(
-                listOf("off-used-expired", "off-active-future", "off-active-expired", "off-active-null-expiry"),
+                listOf("off-active-future", "off-active-null-expiry", "off-used-expired", "off-active-expired"),
                 visible.map { it.offerId },
             )
             val limited = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 2).first()
-            assertEquals(listOf("off-used-expired", "off-active-future"), limited.map { it.offerId })
+            assertEquals(listOf("off-active-future", "off-active-null-expiry"), limited.map { it.offerId })
         }
 
     @Test

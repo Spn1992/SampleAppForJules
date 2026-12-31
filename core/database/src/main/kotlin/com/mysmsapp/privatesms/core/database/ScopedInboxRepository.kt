@@ -375,7 +375,7 @@ class ScopedInboxRepository(
         if (sms.messageId in suppressedIds) {
             return null
         }
-        if (blockRuleMatcher.isBlocked(blockRuleSnapshot, sms.sender, sms.body)) {
+        if (blockRuleMatcher.isBlocked(blockRuleSnapshot, sms.sender, sms.body, isSavedContact = sms.isSavedContact)) {
             return null
         }
         val extracted =

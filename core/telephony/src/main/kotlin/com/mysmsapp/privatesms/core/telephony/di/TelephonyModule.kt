@@ -329,5 +329,17 @@ abstract class TelephonyModule {
         fun provideOutboundSmsTrackerStore(
             @ApplicationContext context: Context,
         ): OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context)
+
+        @Provides
+        @Singleton
+        fun provideSavedContactMembershipChecker(
+            contactsResolver: ContactsResolver,
+        ): com.mysmsapp.privatesms.core.notifications.SavedContactMembershipChecker =
+            object : com.mysmsapp.privatesms.core.notifications.SavedContactMembershipChecker {
+                override fun isSavedContact(senderAddress: String): Boolean = contactsResolver.isSavedContact(senderAddress)
+
+                override fun isSavedContactBatch(addresses: Collection<String>): Map<String, Boolean> =
+                    contactsResolver.resolveSavedContactStatus(addresses)
+            }
     }
 }
