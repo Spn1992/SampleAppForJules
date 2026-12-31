@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.database.sqlite.SQLiteException
 import android.provider.Telephony
-import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
@@ -34,9 +33,6 @@ internal data class SmsRecordWithThread(
 )
 
 internal object BackupDeviceDataReader {
-    private val SMS_ID_PROJECTION = arrayOf(Telephony.Sms._ID)
-    private val SMS_DATE_PROJECTION = arrayOf(Telephony.Sms.DATE, Telephony.Sms.DATE_SENT)
-
     private val SMS_PROJECTION =
         arrayOf(
             Telephony.Sms._ID,
@@ -70,109 +66,6 @@ internal object BackupDeviceDataReader {
 
     fun readTelephonySmsMessages(contentResolver: ContentResolver): List<SmsMessageRecord> =
         openTelephonySmsStream(contentResolver).use { it.asSequence().toList() }
-
-    fun countTelephonySmsMessages(
-        contentResolver: ContentResolver,
-        dateRangeFilter: ExportDateRangeFilter? = null,
-    ): Int {
-        if (dateRangeFilter == null || dateRangeFilter.isUnfiltered) {
-            return querySmsCountCursor(contentResolver)?.use { it.count } ?: 0
-        }
-        val (startEpochMs, endEpochMs) = dateRangeFilter.normalizedBounds
-        val cursor =
-            queryFilteredSmsDatesCursor(
-                contentResolver = contentResolver,
-                startEpochMs = startEpochMs,
-                endEpochMs = endEpochMs,
-            ) ?: return 0
-        return cursor.use { c ->
-            val dateCol = c.getColumnIndex(Telephony.Sms.DATE)
-            val dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT)
-            var count = 0
-            while (c.moveToNext()) {
-                val date = c.getLongOrDefault(dateCol, 0L)
-                val dateSent = c.getLongOrDefault(dateSentCol, 0L)
-                val effectiveDate = if (date > 0L) date else dateSent
-                if (dateRangeFilter.matches(effectiveDate)) {
-                    count++
-                }
-            }
-            count
-        }
-    }
-
-    private fun querySmsCountCursor(contentResolver: ContentResolver): Cursor? =
-        try {
-            contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                SMS_ID_PROJECTION,
-                null,
-                null,
-                null,
-            )
-        } catch (_: IllegalArgumentException) {
-            contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                null,
-                null,
-                null,
-                null,
-            )
-        }
-
-    private fun queryFilteredSmsDatesCursor(
-        contentResolver: ContentResolver,
-        startEpochMs: Long?,
-        endEpochMs: Long?,
-    ): Cursor? {
-        val clauses = ArrayList<String>(2)
-        val args = ArrayList<String>(4)
-        if (startEpochMs != null) {
-            clauses.add(
-                "((${Telephony.Sms.DATE} > 0 AND ${Telephony.Sms.DATE} >= ?) " +
-                    "OR ((${Telephony.Sms.DATE} IS NULL OR ${Telephony.Sms.DATE} <= 0) AND ${Telephony.Sms.DATE_SENT} >= ?))",
-            )
-            args.add(startEpochMs.toString())
-            args.add(startEpochMs.toString())
-        }
-        if (endEpochMs != null) {
-            clauses.add(
-                "((${Telephony.Sms.DATE} > 0 AND ${Telephony.Sms.DATE} <= ?) " +
-                    "OR ((${Telephony.Sms.DATE} IS NULL OR ${Telephony.Sms.DATE} <= 0) AND ${Telephony.Sms.DATE_SENT} <= ?))",
-            )
-            args.add(endEpochMs.toString())
-            args.add(endEpochMs.toString())
-        }
-        val selection = clauses.joinToString(" AND ").takeIf { it.isNotEmpty() }
-        val selectionArgs = args.takeIf { it.isNotEmpty() }?.toTypedArray()
-        return try {
-            contentResolver.query(
-                Telephony.Sms.CONTENT_URI,
-                SMS_DATE_PROJECTION,
-                selection,
-                selectionArgs,
-                null,
-            )
-        } catch (_: IllegalArgumentException) {
-            try {
-                contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    SMS_DATE_PROJECTION,
-                    null,
-                    null,
-                    null,
-                )
-            } catch (_: IllegalArgumentException) {
-                contentResolver.query(
-                    Telephony.Sms.CONTENT_URI,
-                    null,
-                    null,
-                    null,
-                    null,
-                )
-            }
-        }
-    }
 
     private fun querySmsCursor(
         contentResolver: ContentResolver,

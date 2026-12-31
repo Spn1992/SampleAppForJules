@@ -14,12 +14,10 @@ import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 
 internal data class SidecarBlobCountsDelta(
@@ -32,6 +30,40 @@ internal data class ResolvedSidecarBlob(
     val plaintextByteSize: Long,
     val delta: SidecarBlobCountsDelta,
 )
+
+@Suppress("LongParameterList")
+internal fun resolveOrEncryptSidecarBlob(
+    normalizedSha: String,
+    contentType: String,
+    blobIndex: SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    backupId: UUID,
+    encryptToStream: (blobOut: OutputStream, keyBase64: String) -> EncryptedBlobResult,
+): Pair<SidecarBlobReference, SidecarBlobCountsDelta> {
+    val reusableRef = existingBlobRefs[normalizedSha]
+    val reusableStorageId = reusableRef?.storageIdOrNull()
+    if (reusableRef != null && reusableStorageId != null && blobIndex.contains(reusableStorageId)) {
+        return reusableRef to SidecarBlobCountsDelta(existingSkipped = 1)
+    }
+
+    val keyBase64 = SidecarBlobCipher.generateBlobKeyBase64()
+    val storageId = SidecarBlobCipher.blobStorageId(normalizedSha, backupId, keyBase64)
+    var encryptedResult: EncryptedBlobResult? = null
+    blobIndex.writeBlobStream(storageId) { blobOut ->
+        encryptedResult = encryptToStream(blobOut, keyBase64)
+    }
+    val result = checkNotNull(encryptedResult) { "Sidecar blob encryption produced no result" }
+    val newRef =
+        SidecarBlobReference(
+            sha256Hex = result.sha256Hex,
+            keyBase64 = result.keyBase64,
+            originBackupId = result.originBackupId.toString(),
+            plaintextSizeBytes = result.plaintextSizeBytes,
+            encryptedSizeBytes = result.encryptedSizeBytes,
+            contentType = contentType,
+        )
+    return newRef to SidecarBlobCountsDelta(newlyEncrypted = 1)
+}
 
 @Suppress("LongParameterList")
 internal fun hashAndEnsureSidecarBlobEncrypted(
@@ -61,42 +93,25 @@ internal fun hashAndEnsureSidecarBlobEncrypted(
                 delta = SidecarBlobCountsDelta(),
             )
         }
-        val reusableRef = existingBlobRefs[normalizedSha]
-        val reusableStorageId = reusableRef?.storageIdOrNull()
-        if (reusableRef != null && reusableStorageId != null && blobIndex.contains(reusableStorageId)) {
-            referencedBlobTable[normalizedSha] = reusableRef
-            return@use ResolvedSidecarBlob(
-                sha256Hex = normalizedSha,
-                plaintextByteSize = payload.plaintextSizeBytes,
-                delta = SidecarBlobCountsDelta(existingSkipped = 1),
-            )
-        }
-
-        val keyBase64 = SidecarBlobCipher.generateBlobKeyBase64()
-        val storageId = SidecarBlobCipher.blobStorageId(normalizedSha, backupId, keyBase64)
-        var encryptedResult: EncryptedBlobResult? = null
-        blobIndex.writeBlobStream(storageId) { blobOut ->
-            encryptedResult =
+        val (ref, delta) =
+            resolveOrEncryptSidecarBlob(
+                normalizedSha = normalizedSha,
+                contentType = contentType,
+                blobIndex = blobIndex,
+                existingBlobRefs = existingBlobRefs,
+                backupId = backupId,
+            ) { blobOut, keyBase64 ->
                 payload.encryptTo(
                     ciphertextOutput = blobOut,
                     backupId = backupId,
                     keyBase64 = keyBase64,
                 )
-        }
-        val result = checkNotNull(encryptedResult) { "Sidecar blob encryption produced no result" }
-        referencedBlobTable[normalizedSha] =
-            SidecarBlobReference(
-                sha256Hex = result.sha256Hex,
-                keyBase64 = result.keyBase64,
-                originBackupId = result.originBackupId.toString(),
-                plaintextSizeBytes = result.plaintextSizeBytes,
-                encryptedSizeBytes = result.encryptedSizeBytes,
-                contentType = contentType,
-            )
+            }
+        referencedBlobTable[normalizedSha] = ref
         ResolvedSidecarBlob(
             sha256Hex = normalizedSha,
             plaintextByteSize = payload.plaintextSizeBytes,
-            delta = SidecarBlobCountsDelta(newlyEncrypted = 1),
+            delta = delta,
         )
     }
 }
@@ -115,19 +130,15 @@ internal fun ensureSidecarBlobEncrypted(
     if (referencedBlobTable.containsKey(normalizedSha)) {
         return SidecarBlobCountsDelta()
     }
-    val reusableRef = existingBlobRefs[normalizedSha]
-    val reusableStorageId = reusableRef?.storageIdOrNull()
-    if (reusableRef != null && reusableStorageId != null && blobIndex.contains(reusableStorageId)) {
-        referencedBlobTable[normalizedSha] = reusableRef
-        return SidecarBlobCountsDelta(existingSkipped = 1)
-    }
-
-    val keyBase64 = SidecarBlobCipher.generateBlobKeyBase64()
-    val storageId = SidecarBlobCipher.blobStorageId(normalizedSha, backupId, keyBase64)
-    var encryptedResult: EncryptedBlobResult? = null
-    blobIndex.writeBlobStream(storageId) { blobOut ->
-        openPlaintextStream().use { plaintextStream ->
-            encryptedResult =
+    val (ref, delta) =
+        resolveOrEncryptSidecarBlob(
+            normalizedSha = normalizedSha,
+            contentType = contentType,
+            blobIndex = blobIndex,
+            existingBlobRefs = existingBlobRefs,
+            backupId = backupId,
+        ) { blobOut, keyBase64 ->
+            openPlaintextStream().use { plaintextStream ->
                 SidecarBlobCipher.encryptBlob(
                     plaintextInput = plaintextStream,
                     ciphertextOutput = blobOut,
@@ -135,19 +146,10 @@ internal fun ensureSidecarBlobEncrypted(
                     backupId = backupId,
                     keyBase64 = keyBase64,
                 )
+            }
         }
-    }
-    val result = checkNotNull(encryptedResult) { "Sidecar blob encryption produced no result" }
-    referencedBlobTable[normalizedSha] =
-        SidecarBlobReference(
-            sha256Hex = result.sha256Hex,
-            keyBase64 = result.keyBase64,
-            originBackupId = result.originBackupId.toString(),
-            plaintextSizeBytes = result.plaintextSizeBytes,
-            encryptedSizeBytes = result.encryptedSizeBytes,
-            contentType = contentType,
-        )
-    return SidecarBlobCountsDelta(newlyEncrypted = 1)
+    referencedBlobTable[normalizedSha] = ref
+    return delta
 }
 
 @Suppress("LongParameterList")
@@ -278,43 +280,23 @@ private suspend fun prepareVaultTrashMmsRecordSuspend(
     includeMmsAttachments: Boolean,
 ): PreparedVaultTrashMmsRecord {
     val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
-    val resolvedPairs =
-        if (sidecarCoordinator.maxConcurrency > 1 && vaultMms.parts.size > 1) {
-            coroutineScope {
-                vaultMms.parts
-                    .map { part ->
-                        async {
-                            resolveVaultTrashMmsPartSuspend(
-                                part = part,
-                                sidecarCoordinator = sidecarCoordinator,
-                                includeMmsAttachments = includeMmsAttachments,
-                            )
-                        }
-                    }.awaitAll()
-            }
-        } else {
-            vaultMms.parts.map { part ->
-                resolveVaultTrashMmsPartSuspend(
-                    part = part,
-                    sidecarCoordinator = sidecarCoordinator,
-                    includeMmsAttachments = includeMmsAttachments,
-                )
-            }
+    val (resolvedParts, delta) =
+        resolveMmsPartsWithCountsDelta(
+            parts = vaultMms.parts,
+            maxConcurrency = sidecarCoordinator.maxConcurrency,
+        ) { part ->
+            resolveVaultTrashMmsPartSuspend(
+                part = part,
+                sidecarCoordinator = sidecarCoordinator,
+                includeMmsAttachments = includeMmsAttachments,
+            )
         }
-    var msgNewlyEncrypted = 0
-    var msgExistingSkipped = 0
-    val resolvedParts = ArrayList<ArchivedMmsPartRecord>(resolvedPairs.size)
-    for ((partRecord, delta) in resolvedPairs) {
-        resolvedParts.add(partRecord)
-        msgNewlyEncrypted += delta.newlyEncrypted
-        msgExistingSkipped += delta.existingSkipped
-    }
     return PreparedVaultTrashMmsRecord(
         effectiveThreadId = effectiveThreadId,
         originalMessageMetaId = vaultMms.originalMessageMetaId,
         record = vaultMms.toVaultTrashMmsRecord(resolvedParts),
-        newlyEncrypted = msgNewlyEncrypted,
-        existingSkipped = msgExistingSkipped,
+        newlyEncrypted = delta.newlyEncrypted,
+        existingSkipped = delta.existingSkipped,
     )
 }
 

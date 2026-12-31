@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.provider.Telephony
-import android.util.Base64
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
@@ -28,6 +27,7 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -47,6 +47,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -115,9 +116,9 @@ class WaveN1095ArchiveViewerPhotoPreviewTest {
               <mms date="1700000000000" msg_box="1" address="+15551234567" contact_name="Alice Photo" sub="Vacation">
                 <parts>
                   <part seq="0" ct="text/plain" text="Look at these photos!" />
-                  <part seq="1" ct="image/jpeg" name="beach.jpg" data="${Base64.encodeToString(oversizedJpeg, Base64.NO_WRAP)}" />
-                  <part seq="2" ct="image/png" name="ticket.png" data="${Base64.encodeToString(pngBytes, Base64.NO_WRAP)}" />
-                  <part seq="3" ct="image/jpeg" name="corrupt.jpg" data="${Base64.encodeToString(corruptBytes, Base64.NO_WRAP)}" />
+                  <part seq="1" ct="image/jpeg" name="beach.jpg" data="${Base64.getEncoder().encodeToString(oversizedJpeg)}" />
+                  <part seq="2" ct="image/png" name="ticket.png" data="${Base64.getEncoder().encodeToString(pngBytes)}" />
+                  <part seq="3" ct="image/jpeg" name="corrupt.jpg" data="${Base64.getEncoder().encodeToString(corruptBytes)}" />
                   <part seq="4" ct="image/jpeg" name="badbase64.jpg" data="!!!not-valid-base64!!!" />
                   <part seq="5" ct="application/pdf" name="itinerary.pdf" data="JVBERi0xLjQ=" />
                   <part seq="6" ct="image/svg+xml" name="vector.svg" data="PHN2Zz48L3N2Zz4=" />
@@ -309,8 +310,8 @@ class WaveN1095ArchiveViewerPhotoPreviewTest {
                 <smses count="1">
                   <mms date="1700000000000" msg_box="1" address="+15550009999" contact_name="Budget Test">
                     <parts>
-                      <part seq="0" ct="image/jpeg" name="first.jpg" data="${Base64.encodeToString(photo1, Base64.NO_WRAP)}" />
-                      <part seq="1" ct="image/jpeg" name="second.jpg" data="${Base64.encodeToString(photo2, Base64.NO_WRAP)}" />
+                      <part seq="0" ct="image/jpeg" name="first.jpg" data="${Base64.getEncoder().encodeToString(photo1)}" />
+                      <part seq="1" ct="image/jpeg" name="second.jpg" data="${Base64.getEncoder().encodeToString(photo2)}" />
                     </parts>
                   </mms>
                 </smses>
@@ -382,6 +383,38 @@ class WaveN1095ArchiveViewerPhotoPreviewTest {
             store.close()
             assertNull("Loading after store close should return null gracefully", cache.loadPreviewBitmap("photo-1"))
         }
+
+    @Test
+    fun decodeBase64Bounded_handlesLineWrappedValidBase64_andRejectsInvalidEmptyOrOversizedInputs() {
+        val payload = "Hello, wrapped archive preview bytes! 0123456789".toByteArray(StandardCharsets.UTF_8)
+        val encoded = Base64.getEncoder().encodeToString(payload)
+        val wrapped =
+            "  ${encoded.substring(0, 12)}\r\n\t${encoded.substring(12, 24)} \u000C${encoded.substring(24)}\n"
+
+        assertArrayEquals(
+            payload,
+            ArchiveMediaPreviewTranscoder.decodeBase64Bounded(wrapped, maxDecodedBytes = payload.size.toLong()),
+        )
+
+        // Invalid characters must be rejected strictly (unlike Base64.getMimeDecoder()).
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded("!!!not-valid-base64!!!", maxDecodedBytes = 1024L))
+        assertNull(
+            ArchiveMediaPreviewTranscoder.decodeBase64Bounded(
+                "${encoded.substring(0, 8)}!${encoded.substring(8)}",
+                maxDecodedBytes = 1024L,
+            ),
+        )
+
+        // Empty, whitespace-only, non-positive limits, and oversized payloads must return null.
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded("", maxDecodedBytes = 1024L))
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded(" \t\r\n\u000C ", maxDecodedBytes = 1024L))
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded(encoded, maxDecodedBytes = 0L))
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded(encoded, maxDecodedBytes = -1L))
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded(encoded, maxDecodedBytes = payload.size.toLong() - 1L))
+
+        val hugeEncoded = Base64.getEncoder().encodeToString(ByteArray(4096) { 0x5A })
+        assertNull(ArchiveMediaPreviewTranscoder.decodeBase64Bounded(hugeEncoded, maxDecodedBytes = 64L))
+    }
 
     private fun createSolidImageBytes(
         width: Int,

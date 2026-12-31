@@ -32,6 +32,8 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
+import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
@@ -162,6 +164,49 @@ class WaveN1014SafDriveWatermarksAndStreamingHashTest {
             val skippedRun = orchestrator.runBackupNow(nowMs + 2_000L, trigger = BackupRunTrigger.SCHEDULED)
             assertTrue(skippedRun.skippedUnchanged)
             assertEquals(BackupRunOutcome.SKIPPED_UNCHANGED, repo.getBackupRunHistory().first().outcome)
+        }
+
+    @Test
+    fun driveCatchUpDeferredOffline_doesNotOpenSafBlobIndex() =
+        runBlocking {
+            val treeUri = "content://tree/n1014-lazy-blob-index"
+            val safDir = tempFolder.newFolder("n1014_lazy_blob_index")
+            val delegate = DirectoryBackedSafTreeGateway(safDir).apply { grantPersistablePermission(treeUri) }
+            var openBlobIndexCalls = 0
+            val trackingGateway =
+                object : SafTreeGateway by delegate {
+                    override fun openBlobIndex(treeUri: String): SafBlobIndex {
+                        openBlobIndexCalls++
+                        return delegate.openBlobIndex(treeUri)
+                    }
+                }
+            val storage = SafBackupStorage(gateway = trackingGateway, logger = PrivacySafeLogger())
+            val state = MutableWatermarkDatasetState()
+            state.smsMessages.add(SmsMessageRecord("+15550009", 1_000L, "Offline catchup test"))
+            val repo = createStreamingRepo("n1014_lazy_blob_index_prefs", state)
+            configureSafAndDrive(repo, treeUri, BackupRetentionMode.COUNT, keepLastN = 5, maxAgeDays = 30)
+            val driveClient = RecordingDriveClient()
+            val orchestrator = createOrchestrator(repo, storage, driveClient)
+
+            // Offline scheduled run writes local SAF archive and leaves Drive watermark unset.
+            setNetworkCapabilities(hasInternet = false, isUnmetered = false)
+            val offlineRun = orchestrator.runBackupNow(10_000L, trigger = BackupRunTrigger.SCHEDULED)
+            assertFalse(offlineRun.driveMirrored)
+            assertEquals(DriveOAuthErrorType.NETWORK_UNAVAILABLE, offlineRun.driveError)
+
+            // Deferred catch-up run while still offline must not eagerly open SafBlobIndex.
+            openBlobIndexCalls = 0
+            val deferredCatchUp = orchestrator.runBackupNow(20_000L, trigger = BackupRunTrigger.SCHEDULED)
+            assertFalse(deferredCatchUp.skippedUnchanged)
+            assertFalse(deferredCatchUp.driveMirrored)
+            assertEquals(DriveOAuthErrorType.NETWORK_UNAVAILABLE, deferredCatchUp.driveError)
+            assertEquals(0, openBlobIndexCalls)
+
+            // Unmetered catch-up opens SafBlobIndex once and mirrors to Drive.
+            setNetworkCapabilities(hasInternet = true, isUnmetered = true)
+            val onlineCatchUp = orchestrator.runBackupNow(30_000L, trigger = BackupRunTrigger.SCHEDULED)
+            assertTrue(onlineCatchUp.driveMirrored)
+            assertEquals(1, openBlobIndexCalls)
         }
 
     @Test

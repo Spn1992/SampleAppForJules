@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.backup.viewer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Base64
 import com.mysmsapp.privatesms.core.common.ExifOrientationHelper
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
@@ -18,6 +17,7 @@ import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -179,7 +179,9 @@ internal object ArchiveMediaPreviewTranscoder {
             return null
         }
         return try {
-            val decoded = Base64.decode(rawBase64, Base64.DEFAULT)
+            val normalizedBase64 = stripAsciiWhitespace(rawBase64)
+            if (normalizedBase64.isEmpty()) return null
+            val decoded = Base64.getDecoder().decode(normalizedBase64)
             if (decoded.isEmpty() || decoded.size.toLong() > maxDecodedBytes) null else decoded
         } catch (_: IllegalArgumentException) {
             null
@@ -189,6 +191,20 @@ internal object ArchiveMediaPreviewTranscoder {
             null
         }
     }
+
+    private fun stripAsciiWhitespace(input: String): String {
+        val hasWhitespace = input.any { isAsciiWhitespace(it) }
+        if (!hasWhitespace) return input
+        return buildString(input.length) {
+            for (ch in input) {
+                if (!isAsciiWhitespace(ch)) {
+                    append(ch)
+                }
+            }
+        }
+    }
+
+    private fun isAsciiWhitespace(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
 
     @Suppress("TooGenericExceptionCaught")
     fun transcodeToPreviewBytes(

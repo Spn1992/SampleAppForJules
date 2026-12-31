@@ -71,12 +71,6 @@ internal data class TelephonySuppressionFilter(
         return addresses.any { addr -> isMmsAddressVaulted(addr) }
     }
 
-    fun hasVaultedMmsAddress(addresses: Collection<String>): Boolean {
-        if (failClosed) return true
-        if (vaultedNormalizedAddresses.isEmpty()) return false
-        return addresses.any { addr -> isMmsAddressVaulted(addr) }
-    }
-
     fun findVaultedMmsIdsByAddress(
         contentResolver: ContentResolver,
         candidateMmsIds: Collection<Long>,
