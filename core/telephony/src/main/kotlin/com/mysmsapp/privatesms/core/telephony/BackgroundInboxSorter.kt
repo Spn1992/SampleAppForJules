@@ -1785,35 +1785,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val rowThreadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
         if (rowThreadId !in allowedThreadIds) return null
         val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
-        val address = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
-        val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
-        val timestamps = cursor.readSmsTimestamps()
-        val effectiveDate =
-            if (timestamps.date.value > 0L) {
-                timestamps.date.value
-            } else {
-                timestamps.dateSent.value
-            }
-        val smsType = cursor.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-        val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
-        val isOutbound = isOutboundSmsType(smsType)
-        val isFailed = smsType == Telephony.Sms.MESSAGE_TYPE_FAILED
-        val readFlag = if (isDraft) true else cursor.getIntOrDefault(Telephony.Sms.READ, 1) != 0
-        val subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
-        return RawProviderMessage(
-            rowId = rowId,
-            threadId = rowThreadId,
-            sender = address,
-            snippet = body,
-            timestampEpochMs = effectiveDate,
-            isRead = readFlag,
-            subId = subId,
-            isMms = false,
-            mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
-            isDraft = isDraft,
-            isOutbound = isOutbound,
-            isFailed = isFailed,
-        )
+        return parseSmsCursorRow(cursor = cursor, rowId = rowId, threadId = rowThreadId)
     }
 
     private fun queryMmsForThreadsSafely(
@@ -1878,33 +1850,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (rowThreadId !in allowedThreadIds || vaultedMmsFilter.isVaultedThread(rowThreadId)) return null
         val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         if (mmsId <= 0L) return null
-        val timestamps = cursor.readMmsTimestamps()
-        val effectiveDate =
-            if (timestamps.date.value > 0L) {
-                timestamps.date.value
-            } else {
-                timestamps.dateSent.value
-            }
-        val readFlag = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0
-        val subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
-        val subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
-        val messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
-        val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
-        val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
-        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-        return RawMmsHeader(
-            mmsId = mmsId,
-            threadId = rowThreadId,
-            effectiveDate = effectiveDate,
-            readFlag = readFlag,
-            subId = subId,
-            subject = subject,
-            messageSize = messageSize,
-            mmsType = mmsType,
-            status = status,
-            isOutbound = isOutboundMmsBox(msgBox),
-            isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
-        )
+        return parseMmsHeaderRow(cursor = cursor, mmsId = mmsId, threadId = rowThreadId)
     }
 
     private suspend fun rebuildThreadAccumulatorsFromProvider(
@@ -2057,23 +2003,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (mmsId !in chunkSet) return null
         val threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
         if (vaultedMmsFilter.isVaultedThread(threadId)) return null
-        val timestamps = cursor.readMmsTimestamps()
-        val effectiveDate =
-            if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
-        val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-        return RawMmsHeader(
-            mmsId = mmsId,
-            threadId = threadId,
-            effectiveDate = effectiveDate,
-            readFlag = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0,
-            subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
-            subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim(),
-            messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L),
-            mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0),
-            status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0),
-            isOutbound = isOutboundMmsBox(msgBox),
-            isFailed = msgBox == Telephony.Mms.MESSAGE_BOX_FAILED,
-        )
+        return parseMmsHeaderRow(cursor = cursor, mmsId = mmsId, threadId = threadId)
     }
 
     private data class UnreadAndDraftRefreshResult(
@@ -3352,6 +3282,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val rowId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
         if (rowId <= lastSeenId) return null
         val threadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
+        return parseSmsCursorRow(cursor = cursor, rowId = rowId, threadId = threadId)
+    }
+
+    private fun parseSmsCursorRow(
+        cursor: Cursor,
+        rowId: Long,
+        threadId: Long,
+    ): RawProviderMessage {
         val address = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
         val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
         val timestamps = cursor.readSmsTimestamps()
@@ -3425,6 +3363,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         if (mmsId <= 0L || mmsId <= lastSeenId) return null
         val threadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
         if (vaultedMmsFilter.isVaultedThread(threadId)) return null
+        return parseMmsHeaderRow(cursor = cursor, mmsId = mmsId, threadId = threadId)
+    }
+
+    private fun parseMmsHeaderRow(
+        cursor: Cursor,
+        mmsId: Long,
+        threadId: Long,
+    ): RawMmsHeader {
         val timestamps = cursor.readMmsTimestamps()
         val effectiveDate =
             if (timestamps.date.value > 0L) {
