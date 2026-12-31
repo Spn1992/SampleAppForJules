@@ -399,4 +399,50 @@
     <string name="blocking_contact_no_phone_number">Selected contact has no phone number.</string>
     <string name="blocking_contact_permission_required">Contacts permission is required to read this contact\'s phone number.</string>
     <string name="blocking_contact_picker_unavailable">No contacts app found on this device.</string>
+    <string name="blocking_rules_search_label">Search block rules</string>
+    <string name="blocking_rules_search_placeholder">Number, header, keyword, or rule type…</string>
+    <string name="blocking_rules_search_clear_cd">Clear block rule search</string>
+    <string name="blocking_rules_filtered_empty_title">No matching block rules</string>
+    <string name="blocking_rules_filtered_empty_body">Try another search term or clear your active filters to view all saved block rules.</string>
+    <string name="blocking_rules_clear_filters_cta">Clear filters</string>
+    <string name="blocking_rules_select_cta">Select</string>
+    <string name="blocking_rules_select_rule_cd_format">Select block rule for %1$s</string>
+    <string name="blocking_rules_deselect_rule_cd_format">Deselect block rule for %1$s</string>
+    <plurals name="blocking_rules_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="blocking_rules_select_all_cta">Select all visible</string>
+    <string name="blocking_rules_clear_selection_cta">Clear selection</string>
+    <string name="blocking_rules_pause_selected_cta">Pause selected</string>
+    <string name="blocking_rules_resume_selected_cta">Resume selected</string>
+    <string name="blocking_rules_delete_selected_cta">Delete selected</string>
+    <string name="blocking_confirm_bulk_delete_rules_title">Remove selected block rules?</string>
+    <plurals name="blocking_confirm_bulk_delete_rules_body">
+        <item quantity="one">Remove %1$d selected block rule? Messages matching it will no longer be quarantined automatically.</item>
+        <item quantity="other">Remove %1$d selected block rules? Messages matching them will no longer be quarantined automatically.</item>
+    </plurals>
+    <plurals name="blocking_confirm_bulk_delete_rules_cta">
+        <item quantity="one">Remove %1$d rule</item>
+        <item quantity="other">Remove %1$d rules</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_rules_paused">
+        <item quantity="one">Paused %1$d block rule.</item>
+        <item quantity="other">Paused %1$d block rules.</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_rules_resumed">
+        <item quantity="one">Resumed %1$d block rule.</item>
+        <item quantity="other">Resumed %1$d block rules.</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_rules_removed">
+        <item quantity="one">Removed %1$d block rule.</item>
+        <item quantity="other">Removed %1$d block rules.</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_rules_restored">
+        <item quantity="one">Restored %1$d block rule.</item>
+        <item quantity="other">Restored %1$d block rules.</item>
+    </plurals>
+    <string name="blocking_error_bulk_toggle_rules">Could not update selected block rules. Please try again.</string>
+    <string name="blocking_error_bulk_delete_rules">Could not remove selected block rules. Please try again.</string>
+    <string name="blocking_error_undo_bulk_delete_rules">Could not restore deleted block rules. Please try again.</string>
 </resources>

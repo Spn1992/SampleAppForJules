@@ -154,6 +154,21 @@ data class RollbackBlockedSendersResult(
         get() = revertedCount > 0 || restoredTrustedSenderCount > 0
 }
 
+data class BatchToggleRulesResult(
+    val updatedCount: Int,
+)
+
+data class BatchDeleteRulesResult(
+    val deletedRules: List<BlockRuleEntity>,
+) {
+    val deletedCount: Int
+        get() = deletedRules.size
+}
+
+data class RestoreDeletedRulesResult(
+    val restoredCount: Int,
+)
+
 sealed interface Report1909DispatchResult {
     data object Queued : Report1909DispatchResult
 
@@ -1549,6 +1564,123 @@ class BlockingRepository internal constructor(
         if (existing != null && existing.isEnabled && existing.isNumericSenderRule()) {
             mirrorSystemUnblockIfEnabled(existing.pattern)
         }
+    }
+
+    suspend fun setRulesEnabled(
+        ruleIds: List<String>,
+        enabled: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BatchToggleRulesResult {
+        val uniqueIds = ruleIds.distinct()
+        if (uniqueIds.isEmpty()) return BatchToggleRulesResult(updatedCount = 0)
+        val (existingRules, updatedRows) =
+            runInTransactionIfAvailable {
+                val existing = blockRuleDao.getRulesByIds(uniqueIds)
+                if (existing.isEmpty()) {
+                    emptyList<BlockRuleEntity>() to 0
+                } else {
+                    val existingIds = existing.map { it.ruleId }
+                    val rows =
+                        blockRuleDao.updateRulesEnabled(
+                            ruleIds = existingIds,
+                            isEnabled = enabled,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        )
+                    if (rows > 0 && enabled) {
+                        val senderAddresses =
+                            existing
+                                .asSequence()
+                                .filter { it.ruleType == BlockingRuleKind.SENDER.storageType }
+                                .flatMap { sequenceOf(it.pattern, it.normalizedPattern) }
+                                .toList()
+                        if (senderAddresses.isNotEmpty()) {
+                            removeMatchingTrustedSendersInTransaction(
+                                senderAddresses = senderAddresses,
+                                nowEpochMillis = nowEpochMillis,
+                            )
+                        }
+                    }
+                    existing to rows
+                }
+            }
+        if (updatedRows > 0) {
+            latestPreviewSnapshot = null
+            val numericPatterns =
+                existingRules
+                    .asSequence()
+                    .filter { it.isNumericSenderRule() }
+                    .map { it.pattern }
+                    .toList()
+            if (numericPatterns.isNotEmpty()) {
+                mirrorSystemChangesIfEnabled(
+                    numbersToBlock = if (enabled) numericPatterns else emptyList(),
+                    numbersToUnblock = if (enabled) emptyList() else numericPatterns,
+                )
+            }
+        }
+        return BatchToggleRulesResult(updatedCount = updatedRows)
+    }
+
+    suspend fun removeRules(ruleIds: List<String>): BatchDeleteRulesResult {
+        val uniqueIds = ruleIds.distinct()
+        if (uniqueIds.isEmpty()) return BatchDeleteRulesResult(deletedRules = emptyList())
+        val deletedRules =
+            runInTransactionIfAvailable {
+                val existing = blockRuleDao.getRulesByIds(uniqueIds)
+                if (existing.isEmpty()) {
+                    emptyList()
+                } else {
+                    blockRuleDao.deleteRulesByIds(existing.map { it.ruleId })
+                    existing
+                }
+            }
+        if (deletedRules.isNotEmpty()) {
+            latestPreviewSnapshot = null
+            val numericPatternsToUnblock =
+                deletedRules
+                    .asSequence()
+                    .filter { it.isEnabled && it.isNumericSenderRule() }
+                    .map { it.pattern }
+                    .toList()
+            if (numericPatternsToUnblock.isNotEmpty()) {
+                mirrorSystemChangesIfEnabled(numbersToUnblock = numericPatternsToUnblock)
+            }
+        }
+        return BatchDeleteRulesResult(deletedRules = deletedRules)
+    }
+
+    suspend fun restoreDeletedRules(
+        rules: List<BlockRuleEntity>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): RestoreDeletedRulesResult {
+        val uniqueRules = rules.distinctBy { it.ruleId }
+        if (uniqueRules.isEmpty()) return RestoreDeletedRulesResult(restoredCount = 0)
+        runInTransactionIfAvailable {
+            blockRuleDao.upsertRulesInTransaction(uniqueRules)
+            val enabledSenderAddresses =
+                uniqueRules
+                    .asSequence()
+                    .filter { it.isEnabled && it.ruleType == BlockingRuleKind.SENDER.storageType }
+                    .flatMap { sequenceOf(it.pattern, it.normalizedPattern) }
+                    .toList()
+            if (enabledSenderAddresses.isNotEmpty()) {
+                removeMatchingTrustedSendersInTransaction(
+                    senderAddresses = enabledSenderAddresses,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+        }
+        latestPreviewSnapshot = null
+        val numericPatternsToBlock =
+            uniqueRules
+                .asSequence()
+                .filter { it.isEnabled && it.isNumericSenderRule() }
+                .map { it.pattern }
+                .toList()
+        if (numericPatternsToBlock.isNotEmpty()) {
+            mirrorSystemChangesIfEnabled(numbersToBlock = numericPatternsToBlock)
+        }
+        return RestoreDeletedRulesResult(restoredCount = uniqueRules.size)
     }
 
     private suspend fun loadExistingSenderDedupKeys(): Set<String> =
