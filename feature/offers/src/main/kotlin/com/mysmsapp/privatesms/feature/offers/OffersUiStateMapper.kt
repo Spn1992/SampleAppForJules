@@ -22,6 +22,8 @@ internal data class OffersFilterInputs(
     val selectedBrand: String? = null,
     val selectedCategory: OfferCategory? = null,
     val bookmarkedOfferIds: Set<String> = emptySet(),
+    val viewMode: OffersViewMode = OffersViewMode.GRID,
+    val collapsedMerchantKeys: Set<String> = emptySet(),
 )
 
 internal data class MappedOffersSnapshot(
@@ -60,6 +62,8 @@ internal data class FilteredOffersSnapshot(
     val selectedBrand: String? = null,
     val selectedCategory: OfferCategory? = null,
     val savedCount: Int = 0,
+    val availableBrands: List<OfferBrandOption> = snapshot.availableBrands,
+    val merchantGroups: List<OfferMerchantGroup> = emptyList(),
 )
 
 internal data class OffersFilterCriteria(
@@ -156,10 +160,13 @@ internal object OffersUiStateMapper : OffersStateMapper {
             selectedFilter = filtered.selectedFilter,
             selectedBrand = filtered.selectedBrand,
             selectedCategory = filtered.selectedCategory,
-            availableBrands = snapshot.availableBrands,
+            availableBrands = filtered.availableBrands,
             availableCategories = snapshot.availableCategories,
             expiringTonightFeatured = filtered.expiringTonightFeatured,
             visibleOffers = filtered.visibleOffers,
+            viewMode = inputs.viewMode,
+            collapsedMerchantKeys = inputs.collapsedMerchantKeys,
+            merchantGroups = applyCollapsedMerchantKeys(filtered.merchantGroups, inputs.collapsedMerchantKeys),
             activeCount = snapshot.activeCount,
             expiringSoonCount = snapshot.expiringSoonCount,
             savedCount = filtered.savedCount,
@@ -240,7 +247,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             expiringSoonItems = expiringSoonItems,
             usedItems = usedItems,
             expiringTonightFeatured = expiringTonightFeatured,
-            availableBrands = brandsByKey.values.sortedBy { it.displayName.lowercase(locale) },
+            availableBrands = sortBrandOptions(brandsByKey.values, locale),
             availableCategories = OfferCategory.entries.filter { it in categoriesPresent },
             expiredItems = expiredItems,
         )
@@ -260,8 +267,16 @@ internal object OffersUiStateMapper : OffersStateMapper {
         snapshot: MappedOffersSnapshot,
         criteria: OffersFilterCriteria,
     ): FilteredOffersSnapshot {
+        val locale = Locale.getDefault()
         val savedCount = countSavedOffers(snapshot, criteria.bookmarkedOfferIds)
         val baseForFilter = resolveBaseOffers(snapshot, criteria.selectedFilter, criteria.bookmarkedOfferIds)
+        val availableBrands =
+            computeAvailableBrands(
+                baseOffers = baseForFilter,
+                criteria = criteria,
+                fallbackBrands = snapshot.availableBrands,
+                locale = locale,
+            )
         val filtered =
             applySecondaryFilters(baseForFilter, criteria)
                 .withBookmarkStates(criteria.bookmarkedOfferIds)
@@ -272,6 +287,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
             } else {
                 filtered
             }
+        val merchantGroups = groupOffersByMerchant(gridOffers, locale = locale)
         return FilteredOffersSnapshot(
             snapshot = snapshot,
             query = criteria.query,
@@ -281,8 +297,104 @@ internal object OffersUiStateMapper : OffersStateMapper {
             selectedBrand = criteria.selectedBrand,
             selectedCategory = criteria.selectedCategory,
             savedCount = savedCount,
+            availableBrands = availableBrands,
+            merchantGroups = merchantGroups,
         )
     }
+
+    internal fun groupOffersByMerchant(
+        offers: List<OfferCardItem>,
+        collapsedMerchantKeys: Set<String> = emptySet(),
+        locale: Locale = Locale.getDefault(),
+    ): List<OfferMerchantGroup> {
+        if (offers.isEmpty()) return emptyList()
+        val grouped = LinkedHashMap<String, MutableList<OfferCardItem>>()
+        for (offer in offers) {
+            val key = resolveMerchantGroupKey(offer, locale)
+            grouped.getOrPut(key) { ArrayList() }.add(offer)
+        }
+        return grouped.entries
+            .map { (merchantKey, groupOffers) ->
+                val representative = groupOffers.first()
+                OfferMerchantGroup(
+                    merchantKey = merchantKey,
+                    displayName = representative.merchantDisplayName,
+                    merchantInitial = representative.merchantInitial,
+                    offers = groupOffers,
+                    isExpanded = merchantKey !in collapsedMerchantKeys,
+                )
+            }.sortedWith(
+                compareByDescending<OfferMerchantGroup> { it.offerCount }
+                    .thenBy { it.displayName.lowercase(locale) }
+                    .thenBy { it.merchantKey },
+            )
+    }
+
+    internal fun applyCollapsedMerchantKeys(
+        groups: List<OfferMerchantGroup>,
+        collapsedMerchantKeys: Set<String>,
+    ): List<OfferMerchantGroup> =
+        if (groups.isEmpty()) {
+            groups
+        } else {
+            groups.map { group ->
+                val shouldBeExpanded = group.merchantKey !in collapsedMerchantKeys
+                if (group.isExpanded == shouldBeExpanded) group else group.copy(isExpanded = shouldBeExpanded)
+            }
+        }
+
+    private fun sortBrandOptions(
+        brands: Collection<OfferBrandOption>,
+        locale: Locale,
+    ): List<OfferBrandOption> =
+        brands.sortedWith(
+            compareByDescending<OfferBrandOption> { it.offerCount }
+                .thenBy { it.displayName.lowercase(locale) }
+                .thenBy { it.normalizedKey },
+        )
+
+    private fun computeAvailableBrands(
+        baseOffers: List<OfferCardItem>,
+        criteria: OffersFilterCriteria,
+        fallbackBrands: List<OfferBrandOption>,
+        locale: Locale,
+    ): List<OfferBrandOption> {
+        val trimmedQuery = criteria.query.trim()
+        val brandsByKey = LinkedHashMap<String, OfferBrandOption>()
+        for (item in baseOffers) {
+            if (item.merchantNormalized.isBlank()) continue
+            if (criteria.selectedCategory != null && item.category != criteria.selectedCategory) continue
+            if (trimmedQuery.isNotEmpty() && !item.matchesQuery(trimmedQuery)) continue
+            val existing = brandsByKey[item.merchantNormalized]
+            brandsByKey[item.merchantNormalized] =
+                if (existing == null) {
+                    OfferBrandOption(
+                        normalizedKey = item.merchantNormalized,
+                        displayName = item.merchantDisplayName,
+                        offerCount = 1,
+                    )
+                } else {
+                    existing.copy(offerCount = existing.offerCount + 1)
+                }
+        }
+        val selectedBrandKey = criteria.selectedBrand
+        if (selectedBrandKey != null && selectedBrandKey !in brandsByKey) {
+            val fallback = fallbackBrands.firstOrNull { it.normalizedKey == selectedBrandKey }
+            if (fallback != null) {
+                brandsByKey[selectedBrandKey] = fallback.copy(offerCount = 0)
+            }
+        }
+        return sortBrandOptions(brandsByKey.values, locale)
+    }
+
+    private fun resolveMerchantGroupKey(
+        offer: OfferCardItem,
+        locale: Locale,
+    ): String =
+        offer.merchantNormalized
+            .trim()
+            .ifBlank { offer.merchantDisplayName.trim().lowercase(locale) }
+            .ifBlank { offer.offerId }
 
     override fun resolveSelectedOffer(
         snapshot: MappedOffersSnapshot,
@@ -484,12 +596,18 @@ private fun recordOfferMetadata(
     brandsByKey: MutableMap<String, OfferBrandOption>,
     categoriesPresent: MutableSet<OfferCategory>,
 ) {
-    if (item.merchantNormalized.isNotBlank() && item.merchantNormalized !in brandsByKey) {
+    if (item.merchantNormalized.isNotBlank()) {
+        val existing = brandsByKey[item.merchantNormalized]
         brandsByKey[item.merchantNormalized] =
-            OfferBrandOption(
-                normalizedKey = item.merchantNormalized,
-                displayName = item.merchantDisplayName,
-            )
+            if (existing == null) {
+                OfferBrandOption(
+                    normalizedKey = item.merchantNormalized,
+                    displayName = item.merchantDisplayName,
+                    offerCount = 1,
+                )
+            } else {
+                existing.copy(offerCount = existing.offerCount + 1)
+            }
     }
     categoriesPresent.add(item.category)
 }
