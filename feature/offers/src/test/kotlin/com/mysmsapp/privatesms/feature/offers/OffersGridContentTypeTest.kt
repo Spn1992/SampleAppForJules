@@ -89,4 +89,52 @@ class OffersGridContentTypeTest {
             slots,
         )
     }
+
+    @Test
+    fun offersGridItems_byMerchantEmitsMerchantHeadersAndOnlyExpandedCards() {
+        val slots = mutableListOf<RecordedGridSlot>()
+        val scope = createRecordingLazyGridScope(slots)
+        val offer1 = sampleOffer("offer-1")
+        val offer2 = sampleOffer("offer-2")
+        val offer3 = sampleOffer("offer-3")
+        val groups =
+            listOf(
+                OfferMerchantGroup(
+                    merchantKey = "swiggy",
+                    displayName = "Swiggy",
+                    merchantInitial = "S",
+                    offers = listOf(offer1, offer2),
+                    isExpanded = true,
+                ),
+                OfferMerchantGroup(
+                    merchantKey = "amazon",
+                    displayName = "Amazon",
+                    merchantInitial = "A",
+                    offers = listOf(offer3),
+                    isExpanded = false,
+                ),
+            )
+
+        scope.offersGridItems(
+            featuredOffer = null,
+            visibleOffers = listOf(offer1, offer2, offer3),
+            viewMode = OffersViewMode.BY_MERCHANT,
+            merchantGroups = groups,
+            featuredBannerContent = {},
+            sectionHeaderContent = {},
+            merchantHeaderContent = { _, _ -> },
+            couponCardContent = { _, _ -> },
+        )
+
+        assertEquals(
+            listOf(
+                RecordedGridSlot("section_header", OffersGridContentType.SECTION_HEADER),
+                RecordedGridSlot("merchant_header_swiggy", OffersGridContentType.MERCHANT_HEADER),
+                RecordedGridSlot("offer-1", OffersGridContentType.COUPON_CARD),
+                RecordedGridSlot("offer-2", OffersGridContentType.COUPON_CARD),
+                RecordedGridSlot("merchant_header_amazon", OffersGridContentType.MERCHANT_HEADER),
+            ),
+            slots,
+        )
+    }
 }
