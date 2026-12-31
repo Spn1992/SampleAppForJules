@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -43,6 +42,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 @Suppress("LongParameterList")
@@ -378,9 +378,11 @@ internal fun ForwardCountdownStep(
             } else {
                 0f
             }
-        LinearProgressIndicator(
-            progress = { fraction },
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.inbox_forward_countdown_progress_cd),
             modifier = Modifier.fillMaxWidth(),
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            progress = { fraction },
         )
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -457,9 +459,11 @@ internal fun ForwardDispatchProgressStep(
             } else {
                 0f
             }
-        LinearProgressIndicator(
-            progress = { fraction },
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.inbox_forward_progress_cd),
             modifier = Modifier.fillMaxWidth(),
+            variant = AccessibleProgressIndicatorVariant.Linear,
+            progress = { fraction },
         )
         if (showInFlightDismissWarning) {
             Surface(

@@ -617,6 +617,7 @@
     </plurals>
     <string name="inbox_forward_countdown_send_now">Send now</string>
     <string name="inbox_forward_countdown_cancel">Cancel</string>
+    <string name="inbox_forward_countdown_progress_cd">Forwarding countdown progress</string>
     <string name="inbox_forward_progress_title">Forwarding messages</string>
     <string name="inbox_forward_progress_status">Sending %1$d of %2$d…</string>
     <string name="inbox_forward_progress_cd">Forwarding messages in progress</string>
