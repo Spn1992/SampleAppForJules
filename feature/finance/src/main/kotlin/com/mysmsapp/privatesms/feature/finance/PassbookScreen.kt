@@ -6788,25 +6788,40 @@ private fun PassbookAccountBalanceHistoryHost(
     onSelectTransaction: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var loadedTransactions by remember(account.accountId, fallbackTransactions) {
-        mutableStateOf(fallbackTransactions.filter { it.accountId == account.accountId })
+    var persistedTransactions by remember(account.accountId) {
+        mutableStateOf<List<FinancialTransaction>?>(null)
+    }
+    var isLoadingHistory by remember(account.accountId, onLoadAccountHistoryTransactions) {
+        mutableStateOf(onLoadAccountHistoryTransactions != null)
     }
     LaunchedEffect(account.accountId, onLoadAccountHistoryTransactions) {
         if (onLoadAccountHistoryTransactions != null) {
-            val persisted = onLoadAccountHistoryTransactions(account.accountId)
-            if (persisted.isNotEmpty()) {
-                loadedTransactions = persisted
+            isLoadingHistory = true
+            try {
+                val persisted = onLoadAccountHistoryTransactions(account.accountId)
+                if (persisted.isNotEmpty()) {
+                    persistedTransactions = persisted
+                }
+            } finally {
+                isLoadingHistory = false
             }
+        } else {
+            isLoadingHistory = false
         }
     }
+    val effectiveTransactions =
+        remember(account.accountId, persistedTransactions, fallbackTransactions) {
+            persistedTransactions ?: fallbackTransactions.filter { it.accountId == account.accountId }
+        }
     PassbookAccountBalanceHistorySheet(
         account = account,
         accountDisplayLabel = accountDisplayLabel,
-        transactions = loadedTransactions,
+        transactions = effectiveTransactions,
         hideBalances = hideBalances,
         referenceTimeMillis = referenceTimeMillis,
         onSelectTransaction = onSelectTransaction,
         onDismiss = onDismiss,
+        isLoadingHistory = isLoadingHistory,
     )
 }
 

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -67,6 +68,7 @@ internal data class AccountBalanceHistorySummary(
     val minBalancePaise: Long?,
     val maxBalancePaise: Long?,
     val totalAccountCheckpointCount: Int,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val isEmpty: Boolean
         get() = checkpoints.isEmpty()
@@ -118,6 +120,12 @@ internal object PassbookAccountBalanceHistoryCalculator {
                 null
             }
 
+        val resolvedCurrencyCode =
+            InrCurrencyFormatter.normalizeCurrencyCode(
+                checkpoints.lastOrNull()?.transactionCurrencyCode
+                    ?: allAccountCandidates.lastOrNull()?.first?.currencyCode,
+            )
+
         return AccountBalanceHistorySummary(
             accountId = account.accountId,
             range = range,
@@ -127,6 +135,7 @@ internal object PassbookAccountBalanceHistoryCalculator {
             minBalancePaise = checkpoints.minOfOrNull { it.balancePaise },
             maxBalancePaise = checkpoints.maxOfOrNull { it.balancePaise },
             totalAccountCheckpointCount = allAccountCandidates.size,
+            currencyCode = resolvedCurrencyCode,
         )
     }
 
