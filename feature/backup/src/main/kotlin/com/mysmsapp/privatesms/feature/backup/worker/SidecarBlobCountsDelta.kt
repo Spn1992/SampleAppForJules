@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPartRecord
@@ -8,9 +10,14 @@ import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.storageIdOrNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filter
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
@@ -153,7 +160,16 @@ internal suspend fun writeVaultAndTrashRecords(
     backupId: UUID,
     includeMmsAttachments: Boolean = true,
     scopeFilter: BackupScopeFilter = BackupScopeFilter(),
+    sidecarCoordinator: SidecarBlobEncryptCoordinator? = null,
 ): SidecarBlobCountsDelta {
+    val coordinator =
+        sidecarCoordinator
+            ?: SidecarBlobEncryptCoordinator(
+                blobIndex = blobIndex,
+                existingBlobRefs = existingBlobRefs,
+                referencedBlobTable = referencedBlobTable,
+                backupId = backupId,
+            )
     val exportedVaultThreadIds = HashSet<Long>()
     val exportedVaultMetaIds = HashSet<Long>()
 
@@ -168,10 +184,7 @@ internal suspend fun writeVaultAndTrashRecords(
         writeScopedVaultTrashMmsRecords(
             dataSource = dataSource,
             ndjsonWriter = ndjsonWriter,
-            blobIndex = blobIndex,
-            existingBlobRefs = existingBlobRefs,
-            referencedBlobTable = referencedBlobTable,
-            backupId = backupId,
+            sidecarCoordinator = coordinator,
             includeMmsAttachments = includeMmsAttachments,
             scopeFilter = scopeFilter,
             exportedVaultThreadIds = exportedVaultThreadIds,
@@ -210,14 +223,19 @@ private suspend fun writeScopedVaultTrashSmsRecords(
     }
 }
 
+private data class PreparedVaultTrashMmsRecord(
+    val effectiveThreadId: Long,
+    val originalMessageMetaId: Long,
+    val record: VaultTrashMmsRecord,
+    val newlyEncrypted: Int,
+    val existingSkipped: Int,
+)
+
 @Suppress("LongParameterList")
 private suspend fun writeScopedVaultTrashMmsRecords(
     dataSource: StreamingBackupDataSource,
     ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
-    blobIndex: SafBlobIndex,
-    existingBlobRefs: Map<String, SidecarBlobReference>,
-    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
-    backupId: UUID,
+    sidecarCoordinator: SidecarBlobEncryptCoordinator,
     includeMmsAttachments: Boolean,
     scopeFilter: BackupScopeFilter,
     exportedVaultThreadIds: MutableSet<Long>,
@@ -225,35 +243,78 @@ private suspend fun writeScopedVaultTrashMmsRecords(
 ): SidecarBlobCountsDelta {
     var newlyEncrypted = 0
     var existingSkipped = 0
-    dataSource.vaultTrashMmsMessages().collect { vaultMms ->
-        val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
-        if (!scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)) {
-            return@collect
+    val filteredFlow =
+        dataSource.vaultTrashMmsMessages().filter { vaultMms ->
+            val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
+            scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)
         }
-        if (effectiveThreadId > 0L) exportedVaultThreadIds.add(effectiveThreadId)
-        if (vaultMms.originalMessageMetaId > 0L) exportedVaultMetaIds.add(vaultMms.originalMessageMetaId)
-        val resolvedParts = ArrayList<ArchivedMmsPartRecord>(vaultMms.parts.size)
-        for (part in vaultMms.parts) {
-            val (partRecord, delta) =
-                resolveVaultTrashMmsPart(
-                    part = part,
-                    blobIndex = blobIndex,
-                    existingBlobRefs = existingBlobRefs,
-                    referencedBlobTable = referencedBlobTable,
-                    backupId = backupId,
-                    includeMmsAttachments = includeMmsAttachments,
-                )
-            resolvedParts.add(partRecord)
-            newlyEncrypted += delta.newlyEncrypted
-            existingSkipped += delta.existingSkipped
-        }
-        ndjsonWriter.writeRecord(
-            NdjsonArchiveRecord.VaultTrashMms(vaultMms.toVaultTrashMmsRecord(resolvedParts)),
-        )
-    }
+    processOrderedWithBoundedConcurrency(
+        source = filteredFlow,
+        maxConcurrency = sidecarCoordinator.maxConcurrency,
+        transform = { vaultMms ->
+            prepareVaultTrashMmsRecordSuspend(
+                vaultMms = vaultMms,
+                sidecarCoordinator = sidecarCoordinator,
+                includeMmsAttachments = includeMmsAttachments,
+            )
+        },
+        onResultInOrder = { prepared ->
+            if (prepared.effectiveThreadId > 0L) exportedVaultThreadIds.add(prepared.effectiveThreadId)
+            if (prepared.originalMessageMetaId > 0L) exportedVaultMetaIds.add(prepared.originalMessageMetaId)
+            newlyEncrypted += prepared.newlyEncrypted
+            existingSkipped += prepared.existingSkipped
+            ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultTrashMms(prepared.record))
+        },
+    )
     return SidecarBlobCountsDelta(
         newlyEncrypted = newlyEncrypted,
         existingSkipped = existingSkipped,
+    )
+}
+
+private suspend fun prepareVaultTrashMmsRecordSuspend(
+    vaultMms: VaultTrashMmsBackupSource,
+    sidecarCoordinator: SidecarBlobEncryptCoordinator,
+    includeMmsAttachments: Boolean,
+): PreparedVaultTrashMmsRecord {
+    val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
+    val resolvedPairs =
+        if (sidecarCoordinator.maxConcurrency > 1 && vaultMms.parts.size > 1) {
+            coroutineScope {
+                vaultMms.parts
+                    .map { part ->
+                        async {
+                            resolveVaultTrashMmsPartSuspend(
+                                part = part,
+                                sidecarCoordinator = sidecarCoordinator,
+                                includeMmsAttachments = includeMmsAttachments,
+                            )
+                        }
+                    }.awaitAll()
+            }
+        } else {
+            vaultMms.parts.map { part ->
+                resolveVaultTrashMmsPartSuspend(
+                    part = part,
+                    sidecarCoordinator = sidecarCoordinator,
+                    includeMmsAttachments = includeMmsAttachments,
+                )
+            }
+        }
+    var msgNewlyEncrypted = 0
+    var msgExistingSkipped = 0
+    val resolvedParts = ArrayList<ArchivedMmsPartRecord>(resolvedPairs.size)
+    for ((partRecord, delta) in resolvedPairs) {
+        resolvedParts.add(partRecord)
+        msgNewlyEncrypted += delta.newlyEncrypted
+        msgExistingSkipped += delta.existingSkipped
+    }
+    return PreparedVaultTrashMmsRecord(
+        effectiveThreadId = effectiveThreadId,
+        originalMessageMetaId = vaultMms.originalMessageMetaId,
+        record = vaultMms.toVaultTrashMmsRecord(resolvedParts),
+        newlyEncrypted = msgNewlyEncrypted,
+        existingSkipped = msgExistingSkipped,
     )
 }
 
@@ -320,13 +381,9 @@ private fun com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource.toV
         parts = resolvedParts,
     )
 
-@Suppress("LongParameterList")
-private fun resolveVaultTrashMmsPart(
+private suspend fun resolveVaultTrashMmsPartSuspend(
     part: VaultTrashMmsPartBackupSource,
-    blobIndex: SafBlobIndex,
-    existingBlobRefs: Map<String, SidecarBlobReference>,
-    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
-    backupId: UUID,
+    sidecarCoordinator: SidecarBlobEncryptCoordinator,
     includeMmsAttachments: Boolean,
 ): Pair<ArchivedMmsPartRecord, SidecarBlobCountsDelta> {
     val streamOpener = part.openBinaryStream
@@ -351,26 +408,18 @@ private fun resolveVaultTrashMmsPart(
     val knownSize = part.expectedPlaintextByteSize?.takeIf { it >= 0L }
     if (knownSha != null && knownSize != null) {
         val delta =
-            ensureSidecarBlobEncrypted(
+            sidecarCoordinator.ensureSidecarBlobEncryptedSuspend(
                 sha256Hex = knownSha,
                 contentType = part.contentType,
                 openPlaintextStream = streamOpener,
-                blobIndex = blobIndex,
-                existingBlobRefs = existingBlobRefs,
-                referencedBlobTable = referencedBlobTable,
-                backupId = backupId,
             )
         return part.toArchivedMmsPartRecord(blobSha256 = knownSha, plaintextByteSize = knownSize) to delta
     }
 
     val resolved =
-        hashAndEnsureSidecarBlobEncrypted(
+        sidecarCoordinator.hashAndEnsureSidecarBlobEncryptedSuspend(
             contentType = part.contentType,
             openPlaintextStream = streamOpener,
-            blobIndex = blobIndex,
-            existingBlobRefs = existingBlobRefs,
-            referencedBlobTable = referencedBlobTable,
-            backupId = backupId,
         )
     return part.toArchivedMmsPartRecord(
         blobSha256 = resolved.sha256Hex,
