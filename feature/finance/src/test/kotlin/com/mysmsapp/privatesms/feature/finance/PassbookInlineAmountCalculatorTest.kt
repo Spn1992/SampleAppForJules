@@ -1,0 +1,349 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class PassbookInlineAmountCalculatorTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `PassbookBudgetCalculator evaluates arithmetic expressions with standard precedence and left-to-right associativity`() {
+        assertEquals(20_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("140+65", "INR"))
+        assertEquals(20_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("₹140 + 65", "INR"))
+        assertEquals(2_000L, PassbookBudgetCalculator.parseRupeeInputToPaise("10+5*2", "INR"))
+        assertEquals(2_000L, PassbookBudgetCalculator.parseRupeeInputToPaise("10+5×2", "INR"))
+        assertEquals(4_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("100 - 20 * 3 + 10 / 2", "INR"))
+        assertEquals(500L, PassbookBudgetCalculator.parseRupeeInputToPaise("10 - 3 - 2", "INR"))
+        assertEquals(200L, PassbookBudgetCalculator.parseRupeeInputToPaise("24 / 6 / 2", "INR"))
+        assertEquals(200L, PassbookBudgetCalculator.parseRupeeInputToPaise("24 ÷ 6 ÷ 2", "INR"))
+        assertEquals(42_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("850/2", "INR"))
+        assertEquals(350_050L, PassbookBudgetCalculator.parseRupeeInputToPaise("1,000 + 2,500.50", "INR"))
+        assertEquals(2_100L, PassbookBudgetCalculator.parseRupeeInputToPaise("$10.50 * 2", "USD"))
+        assertTrue(PassbookBudgetCalculator.hasArithmeticExpression("140+65", "INR"))
+        assertFalse(PassbookBudgetCalculator.hasArithmeticExpression("140.50", "INR"))
+    }
+
+    @Test
+    fun `PassbookBudgetCalculator rounds evaluated expressions with HALF_UP for 2-decimal and zero-decimal currencies`() {
+        // 2-decimal currencies round HALF_UP
+        assertEquals(3_333L, PassbookBudgetCalculator.parseRupeeInputToPaise("100/3", "INR"))
+        assertEquals(6_667L, PassbookBudgetCalculator.parseRupeeInputToPaise("200/3", "USD"))
+        assertEquals(101L, PassbookBudgetCalculator.parseRupeeInputToPaise("2.01/2", "INR"))
+
+        // Zero-decimal currencies round HALF_UP on arithmetic results
+        assertEquals(333L, PassbookBudgetCalculator.parseRupeeInputToPaise("1000/3", "JPY"))
+        assertEquals(667L, PassbookBudgetCalculator.parseRupeeInputToPaise("2000/3", "JPY"))
+        assertEquals(1_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("¥1,000 * 1.5", "JPY"))
+        assertEquals(2_500L, PassbookBudgetCalculator.parseRupeeInputToPaise("KRW 1,000 + 1,500", "KRW"))
+
+        // Single-number strict scale validation remains untouched
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("1000.5", "JPY"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("100.505", "USD"))
+    }
+
+    @Test
+    fun `PassbookBudgetCalculator rejects division by zero, invalid operators, negative totals, zero, scientific notation, and overflow`() {
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10/0", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10÷0.00", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10+", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10-", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10++5", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10×÷2", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("+10+5", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("-10+20", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10-20", "INR"))
+        assertNull(PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise("1-1.001", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("50-50", "INR"))
+        assertEquals(0L, PassbookBudgetCalculator.parseNonNegativeRupeeInputToPaise("50-50", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("1e3+5", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("99999999999+1", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("9999999999900+1", "JPY"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10..5+1", "INR"))
+        assertNull(PassbookBudgetCalculator.parseRupeeInputToPaise("10.+5", "INR"))
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountState manages expression helpers, operator replacement, and auto-evaluation on submit`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        assertFalse(state.appendOperator('+'))
+        assertFalse(state.hasArithmeticExpression)
+        assertNull(state.evaluatedExpressionPaise)
+
+        state.onValueChange("140")
+        assertTrue(state.appendOperator('+'))
+        assertEquals("140+", state.text)
+        assertTrue(state.hasArithmeticExpression)
+        assertNull(state.evaluatedExpressionPaise)
+
+        // Tapping another operator replaces trailing operator cleanly
+        assertTrue(state.appendOperator('×'))
+        assertEquals("140×", state.text)
+        assertFalse(state.appendOperator('×'))
+
+        state.onValueChange("140+65")
+        assertEquals(20_500L, state.evaluatedExpressionPaise)
+        // Auto-evaluates without tapping =
+        assertEquals(20_500L, state.resolveRequiredPaise())
+        assertEquals(PassbookOptionalAmountResolution.Valid(20_500L), state.resolveOptionalPaise())
+
+        // In-place evaluation formats total cleanly
+        assertTrue(state.evaluateExpressionInPlace())
+        assertEquals("205", state.text)
+        assertFalse(state.hasArithmeticExpression)
+        assertNull(state.evaluatedExpressionPaise)
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountState preserves privacy masking when tapping operators or evaluate on masked fields`() {
+        val maskedSaved =
+            PassbookPrivacyAmountState(
+                savedPaise = 50_000L,
+                hideBalances = true,
+                currencyCode = "INR",
+            )
+        assertTrue(maskedSaved.isShowingPrivacyHint)
+        assertFalse(maskedSaved.appendOperator('+'))
+        assertFalse(maskedSaved.evaluateExpressionInPlace())
+        assertTrue(maskedSaved.isMasked)
+        assertTrue(maskedSaved.isShowingPrivacyHint)
+        assertEquals("", maskedSaved.text)
+        assertEquals(50_000L, maskedSaved.resolveRequiredPaise())
+
+        val maskedPending =
+            PassbookPrivacyAmountState(
+                savedPaise = 50_000L,
+                hideBalances = true,
+                currencyCode = "INR",
+            )
+        maskedPending.applySuggestedPaise(75_000L)
+        assertTrue(maskedPending.isShowingPrivacyHint)
+        assertFalse(maskedPending.appendOperator('-'))
+        assertFalse(maskedPending.evaluateExpressionInPlace())
+        assertEquals("", maskedPending.text)
+        assertEquals(75_000L, maskedPending.resolveRequiredPaise())
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField shows operator bar on focus, previews live total, and evaluates in place`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "0",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "test_amount_input",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("test_amount_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_EVALUATE).assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("test_amount_input").performTextReplacement("140")
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).performClick()
+        composeRule.onNodeWithTag("test_amount_input").performTextReplacement("140+65")
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("= ₹205")
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_EVALUATE).assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("205", state.text)
+        composeRule.onNodeWithTag("test_amount_input").assertTextContains("205")
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField gives error message precedence over live preview and keeps bar visible for active expressions`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "JPY")
+        state.onValueChange("1000+500")
+        var errorMessage by mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "0",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    errorMessage = errorMessage,
+                    inputTestTag = "jpy_amount_input",
+                    errorTestTag = "jpy_amount_error",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Active expression keeps operator bar visible and shows formatted JPY preview
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_BAR).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("= ¥1,500")
+
+        // When error is active, error message replaces preview
+        composeRule.runOnIdle { errorMessage = "Enter a valid amount." }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("jpy_amount_error", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField preserves privacy masking in UI when tapping operators on hidden saved amount`() {
+        val state = PassbookPrivacyAmountState(savedPaise = 42_500L, hideBalances = true, currencyCode = "INR")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "Hidden",
+                    privacyHint = "Saved amount hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "masked_amount_input",
+                    hintTestTag = "masked_amount_hint",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("masked_amount_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAmountCalculatorTestTags.OPERATOR_ADD).performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(state.isMasked)
+        assertTrue(state.isShowingPrivacyHint)
+        assertEquals("", state.text)
+        assertEquals(42_500L, state.resolveRequiredPaise())
+        composeRule.onNodeWithTag("masked_amount_hint").assertIsDisplayed()
+    }
+
+    @Test
+    fun `PassbookPrivacyAmountField operator buttons provide localized content descriptions and 48dp touch targets`() {
+        val state = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        state.onValueChange("10+5")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookPrivacyAmountField(
+                    state = state,
+                    label = "Amount",
+                    placeholder = "0",
+                    privacyHint = "Hidden",
+                    revealContentDescription = "Reveal",
+                    hideContentDescription = "Hide",
+                    inputTestTag = "a11y_amount_input",
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectedButtons =
+            listOf(
+                PassbookAmountCalculatorTestTags.OPERATOR_ADD to "Add",
+                PassbookAmountCalculatorTestTags.OPERATOR_SUBTRACT to "Subtract",
+                PassbookAmountCalculatorTestTags.OPERATOR_MULTIPLY to "Multiply",
+                PassbookAmountCalculatorTestTags.OPERATOR_DIVIDE to "Divide",
+                PassbookAmountCalculatorTestTags.OPERATOR_EVALUATE to "Calculate amount",
+            )
+        expectedButtons.forEach { (tag, cd) ->
+            composeRule
+                .onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .assertContentDescriptionEquals(cd)
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+        }
+        composeRule
+            .onNodeWithTag(PassbookAmountCalculatorTestTags.PREVIEW, useUnmergedTree = true)
+            .assertContentDescriptionEquals("Calculated total ₹15")
+    }
+
+    @Test
+    fun `PassbookManualEntryAmountAndMerchantFields auto-evaluates expression on submit without tapping equals`() {
+        val amountState = PassbookPrivacyAmountState(savedPaise = null, hideBalances = false, currencyCode = "INR")
+        var merchant by mutableStateOf("Coffee Shop")
+        var submittedPaise: Long? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    PassbookManualEntryAmountAndMerchantFields(
+                        amountState = amountState,
+                        showAmountError = false,
+                        onAmountUserValueChange = {},
+                        amountInputTestTag = "manual_amount_input",
+                        amountErrorTestTag = "manual_amount_error",
+                        amountRevealButtonTestTag = "manual_amount_reveal",
+                        amountHintTestTag = "manual_amount_hint",
+                        merchantText = merchant,
+                        onMerchantChange = { merchant = it },
+                        showMerchantError = false,
+                        merchantInputTestTag = "manual_merchant_input",
+                        merchantErrorTestTag = "manual_merchant_error",
+                    )
+                    Button(
+                        onClick = { submittedPaise = amountState.resolveRequiredPaise() },
+                        modifier = Modifier.testTag("manual_submit_button"),
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("manual_amount_input").performTextReplacement("240+60*2")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manual_submit_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(36_000L, submittedPaise)
+    }
+}
