@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.database.BlockRuleValidator
 import com.mysmsapp.privatesms.core.model.SettingsAndRulesTransferError
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -39,11 +40,21 @@ internal object SettingsAndRulesTransferValidators {
 
     fun isValidKeywordRule(record: KeywordSortingRuleBackupRecord): Boolean = record.ruleId.isNotBlank() && record.keyword.isNotBlank()
 
-    fun isValidBlockRule(record: BlockRuleBackupRecord): Boolean =
-        record.ruleId.isNotBlank() &&
-            record.ruleType.isNotBlank() &&
-            record.pattern.isNotBlank() &&
-            record.normalizedPattern.isNotBlank()
+    fun validateAndNormalizeBlockRule(record: BlockRuleBackupRecord): BlockRuleBackupRecord? {
+        if (record.ruleId.isBlank()) return null
+        val validated =
+            BlockRuleValidator.validateAndNormalize(
+                rawRuleType = record.ruleType,
+                rawPattern = record.pattern,
+            ) ?: return null
+        return record.copy(
+            ruleType = validated.ruleType,
+            pattern = validated.displayPattern,
+            normalizedPattern = validated.normalizedPattern,
+        )
+    }
+
+    fun isValidBlockRule(record: BlockRuleBackupRecord): Boolean = validateAndNormalizeBlockRule(record) != null
 
     fun isValidTrustedSender(record: TrustedSenderBackupRecord): Boolean =
         record.trustedId.isNotBlank() && record.displayAddress.isNotBlank() && record.normalizedAddress.isNotBlank()
