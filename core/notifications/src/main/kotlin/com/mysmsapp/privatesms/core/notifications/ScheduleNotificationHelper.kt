@@ -253,10 +253,15 @@ class ScheduleNotificationHelper private constructor(
                     if (!shouldRedact && effectiveReminderId.isNotBlank()) {
                         val effectiveSnoozeDurationMillis =
                             NotificationActionContract.resolveSnoozeDurationMillis(snoozeDurationMillis)
+                        val snoozeActionLabel =
+                            formatSnoozeActionLabel(
+                                context = context,
+                                snoozeDurationMillis = effectiveSnoozeDurationMillis,
+                            )
                         addAction(
                             buildBroadcastAction(
                                 action = NotificationActionContract.ACTION_SNOOZE_REMINDER,
-                                label = context.getString(R.string.notification_action_snooze),
+                                label = snoozeActionLabel,
                                 iconRes = android.R.drawable.ic_popup_reminder,
                                 notificationId = notificationId,
                                 salt = ACTION_SALT_SNOOZE_REMINDER,

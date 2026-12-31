@@ -200,7 +200,7 @@ class WaveENotificationsTest {
                 reminderContent.savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
             )
             assertEquals(3, billNotif.actions.size)
-            val snoozeAction = billNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+            val snoozeAction = billNotif.actions.firstOrNull { it.title?.toString() == "Snooze 30m" }
             val markPaidAction = billNotif.actions.firstOrNull { it.title?.toString() == "Mark as paid" }
             val payBillAction = billNotif.actions.firstOrNull { it.title?.toString() == "Pay bill" }
             assertNotNull(snoozeAction)
@@ -306,7 +306,7 @@ class WaveENotificationsTest {
                     .allNotifications
                     .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == "Flight to BLR" }
             assertEquals(2, travelNotif.actions.size)
-            val travelSnooze = travelNotif.actions.firstOrNull { it.title?.toString() == "Snooze" }
+            val travelSnooze = travelNotif.actions.firstOrNull { it.title?.toString() == "Snooze 1h" }
             val travelDone = travelNotif.actions.firstOrNull { it.title?.toString() == "Mark done" }
             assertNotNull(travelSnooze)
             assertNotNull(travelDone)

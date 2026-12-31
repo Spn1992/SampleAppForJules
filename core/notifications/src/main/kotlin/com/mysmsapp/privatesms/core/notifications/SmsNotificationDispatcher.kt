@@ -3448,6 +3448,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         muteDurationMillis: Long,
     ): NotificationCompat.Action {
+        val effectiveMuteDurationMillis =
+            NotificationActionContract.resolveShadeMuteDurationMillis(muteDurationMillis)
         val muteIntent =
             Intent(NotificationActionContract.ACTION_MUTE_CONVERSATION).apply {
                 component =
@@ -3460,7 +3462,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
                 putExtra(
                     NotificationActionContract.EXTRA_MUTE_DURATION_MILLIS,
-                    NotificationActionContract.resolveShadeMuteDurationMillis(muteDurationMillis),
+                    effectiveMuteDurationMillis,
                 )
             }
         val mutePendingIntent =
@@ -3470,10 +3472,15 @@ class AndroidSmsNotificationDispatcher private constructor(
                 muteIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
+        val actionLabel =
+            formatMuteActionLabel(
+                context = context,
+                muteDurationMillis = effectiveMuteDurationMillis,
+            )
         return NotificationCompat.Action
             .Builder(
                 android.R.drawable.ic_lock_silent_mode,
-                context.getString(R.string.notification_action_mute),
+                actionLabel,
                 mutePendingIntent,
             ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
             .setShowsUserInterface(false)
@@ -3520,11 +3527,10 @@ class AndroidSmsNotificationDispatcher private constructor(
                 snoozeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val shortDurationLabel = context.getString(snoozeDuration.shortLabelRes())
         val actionLabel =
-            context.getString(
-                R.string.notification_action_snooze_duration_format,
-                shortDurationLabel,
+            formatSnoozeActionLabel(
+                context = context,
+                snoozeDurationMillis = effectiveDurationMillis,
             )
         return NotificationCompat.Action
             .Builder(
@@ -3534,15 +3540,6 @@ class AndroidSmsNotificationDispatcher private constructor(
             ).setShowsUserInterface(false)
             .build()
     }
-
-    private fun NotificationShadeSnoozeDuration.shortLabelRes(): Int =
-        when (this) {
-            NotificationShadeSnoozeDuration.FIFTEEN_MINUTES -> R.string.notification_snooze_short_15m
-            NotificationShadeSnoozeDuration.THIRTY_MINUTES -> R.string.notification_snooze_short_30m
-            NotificationShadeSnoozeDuration.ONE_HOUR -> R.string.notification_snooze_short_1h
-            NotificationShadeSnoozeDuration.THREE_HOURS -> R.string.notification_snooze_short_3h
-            NotificationShadeSnoozeDuration.EIGHT_HOURS -> R.string.notification_snooze_short_8h
-        }
 
     private fun buildArchiveConversationAction(
         notificationId: Int,

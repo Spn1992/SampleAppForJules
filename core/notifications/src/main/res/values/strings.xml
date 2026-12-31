@@ -58,6 +58,11 @@
     <string name="notification_action_copy_and_delete">Copy &amp; Delete</string>
     <string name="notification_action_block_sender">Block sender</string>
     <string name="notification_action_mute">Mute</string>
+    <string name="notification_action_mute_duration_format">Mute %1$s</string>
+    <string name="notification_mute_short_1h">1h</string>
+    <string name="notification_mute_short_2h">2h</string>
+    <string name="notification_mute_short_8h">8h</string>
+    <string name="notification_mute_short_24h">24h</string>
     <string name="notification_action_archive">Archive</string>
     <string name="notification_action_snooze">Snooze</string>
     <string name="notification_action_snooze_duration_format">Snooze %1$s</string>

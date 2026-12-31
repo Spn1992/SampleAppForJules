@@ -302,6 +302,139 @@ class WaveN1281SnoozeNotificationImprovementsTest {
             )
         }
 
+    @Test
+    fun `postHydratedReminderAlert formats re-snooze label for every preset and falls back for custom durations`() =
+        runTest {
+            val helper = ScheduleNotificationHelper(context)
+            val expectedLabels =
+                mapOf(
+                    NotificationShadeSnoozeDuration.FIFTEEN_MINUTES to "Snooze 15m",
+                    NotificationShadeSnoozeDuration.THIRTY_MINUTES to "Snooze 30m",
+                    NotificationShadeSnoozeDuration.ONE_HOUR to "Snooze 1h",
+                    NotificationShadeSnoozeDuration.THREE_HOURS to "Snooze 3h",
+                    NotificationShadeSnoozeDuration.EIGHT_HOURS to "Snooze 8h",
+                )
+
+            expectedLabels.forEach { (preset, expectedLabel) ->
+                notificationManager.cancelAll()
+                val posted =
+                    helper.postHydratedReminderAlert(
+                        scheduleId = "11111111-1111-4111-8111-111111111111",
+                        reminderType = ReminderType.CUSTOM,
+                        title = "Preset ${preset.storageValue}",
+                        subtitle = "Tap to open reminder card",
+                        reminderId = "rem-${preset.storageValue}",
+                        snoozeDurationMillis = preset.durationMillis,
+                    )
+                assertTrue(posted)
+                val notification = findNotificationByTitle("Preset ${preset.storageValue}")
+                val snoozeAction = notification.actions.first { it.title.toString().startsWith("Snooze") }
+                assertEquals(expectedLabel, snoozeAction.title.toString())
+                assertEquals(
+                    preset.durationMillis,
+                    shadowOf(snoozeAction.actionIntent)
+                        .savedIntent
+                        .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+                )
+            }
+
+            // Non-preset positive duration falls back to bare "Snooze"
+            notificationManager.cancelAll()
+            val customNonPresetMillis = 45L * 60_000L
+            helper.postHydratedReminderAlert(
+                scheduleId = "22222222-2222-4222-8222-222222222222",
+                reminderType = ReminderType.CUSTOM,
+                title = "Custom 45m",
+                subtitle = "Tap to open reminder card",
+                reminderId = "rem-45m",
+                snoozeDurationMillis = customNonPresetMillis,
+            )
+            val customNotif = findNotificationByTitle("Custom 45m")
+            val customAction = customNotif.actions.first { it.title.toString().startsWith("Snooze") }
+            assertEquals("Snooze", customAction.title.toString())
+            assertEquals(
+                customNonPresetMillis,
+                shadowOf(customAction.actionIntent)
+                    .savedIntent
+                    .getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `dispatcher formats configured mute duration into Mute action label across all presets`() =
+        runTest {
+            val expectedLabels =
+                mapOf(
+                    NotificationShadeMuteDuration.ONE_HOUR to "Mute 1h",
+                    NotificationShadeMuteDuration.TWO_HOURS to "Mute 2h",
+                    NotificationShadeMuteDuration.EIGHT_HOURS to "Mute 8h",
+                    NotificationShadeMuteDuration.TWENTY_FOUR_HOURS to "Mute 24h",
+                )
+            val now = 1_800_000_000_000L
+            db.appMetadataDao().upsertValue(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_1,
+                NotificationActionSlotOption.REPLY.storageValue,
+                now,
+            )
+            db.appMetadataDao().upsertValue(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_2,
+                NotificationActionSlotOption.MUTE.storageValue,
+                now,
+            )
+            db.appMetadataDao().upsertValue(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_ACTION_SLOT_3,
+                NotificationActionSlotOption.SNOOZE.storageValue,
+                now,
+            )
+            db.appMetadataDao().upsertValue(
+                NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_SNOOZE_DURATION,
+                NotificationShadeSnoozeDuration.THIRTY_MINUTES.storageValue,
+                now,
+            )
+
+            expectedLabels.forEach { (preset, expectedMuteLabel) ->
+                notificationManager.cancelAll()
+                db.appMetadataDao().upsertValue(
+                    NotificationActionContract.METADATA_KEY_NOTIFICATION_SHADE_MUTE_DURATION,
+                    preset.storageValue,
+                    now + preset.hours,
+                )
+                val dispatcher =
+                    AndroidSmsNotificationDispatcher(
+                        context = context,
+                        privacyFilter = privacyFilter,
+                        routingStores =
+                            NotificationRoutingStores(
+                                appMetadataDao = db.appMetadataDao(),
+                                conversationNotificationPreferenceDao = db.conversationNotificationPreferenceDao(),
+                                threadTriageStateDao = db.threadTriageStateDao(),
+                            ),
+                    )
+                try {
+                    dispatcher.notifyIncomingSmsSuspend(
+                        messageUri = Uri.parse("content://sms/inbox/${800 + preset.hours}"),
+                        sender = "+1555000080${preset.hours}",
+                        body = "Checking mute label",
+                        subId = 1,
+                        threadId = 800L + preset.hours,
+                        senderDisplayName = "MuteTest ${preset.storageValue}",
+                        category = SmsCategory.PERSONAL,
+                    )
+                    val notification = findNotificationByTitle("MuteTest ${preset.storageValue}")
+                    val titles = notification.actions.orEmpty().map { it.title.toString() }
+                    assertEquals(listOf("Reply", expectedMuteLabel, "Snooze 30m"), titles)
+                    val muteIntent = shadowOf(notification.actions[1].actionIntent).savedIntent
+                    assertEquals(
+                        preset.durationMillis,
+                        muteIntent.getLongExtra(NotificationActionContract.EXTRA_MUTE_DURATION_MILLIS, -1L),
+                    )
+                } finally {
+                    dispatcher.unregisterDataErasureListener()
+                }
+            }
+        }
+
     private fun findNotificationByTitle(title: String): Notification =
         shadowOf(notificationManager)
             .allNotifications

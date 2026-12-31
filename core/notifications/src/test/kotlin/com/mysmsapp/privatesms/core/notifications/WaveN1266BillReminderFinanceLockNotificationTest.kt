@@ -147,7 +147,10 @@ class WaveN1266BillReminderFinanceLockNotificationTest {
             val actionTitles = notification.actions.orEmpty().map { it.title.toString() }
             assertEquals(
                 listOf(
-                    context.getString(R.string.notification_action_snooze),
+                    context.getString(
+                        R.string.notification_action_snooze_duration_format,
+                        context.getString(R.string.notification_snooze_short_1h),
+                    ),
                     context.getString(R.string.notification_action_mark_paid),
                     context.getString(R.string.notification_action_pay_bill),
                 ),
@@ -182,7 +185,10 @@ class WaveN1266BillReminderFinanceLockNotificationTest {
             val actionTitles = notification.actions.orEmpty().map { it.title.toString() }
             assertEquals(
                 listOf(
-                    context.getString(R.string.notification_action_snooze),
+                    context.getString(
+                        R.string.notification_action_snooze_duration_format,
+                        context.getString(R.string.notification_snooze_short_1h),
+                    ),
                     context.getString(R.string.notification_action_mark_done),
                 ),
                 actionTitles,

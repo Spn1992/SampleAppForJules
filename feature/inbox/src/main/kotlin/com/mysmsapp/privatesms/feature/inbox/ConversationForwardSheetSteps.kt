@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -44,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 @Suppress("LongParameterList")
@@ -273,14 +272,11 @@ internal fun ForwardSimSelectionStep(
             )
         } else {
             availableSims.forEach { sim ->
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                PrivateSmsInteractiveRowSurface(
+                    onClick = { onSelectSim(sim.subscriptionId) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clickable(role = Role.Button) { onSelectSim(sim.subscriptionId) }
                             .testTag(ConversationForwardSheetTestTags.simOption(sim.subscriptionId)),
                 ) {
                     Row(

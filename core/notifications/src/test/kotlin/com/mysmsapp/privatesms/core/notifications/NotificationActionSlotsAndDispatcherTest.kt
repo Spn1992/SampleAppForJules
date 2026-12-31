@@ -198,7 +198,7 @@ class NotificationActionSlotsAndDispatcherTest {
                 )
 
                 val notification = findNotificationByTitle("Courier")
-                assertEquals(listOf("Reply", "Archive", "Mute"), notification.actionTitles())
+                assertEquals(listOf("Reply", "Archive", "Mute 8h"), notification.actionTitles())
 
                 val archiveAction = notification.actions[1]
                 assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE, archiveAction.semanticAction)

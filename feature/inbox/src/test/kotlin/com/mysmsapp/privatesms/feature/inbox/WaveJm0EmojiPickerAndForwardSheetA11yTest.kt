@@ -329,6 +329,57 @@ class WaveJm0EmojiPickerAndForwardSheetA11yTest {
     }
 
     @Test
+    fun forwardSimSelectionStep_exposesButtonRoleClickDispatchAndMin56DpHeight() {
+        val sims =
+            listOf(
+                ActiveSimSlot(
+                    subscriptionId = 11,
+                    simSlotIndex = 0,
+                    carrierName = "Airtel Wireless Network",
+                    displayName = "SIM 1",
+                    phoneNumber = "+91 98000 00011",
+                ),
+                ActiveSimSlot(
+                    subscriptionId = 22,
+                    simSlotIndex = 1,
+                    carrierName = "Jio True 5G",
+                    displayName = "SIM 2",
+                    phoneNumber = null,
+                ),
+            )
+        var selectedSubId: Int? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                ForwardSimSelectionStep(
+                    availableSims = sims,
+                    onSelectSim = { selectedSubId = it },
+                    onCancel = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        sims.forEach { sim ->
+            val tag = ConversationForwardSheetTestTags.simOption(sim.subscriptionId)
+            composeRule
+                .onNodeWithTag(tag)
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHasClickAction()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .assertHeightIsAtLeast(56.dp)
+        }
+
+        composeRule
+            .onNodeWithTag(ConversationForwardSheetTestTags.simOption(22))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(22, selectedSubId)
+    }
+
+    @Test
     fun replyContextBanners_wrapHeaderAndBodyWithoutOverflowAt200PercentScale() {
         val longOriginalBody =
             "Unable to deliver the updated invoice confirmation and delivery window to the primary warehouse contact."
