@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.fragment.app.FragmentActivity
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -41,6 +42,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -80,15 +85,40 @@ class WaveAp1AppOnboardingWiringTest {
             }
         }
 
-    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> =
-        listOf(
+    private val indiaZone: ZoneId = ZoneId.of("Asia/Kolkata")
+
+    private fun istEpochMillis(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int = 0,
+        minute: Int = 0,
+    ): Long =
+        LocalDate
+            .of(year, month, day)
+            .atTime(hour, minute)
+            .atZone(indiaZone)
+            .toInstant()
+            .toEpochMilli()
+
+    private fun samplePassbookRecords(now: Long): List<PassbookSmsRecord> {
+        val currentMonth = YearMonth.from(Instant.ofEpochMilli(now).atZone(indiaZone))
+        val prevMonthTimestamp =
+            currentMonth
+                .minusMonths(1)
+                .atDay(15)
+                .atTime(12, 0)
+                .atZone(indiaZone)
+                .toInstant()
+                .toEpochMilli()
+        return listOf(
             PassbookSmsRecord(
                 smsId = "sms-debit-prev-month",
                 senderAddress = "AX-HDFCBK-S",
                 body =
                     "Rs 300.00 debited from A/c XX4821 on 06-11-25 to VPA zomato@okaxis " +
                         "(UPI Ref No 501512345600). Avl Bal Rs 18,250.00.",
-                timestampEpochMillis = now - 35L * 86_400_000L,
+                timestampEpochMillis = prevMonthTimestamp,
             ),
             PassbookSmsRecord(
                 smsId = "sms-debit-1",
@@ -107,6 +137,7 @@ class WaveAp1AppOnboardingWiringTest {
                 timestampEpochMillis = now - 30_000L,
             ),
         )
+    }
 
     private fun sampleOtpThreads(now: Long): List<InboxThreadSummary> =
         listOf(
@@ -141,11 +172,34 @@ class WaveAp1AppOnboardingWiringTest {
         )
 
     @Test
+    fun samplePassbookRecords_placesPreviousMonthRecordInImmediatelyPrecedingIstMonthAcrossBoundaries() {
+        val boundaryDates =
+            listOf(
+                istEpochMillis(year = 2027, month = 1, day = 1),
+                istEpochMillis(year = 2027, month = 1, day = 1, hour = 12),
+                istEpochMillis(year = 2024, month = 3, day = 1),
+                istEpochMillis(year = 2025, month = 3, day = 1),
+                istEpochMillis(year = 2026, month = 10, day = 1),
+            )
+
+        for (now in boundaryDates) {
+            val expectedCurrentMonth = SmsDateFormatter.financialCycleYearMonthOf(now)
+            val prevMonthRecord = samplePassbookRecords(now).first { it.smsId == "sms-debit-prev-month" }
+            val actualPrevMonth = SmsDateFormatter.financialCycleYearMonthOf(prevMonthRecord.timestampEpochMillis)
+            assertEquals(
+                "Expected sms-debit-prev-month to map to immediately preceding Asia/Kolkata month for now=$now",
+                expectedCurrentMonth.minusMonths(1),
+                actualPrevMonth,
+            )
+        }
+    }
+
+    @Test
     fun financePassbookSection_wiresMonthNavigationSearchDirectionAndExportCallbacksToViewModel() {
-        val now = System.currentTimeMillis()
+        val now = istEpochMillis(year = 2026, month = 6, day = 15, hour = 12)
         val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
-        val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth)
-        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now)) }
+        val viewModel = PassbookViewModel(financeAuthSessionManager = financeAuth, initialReferenceTimeMillis = now)
+        runBlocking { viewModel.ingestMessages(samplePassbookRecords(now), referenceTimeMillis = now) }
         val initialMonth = requireNotNull(viewModel.uiState.value.selectedYearMonth)
 
         composeRule.setContent {

@@ -186,34 +186,40 @@ class WaveN53PassbookWindowedQueryPlanTest {
             assertQueryPlanUsesIndex(sqliteDb, selfTransferSql, STATE_ACCOUNT_KIND_OCCURRED_INDEX, forbidTempBTree = true)
             assertQueryPlanUsesIndex(sqliteDb, counterpartySql, STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX, forbidTempBTree = true)
 
-            val iterations = 15
-            val v39TransferWindowMs = measureMedianMillis(sqliteDb, iterations, transferWindowSql)
-            val v39SelfTransferMs = measureMedianMillis(sqliteDb, iterations, selfTransferSql)
-            val v39CounterpartyMs = measureMedianMillis(sqliteDb, iterations, counterpartySql)
+            val v39TransferWindowCount = queryRowCount(sqliteDb, transferWindowSql)
+            val v39SelfTransferCount = queryRowCount(sqliteDb, selfTransferSql)
+            val v39CounterpartyCount = queryRowCount(sqliteDb, counterpartySql)
+            assertTrue("Expected non-empty transfer window results", v39TransferWindowCount > 0)
+            assertTrue("Expected non-empty self-transfer results", v39SelfTransferCount > 0)
+            assertTrue("Expected non-empty counterparty results", v39CounterpartyCount > 0)
 
-            sqliteDb.execSQL("DROP INDEX IF EXISTS `$STATE_ACCOUNT_KIND_OCCURRED_INDEX`")
-            sqliteDb.execSQL("DROP INDEX IF EXISTS `$STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX`")
+            try {
+                sqliteDb.execSQL("DROP INDEX IF EXISTS `$STATE_ACCOUNT_KIND_OCCURRED_INDEX`")
+                sqliteDb.execSQL("DROP INDEX IF EXISTS `$STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX`")
 
-            val v38TransferWindowMs = measureMedianMillis(sqliteDb, iterations, transferWindowSql)
-            val v38SelfTransferMs = measureMedianMillis(sqliteDb, iterations, selfTransferSql)
-            val v38CounterpartyMs = measureMedianMillis(sqliteDb, iterations, v38CounterpartySql)
+                val v38TransferWindowPlan = explainQueryPlan(sqliteDb, transferWindowSql)
+                val v38SelfTransferPlan = explainQueryPlan(sqliteDb, selfTransferSql)
+                val v38CounterpartyPlan = explainQueryPlan(sqliteDb, v38CounterpartySql)
 
-            DatabaseMigrations.MIGRATION_38_39.migrate(sqliteDb)
+                assertFalse(
+                    "Expected v38 transfer window plan without $STATE_ACCOUNT_KIND_OCCURRED_INDEX: $v38TransferWindowPlan",
+                    v38TransferWindowPlan.contains(STATE_ACCOUNT_KIND_OCCURRED_INDEX),
+                )
+                assertFalse(
+                    "Expected v38 self-transfer plan without $STATE_ACCOUNT_KIND_OCCURRED_INDEX: $v38SelfTransferPlan",
+                    v38SelfTransferPlan.contains(STATE_ACCOUNT_KIND_OCCURRED_INDEX),
+                )
+                assertFalse(
+                    "Expected v38 counterparty plan without $STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX: $v38CounterpartyPlan",
+                    v38CounterpartyPlan.contains(STATE_ACCOUNT_KIND_COUNTERPARTY_INDEX),
+                )
 
-            println(
-                "Transfer index 20k-row benchmark (median ms over $iterations runs): " +
-                    "inWindow v38=${"%.3f".format(v38TransferWindowMs)}ms -> v39=${"%.3f".format(v39TransferWindowMs)}ms | " +
-                    "selfTransfer v38=${"%.3f".format(v38SelfTransferMs)}ms -> v39=${"%.3f".format(v39SelfTransferMs)}ms | " +
-                    "counterpartyLast4 v38=${"%.3f".format(v38CounterpartyMs)}ms -> v39=${"%.3f".format(v39CounterpartyMs)}ms",
-            )
-            assertTrue(
-                "Expected v39 self-transfer window latency (${v39SelfTransferMs}ms) to be faster than v38 (${v38SelfTransferMs}ms)",
-                v39SelfTransferMs < v38SelfTransferMs,
-            )
-            assertTrue(
-                "Expected v39 counterparty lookup latency (${v39CounterpartyMs}ms) to be faster than v38 (${v38CounterpartyMs}ms)",
-                v39CounterpartyMs < v38CounterpartyMs,
-            )
+                assertEquals(v39TransferWindowCount, queryRowCount(sqliteDb, transferWindowSql))
+                assertEquals(v39SelfTransferCount, queryRowCount(sqliteDb, selfTransferSql))
+                assertEquals(v39CounterpartyCount, queryRowCount(sqliteDb, v38CounterpartySql))
+            } finally {
+                DatabaseMigrations.MIGRATION_38_39.migrate(sqliteDb)
+            }
         }
 
     private fun assertQueryPlanUsesIndex(
@@ -385,17 +391,25 @@ class WaveN53PassbookWindowedQueryPlanTest {
             assertEquals(legacyMonths, cteMonths)
             assertEquals(legacyMonths, daoMonths)
 
-            val iterations = 15
-            val legacyMedianMs = measureMedianMillis(sqliteDb, iterations, DISTINCT_MONTHS_LEGACY_SQL)
-            val cteMedianMs = measureMedianMillis(sqliteDb, iterations, DISTINCT_MONTHS_CTE_SQL)
-
-            println(
-                "Distinct months 15k-row multi-year benchmark (median ms over $iterations runs, ${cteMonths.size} months): " +
-                    "legacyFullScan=${"%.3f".format(legacyMedianMs)}ms -> cteIndexSkip=${"%.3f".format(cteMedianMs)}ms",
-            )
+            val ctePlan = explainQueryPlan(sqliteDb, DISTINCT_MONTHS_CTE_SQL)
             assertTrue(
-                "Expected CTE index-skip latency (${cteMedianMs}ms) to be faster than full scan (${legacyMedianMs}ms)",
-                cteMedianMs < legacyMedianMs,
+                "Expected CTE index-skip SEARCH on $OCCURRED_AT_INDEX in: $ctePlan",
+                ctePlan.contains("SEARCH ") && ctePlan.contains(OCCURRED_AT_INDEX),
+            )
+            assertFalse(
+                "Expected CTE query without temp B-tree in: $ctePlan",
+                ctePlan.contains("USE TEMP B-TREE"),
+            )
+            assertFalse(
+                "Expected CTE query without full table scan in: $ctePlan",
+                ctePlan.contains("SCAN financial_transactions"),
+            )
+
+            val legacyPlan = explainQueryPlan(sqliteDb, DISTINCT_MONTHS_LEGACY_SQL)
+            assertTrue("Expected legacy query to use SCAN in: $legacyPlan", legacyPlan.contains("SCAN "))
+            assertTrue(
+                "Expected legacy query to use USE TEMP B-TREE in: $legacyPlan",
+                legacyPlan.contains("USE TEMP B-TREE"),
             )
         }
 
@@ -489,17 +503,25 @@ class WaveN53PassbookWindowedQueryPlanTest {
             assertEquals(legacyMonths, cteMonths)
             assertEquals(legacyMonths, daoMonths)
 
-            val iterations = 15
-            val legacyMedianMs = measureMedianMillis(sqliteDb, iterations, CSV_DISTINCT_MONTHS_LEGACY_SQL)
-            val cteMedianMs = measureMedianMillis(sqliteDb, iterations, CSV_DISTINCT_MONTHS_CTE_SQL)
-
-            println(
-                "CSV distinct months 15k-row multi-year benchmark (median ms over $iterations runs, ${cteMonths.size} months): " +
-                    "legacyFullScan=${"%.3f".format(legacyMedianMs)}ms -> cteIndexSkip=${"%.3f".format(cteMedianMs)}ms",
-            )
+            val ctePlan = explainQueryPlan(sqliteDb, CSV_DISTINCT_MONTHS_CTE_SQL)
             assertTrue(
-                "Expected CSV CTE index-skip latency (${cteMedianMs}ms) to be faster than full scan (${legacyMedianMs}ms)",
-                cteMedianMs < legacyMedianMs,
+                "Expected CSV CTE index-skip SEARCH on $CSV_OCCURRED_AT_INDEX in: $ctePlan",
+                ctePlan.contains("SEARCH ") && ctePlan.contains(CSV_OCCURRED_AT_INDEX),
+            )
+            assertFalse(
+                "Expected CSV CTE query without temp B-tree in: $ctePlan",
+                ctePlan.contains("USE TEMP B-TREE"),
+            )
+            assertFalse(
+                "Expected CSV CTE query without full table scan in: $ctePlan",
+                ctePlan.contains("SCAN imported_financial_transactions"),
+            )
+
+            val legacyPlan = explainQueryPlan(sqliteDb, CSV_DISTINCT_MONTHS_LEGACY_SQL)
+            assertTrue("Expected CSV legacy query to use SCAN in: $legacyPlan", legacyPlan.contains("SCAN "))
+            assertTrue(
+                "Expected CSV legacy query to use USE TEMP B-TREE in: $legacyPlan",
+                legacyPlan.contains("USE TEMP B-TREE"),
             )
         }
 
@@ -773,22 +795,10 @@ private fun queryStringList(
     return results
 }
 
-private fun measureMedianMillis(
+private fun queryRowCount(
     sqliteDb: SupportSQLiteDatabase,
-    iterations: Int,
     sql: String,
-): Double {
-    // Warm up once before timing.
-    sqliteDb.query(sql).use { it.count }
-    val samplesNanos = LongArray(iterations)
-    for (i in 0 until iterations) {
-        val start = System.nanoTime()
-        sqliteDb.query(sql).use { it.count }
-        samplesNanos[i] = System.nanoTime() - start
-    }
-    samplesNanos.sort()
-    return samplesNanos[iterations / 2] / 1_000_000.0
-}
+): Int = sqliteDb.query(sql).use { it.count }
 
 private fun explainQueryPlan(
     sqliteDb: SupportSQLiteDatabase,
