@@ -2715,6 +2715,7 @@ class OutboundSmsCustodyHandler(
         smsUri: Uri,
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
+        bodyOverride: String? = null,
     ): OutboundSmsResult {
         val vaultMessageMetaId = VaultSmsUriContract.parseMessageMetaId(smsUri)
         if (vaultMessageMetaId != null) {
@@ -2728,6 +2729,7 @@ class OutboundSmsCustodyHandler(
             smsUri = smsUri,
             subIdOverride = subIdOverride,
             timestampEpochMs = timestampEpochMs,
+            bodyOverride = bodyOverride,
         )
     }
 
@@ -2736,6 +2738,7 @@ class OutboundSmsCustodyHandler(
         smsUri: Uri,
         subIdOverride: Int?,
         timestampEpochMs: Long,
+        bodyOverride: String? = null,
     ): OutboundSmsResult {
         if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
             return OutboundSmsResult.Failed(listOf(smsUri), "Default SMS role required")
@@ -2744,8 +2747,8 @@ class OutboundSmsCustodyHandler(
             providerStore.readSmsRowForRetry(smsUri)
                 ?: return OutboundSmsResult.Failed(listOf(smsUri), "Failed message not found")
         val recipient = row.recipient.trim()
-        val body = row.body
-        if (recipient.isEmpty() || body.isBlank()) {
+        val body = resolveEffectiveRetryBody(rowBody = row.body, bodyOverride = bodyOverride)
+        if (recipient.isEmpty() || body == null) {
             return OutboundSmsResult.Failed(listOf(smsUri), "Missing recipient or message text")
         }
 
@@ -2767,6 +2770,7 @@ class OutboundSmsCustodyHandler(
                 timestampEpochMs = timestampEpochMs,
                 requestDeliveryReport = requestDeliveryReport,
                 requireFailedType = true,
+                bodyOverride = bodyOverride,
             )
         if (claimedRows <= 0) {
             return OutboundSmsResult.Failed(listOf(smsUri), "Failed message is no longer eligible for retry")
@@ -2807,6 +2811,11 @@ class OutboundSmsCustodyHandler(
             )
         }
     }
+
+    private fun resolveEffectiveRetryBody(
+        rowBody: String,
+        bodyOverride: String?,
+    ): String? = (bodyOverride ?: rowBody).takeIf { it.isNotBlank() }
 
     private suspend fun rejectRetryForInactiveSim(
         smsUri: Uri,

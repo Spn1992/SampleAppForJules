@@ -69,12 +69,14 @@ class TelephonySmsProviderStore
                 errorCode = errorCode,
             )
 
+        @Suppress("LongParameterList")
         fun resetRowToOutbox(
             smsUri: Uri,
             subId: Int,
             timestampEpochMs: Long = System.currentTimeMillis(),
             requestDeliveryReport: Boolean = false,
             requireFailedType: Boolean = false,
+            bodyOverride: String? = null,
         ): Int {
             val resetValues =
                 ContentValues().apply {
@@ -91,6 +93,9 @@ class TelephonySmsProviderStore
                         },
                     )
                     put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+                    if (bodyOverride != null) {
+                        put(Telephony.Sms.BODY, bodyOverride)
+                    }
                 }
             val selection = if (requireFailedType) "${Telephony.Sms.TYPE} = ?" else null
             val selectionArgs =
