@@ -286,18 +286,17 @@ internal fun FinancePassbookSection(
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
     val receiptHostCallbacks =
-        passbookReceiptViewModel?.let { receiptViewModel ->
-            val receiptUiState by receiptViewModel.uiState.collectAsStateWithLifecycle()
-            PassbookReceiptHostCallbacks(
-                attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
-                isAttaching = receiptUiState.isAttaching,
-                feedback = receiptUiState.feedback,
-                isFinanceLocked = passbookState.isFinanceLocked,
-                onAttachReceipt = receiptViewModel::attachReceipt,
-                onDeleteReceipt = receiptViewModel::deleteReceipt,
-                onLoadReceiptBytes = receiptViewModel::loadDecryptedReceiptBytes,
-                onDismissFeedback = receiptViewModel::dismissFeedback,
-            )
+        remember(passbookReceiptViewModel, passbookState.isFinanceLocked) {
+            passbookReceiptViewModel?.let { receiptViewModel ->
+                PassbookReceiptHostCallbacks(
+                    isFinanceLocked = passbookState.isFinanceLocked,
+                    observeTransactionUiState = receiptViewModel::observeTransactionUiState,
+                    onAttachReceipt = receiptViewModel::attachReceipt,
+                    onDeleteReceipt = receiptViewModel::deleteReceipt,
+                    onLoadReceiptBytes = receiptViewModel::loadDecryptedReceiptBytes,
+                    onDismissFeedback = receiptViewModel::dismissFeedback,
+                )
+            }
         }
     val isFinanceUnlocked by financeAuthSessionManager.isFinanceUnlocked.collectAsStateWithLifecycle()
     val isFinancePinConfigured by financeAuthSessionManager.isPinConfigured.collectAsStateWithLifecycle()

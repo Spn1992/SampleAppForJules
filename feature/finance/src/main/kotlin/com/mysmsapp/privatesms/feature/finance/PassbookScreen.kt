@@ -81,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -115,6 +116,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
@@ -5820,8 +5822,6 @@ private fun TransactionDetailOverlay(
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
     val receiptCallbacks = LocalPassbookReceiptHostCallbacks.current
-    val receiptAttachments = receiptCallbacks?.attachmentsByTransactionId?.get(transaction.id).orEmpty()
-    val canAttachReceipt = receiptCallbacks != null && !receiptCallbacks.isFinanceLocked && receiptCallbacks.onAttachReceipt != null
     var previewingReceipt by remember(transaction.id) { mutableStateOf<PassbookReceiptAttachment?>(null) }
     var isSheetRevealed by remember(transaction.id, hideBalances) { mutableStateOf(false) }
     val isEffectivelyMasked = hideBalances && !isSheetRevealed
@@ -6478,23 +6478,12 @@ private fun TransactionDetailOverlay(
                             .testTag("detail_note_input"),
                 )
 
-                if (canAttachReceipt || receiptAttachments.isNotEmpty()) {
-                    PassbookReceiptAttachmentsStrip(
-                        attachments = receiptAttachments,
-                        isAttaching = receiptCallbacks?.isAttaching == true,
-                        feedbackMessage =
-                            receiptPickerLaunchers.unavailableFeedbackFor(transaction.id)
-                                ?: receiptCallbacks?.feedbackMessageFor(transaction.id),
-                        onAddPhotoClick = { receiptPickerLaunchers.launchPhotoPicker(transaction.id) },
-                        onAddPdfClick = { receiptPickerLaunchers.launchPdfPicker(transaction.id) },
-                        onPreviewAttachment = { attachment -> previewingReceipt = attachment },
-                        onDeleteAttachment = { attachmentId -> receiptCallbacks?.onDeleteReceipt?.invoke(attachmentId) },
-                        onDismissFeedback = {
-                            receiptPickerLaunchers.clearPickerUnavailableFeedback()
-                            receiptCallbacks?.onDismissFeedback?.invoke()
-                        },
-                    )
-                }
+                TransactionDetailReceiptSection(
+                    transactionId = transaction.id,
+                    receiptCallbacks = receiptCallbacks,
+                    receiptPickerLaunchers = receiptPickerLaunchers,
+                    onPreviewAttachment = { attachment -> previewingReceipt = attachment },
+                )
 
                 TransactionDetailMoreDetailsSection(
                     expanded = isMoreDetailsExpanded,
@@ -6669,6 +6658,54 @@ private fun TransactionDetailOverlay(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun TransactionDetailReceiptSection(
+    transactionId: String,
+    receiptCallbacks: PassbookReceiptHostCallbacks?,
+    receiptPickerLaunchers: PassbookReceiptPickerLaunchers,
+    onPreviewAttachment: (PassbookReceiptAttachment) -> Unit,
+) {
+    if (receiptCallbacks == null) return
+    key(transactionId) {
+        val observedFlow =
+            remember(receiptCallbacks, transactionId) {
+                receiptCallbacks.observeTransactionUiState?.invoke(transactionId)
+            }
+        val receiptUiState =
+            if (observedFlow != null) {
+                observedFlow
+                    .collectAsStateWithLifecycle(
+                        initialValue = PassbookReceiptUiState(transactionId = transactionId),
+                    ).value
+            } else {
+                PassbookReceiptUiState(
+                    transactionId = transactionId,
+                    attachments = receiptCallbacks.attachmentsByTransactionId[transactionId].orEmpty(),
+                    isAttaching = receiptCallbacks.isAttaching,
+                    feedback = receiptCallbacks.feedback,
+                )
+            }
+        val canAttachReceipt = !receiptCallbacks.isFinanceLocked && receiptCallbacks.onAttachReceipt != null
+        if (canAttachReceipt || receiptUiState.attachments.isNotEmpty()) {
+            PassbookReceiptAttachmentsStrip(
+                attachments = receiptUiState.attachments,
+                isAttaching = receiptUiState.isAttaching,
+                feedbackMessage =
+                    receiptPickerLaunchers.unavailableFeedbackFor(transactionId)
+                        ?: receiptUiState.feedbackMessageFor(transactionId),
+                onAddPhotoClick = { receiptPickerLaunchers.launchPhotoPicker(transactionId) },
+                onAddPdfClick = { receiptPickerLaunchers.launchPdfPicker(transactionId) },
+                onPreviewAttachment = onPreviewAttachment,
+                onDeleteAttachment = { attachmentId -> receiptCallbacks.onDeleteReceipt?.invoke(attachmentId) },
+                onDismissFeedback = {
+                    receiptPickerLaunchers.clearPickerUnavailableFeedback()
+                    receiptCallbacks.onDismissFeedback?.invoke()
+                },
+            )
+        }
     }
 }
 

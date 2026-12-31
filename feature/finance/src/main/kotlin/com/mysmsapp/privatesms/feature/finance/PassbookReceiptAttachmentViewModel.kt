@@ -5,12 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import javax.inject.Inject
@@ -19,6 +20,8 @@ import javax.inject.Inject
  * Dedicated Hilt ViewModel for encrypted Passbook receipt attachments.
  *
  * Kept decoupled from [PassbookViewModel] to isolate receipt vault I/O and state transitions.
+ * Observes receipt rows strictly on demand for the active transaction detail sheet without
+ * holding a full-table map in memory.
  */
 @HiltViewModel
 class PassbookReceiptAttachmentViewModel
@@ -30,22 +33,30 @@ class PassbookReceiptAttachmentViewModel
         private val isAttachingFlow = MutableStateFlow(false)
         private val feedbackFlow = MutableStateFlow<PassbookReceiptFeedback?>(null)
 
-        val uiState: StateFlow<PassbookReceiptUiState> =
-            combine(
-                repository.observeAllGroupedByTransaction(),
+        val isAttaching: StateFlow<Boolean> = isAttachingFlow.asStateFlow()
+        val feedback: StateFlow<PassbookReceiptFeedback?> = feedbackFlow.asStateFlow()
+
+        fun observeTransactionUiState(transactionId: String): Flow<PassbookReceiptUiState> {
+            val cleanTransactionId = transactionId.trim()
+            val attachmentsFlow =
+                if (cleanTransactionId.isEmpty()) {
+                    flowOf(emptyList())
+                } else {
+                    repository.observeByTransactionId(cleanTransactionId)
+                }
+            return combine(
+                attachmentsFlow,
                 isAttachingFlow,
                 feedbackFlow,
-            ) { grouped, isAttaching, feedback ->
+            ) { attachments, isAttaching, feedback ->
                 PassbookReceiptUiState(
-                    attachmentsByTransactionId = grouped,
+                    transactionId = cleanTransactionId.ifEmpty { null },
+                    attachments = attachments,
                     isAttaching = isAttaching,
-                    feedback = feedback,
+                    feedback = feedback?.takeIf { it.transactionId == cleanTransactionId },
                 )
-            }.stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000L),
-                initialValue = PassbookReceiptUiState(),
-            )
+            }.distinctUntilChanged()
+        }
 
         fun attachReceipt(
             transactionId: String,
@@ -80,14 +91,8 @@ class PassbookReceiptAttachmentViewModel
 
         fun deleteReceipt(attachmentId: String) {
             viewModelScope.launch {
-                val targetTransactionId =
-                    findTransactionIdForAttachment(uiState.value.attachmentsByTransactionId, attachmentId)
-                        ?: findTransactionIdForAttachment(
-                            repository.observeAllGroupedByTransaction().first(),
-                            attachmentId,
-                        )
-                val deleted = repository.deleteAttachment(attachmentId)
-                if (deleted && !targetTransactionId.isNullOrBlank()) {
+                val targetTransactionId = repository.deleteAttachmentAndReturnTransactionId(attachmentId)
+                if (!targetTransactionId.isNullOrBlank()) {
                     feedbackFlow.value =
                         PassbookReceiptFeedback(
                             transactionId = targetTransactionId,
@@ -103,14 +108,6 @@ class PassbookReceiptAttachmentViewModel
         fun dismissFeedback() {
             feedbackFlow.value = null
         }
-
-        private fun findTransactionIdForAttachment(
-            grouped: Map<String, List<PassbookReceiptAttachment>>,
-            attachmentId: String,
-        ): String? =
-            grouped.entries
-                .firstOrNull { (_, attachments) -> attachments.any { it.attachmentId == attachmentId } }
-                ?.key
 
         private fun formatAttachResultMessage(result: PassbookReceiptAttachResult): String =
             when (result) {

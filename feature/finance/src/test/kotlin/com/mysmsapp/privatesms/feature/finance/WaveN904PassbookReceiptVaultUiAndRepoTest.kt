@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +63,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.PassbookReceiptVaultCrypto
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -748,17 +749,16 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             val emptyState = PassbookUiState.empty()
 
             composeRule.setContent {
-                val receiptUiState by viewModel.uiState.collectAsState()
                 val callbacks =
-                    PassbookReceiptHostCallbacks(
-                        attachmentsByTransactionId = receiptUiState.attachmentsByTransactionId,
-                        isAttaching = receiptUiState.isAttaching,
-                        feedback = receiptUiState.feedback,
-                        onAttachReceipt = viewModel::attachReceipt,
-                        onDeleteReceipt = viewModel::deleteReceipt,
-                        onLoadReceiptBytes = viewModel::loadDecryptedReceiptBytes,
-                        onDismissFeedback = viewModel::dismissFeedback,
-                    )
+                    remember(viewModel) {
+                        PassbookReceiptHostCallbacks(
+                            observeTransactionUiState = viewModel::observeTransactionUiState,
+                            onAttachReceipt = viewModel::attachReceipt,
+                            onDeleteReceipt = viewModel::deleteReceipt,
+                            onLoadReceiptBytes = viewModel::loadDecryptedReceiptBytes,
+                            onDismissFeedback = viewModel::dismissFeedback,
+                        )
+                    }
                 MySmsTheme(darkTheme = false, dynamicColor = false) {
                     CompositionLocalProvider(LocalPassbookReceiptHostCallbacks provides callbacks) {
                         PassbookScreen(
@@ -791,18 +791,21 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             )
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 ShadowLooper.idleMainLooper()
-                val state = viewModel.uiState.value
-                state.feedback?.transactionId == "SMS-A" &&
-                    state.attachmentsByTransactionId["SMS-A"]?.isNotEmpty() == true
+                viewModel.feedback.value?.transactionId == "SMS-A" &&
+                    !viewModel.isAttaching.value
             }
             composeRule.waitForIdle()
             val attachmentId =
-                viewModel.uiState.value.attachmentsByTransactionId
-                    .getValue("SMS-A")
-                    .first()
-                    .attachmentId
+                runBlocking {
+                    viewModel
+                        .observeTransactionUiState("SMS-A")
+                        .first { it.attachments.isNotEmpty() }
+                        .attachments
+                        .first()
+                        .attachmentId
+                }
             assertTrue(
-                viewModel.uiState.value.feedback
+                viewModel.feedback.value
                     ?.message
                     ?.contains("receipt_a.png") == true,
             )
@@ -821,11 +824,11 @@ class WaveN904PassbookReceiptVaultUiAndRepoTest {
             viewModel.deleteReceipt(attachmentId)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 ShadowLooper.idleMainLooper()
-                viewModel.uiState.value.feedback
+                viewModel.feedback.value
                     ?.message == deletedExpected
             }
             composeRule.waitForIdle()
-            val finalFeedback = viewModel.uiState.value.feedback
+            val finalFeedback = viewModel.feedback.value
             assertEquals("SMS-A", finalFeedback?.transactionId)
             val callbacksSnapshot = PassbookReceiptHostCallbacks(feedback = finalFeedback)
             assertEquals(deletedExpected, callbacksSnapshot.feedbackMessageFor("SMS-A"))

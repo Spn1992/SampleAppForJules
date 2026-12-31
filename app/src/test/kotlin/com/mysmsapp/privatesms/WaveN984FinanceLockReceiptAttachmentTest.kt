@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentReposito
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -233,13 +234,22 @@ class WaveN984FinanceLockReceiptAttachmentTest {
             composeRule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
             composeRule.waitUntil(timeoutMillis = 5_000L) {
                 ShadowLooper.idleMainLooper()
-                harness.receiptViewModel.uiState.value.attachmentsByTransactionId[harness.transactionId]
-                    ?.isNotEmpty() == true
+                runBlocking {
+                    harness.receiptViewModel
+                        .observeTransactionUiState(harness.transactionId)
+                        .first()
+                        .attachments
+                        .isNotEmpty()
+                }
             }
 
             val saved =
-                harness.receiptViewModel.uiState.value.attachmentsByTransactionId[harness.transactionId]
-                    .orEmpty()
+                runBlocking {
+                    harness.receiptViewModel
+                        .observeTransactionUiState(harness.transactionId)
+                        .first()
+                        .attachments
+                }
             assertEquals(1, saved.size)
             composeRule.onNodeWithTag(PassbookReceiptTestTags.chipTag(saved.first().attachmentId)).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("detail_note_input").performScrollTo().assertTextContains("Team lunch")
@@ -299,8 +309,13 @@ class WaveN984FinanceLockReceiptAttachmentTest {
             assertFalse(harness.financeAuth.isFinanceUnlocked.value)
             assertTrue(harness.passbookViewModel.uiState.value.isFinanceLocked)
             assertTrue(
-                harness.receiptViewModel.uiState.value.attachmentsByTransactionId[harness.transactionId]
-                    .isNullOrEmpty(),
+                runBlocking {
+                    harness.receiptViewModel
+                        .observeTransactionUiState(harness.transactionId)
+                        .first()
+                        .attachments
+                        .isEmpty()
+                },
             )
             composeRule.onNodeWithTag("locked_passbook_card").assertIsDisplayed()
             composeRule.onNodeWithTag("passbook_auth_feedback").assertIsDisplayed()
