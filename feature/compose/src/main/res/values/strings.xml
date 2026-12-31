@@ -172,6 +172,7 @@
     <string name="compose_contact_picker_empty">No saved contacts with phone numbers found.</string>
     <string name="compose_contact_picker_no_matches">No contacts match “%1$s”.</string>
     <string name="compose_contact_picker_add_cta">Add (%1$d)</string>
+    <string name="compose_contact_picker_clear_all_cta">Clear all</string>
     <string name="compose_contact_picker_expanded_state">Expanded</string>
     <string name="compose_contact_picker_collapsed_state">Collapsed</string>
     <string name="compose_contact_picker_multi_number_selected_format">%1$s · %2$s</string>

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +102,7 @@ import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 
 object AppLockTestTags {
     const val SWITCH = "app_lock_switch"
+    const val BIOMETRIC_UNLOCK_SWITCH = "app_lock_biometric_unlock_switch"
     const val TIMEOUT_CARD = "app_lock_timeout_card"
     const val SETUP_PIN_BUTTON = "app_lock_setup_pin_button"
     const val RECOVER_HIDDEN_VAULT_CARD = "app_lock_recover_hidden_vault_card"
@@ -130,6 +132,7 @@ data class AppLockFeedback(
 
 private enum class AppLockPinSheetPurpose {
     DISABLE_APP_LOCK,
+    DISABLE_BIOMETRIC_UNLOCK,
     VERIFY_CURRENT_PIN_FOR_CHANGE,
     CONFIGURE_PIN,
     RECOVER_HIDDEN_VAULT,
@@ -149,6 +152,7 @@ private class AppLockRouteController(
     var feedback by mutableStateOf<AppLockFeedback?>(null)
     var pinPrompt by mutableStateOf<String?>(null)
     var pinError by mutableStateOf<String?>(null)
+    private var preserveFeedbackOnPinSetupSuccess: Boolean = false
 
     val isBusy: Boolean
         get() = orchestrator.isBusy
@@ -158,6 +162,9 @@ private class AppLockRouteController(
 
     val isBiometricAvailable: Boolean
         get() = orchestrator.isCachedBiometricAvailable
+
+    val isAppLockBiometricActive: Boolean
+        get() = isBiometricAvailable && authSessionManager.isBiometricUnlockEnabled.value
 
     fun updateFeedback(
         message: String?,
@@ -171,7 +178,14 @@ private class AppLockRouteController(
         isPinConfigured: Boolean,
     ) {
         if (!enable) {
-            authenticateToDisableAppLock(isPinConfigured)
+            if (!isAppLockBiometricActive && isPinConfigured) {
+                pinError = null
+                pinPrompt = null
+                updateFeedback(null)
+                activePinPurpose = AppLockPinSheetPurpose.DISABLE_APP_LOCK
+            } else {
+                authenticateToDisableAppLock(isPinConfigured)
+            }
             return
         }
         val hasBiometricOrDeviceCredential = isBiometricAvailable
@@ -183,12 +197,47 @@ private class AppLockRouteController(
         }
     }
 
+    fun onToggleBiometricUnlock(
+        enable: Boolean,
+        isAppLockEnabled: Boolean,
+        isPinConfigured: Boolean,
+        isVaultUnlocked: Boolean,
+    ) {
+        if (enable) {
+            authSessionManager.setBiometricUnlockEnabled(true)
+            updateFeedback(resources.getString(R.string.applock_biometric_unlock_enabled_feedback))
+            return
+        }
+        if (!isPinConfigured) {
+            pinError = null
+            pinPrompt = null
+            updateFeedback(
+                resources.getString(R.string.applock_biometric_unlock_requires_pin_feedback),
+                AppLockFeedbackSeverity.ERROR,
+            )
+            if (isVaultUnlocked) {
+                activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
+            } else {
+                preserveFeedbackOnPinSetupSuccess = true
+                authenticateToConfigurePin(isPinConfigured = false)
+            }
+            return
+        }
+        if (!isAppLockEnabled) {
+            authSessionManager.setBiometricUnlockEnabled(false)
+            updateFeedback(resources.getString(R.string.applock_biometric_unlock_disabled_feedback))
+        } else {
+            authenticateToDisableBiometricUnlock()
+        }
+    }
+
     fun onSetupPinClick(
         isVaultUnlocked: Boolean,
         isPinConfigured: Boolean,
     ) {
         pinError = null
         pinPrompt = null
+        preserveFeedbackOnPinSetupSuccess = false
         val hasExistingProtectedVaultItems = hasExistingProtectedVaultItemsProvider()
         val canBootstrap = authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)
         when {
@@ -196,7 +245,7 @@ private class AppLockRouteController(
                 activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
             }
 
-            isPinConfigured && !isBiometricAvailable -> {
+            isPinConfigured && !isAppLockBiometricActive -> {
                 updateFeedback(null)
                 activePinPurpose = AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE
             }
@@ -256,6 +305,27 @@ private class AppLockRouteController(
                 )
             },
             onResult = { result -> handleDisableResult(result, isPinConfigured) },
+        )
+    }
+
+    fun authenticateToDisableBiometricUnlock() {
+        orchestrator.authenticateWithBiometrics(
+            request =
+                VaultBiometricPromptRequest(
+                    title = resources.getString(R.string.applock_biometric_disable_biometric_title),
+                    subtitle = resources.getString(R.string.applock_biometric_disable_biometric_subtitle),
+                    negativeButtonText = resources.getString(R.string.applock_gate_pin_cta),
+                    allowDeviceCredentialFallback = true,
+                ),
+            onActivityUnavailable = {
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK,
+                    isPinConfigured = true,
+                    fallbackPrompt = resources.getString(R.string.applock_disable_biometric_unavailable_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_disable_biometric_verification_required),
+                )
+            },
+            onResult = ::handleDisableBiometricUnlockResult,
         )
     }
 
@@ -381,23 +451,39 @@ private class AppLockRouteController(
                 )
             }
 
+            AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK -> {
+                submitActionPin(pin) {
+                    authSessionManager.setBiometricUnlockEnabled(false)
+                    updateFeedback(resources.getString(R.string.applock_biometric_unlock_disabled_feedback))
+                }
+            }
+
             else -> {
-                orchestrator.submitPin(
-                    pin = pin,
-                    verify = authSessionManager::verifyPinForAction,
-                    onSuccess = {
-                        authSessionManager.setAppLockEnabled(false)
-                        activePinPurpose = null
-                        pinError = null
-                        pinPrompt = null
-                        updateFeedback(resources.getString(R.string.applock_disabled_feedback))
-                    },
-                    onFailure = {
-                        pinError = resources.getString(R.string.applock_pin_incorrect_error)
-                    },
-                )
+                submitActionPin(pin) {
+                    authSessionManager.setAppLockEnabled(false)
+                    updateFeedback(resources.getString(R.string.applock_disabled_feedback))
+                }
             }
         }
+    }
+
+    private fun submitActionPin(
+        pin: CharArray,
+        onActionVerified: () -> Unit,
+    ) {
+        orchestrator.submitPin(
+            pin = pin,
+            verify = authSessionManager::verifyPinForAction,
+            onSuccess = {
+                onActionVerified()
+                activePinPurpose = null
+                pinError = null
+                pinPrompt = null
+            },
+            onFailure = {
+                pinError = resources.getString(R.string.applock_pin_incorrect_error)
+            },
+        )
     }
 
     fun configureNewPin(pin: CharArray) {
@@ -478,6 +564,43 @@ private class AppLockRouteController(
         }
     }
 
+    private fun handleDisableBiometricUnlockResult(result: VaultBiometricAuthResult) {
+        when (result) {
+            VaultBiometricAuthResult.Succeeded -> {
+                authSessionManager.recordBiometricVerificationForAction()
+                authSessionManager.setBiometricUnlockEnabled(false)
+                activePinPurpose = null
+                pinError = null
+                pinPrompt = null
+                updateFeedback(resources.getString(R.string.applock_biometric_unlock_disabled_feedback))
+            }
+
+            VaultBiometricAuthResult.Unavailable ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK,
+                    isPinConfigured = true,
+                    fallbackPrompt = resources.getString(R.string.applock_disable_biometric_unavailable_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_biometrics_unavailable_device),
+                )
+
+            VaultBiometricAuthResult.Cancelled ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK,
+                    isPinConfigured = true,
+                    fallbackPrompt = resources.getString(R.string.applock_disable_biometric_cancelled_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_disable_biometric_verification_cancelled),
+                )
+
+            is VaultBiometricAuthResult.Failed ->
+                applyPinFallback(
+                    purpose = AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK,
+                    isPinConfigured = true,
+                    fallbackPrompt = resources.getString(R.string.applock_disable_biometric_failed_pin_prompt),
+                    fallbackFeedback = resources.getString(R.string.applock_disable_biometric_verification_failed),
+                )
+        }
+    }
+
     private fun handleRecoverHiddenVaultResult(
         result: VaultBiometricAuthResult,
         isPinConfigured: Boolean,
@@ -519,6 +642,13 @@ private class AppLockRouteController(
         }
     }
 
+    private fun openVerifyCurrentPinForChange(promptResId: Int) {
+        pinError = null
+        pinPrompt = resources.getString(promptResId)
+        updateFeedback(null)
+        activePinPurpose = AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE
+    }
+
     private fun handleConfigurePinResult(
         result: VaultBiometricAuthResult,
         isPinConfigured: Boolean,
@@ -527,20 +657,19 @@ private class AppLockRouteController(
         val rejectionMessage =
             when (result) {
                 VaultBiometricAuthResult.Succeeded -> {
+                    val keepFeedback = preserveFeedbackOnPinSetupSuccess
+                    preserveFeedbackOnPinSetupSuccess = false
                     authSessionManager.recordBiometricVerificationForAction(allowPinConfiguration = true)
                     pinError = null
                     pinPrompt = null
-                    updateFeedback(null)
+                    if (!keepFeedback) updateFeedback(null)
                     activePinPurpose = AppLockPinSheetPurpose.CONFIGURE_PIN
                     return
                 }
 
                 VaultBiometricAuthResult.Unavailable -> {
                     if (isPinConfigured) {
-                        pinError = null
-                        pinPrompt = resources.getString(R.string.applock_change_pin_biometrics_unavailable)
-                        updateFeedback(null)
-                        activePinPurpose = AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE
+                        openVerifyCurrentPinForChange(R.string.applock_change_pin_biometrics_unavailable)
                         return
                     }
                     if (authSessionManager.canBootstrapInitialPin(hasExistingProtectedVaultItems)) {
@@ -559,10 +688,7 @@ private class AppLockRouteController(
 
                 VaultBiometricAuthResult.Cancelled -> {
                     if (isPinConfigured) {
-                        pinError = null
-                        pinPrompt = resources.getString(R.string.applock_change_pin_biometrics_cancelled)
-                        updateFeedback(null)
-                        activePinPurpose = AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE
+                        openVerifyCurrentPinForChange(R.string.applock_change_pin_biometrics_cancelled)
                         return
                     }
                     resources.getString(R.string.applock_setup_pin_verification_cancelled)
@@ -570,16 +696,14 @@ private class AppLockRouteController(
 
                 is VaultBiometricAuthResult.Failed -> {
                     if (isPinConfigured) {
-                        pinError = null
-                        pinPrompt = resources.getString(R.string.applock_change_pin_biometrics_failed)
-                        updateFeedback(null)
-                        activePinPurpose = AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE
+                        openVerifyCurrentPinForChange(R.string.applock_change_pin_biometrics_failed)
                         return
                     }
                     resources.getString(R.string.applock_setup_pin_verification_failed)
                 }
             }
         updateFeedback(rejectionMessage, AppLockFeedbackSeverity.ERROR)
+        preserveFeedbackOnPinSetupSuccess = false
         if (activePinPurpose == AppLockPinSheetPurpose.CONFIGURE_PIN) {
             pinError = rejectionMessage
         }
@@ -638,6 +762,7 @@ fun AppLockRoute(
         }
 
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val isBiometricUnlockEnabled by authSessionManager.isBiometricUnlockEnabled.collectAsStateWithLifecycle()
     val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
     val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
@@ -648,13 +773,21 @@ fun AppLockRoute(
         AppLockScreen(
             isAppLockEnabled = isAppLockEnabled,
             isPinConfigured = isPinConfigured,
-            inactivityTimeoutMillis = inactivityTimeoutMillis,
-            isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             feedbackMessage = currentFeedback?.message,
-            feedbackSeverity = currentFeedback?.severity ?: AppLockFeedbackSeverity.INFO,
-            onDismissFeedback = { controller.updateFeedback(null) },
             onBackClick = onBackClick,
             onToggleAppLock = { enable -> controller.onToggleAppLock(enable, isPinConfigured) },
+            onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked, isPinConfigured) },
+            isBiometricAvailable = controller.isBiometricAvailable,
+            isBiometricUnlockEnabled = isBiometricUnlockEnabled,
+            onToggleBiometricUnlock = { enable ->
+                controller.onToggleBiometricUnlock(
+                    enable = enable,
+                    isAppLockEnabled = isAppLockEnabled,
+                    isPinConfigured = isPinConfigured,
+                    isVaultUnlocked = isVaultUnlocked,
+                )
+            },
+            inactivityTimeoutMillis = inactivityTimeoutMillis,
             onSelectInactivityTimeout = { timeoutMillis ->
                 authSessionManager.setInactivityTimeoutMillis(timeoutMillis)
                 val currentResources = latestResources.value
@@ -667,10 +800,12 @@ fun AppLockRoute(
                     currentResources.getString(R.string.applock_timeout_updated_format, timeoutLabel),
                 )
             },
-            onSetupPinClick = { controller.onSetupPinClick(isVaultUnlocked, isPinConfigured) },
+            isHideVaultEntryPointsEnabled = isHideVaultEntryPointsEnabled,
             onRecoverHiddenVaultAccessClick = {
                 controller.onRecoverHiddenVaultAccessClick(isPinConfigured)
             },
+            feedbackSeverity = currentFeedback?.severity ?: AppLockFeedbackSeverity.INFO,
+            onDismissFeedback = { controller.updateFeedback(null) },
             selectedLauncherIconPreset = selectedLauncherIconPreset,
             onOpenAppIconDisguiseClick = onOpenAppIconDisguiseClick,
             appName = appName,
@@ -679,6 +814,12 @@ fun AppLockRoute(
         val purpose = controller.activePinPurpose
         if (purpose != null) {
             key(purpose) {
+                val sheetBiometricAvailable =
+                    if (purpose == AppLockPinSheetPurpose.RECOVER_HIDDEN_VAULT) {
+                        controller.isBiometricAvailable
+                    } else {
+                        controller.isAppLockBiometricActive
+                    }
                 AppLockPinSheetOverlay(
                     purpose = purpose,
                     isPinConfigured = isPinConfigured,
@@ -686,7 +827,8 @@ fun AppLockRoute(
                     pinPrompt = controller.pinPrompt,
                     pinError = controller.pinError,
                     isBusy = controller.isBusy,
-                    isBiometricAvailable = controller.isBiometricAvailable,
+                    isBiometricAvailable = sheetBiometricAvailable,
+                    hasHardwareBiometrics = controller.isBiometricAvailable,
                     onClose = {
                         authSessionManager.revokePinConfigurationAuthorization()
                         controller.activePinPurpose = null
@@ -697,6 +839,8 @@ fun AppLockRoute(
                         when (purpose) {
                             AppLockPinSheetPurpose.DISABLE_APP_LOCK ->
                                 controller.authenticateToDisableAppLock(isPinConfigured)
+                            AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK ->
+                                controller.authenticateToDisableBiometricUnlock()
                             AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE,
                             AppLockPinSheetPurpose.CONFIGURE_PIN,
                             -> controller.authenticateToConfigurePin(isPinConfigured)
@@ -727,6 +871,15 @@ private fun rememberAppLockPinSheetStrings(
                     pinPrompt?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.applock_pin_sheet_disable_subtitle),
                 submitUnlock = stringResource(R.string.applock_pin_sheet_disable_submit),
+            )
+
+        AppLockPinSheetPurpose.DISABLE_BIOMETRIC_UNLOCK ->
+            defaultStrings.copy(
+                titleEnter = stringResource(R.string.applock_pin_sheet_disable_biometric_title),
+                subtitleEnter =
+                    pinPrompt?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.applock_pin_sheet_disable_biometric_subtitle),
+                submitUnlock = stringResource(R.string.applock_pin_sheet_disable_biometric_submit),
             )
 
         AppLockPinSheetPurpose.VERIFY_CURRENT_PIN_FOR_CHANGE ->
@@ -770,18 +923,25 @@ private fun AppLockPinSheetOverlay(
     pinError: String?,
     isBusy: Boolean,
     isBiometricAvailable: Boolean,
+    hasHardwareBiometrics: Boolean = isBiometricAvailable,
     onClose: () -> Unit,
     onRequestBiometricAuth: () -> Unit,
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
 ) {
     FlagSecureScreenEffect(enabled = true)
-    val pinSheetStrings =
+    val basePinSheetStrings =
         rememberAppLockPinSheetStrings(
             purpose = purpose,
             isPinConfigured = isPinConfigured,
             pinPrompt = pinPrompt,
         )
+    val pinSheetStrings =
+        if (hasHardwareBiometrics && !isBiometricAvailable) {
+            basePinSheetStrings.copy(noDeviceScreenLockNotice = "")
+        } else {
+            basePinSheetStrings
+        }
     SharedVaultPinModalSheet(
         isPinConfigured = purpose != AppLockPinSheetPurpose.CONFIGURE_PIN,
         remainingThrottleSeconds = remainingThrottleSeconds,
@@ -808,6 +968,9 @@ fun AppLockScreen(
     onBackClick: () -> Unit,
     onToggleAppLock: (Boolean) -> Unit,
     onSetupPinClick: () -> Unit,
+    isBiometricAvailable: Boolean = false,
+    isBiometricUnlockEnabled: Boolean = true,
+    onToggleBiometricUnlock: (Boolean) -> Unit = {},
     inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
     onSelectInactivityTimeout: (Long) -> Unit = {},
     isHideVaultEntryPointsEnabled: Boolean = false,
@@ -879,6 +1042,26 @@ fun AppLockScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+
+                    if (isBiometricAvailable) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val biometricUnlockSubtitle =
+                            when {
+                                !isBiometricUnlockEnabled ->
+                                    stringResource(R.string.applock_biometric_unlock_disabled_subtitle)
+                                !isPinConfigured ->
+                                    stringResource(R.string.applock_biometric_unlock_requires_pin_subtitle)
+                                else ->
+                                    stringResource(R.string.applock_biometric_unlock_enabled_subtitle)
+                            }
+                        PrivateSmsToggleRow(
+                            title = stringResource(R.string.applock_biometric_unlock_title),
+                            subtitle = biometricUnlockSubtitle,
+                            checked = isBiometricUnlockEnabled,
+                            onCheckedChange = onToggleBiometricUnlock,
+                            modifier = Modifier.testTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH),
+                        )
+                    }
                 }
             }
 
@@ -1292,9 +1475,14 @@ fun AppLockGateOverlay(
             mainDispatcher = kotlin.coroutines.EmptyCoroutineContext,
         )
     val isPinConfigured by authSessionManager.isPinConfigured.collectAsStateWithLifecycle()
+    val isBiometricUnlockEnabled by authSessionManager.isBiometricUnlockEnabled.collectAsStateWithLifecycle()
     val biometricAvailability = orchestrator.biometricAvailability
     val isBiometricAvailable = biometricAvailability == VaultBiometricAvailability.AVAILABLE
-    val isPinOnlyDevice = biometricAvailability != null && !isBiometricAvailable && isPinConfigured
+    val isBiometricUnlockActive = isBiometricAvailable && isBiometricUnlockEnabled
+    val isPinOnlyMode =
+        biometricAvailability != null &&
+            (!isBiometricAvailable || !isBiometricUnlockEnabled) &&
+            isPinConfigured
 
     var showPinSheet by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
@@ -1311,6 +1499,7 @@ fun AppLockGateOverlay(
     }
 
     fun launchBiometricPrompt() {
+        if (!isBiometricUnlockEnabled) return
         orchestrator.authenticateWithBiometrics(
             request =
                 VaultBiometricPromptRequest(
@@ -1360,12 +1549,12 @@ fun AppLockGateOverlay(
         )
     }
 
-    LaunchedEffect(biometricAvailability, isPinConfigured) {
+    LaunchedEffect(biometricAvailability, isPinConfigured, isBiometricUnlockEnabled) {
         if (biometricAvailability != null && !hasAttemptedAutoPrompt) {
             hasAttemptedAutoPrompt = true
-            if (isPinOnlyDevice) {
+            if (isPinOnlyMode) {
                 showPinSheet = true
-            } else if (isBiometricAvailable && orchestrator.resolveHostActivity() is FragmentActivity) {
+            } else if (isBiometricUnlockActive && orchestrator.resolveHostActivity() is FragmentActivity) {
                 launchBiometricPrompt()
             }
         }
@@ -1433,7 +1622,7 @@ fun AppLockGateOverlay(
                     Text(
                         text =
                             stringResource(
-                                if (isPinOnlyDevice) {
+                                if (isPinOnlyMode) {
                                     R.string.applock_gate_subtitle_pin_only
                                 } else {
                                     R.string.applock_gate_subtitle
@@ -1466,7 +1655,7 @@ fun AppLockGateOverlay(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    if (!isPinOnlyDevice) {
+                    if (!isPinOnlyMode && isBiometricUnlockEnabled) {
                         PrivateSmsPrimaryButton(
                             onClick = ::launchBiometricPrompt,
                             shape = CircleShape,
@@ -1488,7 +1677,7 @@ fun AppLockGateOverlay(
                         }
                     }
 
-                    if (isPinOnlyDevice) {
+                    if (isPinOnlyMode) {
                         PrivateSmsPrimaryButton(
                             onClick = {
                                 feedbackMessage = null
@@ -1566,7 +1755,7 @@ fun AppLockGateOverlay(
             remainingThrottleSeconds = orchestrator.remainingThrottleSeconds,
             errorMessage = pinSheetError,
             isBusy = orchestrator.isBusy,
-            isBiometricAvailable = isBiometricAvailable,
+            isBiometricAvailable = isBiometricUnlockActive,
             strings = gatePinStrings,
             onClose = {
                 showPinSheet = false

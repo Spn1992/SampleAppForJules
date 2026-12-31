@@ -106,6 +106,8 @@ internal fun BlockingTextResource.resolve(): String =
 
         is BlockingTextResource.Plural -> pluralStringResource(resId, quantity, quantity)
         is BlockingTextResource.SystemSyncSummary -> resolveSystemSyncSummary()
+        is BlockingTextResource.StarterPackAppliedSummary -> resolveStarterPackAppliedSummary()
+        is BlockingTextResource.StarterPackUndone -> resolveStarterPackUndone()
         is BlockingTextResource.BulkBlockSummary ->
             if (newlyBlockedCount > 0) {
                 val blockedPart =

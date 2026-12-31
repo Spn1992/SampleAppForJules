@@ -24,10 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -239,7 +236,11 @@ internal fun ComposeMultiSelectContactPickerSheet(
     onSearchQueryChange: (String) -> Unit,
     isLoading: Boolean,
     existingRecipients: List<SelectedRecipientChip>,
-    initialExpandedGroupIds: Set<String> = emptySet(),
+    selectedByKey: Map<String, SelectedRecipientChip> =
+        MultiSelectContactPickerHelpers.buildInitialSelectionMap(existingRecipients),
+    expandedGroupIds: Set<String> = emptySet(),
+    onToggleContactSelection: (ContactSummary) -> Unit = {},
+    onToggleExpandGroup: (String) -> Unit = {},
     onConfirmSelection: (List<SelectedRecipientChip>) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -247,8 +248,6 @@ internal fun ComposeMultiSelectContactPickerSheet(
         remember(existingRecipients) {
             MultiSelectContactPickerHelpers.buildInitialSelectionMap(existingRecipients)
         }
-    var selectedByKey by remember(existingRecipients) { mutableStateOf(initialSelection) }
-    var expandedGroupIds by remember(initialExpandedGroupIds) { mutableStateOf(initialExpandedGroupIds) }
     val selectedCount = selectedByKey.size
     val hasSelectionChanges = selectedByKey.keys != initialSelection.keys
 
@@ -320,21 +319,8 @@ internal fun ComposeMultiSelectContactPickerSheet(
                                 group = group,
                                 selectedByKey = selectedByKey,
                                 expandedGroupIds = expandedGroupIds,
-                                onTogglePhone = { contact ->
-                                    selectedByKey =
-                                        MultiSelectContactPickerHelpers.toggleContactSelection(
-                                            selectedByKey,
-                                            contact,
-                                        )
-                                },
-                                onToggleExpandGroup = { groupId ->
-                                    expandedGroupIds =
-                                        if (groupId in expandedGroupIds) {
-                                            expandedGroupIds - groupId
-                                        } else {
-                                            expandedGroupIds + groupId
-                                        }
-                                },
+                                onTogglePhone = onToggleContactSelection,
+                                onToggleExpandGroup = onToggleExpandGroup,
                             )
                         }
                     }
@@ -345,6 +331,7 @@ internal fun ComposeMultiSelectContactPickerSheet(
 
             ContactPickerStickyFooter(
                 selectedCount = selectedCount,
+                hasSelectionChanges = hasSelectionChanges,
                 confirmEnabled = selectedCount > 0 || hasSelectionChanges,
                 onCancel = onDismiss,
                 onConfirm = { onConfirmSelection(selectedByKey.values.toList()) },
@@ -606,6 +593,7 @@ private fun MultiNumberContactRow(
 @Composable
 private fun ContactPickerStickyFooter(
     selectedCount: Int,
+    hasSelectionChanges: Boolean,
     confirmEnabled: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
@@ -616,6 +604,12 @@ private fun ContactPickerStickyFooter(
             selectedCount,
             selectedCount,
         )
+    val confirmLabel =
+        if (selectedCount == 0 && hasSelectionChanges) {
+            stringResource(R.string.compose_contact_picker_clear_all_cta)
+        } else {
+            stringResource(R.string.compose_contact_picker_add_cta, selectedCount)
+        }
     AdaptiveActionRow(
         leadingContent = {
             Text(
@@ -646,7 +640,7 @@ private fun ContactPickerStickyFooter(
                         .heightIn(min = 48.dp)
                         .testTag(ComposeTestTags.CONTACT_PICKER_ADD_BUTTON),
             ) {
-                Text(text = stringResource(R.string.compose_contact_picker_add_cta, selectedCount))
+                Text(text = confirmLabel)
             }
         },
     )

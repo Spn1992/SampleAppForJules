@@ -52,6 +52,7 @@ data class VaultPinRecord(
     val decoySaltBase64: String? = null,
     val decoyPinHashBase64: String? = null,
     val decoyPbkdf2Iterations: Int = VaultAuthSessionManager.DEFAULT_PBKDF2_ITERATIONS,
+    val biometricUnlockEnabled: Boolean = true,
 ) {
     val isPinConfigured: Boolean
         get() = !saltBase64.isNullOrBlank() && !pinHashBase64.isNullOrBlank()

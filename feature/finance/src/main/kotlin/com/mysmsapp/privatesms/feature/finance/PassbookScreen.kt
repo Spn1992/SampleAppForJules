@@ -3083,14 +3083,14 @@ fun PassbookScreen(
                         showDebtPayoffPlannerSheet = true
                     }
                 },
-                onOpenOfflineFxRates = {
+                onOpenOfflineFxRates = { initialCurrencyCode ->
                     showManageAccountsSheet = false
                     openManageAccountsInCashEditMode = false
                     openManageAccountsInManualAddMode = false
                     openManageAccountsInitialSide = PassbookManualAccountSide.ASSET
                     openManageAccountsEditManualAccountId = null
                     returnToDebtPlannerOnManageAccountsDismiss = false
-                    offlineFxInitialCurrencyCode = null
+                    offlineFxInitialCurrencyCode = initialCurrencyCode
                     showOfflineFxRatesSheet = true
                 },
                 onDismissOfflineFxRates = {
@@ -9069,7 +9069,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     snackbarHostState: SnackbarHostState? = null,
     onReconcileAccountIdChange: (String?) -> Unit = {},
     onDismissManageAccounts: () -> Unit,
-    onOpenOfflineFxRates: () -> Unit,
+    onOpenOfflineFxRates: (String?) -> Unit,
     onDismissOfflineFxRates: () -> Unit,
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
@@ -9092,6 +9092,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
     val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
+    var returnToReconcileAccountIdOnFxDismiss by remember { mutableStateOf<String?>(null) }
     if (showManageAccountsSheet) {
         PassbookManageAccountsSheet(
             visibleAccounts = visibleAccounts,
@@ -9171,7 +9172,10 @@ private fun PassbookManageAccountsAndFxModalsHost(
                 )
             },
             offlineFxRateCount = state.offlineFxRates.size,
-            onOpenOfflineFxRates = onOpenOfflineFxRates,
+            onOpenOfflineFxRates = {
+                returnToReconcileAccountIdOnFxDismiss = null
+                onOpenOfflineFxRates(null)
+            },
             reconciliationCheckpoints = state.reconciliationCheckpoints,
             onReconcileAccount = { account -> onReconcileAccountIdChange(account.accountId) },
         )
@@ -9219,6 +9223,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                 hideBalances = hideBalances,
                 onToggleTransactionCleared = onToggleTransactionCleared,
                 onLockReconciled = { statementBalancePaise ->
+                    if (summary.hasBlockedClearedForeignTransactions) return@PassbookAccountReconciliationSheet
                     executeCompleteAccountReconciliationFallback(
                         context = context,
                         state = state,
@@ -9236,6 +9241,7 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     }
                 },
                 onCreateAdjustment = { differencePaise ->
+                    if (summary.hasBlockedClearedForeignTransactions) return@PassbookAccountReconciliationSheet
                     val createdAdjustmentId =
                         executeCreateReconciliationAdjustmentFallback(
                             context = context,
@@ -9265,6 +9271,11 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     }
                 },
                 onDismiss = { onReconcileAccountIdChange(null) },
+                onOpenOfflineFxRates = { currencyCode ->
+                    returnToReconcileAccountIdOnFxDismiss = targetAccount.accountId
+                    onReconcileAccountIdChange(null)
+                    onOpenOfflineFxRates(currencyCode)
+                },
             )
         }
     }
@@ -9279,7 +9290,14 @@ private fun PassbookManageAccountsAndFxModalsHost(
             initialCurrencyCode = offlineFxInitialCurrencyCode,
             onSaveRate = onSaveOfflineFxRate,
             onRemoveRate = onRemoveOfflineFxRate,
-            onDismiss = onDismissOfflineFxRates,
+            onDismiss = {
+                onDismissOfflineFxRates()
+                val resumeAccountId = returnToReconcileAccountIdOnFxDismiss
+                if (resumeAccountId != null) {
+                    returnToReconcileAccountIdOnFxDismiss = null
+                    onReconcileAccountIdChange(resumeAccountId)
+                }
+            },
         )
     }
 }

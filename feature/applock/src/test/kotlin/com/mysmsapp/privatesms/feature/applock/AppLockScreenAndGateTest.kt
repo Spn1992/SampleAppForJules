@@ -525,4 +525,136 @@ class AppLockScreenAndGateTest {
             .onNodeWithText("Private Vault already contains protected messages", substring = true)
             .assertIsDisplayed()
     }
+
+    @Test
+    fun appLockRoute_biometricUnlockToggle_requiresPinAuth_andRoutesPinOnlyActions() {
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        var biometricResult: VaultBiometricAuthResult = VaultBiometricAuthResult.Succeeded
+        var biometricPromptCount = 0
+        val fakeBiometric =
+            createAvailableBiometric(
+                onAuthenticate = { biometricPromptCount += 1 },
+                resultProvider = { biometricResult },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                AppLockRoute(authSessionManager = authSession, biometricAuthenticator = fakeBiometric, onBackClick = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isPinConfigured.value }
+
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isAppLockEnabled.value)
+
+        biometricResult = VaultBiometricAuthResult.Cancelled
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !authSession.isBiometricUnlockEnabled.value }
+
+        biometricPromptCount = 0
+        composeRule.onNodeWithTag(AppLockTestTags.SETUP_PIN_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, biometricPromptCount)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("close_vault_pin_sheet_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(AppLockTestTags.SWITCH).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, biometricPromptCount)
+        composeRule.enterPinAndSubmit("7391")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { !authSession.isAppLockEnabled.value }
+
+        composeRule.onNodeWithTag(AppLockTestTags.BIOMETRIC_UNLOCK_SWITCH).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertTrue(authSession.isBiometricUnlockEnabled.value)
+    }
+
+    @Test
+    fun appLockGateOverlay_whenBiometricUnlockDisabled_skipsBiometricsAndUnlocksWithPin() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockVaultWithBiometricSuccess()
+                configureVaultPin("2468".toCharArray())
+                setAppLockEnabled(true)
+                setBiometricUnlockEnabled(false)
+                lockSession()
+            }
+        var biometricPromptCount = 0
+        val fakeBiometric =
+            createAvailableBiometric(
+                onAuthenticate = { biometricPromptCount += 1 },
+                resultProvider = { VaultBiometricAuthResult.Succeeded },
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                val isAppLockEnabled by authSession.isAppLockEnabled.collectAsStateWithLifecycle()
+                val isAppUnlocked by authSession.isAppUnlocked.collectAsStateWithLifecycle()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Text("Inbox", modifier = Modifier.testTag("underlying_inbox_content"))
+                    if (isAppLockEnabled && !isAppUnlocked) {
+                        AppLockGateOverlay(authSession, fakeBiometric, appName = "PrivateSMS")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, biometricPromptCount)
+        composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_BIOMETRIC_BTN).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("vault_pin_sheet").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("vault_pin_key_biometric").fetchSemanticsNodes().size)
+
+        composeRule.enterPinAndSubmit("2468")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { authSession.isAppUnlocked.value }
+        composeRule.waitForIdle()
+
+        assertEquals(0, biometricPromptCount)
+        assertEquals(0, composeRule.onAllNodesWithTag(AppLockTestTags.GATE_OVERLAY).fetchSemanticsNodes().size)
+    }
+}
+
+private fun createAvailableBiometric(
+    onAuthenticate: () -> Unit,
+    resultProvider: () -> VaultBiometricAuthResult,
+): VaultBiometricAuthenticator =
+    object : VaultBiometricAuthenticator {
+        override fun checkAvailability(
+            context: Context,
+            allowDeviceCredentialFallback: Boolean,
+        ): VaultBiometricAvailability = VaultBiometricAvailability.AVAILABLE
+
+        override fun authenticate(
+            activity: Activity,
+            request: VaultBiometricPromptRequest,
+            onResult: (VaultBiometricAuthResult) -> Unit,
+        ) {
+            onAuthenticate()
+            onResult(resultProvider())
+        }
+    }
+
+private fun androidx.compose.ui.test.junit4.ComposeTestRule.enterPinAndSubmit(pin: String) {
+    pin.forEach { digit ->
+        onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
+    }
+    onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
+    waitForIdle()
 }

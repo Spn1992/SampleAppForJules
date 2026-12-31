@@ -90,4 +90,24 @@
     <string name="applock_icon_disguise_title">App Icon Disguise</string>
     <string name="applock_icon_disguise_subtitle_format">Current icon: %1$s · Open App Icon Disguise to change</string>
     <string name="applock_icon_disguise_row_cd_format">App Icon Disguise, currently %1$s. Open App Icon Disguise to change.</string>
+
+    <!-- Biometric unlock toggle -->
+    <string name="applock_biometric_unlock_title">Unlock with biometrics</string>
+    <string name="applock_biometric_unlock_enabled_subtitle">Use fingerprint, face, or device lock to unlock the app</string>
+    <string name="applock_biometric_unlock_requires_pin_subtitle">Set up a Vault PIN before turning off biometric unlock</string>
+    <string name="applock_biometric_unlock_disabled_subtitle">Off · Vault PIN is required every time you unlock the app</string>
+    <string name="applock_biometric_unlock_enabled_feedback">Biometric unlock enabled for App Lock.</string>
+    <string name="applock_biometric_unlock_disabled_feedback">Biometric unlock disabled. App Lock now requires your Vault PIN.</string>
+    <string name="applock_biometric_unlock_requires_pin_feedback">Set up a Vault PIN first before turning off biometric unlock.</string>
+    <string name="applock_biometric_disable_biometric_title">Disable Biometric Unlock</string>
+    <string name="applock_biometric_disable_biometric_subtitle">Verify your identity to require your Vault PIN for App Lock</string>
+    <string name="applock_disable_biometric_unavailable_pin_prompt">Biometrics unavailable. Enter your Vault PIN to disable biometric unlock.</string>
+    <string name="applock_disable_biometric_cancelled_pin_prompt">Biometric verification cancelled. Enter your Vault PIN to disable biometric unlock.</string>
+    <string name="applock_disable_biometric_failed_pin_prompt">Biometric verification failed. Enter your Vault PIN to disable biometric unlock.</string>
+    <string name="applock_disable_biometric_verification_required">Biometric or device credential verification is required to disable biometric unlock.</string>
+    <string name="applock_disable_biometric_verification_cancelled">Verification cancelled. Biometric unlock remains enabled.</string>
+    <string name="applock_disable_biometric_verification_failed">Verification failed. Biometric unlock remains enabled.</string>
+    <string name="applock_pin_sheet_disable_biometric_title">Disable Biometric Unlock</string>
+    <string name="applock_pin_sheet_disable_biometric_subtitle">Enter your Vault PIN to require PIN-only App Lock.</string>
+    <string name="applock_pin_sheet_disable_biometric_submit">Disable Biometric Unlock</string>
 </resources>

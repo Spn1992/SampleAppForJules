@@ -446,4 +446,29 @@
     <string name="blocking_error_bulk_toggle_rules">Could not update selected block rules. Please try again.</string>
     <string name="blocking_error_bulk_delete_rules">Could not remove selected block rules. Please try again.</string>
     <string name="blocking_error_undo_bulk_delete_rules">Could not restore deleted block rules. Please try again.</string>
+    <string name="blocking_starter_packs_title">Starter spam packs</string>
+    <string name="blocking_starter_packs_subtitle">100% offline rule packs you can edit, pause, or undo anytime.</string>
+    <string name="blocking_starter_packs_menu_item">Starter spam packs</string>
+    <string name="blocking_starter_packs_sheet_subtitle">Apply curated offline rule packs without replacing your existing rules.</string>
+    <string name="blocking_starter_pack_apply_cta">Apply pack</string>
+    <string name="blocking_starter_pack_applying">Applying…</string>
+    <string name="blocking_starter_pack_apply_cd_format">Apply %1$s starter spam pack</string>
+    <plurals name="blocking_starter_pack_rule_count">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <string name="blocking_starter_pack_loan_offers_title">Loan offers</string>
+    <string name="blocking_starter_pack_loan_offers_desc">Blocks instant loan, pre-approved credit, and loan header spam.</string>
+    <string name="blocking_starter_pack_gambling_title">Gambling and betting</string>
+    <string name="blocking_starter_pack_gambling_desc">Blocks online casino, betting bonus, rummy cash, and jackpot spam.</string>
+    <string name="blocking_starter_pack_promotional_title">Promotional texts</string>
+    <string name="blocking_starter_pack_promotional_desc">Blocks 140 telemarketer prefixes, flash sales, and discount blasts.</string>
+    <string name="blocking_starter_pack_political_title">Political spam</string>
+    <string name="blocking_starter_pack_political_desc">Blocks unsolicited campaign, rally, donation, and voting texts.</string>
+    <string name="blocking_status_starter_pack_applied_format">Applied %1$s: added %2$s.</string>
+    <string name="blocking_status_starter_pack_applied_with_duplicates_format">Applied %1$s: added %2$s, skipped %3$s.</string>
+    <string name="blocking_status_starter_pack_all_duplicates_format">%1$s already active: skipped %2$s.</string>
+    <string name="blocking_status_starter_pack_undone_format">Undid %1$s: removed %2$s.</string>
+    <string name="blocking_error_starter_pack_apply">Could not apply starter spam pack. Please try again.</string>
+    <string name="blocking_error_starter_pack_undo">Could not undo starter spam pack. Please try again.</string>
 </resources>

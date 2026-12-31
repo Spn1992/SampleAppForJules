@@ -60,6 +60,12 @@
     <string name="notification_action_mute">Mute</string>
     <string name="notification_action_archive">Archive</string>
     <string name="notification_action_snooze">Snooze</string>
+    <string name="notification_action_snooze_duration_format">Snooze %1$s</string>
+    <string name="notification_snooze_short_15m">15m</string>
+    <string name="notification_snooze_short_30m">30m</string>
+    <string name="notification_snooze_short_1h">1h</string>
+    <string name="notification_snooze_short_3h">3h</string>
+    <string name="notification_snooze_short_8h">8h</string>
     <string name="notification_action_mark_done">Mark done</string>
     <string name="notification_action_mark_paid">Mark as paid</string>
     <string name="notification_action_pay_bill">Pay bill</string>

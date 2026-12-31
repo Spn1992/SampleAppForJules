@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -38,6 +40,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -89,6 +93,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontFamily
@@ -146,6 +151,9 @@ object OffersTestTags {
     const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
     const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
     const val CATEGORY_FILTERS_ROW = "offers_category_filters_row"
+    const val VIEW_MODE_TOGGLE_GROUP = "offers_view_mode_toggle_group"
+    const val VIEW_MODE_GRID = "offers_view_mode_grid"
+    const val VIEW_MODE_BY_MERCHANT = "offers_view_mode_by_merchant"
     const val ERROR_BANNER = "offers_error_banner"
     const val ERROR_RETRY_BUTTON = "offers_error_retry_button"
     const val ERROR_DISMISS_BUTTON = "offers_error_dismiss_button"
@@ -185,6 +193,12 @@ object OffersTestTags {
     fun dealLinkRiskChip(signal: OfferDealUrlRiskSignal): String = "offer_deal_link_risk_${signal.name.lowercase(Locale.ROOT)}"
 
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
+
+    fun brandFilterCountBadge(normalizedKey: String): String = "offers_brand_count_$normalizedKey"
+
+    fun merchantHeader(merchantKey: String): String = "offers_merchant_header_$merchantKey"
+
+    fun merchantCountBadge(merchantKey: String): String = "offers_merchant_count_$merchantKey"
 
     fun categoryFilterChip(category: OfferCategory): String = "offers_category_chip_${category.name.lowercase(Locale.ROOT)}"
 
@@ -259,6 +273,8 @@ fun OffersRoute(
         onRetryError = viewModel::retryError,
         onSelectBrand = viewModel::onSelectBrand,
         onSelectCategory = viewModel::onSelectCategory,
+        onSelectViewMode = viewModel::onSelectViewMode,
+        onToggleMerchantGroup = viewModel::onToggleMerchantGroup,
         onToggleBookmark = viewModel::toggleBookmark,
         onClearFilters = viewModel::onClearFilters,
         onScheduleExpiryReminder = onScheduleExpiryReminder,
@@ -297,6 +313,8 @@ fun OffersScreen(
     onRetryError: () -> Unit = {},
     onSelectBrand: (String?) -> Unit = {},
     onSelectCategory: (OfferCategory?) -> Unit = {},
+    onSelectViewMode: (OffersViewMode) -> Unit = {},
+    onToggleMerchantGroup: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
     onClearFilters: () -> Unit = { onQueryChange("") },
     onShareOffer: ((OfferCardItem) -> Unit)? = null,
@@ -488,6 +506,8 @@ fun OffersScreen(
                 onToggleBookmark = onToggleBookmark,
                 onShareOffer = triggerShareOffer,
                 onOpenSourceSms = onOpenSourceSms,
+                onSelectViewMode = onSelectViewMode,
+                onToggleMerchantGroup = onToggleMerchantGroup,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -687,6 +707,8 @@ private fun OffersBodyContent(
     onToggleBookmark: (String) -> Unit,
     onShareOffer: (OfferCardItem) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    onSelectViewMode: (OffersViewMode) -> Unit,
+    onToggleMerchantGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when {
@@ -744,6 +766,8 @@ private fun OffersBodyContent(
                 onShareOffer = onShareOffer,
                 onOpenSourceSms = onOpenSourceSms,
                 onClearExpiredOffers = onClearExpiredOffers,
+                onSelectViewMode = onSelectViewMode,
+                onToggleMerchantGroup = onToggleMerchantGroup,
                 modifier = modifier,
             )
         }
@@ -1505,6 +1529,8 @@ private fun OffersContentGrid(
     onShareOffer: (OfferCardItem) -> Unit,
     onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
     onClearExpiredOffers: () -> Unit,
+    onSelectViewMode: (OffersViewMode) -> Unit,
+    onToggleMerchantGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val totalCountForHeader =
@@ -1523,6 +1549,21 @@ private fun OffersContentGrid(
     val clearExpiredContext =
         pluralStringResource(R.plurals.offers_clear_expired_cd, totalCountForHeader, totalCountForHeader)
     val extendedColors = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
+    val effectiveMerchantGroups =
+        remember(state.merchantGroups, state.visibleOffers, state.collapsedMerchantKeys, state.viewMode, locale) {
+            if (state.merchantGroups.isNotEmpty()) {
+                state.merchantGroups
+            } else if (state.viewMode == OffersViewMode.BY_MERCHANT && state.visibleOffers.isNotEmpty()) {
+                OffersUiStateMapper.groupOffersByMerchant(
+                    offers = state.visibleOffers,
+                    collapsedMerchantKeys = state.collapsedMerchantKeys,
+                    locale = locale,
+                )
+            } else {
+                emptyList()
+            }
+        }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 168.dp),
@@ -1537,6 +1578,8 @@ private fun OffersContentGrid(
         offersGridItems(
             featuredOffer = state.expiringTonightFeatured,
             visibleOffers = state.visibleOffers,
+            viewMode = state.viewMode,
+            merchantGroups = effectiveMerchantGroups,
             featuredBannerContent = { featured ->
                 ExpiringTonightBanner(
                     offer = featured,
@@ -1555,6 +1598,10 @@ private fun OffersContentGrid(
                         title = sectionTitle,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    OffersViewModeToggle(
+                        selectedViewMode = state.viewMode,
+                        onSelectViewMode = onSelectViewMode,
                     )
                     if (showClearExpiredAction) {
                         OutlinedButton(
@@ -1583,6 +1630,13 @@ private fun OffersContentGrid(
                     }
                 }
             },
+            merchantHeaderContent = { groupIndex, group ->
+                MerchantGroupHeader(
+                    group = group,
+                    paletteIndex = groupIndex,
+                    onToggleExpand = { onToggleMerchantGroup(group.merchantKey) },
+                )
+            },
             couponCardContent = { index, offer ->
                 CouponGridCard(
                     offer = offer,
@@ -1607,18 +1661,194 @@ private fun OffersContentGrid(
     }
 }
 
+@Composable
+private fun OffersViewModeToggle(
+    selectedViewMode: OffersViewMode,
+    onSelectViewMode: (OffersViewMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    FlowRow(
+        modifier =
+            modifier
+                .selectableGroup()
+                .testTag(OffersTestTags.VIEW_MODE_TOGGLE_GROUP),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        OffersViewMode.entries.forEach { mode ->
+            val isSelected = selectedViewMode == mode
+            val label = stringResource(mode.labelRes)
+            val modeCd = stringResource(R.string.offers_view_mode_toggle_cd, label)
+            val tag =
+                when (mode) {
+                    OffersViewMode.GRID -> OffersTestTags.VIEW_MODE_GRID
+                    OffersViewMode.BY_MERCHANT -> OffersTestTags.VIEW_MODE_BY_MERCHANT
+                }
+            Surface(
+                shape = CircleShape,
+                color =
+                    if (isSelected) {
+                        extendedColors.primaryAction.container
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLowest
+                    },
+                border =
+                    BorderStroke(
+                        width = 1.dp,
+                        color =
+                            if (isSelected) {
+                                extendedColors.primaryAction.container
+                            } else {
+                                extendedColors.controlBorder
+                            },
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = { onSelectViewMode(mode) },
+                        ).semantics {
+                            contentDescription = modeCd
+                        }.testTag(tag),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color =
+                            if (isSelected) {
+                                extendedColors.primaryAction.content
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MerchantGroupHeader(
+    group: OfferMerchantGroup,
+    paletteIndex: Int,
+    onToggleExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val (avatarBg, avatarFg) =
+        when (paletteIndex % 3) {
+            0 -> extendedColors.avatarTealContainer to extendedColors.onAvatarTealContainer
+            1 -> extendedColors.avatarCoralContainer to extendedColors.onAvatarCoralContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
+        }
+    val offerCountLabel =
+        pluralStringResource(R.plurals.offers_merchant_group_offer_count, group.offerCount, group.offerCount)
+    val stateLabel =
+        if (group.isExpanded) {
+            stringResource(R.string.offers_merchant_group_expanded_state)
+        } else {
+            stringResource(R.string.offers_merchant_group_collapsed_state)
+        }
+    val toggleActionLabel =
+        if (group.isExpanded) {
+            stringResource(R.string.offers_merchant_group_collapse_action, group.displayName)
+        } else {
+            stringResource(R.string.offers_merchant_group_expand_action, group.displayName)
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extendedColors.controlBorder),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = toggleActionLabel,
+                    onClick = onToggleExpand,
+                ).semantics {
+                    stateDescription = stateLabel
+                }.testTag(OffersTestTags.merchantHeader(group.merchantKey)),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(avatarBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = group.merchantInitial,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = avatarFg,
+                )
+            }
+            Text(
+                text = group.displayName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.testTag(OffersTestTags.merchantCountBadge(group.merchantKey)),
+            ) {
+                Text(
+                    text = offerCountLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Icon(
+                imageVector = if (group.isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 internal enum class OffersGridContentType {
     FEATURED_EXPIRING_BANNER,
     SECTION_HEADER,
+    MERCHANT_HEADER,
     COUPON_CARD,
 }
 
+@Suppress("LongParameterList")
 internal fun LazyGridScope.offersGridItems(
     featuredOffer: OfferCardItem?,
     visibleOffers: List<OfferCardItem>,
     featuredBannerContent: @Composable LazyGridItemScope.(OfferCardItem) -> Unit,
     sectionHeaderContent: @Composable LazyGridItemScope.() -> Unit,
     couponCardContent: @Composable LazyGridItemScope.(Int, OfferCardItem) -> Unit,
+    viewMode: OffersViewMode = OffersViewMode.GRID,
+    merchantGroups: List<OfferMerchantGroup> = emptyList(),
+    merchantHeaderContent: @Composable LazyGridItemScope.(Int, OfferMerchantGroup) -> Unit = { _, _ -> },
 ) {
     if (featuredOffer != null) {
         item(
@@ -1638,12 +1868,36 @@ internal fun LazyGridScope.offersGridItems(
         sectionHeaderContent()
     }
 
-    itemsIndexed(
-        items = visibleOffers,
-        key = { _, offer -> offer.offerId },
-        contentType = { _, _ -> OffersGridContentType.COUPON_CARD },
-    ) { index, offer ->
-        couponCardContent(index, offer)
+    if (viewMode == OffersViewMode.BY_MERCHANT) {
+        var runningCardIndex = 0
+        merchantGroups.forEachIndexed { groupIndex, group ->
+            item(
+                key = "merchant_header_${group.merchantKey}",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = OffersGridContentType.MERCHANT_HEADER,
+            ) {
+                merchantHeaderContent(groupIndex, group)
+            }
+            if (group.isExpanded) {
+                val baseIndex = runningCardIndex
+                itemsIndexed(
+                    items = group.offers,
+                    key = { _, offer -> offer.offerId },
+                    contentType = { _, _ -> OffersGridContentType.COUPON_CARD },
+                ) { localIndex, offer ->
+                    couponCardContent(baseIndex + localIndex, offer)
+                }
+                runningCardIndex += group.offers.size
+            }
+        }
+    } else {
+        itemsIndexed(
+            items = visibleOffers,
+            key = { _, offer -> offer.offerId },
+            contentType = { _, _ -> OffersGridContentType.COUPON_CARD },
+        ) { index, offer ->
+            couponCardContent(index, offer)
+        }
     }
 }
 

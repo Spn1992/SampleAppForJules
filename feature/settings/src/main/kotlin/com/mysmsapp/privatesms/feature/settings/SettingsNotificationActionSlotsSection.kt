@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotsConfig
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 
 @StringRes
 internal fun NotificationActionSlotOption.labelRes(): Int =
@@ -80,6 +81,16 @@ internal fun NotificationShadeMuteDuration.labelRes(): Int =
         NotificationShadeMuteDuration.TWENTY_FOUR_HOURS -> R.string.settings_notification_actions_mute_duration_24h
     }
 
+@StringRes
+internal fun NotificationShadeSnoozeDuration.labelRes(): Int =
+    when (this) {
+        NotificationShadeSnoozeDuration.FIFTEEN_MINUTES -> R.string.settings_notification_actions_snooze_duration_15m
+        NotificationShadeSnoozeDuration.THIRTY_MINUTES -> R.string.settings_notification_actions_snooze_duration_30m
+        NotificationShadeSnoozeDuration.ONE_HOUR -> R.string.settings_notification_actions_snooze_duration_1h
+        NotificationShadeSnoozeDuration.THREE_HOURS -> R.string.settings_notification_actions_snooze_duration_3h
+        NotificationShadeSnoozeDuration.EIGHT_HOURS -> R.string.settings_notification_actions_snooze_duration_8h
+    }
+
 @Composable
 internal fun SettingsNotificationActionSlotsSection(
     config: NotificationActionSlotsConfig,
@@ -88,6 +99,7 @@ internal fun SettingsNotificationActionSlotsSection(
     onResetToDefaults: () -> Unit,
     modifier: Modifier = Modifier,
     previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
+    onSelectShadeSnoozeDuration: (NotificationShadeSnoozeDuration) -> Unit = {},
 ) {
     val normalized = config.normalize()
     var activePickerSlotIndex by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -166,6 +178,39 @@ internal fun SettingsNotificationActionSlotsSection(
                             selected = normalized.defaultMuteDuration == duration,
                             onClick = { onSelectShadeMuteDuration(duration) },
                             testTag = SettingsTestTags.notificationShadeMuteDurationOption(duration),
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = normalized.hasSnoozeAction) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(SettingsTestTags.SETTINGS_NOTIFICATION_ACTIONS_SNOOZE_DURATION_SECTION),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_notification_actions_snooze_duration_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NotificationShadeSnoozeDuration.entries.forEach { duration ->
+                        SettingsSelectablePill(
+                            label = stringResource(duration.labelRes()),
+                            selected = normalized.defaultSnoozeDuration == duration,
+                            onClick = { onSelectShadeSnoozeDuration(duration) },
+                            testTag = SettingsTestTags.notificationShadeSnoozeDurationOption(duration),
                         )
                     }
                 }

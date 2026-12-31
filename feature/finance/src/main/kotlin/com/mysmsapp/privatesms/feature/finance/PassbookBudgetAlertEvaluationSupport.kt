@@ -296,7 +296,20 @@ object PassbookBudgetAlertEvaluationSupport {
             for (expense in localMeta.expenses) {
                 if (expense.occurredAtEpochMillis in window && expense.id !in droppedIds) {
                     val txn = expense.toFinancialTransaction()
-                    if (PassbookTransactionVisibilityFilter.isAccountVisible(txn.accountId, localMeta.hiddenAccountIds)) {
+                    val hasInrAmount =
+                        txn.isInr ||
+                            PassbookOfflineFxResolver.resolveInrPaise(
+                                transaction = txn,
+                                annotation = localMeta.annotations[txn.id],
+                                offlineFxRates = localMeta.offlineFxRates,
+                            ) != null
+                    if (
+                        PassbookTransactionVisibilityFilter.isAccountVisible(
+                            txn.accountId,
+                            localMeta.hiddenAccountIds,
+                        ) &&
+                        hasInrAmount
+                    ) {
                         add(txn)
                     }
                 }
