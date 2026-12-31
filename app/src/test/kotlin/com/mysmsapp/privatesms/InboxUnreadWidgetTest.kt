@@ -72,6 +72,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class InboxUnreadWidgetTest {
@@ -596,6 +597,63 @@ class InboxUnreadWidgetTest {
 
             val content = state as InboxUnreadWidgetState.Content
             assertEquals("Use OTP 739104 to verify your login.", content.rows.single().snippet)
+        }
+
+    @Test
+    fun showSenderOnlyKeepsSenderNamesAndReplacesSnippetsWithRedactedPlaceholder() =
+        runBlocking {
+            val auth = newUnlockedAuthSession(appLockEnabled = false)
+            val now = 1_760_000_000_000L
+            db.inboxThreadSummaryDao().upsertAll(
+                listOf(
+                    sampleSummary(1L, "AD-HDFCBK-S", "Use OTP 739104 to verify your login.", now + 2_000L, 2),
+                    sampleSummary(2L, "+15550000002", "Dinner at 7pm near Gate 4", now + 1_000L, 1),
+                ),
+            )
+            val store = AppMetadataNotificationPreviewPreferencesStore(db.appMetadataDao())
+            db.appMetadataDao().upsertValue(
+                key = NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                value = NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY.name,
+                nowMillis = now,
+            )
+
+            val expectedPlaceholder = context.getString(R.string.widget_redacted_snippet_placeholder)
+            val state =
+                loadInboxUnreadWidgetState(
+                    isUserUnlocked = true,
+                    dependencies =
+                        InboxUnreadWidgetDependencies(
+                            authSessionManager = auth,
+                            inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                            privacyFilter = MessageNotificationPrivacyFilter(dao = db.vaultTrashDao()),
+                            previewPreferencesStore = store,
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                            redactedSnippetPlaceholder = expectedPlaceholder,
+                        ),
+                )
+
+            assertTrue(state is InboxUnreadWidgetState.Content)
+            val content = state as InboxUnreadWidgetState.Content
+            assertEquals(2, content.totalUnreadThreads)
+            assertEquals(2, content.rows.size)
+            assertEquals("AD-HDFCBK-S", content.rows[0].displayTitle)
+            assertEquals(expectedPlaceholder, content.rows[0].snippet)
+            assertEquals("+15550000002", content.rows[1].displayTitle)
+            assertEquals(expectedPlaceholder, content.rows[1].snippet)
+
+            val inflated = InboxUnreadWidgetRenderer.buildRemoteViews(context, content).apply(context, FrameLayout(context))
+            val renderedSender0 = inflated.findViewById<TextView>(R.id.widget_row_0_sender).text.toString()
+            val renderedSnippet0 = inflated.findViewById<TextView>(R.id.widget_row_0_snippet).text.toString()
+            val renderedSender1 = inflated.findViewById<TextView>(R.id.widget_row_1_sender).text.toString()
+            val renderedSnippet1 = inflated.findViewById<TextView>(R.id.widget_row_1_snippet).text.toString()
+
+            assertEquals("AD-HDFCBK-S", renderedSender0)
+            assertEquals(expectedPlaceholder, renderedSnippet0)
+            assertFalse("OTP must not leak in SHOW_SENDER_ONLY widget", renderedSnippet0.contains("739104"))
+            assertFalse("Raw text must not leak in SHOW_SENDER_ONLY widget", renderedSnippet0.contains("verify"))
+            assertEquals("+15550000002", renderedSender1)
+            assertEquals(expectedPlaceholder, renderedSnippet1)
+            assertFalse("Raw text must not leak in SHOW_SENDER_ONLY widget", renderedSnippet1.contains("Dinner"))
         }
 
     @Test

@@ -160,6 +160,107 @@ class ScheduleNotificationPreviewPrivacyModeTest {
         }
 
     @Test
+    fun `SHOW_SENDER_ONLY redacts hydrated bill and travel reminder alerts with zero actions`() =
+        runTest {
+            val helper =
+                ScheduleNotificationHelper(
+                    context = context,
+                    vaultAuthSessionManager = unlockedVaultAuth(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY),
+                )
+
+            assertTrue(
+                helper.postHydratedReminderAlert(
+                    scheduleId = "00000000-0000-4000-8000-000000000005",
+                    reminderType = ReminderType.BILL,
+                    title = "Pay Sample Bank Card XX1234",
+                    subtitle = "₹12,500 due tomorrow · Ref BILL0001",
+                    reminderId = "rem-sender-only-1",
+                    snoozeDurationMillis = 3_600_000L,
+                ),
+            )
+            assertTrue(
+                helper.postHydratedReminderAlert(
+                    scheduleId = "00000000-0000-4000-8000-000000000006",
+                    reminderType = ReminderType.TRAVEL,
+                    title = "IndiGo 6E-204 DEL to BLR",
+                    subtitle = "PNR ABC123 · Boarding 06:15",
+                    reminderId = "rem-sender-only-2",
+                ),
+            )
+
+            val notifications = notificationManager.activeNotifications.map { it.notification }
+            assertEquals(2, notifications.size)
+            val billNotif = notifications.first { it.channelId == ScheduleNotificationHelper.CHANNEL_BILLS }
+            val travelNotif = notifications.first { it.channelId == ScheduleNotificationHelper.CHANNEL_REMINDERS }
+            val canaries = listOf("Sample Bank", "XX1234", "12,500", "BILL0001", "IndiGo", "6E-204", "PNR", "ABC123")
+
+            assertRedactedNotification(
+                notification = billNotif,
+                expectedTitle = "Bill reminder",
+                expectedText = "Unlock to view reminder details.",
+                forbiddenSnippets = canaries,
+                expectedDestination = NotificationActionContract.DESTINATION_REMINDERS,
+            )
+            assertRedactedNotification(
+                notification = travelNotif,
+                expectedTitle = "Upcoming reminder",
+                expectedText = "Unlock to view reminder details.",
+                forbiddenSnippets = canaries,
+                expectedDestination = NotificationActionContract.DESTINATION_REMINDERS,
+            )
+        }
+
+    @Test
+    fun `SHOW_SENDER_ONLY redacts scheduled SMS outcome alerts with zero actions`() =
+        runTest {
+            val helper =
+                ScheduleNotificationHelper(
+                    context = context,
+                    vaultAuthSessionManager = unlockedVaultAuth(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY),
+                )
+
+            assertTrue(
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = "00000000-0000-4000-8000-000000000007",
+                    succeeded = false,
+                    summaryText = "Failed sending to Sample Contact (+15550100001)",
+                    isVaultedConversation = false,
+                ),
+            )
+            assertTrue(
+                helper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = "00000000-0000-4000-8000-000000000008",
+                    succeeded = true,
+                    summaryText = "Sent to Sample Contact (+15550100001)",
+                    isVaultedConversation = false,
+                ),
+            )
+
+            val notifications = notificationManager.activeNotifications.map { it.notification }
+            assertEquals(2, notifications.size)
+            val failedSmsNotif = notifications.first { it.channelId == ScheduleNotificationHelper.CHANNEL_FAILED_MESSAGES }
+            val sentSmsNotif = notifications.first { it.channelId == ScheduleNotificationHelper.CHANNEL_SCHEDULED_MESSAGES }
+            val canaries = listOf("Sample Contact", "+15550100001")
+
+            assertRedactedNotification(
+                notification = failedSmsNotif,
+                expectedTitle = "Scheduled message needs attention",
+                expectedText = "Unlock to inspect scheduled message status.",
+                forbiddenSnippets = canaries,
+                expectedDestination = NotificationActionContract.DESTINATION_SCHEDULER,
+            )
+            assertRedactedNotification(
+                notification = sentSmsNotif,
+                expectedTitle = "Scheduled message sent",
+                expectedText = "Unlock to inspect scheduled message status.",
+                forbiddenSnippets = canaries,
+                expectedDestination = NotificationActionContract.DESTINATION_SCHEDULER,
+            )
+        }
+
+    @Test
     fun `SHOW_FULL_PREVIEWS and HIDE_OTP_CODES keep unlocked schedule notifications unredacted with actions`() =
         runTest {
             for (mode in listOf(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS, NotificationPreviewPrivacyMode.HIDE_OTP_CODES)) {

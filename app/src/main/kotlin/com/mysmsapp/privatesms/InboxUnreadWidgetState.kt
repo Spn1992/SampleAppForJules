@@ -35,6 +35,7 @@ private const val WIDGET_COMPOSE_REQUEST_CODE = 7100
 private const val WIDGET_OPEN_APP_REQUEST_CODE = 7101
 private const val WIDGET_ROW_REQUEST_CODE_BASE = 7200
 private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+internal const val DEFAULT_WIDGET_REDACTED_SNIPPET_PLACEHOLDER = "New message"
 
 internal data class InboxWidgetRow(
     val threadKey: String,
@@ -68,6 +69,7 @@ internal data class InboxUnreadWidgetDependencies(
     val contactsResolver: ContactsResolver = EmptyContactsResolver,
     val previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
     val threadTriageStateDao: ThreadTriageStateDao? = null,
+    val redactedSnippetPlaceholder: String = DEFAULT_WIDGET_REDACTED_SNIPPET_PLACEHOLDER,
 )
 
 internal suspend fun loadInboxUnreadWidgetState(
@@ -86,7 +88,7 @@ internal suspend fun loadInboxUnreadWidgetState(
     val previewPrivacyMode =
         resolveWidgetPreviewPrivacyMode(dependencies.previewPreferencesStore)
             ?: return InboxUnreadWidgetState.LoadError
-    if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
+    if (previewPrivacyMode.hidesSenderIdentity) {
         return InboxUnreadWidgetState.PreviewsHidden
     }
 
@@ -109,10 +111,11 @@ internal suspend fun loadInboxUnreadWidgetState(
                     .ifBlank { entity.senderAddress }
             val rawSnippet = entity.snippet.trim()
             val snippet =
-                if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_OTP_CODES) {
-                    maskOtpCodesInPreviewText(rawSnippet)
-                } else {
-                    rawSnippet
+                when {
+                    previewPrivacyMode.hidesMessageContent ->
+                        dependencies.redactedSnippetPlaceholder.ifBlank { DEFAULT_WIDGET_REDACTED_SNIPPET_PLACEHOLDER }
+                    previewPrivacyMode.masksOtpCodes -> maskOtpCodesInPreviewText(rawSnippet)
+                    else -> rawSnippet
                 }
             InboxWidgetRow(
                 threadKey = entity.threadKey,

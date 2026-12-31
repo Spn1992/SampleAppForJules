@@ -271,6 +271,58 @@ class BudgetAlertNotificationHelperTest {
         }
 
     @Test
+    fun `SHOW_SENDER_ONLY preview privacy mode redacts rupee amounts and category labels`() =
+        runTest {
+            val helper =
+                BudgetAlertNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_SENDER_ONLY),
+                )
+            val posted =
+                helper.postBudgetAlertNotification(
+                    BudgetAlertNotificationPayload(
+                        scopeKey = "CATEGORY:DINING",
+                        yearMonth = "2026-12",
+                        scopeLabel = "Food & Dining",
+                        isExceeded = true,
+                        utilizationPercent = 115,
+                        spentPaise = 575_000L,
+                        limitPaise = 500_000L,
+                        overspentPaise = 75_000L,
+                    ),
+                )
+            assertTrue(posted)
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val title =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString()
+                    .orEmpty()
+            val body =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertEquals(app.getString(R.string.notification_budget_alert_redacted_title), title)
+            assertEquals(app.getString(R.string.notification_budget_alert_redacted_body), body)
+            assertFalse("Expected category omitted in SHOW_SENDER_ONLY title: $title", title.contains("Food"))
+            assertFalse("Expected spent amount omitted in SHOW_SENDER_ONLY body: $body", body.contains("5,750"))
+            assertFalse("Expected limit amount omitted in SHOW_SENDER_ONLY body: $body", body.contains("5,000"))
+            assertFalse("Expected rupee symbol omitted in SHOW_SENDER_ONLY body: $body", body.contains("₹"))
+            val publicVersion = notification.publicVersion
+            assertNotNull("Lock-screen publicVersion must remain attached", publicVersion)
+            assertEquals(
+                app.getString(R.string.notification_budget_alert_redacted_title),
+                publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            )
+            assertEquals(
+                app.getString(R.string.notification_budget_alert_redacted_body),
+                publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            )
+        }
+
+    @Test
     fun `missing POST_NOTIFICATIONS permission skips posting cleanly`() =
         runTest {
             shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)

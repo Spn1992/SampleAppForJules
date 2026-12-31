@@ -24,7 +24,8 @@ import javax.inject.Singleton
  *
  * Enforces [NotificationChannelsContract] channel IDs (`reminders`, `bills`,
  * `scheduled_messages`, `failed_messages`), `VISIBILITY_PRIVATE` lock-screen redaction
- * (`SECURITY.md:L68`), Whole-App Lock redaction, and [NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT]
+ * (`SECURITY.md:L68`), Whole-App Lock redaction, and [NotificationPreviewPrivacyMode]
+ * non-message alert redaction (`SHOW_SENDER_ONLY` and `HIDE_SENDER_AND_CONTENT`)
  * with fail-closed fallback.
  */
 @Singleton
@@ -193,7 +194,7 @@ class ScheduleNotificationHelper private constructor(
 
         val shouldRedact =
             isWholeAppLocked ||
-                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                resolvePreviewPrivacyMode().redactsNonMessageAlertDetails
         val redactedTitle =
             if (reminderType == ReminderType.BILL) {
                 context.getString(R.string.notification_redacted_bill_reminder_title)
@@ -294,7 +295,7 @@ class ScheduleNotificationHelper private constructor(
 
         val shouldRedact =
             isWholeAppLocked ||
-                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+                resolvePreviewPrivacyMode().redactsNonMessageAlertDetails
         val channelId = if (succeeded) CHANNEL_SCHEDULED_MESSAGES else CHANNEL_FAILED_MESSAGES
         val outcomeTitle =
             if (succeeded) {
