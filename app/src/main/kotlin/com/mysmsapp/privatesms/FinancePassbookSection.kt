@@ -279,6 +279,8 @@ internal fun FinancePassbookSection(
     onOpenSourceSms: (String) -> Unit,
     onOpenOffersClick: () -> Unit = {},
     onOpenBillReminder: (String) -> Unit = {},
+    focusedTransactionId: String? = null,
+    onFocusedTransactionConsumed: () -> Unit = {},
     onDraftIouReminderSms: ((String) -> Unit)? = null,
     onShareIouSummary: ((String) -> Unit)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
@@ -323,6 +325,13 @@ internal fun FinancePassbookSection(
         },
         onThrottleSecondsChanged = { passbookThrottleSeconds = it },
     )
+
+    LaunchedEffect(focusedTransactionId, passbookState.isFinanceLocked) {
+        val targetId = focusedTransactionId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (passbookState.isFinanceLocked) return@LaunchedEffect
+        passbookViewModel.selectTransaction(targetId)
+        onFocusedTransactionConsumed()
+    }
 
     fun launchPassbookBiometric(mode: PassbookAuthMode) {
         val biometricMessages = PassbookBiometricMessages.from(activity)

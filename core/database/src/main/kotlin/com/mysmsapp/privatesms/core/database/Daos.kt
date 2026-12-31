@@ -931,6 +931,26 @@ interface PassbookDao {
     @Query("SELECT * FROM financial_transactions WHERE id = :transactionId LIMIT 1")
     suspend fun getTransactionById(transactionId: String): FinancialTransactionEntity?
 
+    @Query(
+        """
+        SELECT t.* FROM financial_transactions AS t
+        WHERE t.direction = 'DEBIT'
+          AND t.amountPaise > 0
+          AND t.state IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
+          AND NOT EXISTS (
+              SELECT 1 FROM reminder_payments AS rp
+              WHERE rp.linked_transaction_id = t.id
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM reminders AS r
+              WHERE r.matched_transaction_id = t.id
+          )
+        ORDER BY t.occurredAtEpochMillis DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentUnlinkedDebitTransactions(limit: Int = DEFAULT_BILL_LINK_CANDIDATE_LIMIT): Flow<List<FinancialTransactionEntity>>
+
     @Query("SELECT * FROM user_transaction_overrides")
     fun observeUserOverrides(): Flow<List<UserTransactionOverrideEntity>>
 
@@ -1350,6 +1370,7 @@ interface PassbookDao {
 
     companion object {
         const val DEFAULT_SEARCH_LIMIT = 200
+        const val DEFAULT_BILL_LINK_CANDIDATE_LIMIT = 25
         private const val DELETE_CHUNK_SIZE = 250
 
         private fun filterSuppressedTransactions(

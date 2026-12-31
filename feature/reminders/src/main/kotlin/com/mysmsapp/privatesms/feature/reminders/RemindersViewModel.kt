@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.PassbookPrivacyPreferencesStore
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -55,6 +57,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
@@ -133,6 +136,7 @@ class RemindersViewModel(
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val vaultTrashDao: VaultTrashDao? = null,
     private val vaultMembershipResolver: VaultMembershipResolver? = null,
+    private val passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -148,6 +152,7 @@ class RemindersViewModel(
         vaultAuthSessionManager: VaultAuthSessionManager,
         vaultTrashDaoProvider: Provider<VaultTrashDao>,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        passbookPrivacyPreferencesStore: PassbookPrivacyPreferencesStore,
     ) : this(
         reminderDao = reminderDao,
         ledgerDao = ledgerDao,
@@ -161,6 +166,7 @@ class RemindersViewModel(
         vaultAuthSessionManager = vaultAuthSessionManager,
         vaultTrashDao = vaultTrashDaoProvider.get(),
         vaultMembershipResolver = vaultMembershipResolverProvider.get(),
+        passbookPrivacyPreferencesStore = passbookPrivacyPreferencesStore,
     )
 
     private val contactDisplayNameCache = ContactDisplayNameCache()
@@ -234,6 +240,12 @@ class RemindersViewModel(
         @StringRes val errorMessageRes: Int? = null,
         val settlementReminderId: String? = null,
         val settlementNextDueDate: String? = null,
+    )
+
+    private data class BillPaymentLedgerUiData(
+        val mutationState: BillPaymentLedgerMutationState,
+        val passbookDebitCandidates: List<PassbookDebitCandidateUiModel>,
+        val hidePassbookBalances: Boolean,
     )
 
     private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
@@ -454,19 +466,59 @@ class RemindersViewModel(
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.default)
 
+    private val passbookDebitCandidatesFlow: Flow<List<PassbookDebitCandidateUiModel>> =
+        isFinanceLockedFlow
+            .flatMapLatest { isLocked ->
+                if (isLocked) {
+                    flowOf(emptyList())
+                } else {
+                    passbookDao
+                        .observeRecentUnlinkedDebitTransactions()
+                        .map { rows -> rows.map(::mapPassbookDebitCandidate) }
+                        .catch { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            emit(emptyList())
+                        }
+                }
+            }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.io)
+
+    private val hidePassbookBalancesFlow: Flow<Boolean> =
+        (passbookPrivacyPreferencesStore?.observeHideBalancesDefault() ?: flowOf(false))
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                emit(false)
+            }.distinctUntilChanged()
+            .flowOn(dispatcherProvider.io)
+
+    private val billPaymentLedgerUiDataFlow: Flow<BillPaymentLedgerUiData> =
+        combine(
+            billPaymentLedgerStateFlow,
+            passbookDebitCandidatesFlow,
+            hidePassbookBalancesFlow,
+            isFinanceLockedFlow,
+        ) { mutationState, candidates, hideBalances, isFinanceLocked ->
+            BillPaymentLedgerUiData(
+                mutationState = mutationState,
+                passbookDebitCandidates = if (isFinanceLocked) emptyList() else candidates,
+                hidePassbookBalances = hideBalances,
+            )
+        }.distinctUntilChanged()
+
     val uiState: StateFlow<RemindersUiState> =
         combine(
             filteredReminderSectionsFlow,
             mappedAttentionMessagesFlow,
             headerStateFlow,
             errorAndLoadStateFlow,
-            billPaymentLedgerStateFlow,
-        ) { filteredSections, attentionSms, headerState, errorAndLoad, paymentLedgerState ->
+            billPaymentLedgerUiDataFlow,
+        ) { filteredSections, attentionSms, headerState, errorAndLoad, paymentLedgerData ->
             if (filteredSections.trimmedQuery != headerState.searchQuery.trim()) {
                 return@combine null
             }
             contactsPermissionTracker.syncPermissionIfChanged()
             val errorState = errorAndLoad.error
+            val paymentLedgerState = paymentLedgerData.mutationState
             RemindersUiState(
                 isLoading = false,
                 canScheduleExactAlarms = headerState.canScheduleExactAlarms,
@@ -488,6 +540,13 @@ class RemindersViewModel(
                 overdueBillsCount = filteredSections.overdueBillsCount,
                 needsAttentionMessages = attentionSms,
                 isFinanceLocked = headerState.isFinanceLocked,
+                hidePassbookBalances = paymentLedgerData.hidePassbookBalances,
+                passbookDebitCandidates =
+                    if (headerState.isFinanceLocked) {
+                        emptyList()
+                    } else {
+                        paymentLedgerData.passbookDebitCandidates
+                    },
                 errorMessage = null,
                 errorMessageRes = errorState?.messageRes,
                 canRetryError = errorState?.retryAction != null || errorAndLoad.hasLoadError,
@@ -661,6 +720,7 @@ class RemindersViewModel(
         reminderId: String,
         amountPaise: Long,
         note: String? = null,
+        linkedTransactionId: String? = null,
     ) {
         if (amountPaise <= 0L) return
         if (billPaymentLedgerStateFlow.value.savingReminderId != null) return
@@ -674,7 +734,12 @@ class RemindersViewModel(
             )
         }
         val performSave: suspend () -> Unit = {
-            persistManualBillPayment(reminderId = reminderId, amountPaise = amountPaise, note = note)
+            persistManualBillPayment(
+                reminderId = reminderId,
+                amountPaise = amountPaise,
+                note = note,
+                linkedTransactionId = linkedTransactionId,
+            )
         }
         viewModelScope.launch {
             try {
@@ -694,6 +759,7 @@ class RemindersViewModel(
         reminderId: String,
         amountPaise: Long,
         note: String?,
+        linkedTransactionId: String?,
     ) {
         val now = currentTimeMillisProvider()
         val outcome =
@@ -703,7 +769,19 @@ class RemindersViewModel(
                 paidAtEpochMillis = now,
                 note = note,
                 nowEpochMillis = now,
+                linkedTransactionId = linkedTransactionId,
             )
+        if (outcome.duplicateLinkedTransaction) {
+            billPaymentLedgerStateFlow.update { current ->
+                current.copy(
+                    errorReminderId = reminderId,
+                    errorMessageRes = R.string.reminder_bill_payment_duplicate_transaction_error,
+                    settlementReminderId = null,
+                    settlementNextDueDate = null,
+                )
+            }
+            return
+        }
         check(outcome.logged) { "Could not log bill payment for reminder." }
         val nextDueDate = outcome.advancedToNextCycleEpochMillis?.let(TelephonyTimeFormatters::formatDateTime)
         val title = if (nextDueDate != null) resolveReminderTitle(reminderId) else ""
@@ -725,6 +803,27 @@ class RemindersViewModel(
                 ),
             )
         }
+    }
+
+    private fun mapPassbookDebitCandidate(entity: FinancialTransactionEntity): PassbookDebitCandidateUiModel {
+        val merchant =
+            entity.merchantDisplayName
+                .ifBlank { entity.merchantRaw }
+                .ifBlank { entity.institution }
+        val accountLabel =
+            if (entity.last4.isNotBlank()) {
+                "${entity.institution} ••••${entity.last4}"
+            } else {
+                entity.institution
+            }
+        return PassbookDebitCandidateUiModel(
+            transactionId = entity.id,
+            merchantDisplayName = merchant,
+            amountPaise = entity.amountPaise,
+            formattedOccurredAt = TelephonyTimeFormatters.formatDateTime(entity.occurredAtEpochMillis),
+            accountLabel = accountLabel,
+            occurredAtEpochMillis = entity.occurredAtEpochMillis,
+        )
     }
 
     private fun recordBillPaymentSaveFailure(
