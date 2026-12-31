@@ -32,6 +32,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -63,6 +64,32 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
     val composeRule = createComposeRule()
 
     private val now = 1_796_500_000_000L
+
+    private fun waitForTagExists(
+        tag: String,
+        useUnmergedTree: Boolean = false,
+        timeoutMillis: Long = 5_000L,
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            composeRule
+                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+    }
+
+    private fun waitForTagDoesNotExist(
+        tag: String,
+        useUnmergedTree: Boolean = false,
+        timeoutMillis: Long = 5_000L,
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            composeRule
+                .onAllNodesWithTag(tag, useUnmergedTree = useUnmergedTree)
+                .fetchSemanticsNodes()
+                .isEmpty()
+        }
+    }
 
     private fun hasLiveRegion(mode: LiveRegionMode): SemanticsMatcher = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, mode)
 
@@ -557,6 +584,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_SNOWBALL).performClick()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_AVALANCHE).performClick()
@@ -592,6 +620,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
             .assert(hasLiveRegion(LiveRegionMode.Polite))
@@ -608,7 +637,15 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH)
             .performScrollTo()
             .performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.joinToString(" ")
+                ?.contains("Debt-free in") == true
+        }
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.PROJECTION_STATUS_ANNOUNCEMENT)
             .assertContentDescriptionContains("Debt-free in", substring = true)
@@ -736,6 +773,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertIsDisplayed()
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR"))
@@ -753,7 +791,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd")).assertDoesNotExist()
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).performScrollTo().performClick()
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd"))
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertDoesNotExist()
         composeRule
@@ -764,7 +802,18 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-inr")).assertDoesNotExist()
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT).performScrollTo().performTextInput("100")
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(200L)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            val savedText =
+                composeRule
+                    .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INTEREST_SAVED_VALUE, useUnmergedTree = true)
+                    .fetchSemanticsNode()
+                    .config
+                    .getOrNull(SemanticsProperties.Text)
+                    ?.joinToString("")
+                    .orEmpty()
+            savedText.contains("$") && !savedText.contains("$0.00")
+        }
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INTEREST_SAVED_VALUE, useUnmergedTree = true)
             .performScrollTo()
@@ -801,6 +850,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH).assertDoesNotExist()
         composeRule
@@ -879,6 +929,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
             .performScrollTo()
@@ -892,7 +943,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.onNodeWithText("Not paid off within 600 mo", substring = true).assertDoesNotExist()
 
         composeRule.runOnIdle { accounts = listOf(sampleCappedDebt()) }
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-cap"))
 
         composeRule
             .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
@@ -983,6 +1034,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.SHEET).assertIsDisplayed()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.ADD_LIABILITY_BUTTON)
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.STRATEGY_SNOWBALL).performClick()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT).performScrollTo().performTextInput("2500")
         composeRule.waitForIdle()
@@ -1027,6 +1079,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd"))
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.CURRENCY_SELECTOR).assertIsDisplayed()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).assertIsSelected()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
@@ -1034,7 +1087,7 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         assertPayoffRowShowsTexts("l-usd", "$2,000.00", "Interest: $")
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR")).performScrollTo().performClick()
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE)
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("INR")).assertIsSelected()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).performScrollTo().assertIsDisplayed()
@@ -1043,7 +1096,8 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             .performScrollTo()
             .assertIsOff()
             .performClick()
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
+        waitForTagDoesNotExist(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE)
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
         composeRule
@@ -1080,10 +1134,11 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
             }
         }
 
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE)
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).performScrollTo().assertIsDisplayed()
 
         composeRule.runOnIdle { accounts = listOf(incompleteInr, usdLoan) }
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd"))
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).assertIsSelected()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
@@ -1093,10 +1148,113 @@ class PassbookSavingsGoalLinksAndDebtPlannerUiTest {
         composeRule.waitForIdle()
 
         composeRule.runOnIdle { accounts = listOf(incompleteInr, eurLoan) }
-        composeRule.waitForIdle()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-eur"))
 
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("EUR")).assertIsSelected()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE).assertDoesNotExist()
         composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-eur")).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `debt payoff planner debounces rapid extra payment typing and never applies stale projection`() {
+        val liabilities = samplePlannerLiabilities()
+        val expectedFinalComparison =
+            PassbookDebtPayoffEngine.compareStrategies(
+                manualAccounts = liabilities,
+                extraMonthlyPaymentPaise = 1_500_000L, // Rs 15,000
+                referenceTimeMillis = now,
+            )
+        val expectedMonths = expectedFinalComparison.avalanche.monthsToDebtFree!!
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = liabilities,
+                    cardBillDues = emptyMap(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                    debounceMillis = 150L,
+                )
+            }
+        }
+
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("Payment below interest", substring = false)
+
+        val extraInput = composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT)
+        extraInput.performScrollTo().performTextInput("500")
+        composeRule.mainClock.advanceTimeBy(50L)
+        // Before 150ms debounce completes, previous projection is retained.
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("Payment below interest", substring = false)
+
+        extraInput.performScrollTo().performTextClearance()
+        extraInput.performTextInput("5000")
+        composeRule.mainClock.advanceTimeBy(50L)
+        extraInput.performScrollTo().performTextClearance()
+        extraInput.performTextInput("15000")
+        composeRule.mainClock.advanceTimeBy(200L)
+
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString("")
+                ?.contains("$expectedMonths mo") == true
+        }
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.DEBT_FREE_VALUE, useUnmergedTree = true)
+            .performScrollTo()
+            .assertTextContains("$expectedMonths mo", substring = true)
+    }
+
+    @Test
+    fun `debt payoff planner applies currency and card toggle immediately while debouncing text edits`() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false, dynamicColor = false) {
+                PassbookDebtPayoffPlannerSheet(
+                    manualAccounts = sampleMultiCurrencyLiabilities(),
+                    cardBillDues = sampleCardBillDues(),
+                    hideBalances = false,
+                    referenceTimeMillis = now,
+                    onDismiss = {},
+                    onAddLiabilityClick = {},
+                    onEditLiabilityClick = {},
+                    debounceMillis = 10_000L,
+                )
+            }
+        }
+
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.SUMMARY_CARD)
+
+        // Inline validation stays synchronous even with a 10s simulation debounce.
+        val extraInput = composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_INPUT)
+        extraInput.performScrollTo().performTextInput("abc")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.EXTRA_PAYMENT_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Toggle include-cards updates immediately without waiting for the 10s text debounce.
+        composeRule
+            .onNodeWithTag(PassbookDebtPayoffPlannerTestTags.INCLUDE_CARDS_SWITCH)
+            .performScrollTo()
+            .performClick()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("card_bill_card-1"))
+
+        // Currency switch updates immediately without waiting for the 10s text debounce.
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.currencyChip("USD")).performScrollTo().performClick()
+        waitForTagExists(PassbookDebtPayoffPlannerTestTags.payoffRow("l-usd"))
+        composeRule.onNodeWithTag(PassbookDebtPayoffPlannerTestTags.payoffRow("l-inr")).assertDoesNotExist()
     }
 }
