@@ -91,6 +91,7 @@ import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -144,6 +145,7 @@ import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -1420,6 +1422,7 @@ fun RemindersScreen(
                                 feedConfig = feedConfig,
                                 calendarMonth = calendarMonth,
                                 suggestedIds = suggestedIds,
+                                isAutoPayFilter = selectedFilter == ReminderFilterCategory.AUTOPAY,
                             ),
                         slots =
                             RemindersCalendarFeedSlots(
@@ -1452,6 +1455,8 @@ fun RemindersScreen(
                                 emptyAgendaCard = {
                                     RemindersCalendarEmptyAgendaCard(
                                         calendarMonth = calendarMonth,
+                                        onClearSelectedDate = { selectedCalendarDateIso = null },
+                                        onCreateReminder = { showCreateSheet = true },
                                     )
                                 },
                             ),
@@ -1466,13 +1471,27 @@ fun RemindersScreen(
         }
 
         if (showCreateSheet) {
+            val createInitialEventEpochMillis =
+                remember(selectedViewMode, calendarMonth?.selectedDate) {
+                    if (selectedViewMode == RemindersViewMode.CALENDAR) {
+                        RemindersCalendarCalculator.defaultCreateEventEpochMillis(
+                            selectedDate = calendarMonth?.selectedDate,
+                            nowMillis = currentTimeMillisProvider(),
+                            zoneId = zoneIdProvider(),
+                        )
+                    } else {
+                        null
+                    }
+                }
             ReminderEditorBottomSheet(
                 sheetTitle = stringResource(R.string.reminders_create_sheet_title),
                 initialTitle = "",
                 initialType = ReminderType.CUSTOM,
-                initialEventEpochMillis = null,
+                initialEventEpochMillis = createInitialEventEpochMillis,
                 initialRecurrenceRule = null,
                 initialAlertOffsetsMillis = listOf(0L),
+                nowProvider = currentTimeMillisProvider,
+                zoneId = zoneIdProvider(),
                 notificationPermissionGuard = notificationPermissionGuard,
                 onDismiss = { showCreateSheet = false },
                 onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
@@ -1671,12 +1690,14 @@ internal fun rememberRemindersCalendarMonth(
     selectedCalendarDate: LocalDate?,
     currentTimeMillisProvider: () -> Long,
     zoneIdProvider: () -> ZoneId,
+    locale: Locale = LocalLocale.current.platformLocale,
     buildCalendarMonth: (
         reminders: List<ReminderCardUiModel>,
         displayedYearMonth: YearMonth?,
         selectedDate: LocalDate?,
         referenceTimeMillis: Long,
         zoneId: ZoneId,
+        locale: Locale,
     ) -> RemindersCalendarMonth = RemindersCalendarCalculator::buildCalendarMonth,
 ): RemindersCalendarMonth? {
     if (selectedViewMode != RemindersViewMode.CALENDAR) {
@@ -1704,6 +1725,7 @@ internal fun rememberRemindersCalendarMonth(
         selectedCalendarDate,
         calendarToday,
         calendarZoneId,
+        locale,
     ) {
         buildCalendarMonth(
             calendarReminders,
@@ -1711,6 +1733,7 @@ internal fun rememberRemindersCalendarMonth(
             selectedCalendarDate,
             calendarReferenceTimeMillis,
             calendarZoneId,
+            locale,
         )
     }
 }

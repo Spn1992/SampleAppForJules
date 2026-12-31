@@ -68,6 +68,7 @@ internal data class RemindersCalendarFeedConfig(
     val feedConfig: RemindersFeedConfig,
     val calendarMonth: RemindersCalendarMonth,
     val suggestedIds: Set<String>,
+    val isAutoPayFilter: Boolean = false,
 )
 
 internal class RemindersCalendarFeedSlots(
@@ -114,6 +115,25 @@ internal fun LazyListScope.remindersCalendarFeedItems(
             contentType = RemindersListContentType.ERROR_STATE,
             content = feedSlots.fullErrorState,
         )
+        return
+    }
+    if (feedConfig.showSearchEmptyState) {
+        item(
+            key = "empty_search_reminders_card",
+            contentType = RemindersListContentType.EMPTY_STATE_PLACEHOLDER,
+            content = feedSlots.searchEmptyState,
+        )
+        return
+    }
+    if (feedConfig.showFilteredEmptyState) {
+        item(
+            key = "empty_filtered_reminders_card",
+            contentType = RemindersListContentType.EMPTY_STATE_PLACEHOLDER,
+            content = feedSlots.filteredEmptyState,
+        )
+        return
+    }
+    if (config.isAutoPayFilter) {
         return
     }
     item(

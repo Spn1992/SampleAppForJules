@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleSaveResult
@@ -62,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -362,6 +364,7 @@ class PassbookDerivedCache {
         val calendarDisplayedYearMonth: YearMonth?,
         val selectedCalendarDate: LocalDate?,
         val today: LocalDate,
+        val firstDayOfWeek: DayOfWeek,
     )
 
     private data class CalendarMonthResult(
@@ -1632,12 +1635,16 @@ class PassbookDerivedCache {
             offlineFxRates = state.offlineFxRates,
         )
 
-    private fun buildCalendarMonthKey(state: PassbookUiState): CalendarMonthKey =
+    private fun buildCalendarMonthKey(
+        state: PassbookUiState,
+        locale: Locale = Locale.getDefault(),
+    ): CalendarMonthKey =
         CalendarMonthKey(
             baseIndexKey = buildCalendarBaseIndexKey(state),
             calendarDisplayedYearMonth = state.calendarDisplayedYearMonth,
             selectedCalendarDate = state.selectedCalendarDate,
             today = PassbookActivityCalendarCalculator.localDateOf(state.referenceTimeMillis),
+            firstDayOfWeek = CalendarGridMath.firstDayOfWeek(locale),
         )
 
     private fun calendarBaseIndex(
@@ -1687,8 +1694,11 @@ class PassbookDerivedCache {
         return true
     }
 
-    internal fun activityCalendarMonth(state: PassbookUiState): PassbookActivityCalendarMonth {
-        val monthKey = buildCalendarMonthKey(state)
+    internal fun activityCalendarMonth(
+        state: PassbookUiState,
+        locale: Locale = Locale.getDefault(),
+    ): PassbookActivityCalendarMonth {
+        val monthKey = buildCalendarMonthKey(state, locale)
         cachedCalendarMonth?.takeIf { it.key == monthKey }?.let {
             calendarMonthProjectionCacheHitCount.incrementAndGet()
             return it.month
@@ -1706,6 +1716,7 @@ class PassbookDerivedCache {
                 selectedTrendYearMonth = state.selectedTrendYearMonth,
                 financialMonthStartDay = state.financialMonthStartDay,
                 referenceTimeMillis = state.referenceTimeMillis,
+                locale = locale,
             )
         cachedCalendarMonth = CalendarMonthResult(key = monthKey, month = computed)
         return computed

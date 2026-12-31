@@ -51,6 +51,7 @@ import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -202,24 +203,11 @@ class RemindersCalendarUiTest {
 
     @Test
     fun calendarMode_updatesWithCategoryFilterSearch_andRespectsFinanceLockForAutoPay() {
+        val baseActive = sampleUiState().activeReminders
         var uiState by mutableStateOf(
             sampleUiState().copy(
                 isFinanceLocked = true,
-                autoPayNotices =
-                    listOf(
-                        SmartReminderItem(
-                            reminderId = "ap-1",
-                            sourceSmsId = "sms-ap-1",
-                            linkedTransactionId = "txn-1",
-                            title = "Secret AutoPay Mandate",
-                            provider = "HDFC Bank",
-                            amountPaise = 99_900L,
-                            dueAtEpochMillis = epochMillis(2026, 5, 16, 9, 0),
-                            umnOrMandateRef = "UMN999",
-                            accountLast4 = "4321",
-                            state = ReminderLifecycleState.ACTIVE,
-                        ),
-                    ),
+                autoPayNotices = listOf(sampleAutoPayNotice()),
             ),
         )
 
@@ -227,6 +215,18 @@ class RemindersCalendarUiTest {
             MySmsTheme {
                 RemindersScreen(
                     state = uiState,
+                    onSearchQueryChange = { query ->
+                        uiState =
+                            uiState.copy(
+                                searchQuery = query,
+                                activeReminders =
+                                    if (query.isBlank()) {
+                                        baseActive
+                                    } else {
+                                        baseActive.filter { it.title.contains(query, ignoreCase = true) }
+                                    },
+                            )
+                    },
                     currentTimeMillisProvider = { fixedNowMillis },
                     zoneIdProvider = { zoneId },
                 )
@@ -249,11 +249,18 @@ class RemindersCalendarUiTest {
         composeRule.onNodeWithText("Electricity Bill").assertIsDisplayed()
         composeRule.onNodeWithText("Flight to Bengaluru").assertDoesNotExist()
 
-        // Search filter narrowing active reminders updates both grid and agenda immediately.
+        // Unmatched search in calendar mode shows SEARCH_EMPTY_STATE with a working Clear search button.
         uiState = uiState.copy(searchQuery = "NonExistent", activeReminders = emptyList())
         composeRule.waitForIdle()
-        scrollToNode(hasTestTag(RemindersCalendarTestTags.CALENDAR_EMPTY_AGENDA))
-        composeRule.onNodeWithTag(RemindersCalendarTestTags.CALENDAR_EMPTY_AGENDA).assertIsDisplayed()
+        scrollToNode(hasTestTag(RemindersTestTags.SEARCH_EMPTY_STATE))
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersCalendarTestTags.CALENDAR_EMPTY_AGENDA).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_CLEAR_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("", uiState.searchQuery)
+        scrollToNode(hasTestTag(RemindersCalendarTestTags.CALENDAR_CARD))
+        composeRule.onNodeWithTag(RemindersCalendarTestTags.CALENDAR_CARD).assertIsDisplayed()
     }
 
     @Test
@@ -322,9 +329,10 @@ class RemindersCalendarUiTest {
                     selectedCalendarDate = null,
                     currentTimeMillisProvider = { nowMillis },
                     zoneIdProvider = { zoneId },
-                    buildCalendarMonth = { reminders, month, selected, refMillis, zone ->
+                    locale = Locale.US,
+                    buildCalendarMonth = { reminders, month, selected, refMillis, zone, locale ->
                         buildCount += 1
-                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone)
+                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone, locale)
                     },
                 )
         }
@@ -364,6 +372,7 @@ class RemindersCalendarUiTest {
         val activeReminders = sampleUiState().activeReminders
         var nowMillis by mutableLongStateOf(epochMillis(2026, 5, 15, 23, 59) + 59_000L)
         var currentZone by mutableStateOf(zoneId)
+        var currentLocale by mutableStateOf(Locale.US)
         var buildCount = 0
         var latestMonth: RemindersCalendarMonth? = null
 
@@ -379,15 +388,17 @@ class RemindersCalendarUiTest {
                     selectedCalendarDate = null,
                     currentTimeMillisProvider = { nowMillis },
                     zoneIdProvider = { currentZone },
-                    buildCalendarMonth = { reminders, month, selected, refMillis, zone ->
+                    locale = currentLocale,
+                    buildCalendarMonth = { reminders, month, selected, refMillis, zone, locale ->
                         buildCount += 1
-                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone)
+                        RemindersCalendarCalculator.buildCalendarMonth(reminders, month, selected, refMillis, zone, locale)
                     },
                 )
         }
         composeRule.waitForIdle()
         assertEquals(1, buildCount)
         assertEquals(LocalDate.of(2026, 5, 15), latestMonth?.today)
+        assertEquals(5, latestMonth?.leadingEmptyCellCount)
 
         // Crossing midnight in Asia/Kolkata updates calendarToday and triggers a rebuild.
         nowMillis = epochMillis(2026, 5, 16, 0, 0) + 1_000L
@@ -412,6 +423,12 @@ class RemindersCalendarUiTest {
         composeRule.waitForIdle()
         assertEquals(5, buildCount)
         assertEquals(LocalDate.of(2026, 5, 16), latestMonth?.today)
+
+        // Changing Locale from Sunday-first (en-US) to Monday-first (en-GB) rebuilds with updated offset.
+        currentLocale = Locale.UK
+        composeRule.waitForIdle()
+        assertEquals(6, buildCount)
+        assertEquals(4, latestMonth?.leadingEmptyCellCount)
     }
 
     private fun scrollToNode(matcher: SemanticsMatcher) {
@@ -426,6 +443,20 @@ class RemindersCalendarUiTest {
         hour: Int,
         minute: Int,
     ): Long = ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zoneId).toInstant().toEpochMilli()
+
+    private fun sampleAutoPayNotice(): SmartReminderItem =
+        SmartReminderItem(
+            reminderId = "ap-1",
+            sourceSmsId = "sms-ap-1",
+            linkedTransactionId = "txn-1",
+            title = "Secret AutoPay Mandate",
+            provider = "HDFC Bank",
+            amountPaise = 99_900L,
+            dueAtEpochMillis = epochMillis(2026, 5, 16, 9, 0),
+            umnOrMandateRef = "UMN999",
+            accountLast4 = "4321",
+            state = ReminderLifecycleState.ACTIVE,
+        )
 
     private fun sampleUiState(): RemindersUiState =
         RemindersUiState(

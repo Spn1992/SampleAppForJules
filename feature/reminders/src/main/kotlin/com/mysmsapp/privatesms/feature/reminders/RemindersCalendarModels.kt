@@ -54,10 +54,42 @@ data class RemindersCalendarMonth(
 }
 
 object RemindersCalendarCalculator {
+    private const val ONE_MINUTE_MILLIS = 60_000L
+    private const val ONE_HOUR_MILLIS = 3_600_000L
+    private const val DEFAULT_CREATE_HOUR = 9
+
     fun localDateOf(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): LocalDate = CalendarGridMath.localDateOf(epochMillis, zoneId)
+
+    /**
+     * Resolves a safe future local timestamp for prefilling [ReminderEditorBottomSheet] from a
+     * selected calendar date. Returns `null` when [selectedDate] is null or in the past so the
+     * editor falls back cleanly to its default tomorrow 9:00 AM seed without scheduling a past alarm.
+     */
+    fun defaultCreateEventEpochMillis(
+        selectedDate: LocalDate?,
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        val targetDate = selectedDate ?: return null
+        val today = localDateOf(nowMillis, zoneId)
+        if (targetDate.isBefore(today)) {
+            return null
+        }
+        val nineAmMillis =
+            targetDate
+                .atTime(DEFAULT_CREATE_HOUR, 0)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        if (targetDate.isAfter(today) || nineAmMillis > nowMillis + ONE_MINUTE_MILLIS) {
+            return nineAmMillis
+        }
+        val inOneHourMillis = nowMillis + ONE_HOUR_MILLIS
+        return inOneHourMillis.takeIf { localDateOf(it, zoneId) == targetDate }
+    }
 
     fun effectiveEpochMillis(reminder: ReminderCardUiModel): Long? =
         reminder.eventEpochMillis.takeIf { it > 0L }
@@ -99,12 +131,14 @@ object RemindersCalendarCalculator {
         return grouped.mapValues { (_, items) -> items.sortedWith(comparator) }
     }
 
+    @Suppress("LongParameterList")
     fun buildCalendarMonth(
         reminders: List<ReminderCardUiModel>,
         displayedYearMonth: YearMonth? = null,
         selectedDate: LocalDate? = null,
         referenceTimeMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
     ): RemindersCalendarMonth {
         val today = localDateOf(referenceTimeMillis, zoneId)
         val targetMonth = displayedYearMonth ?: selectedDate?.let(YearMonth::from) ?: YearMonth.from(today)
@@ -128,7 +162,7 @@ object RemindersCalendarCalculator {
             } else {
                 monthReminders
             }
-        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(targetMonth)
+        val leadingEmptyCellCount = CalendarGridMath.leadingEmptyCellCount(targetMonth, locale)
         return RemindersCalendarMonth(
             displayedYearMonth = targetMonth,
             today = today,

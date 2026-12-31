@@ -198,6 +198,7 @@ internal fun ReminderEditorBottomSheet(
     initialRecurrenceRule: String? = null,
     initialAlertOffsetsMillis: List<Long> = listOf(0L),
     nowProvider: () -> Long = System::currentTimeMillis,
+    zoneId: ZoneId = ZoneId.systemDefault(),
     notificationPermissionGuard: NotificationPermissionGuardState? = null,
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long, String?, List<Long>) -> Unit,
@@ -211,7 +212,7 @@ internal fun ReminderEditorBottomSheet(
         remember(initialAlertOffsetsMillis) { ReminderAlertOffsetMath.serializeOffsets(initialAlertOffsetsMillis) }
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
-    val zone = remember { ZoneId.systemDefault() }
+    val zone = remember(zoneId) { zoneId }
     val locale = LocalLocale.current.platformLocale
     val initialCustomSeedMillis =
         remember(initialEventEpochMillis, initialNowMillis, zone) {

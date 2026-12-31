@@ -16,7 +16,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeOption
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveViewModeToggle
@@ -71,6 +74,8 @@ object RemindersCalendarTestTags {
     const val CALENDAR_AGENDA_HEADER = "reminders_calendar_agenda_header"
     const val CALENDAR_CLEAR_DAY_BUTTON = "reminders_calendar_clear_day_button"
     const val CALENDAR_EMPTY_AGENDA = "reminders_calendar_empty_agenda"
+    const val CALENDAR_EMPTY_AGENDA_SHOW_MONTH_BUTTON = "reminders_calendar_empty_agenda_show_month_button"
+    const val CALENDAR_EMPTY_AGENDA_NEW_REMINDER_BUTTON = "reminders_calendar_empty_agenda_new_reminder_button"
 
     fun dayCellTag(date: LocalDate): String = "reminders_calendar_day_$date"
 
@@ -173,6 +178,7 @@ internal fun RemindersCalendarCard(
     modifier: Modifier = Modifier,
 ) {
     val locale = LocalLocale.current.platformLocale
+    val weekdays = remember(locale) { CalendarGridMath.weekdaysFor(locale) }
     val monthTitle =
         remember(calendarMonth.displayedYearMonth, locale) {
             formatCalendarMonthYear(calendarMonth.displayedYearMonth, locale)
@@ -215,6 +221,7 @@ internal fun RemindersCalendarCard(
         },
         weekdayHeader = {
             CalendarWeekdayHeaderRow(
+                weekdays = weekdays,
                 horizontalSpacing = 1.dp,
                 weekdayTestTag = RemindersCalendarTestTags::weekdayHeaderTag,
             )
@@ -505,6 +512,8 @@ internal fun RemindersCalendarAgendaHeader(
 @Composable
 internal fun RemindersCalendarEmptyAgendaCard(
     calendarMonth: RemindersCalendarMonth,
+    onClearSelectedDate: () -> Unit = {},
+    onCreateReminder: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
@@ -538,7 +547,7 @@ internal fun RemindersCalendarEmptyAgendaCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = title,
@@ -550,6 +559,39 @@ internal fun RemindersCalendarEmptyAgendaCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selectedDate != null) {
+                    OutlinedButton(
+                        onClick = onClearSelectedDate,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(RemindersCalendarTestTags.CALENDAR_EMPTY_AGENDA_SHOW_MONTH_BUTTON),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_calendar_empty_show_full_month_action),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+                Button(
+                    onClick = onCreateReminder,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(RemindersCalendarTestTags.CALENDAR_EMPTY_AGENDA_NEW_REMINDER_BUTTON),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminders_new_reminder_fab),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
         }
     }
 }

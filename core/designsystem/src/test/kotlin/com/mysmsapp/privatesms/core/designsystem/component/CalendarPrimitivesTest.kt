@@ -40,6 +40,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CalendarGridMath
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -326,5 +327,54 @@ class CalendarPrimitivesTest {
             .assertIsSelected()
             .assertContentDescriptionEquals("May 12, Selected")
         composeRule.onNodeWithText("Badge", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "en-rGB-w390dp-h844dp-xxhdpi")
+    fun calendarWeekdayHeaderRow_defaultsToMondayFirstUnderUkLocale() {
+        composeRule.setContent {
+            MySmsTheme {
+                CalendarWeekdayHeaderRow(
+                    weekdayTestTag = { "wk_${it.name.lowercase(Locale.ROOT)}" },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val mondayBounds = composeRule.onNodeWithTag("wk_monday").fetchSemanticsNode().boundsInRoot
+        val sundayBounds = composeRule.onNodeWithTag("wk_sunday").fetchSemanticsNode().boundsInRoot
+        assertTrue("Monday header must precede Sunday header in en-GB", mondayBounds.left < sundayBounds.left)
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w390dp-h844dp-xxhdpi")
+    fun calendarWeekdayHeaderRow_defaultsToSundayFirstUnderUsLocale_andRespectsExplicitOverride() {
+        var useExplicitMondayFirst by mutableStateOf(false)
+        composeRule.setContent {
+            MySmsTheme {
+                if (useExplicitMondayFirst) {
+                    CalendarWeekdayHeaderRow(
+                        weekdays = CalendarGridMath.weekdaysFor(DayOfWeek.MONDAY),
+                        weekdayTestTag = { "wk_${it.name.lowercase(Locale.ROOT)}" },
+                    )
+                } else {
+                    CalendarWeekdayHeaderRow(
+                        weekdayTestTag = { "wk_${it.name.lowercase(Locale.ROOT)}" },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val usSunday = composeRule.onNodeWithTag("wk_sunday").fetchSemanticsNode().boundsInRoot
+        val usMonday = composeRule.onNodeWithTag("wk_monday").fetchSemanticsNode().boundsInRoot
+        assertTrue("Sunday header must precede Monday header in en-US", usSunday.left < usMonday.left)
+
+        useExplicitMondayFirst = true
+        composeRule.waitForIdle()
+
+        val overrideSunday = composeRule.onNodeWithTag("wk_sunday").fetchSemanticsNode().boundsInRoot
+        val overrideMonday = composeRule.onNodeWithTag("wk_monday").fetchSemanticsNode().boundsInRoot
+        assertTrue("Explicit Monday-first override must place Monday before Sunday", overrideMonday.left < overrideSunday.left)
     }
 }
