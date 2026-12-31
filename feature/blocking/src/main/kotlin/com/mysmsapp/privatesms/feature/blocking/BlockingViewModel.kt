@@ -413,9 +413,6 @@ data class BlockingUiState(
     val hasActiveQuarantineFilters: Boolean
         get() = quarantineSearchQuery.isNotBlank() || selectedQuarantineReasonFilter != QuarantineReasonFilter.ALL
 
-    val hasActiveRuleFilters: Boolean
-        get() = ruleSearchQuery.isNotBlank() || effectiveFilterKind != null
-
     val effectiveSpamStats: SpamProtectionStats by lazy(LazyThreadSafetyMode.PUBLICATION) {
         spamStats ?: computeSpamProtectionStats(
             rules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty(),

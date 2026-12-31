@@ -1499,7 +1499,6 @@ class OffersViewModel
         companion object {
             const val EXPIRING_TONIGHT_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_TONIGHT_WINDOW_MILLIS
             const val EXPIRING_SOON_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_SOON_WINDOW_MILLIS
-            const val DEFAULT_CLOCK_REFRESH_INTERVAL_MILLIS = 60_000L
             private const val STOP_TIMEOUT_MILLIS = 5_000L
             private const val LOAD_ERROR_MESSAGE = "Unable to load saved offers right now."
             private const val MUTATION_ERROR_MESSAGE = "Could not update offer status."

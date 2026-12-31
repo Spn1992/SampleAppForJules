@@ -45,7 +45,6 @@ import javax.inject.Singleton
  */
 data class PassbookRecurringRenewalReport(
     val evaluatedDetectedCount: Int = 0,
-    val evaluatedManualCount: Int = 0,
     val postedCount: Int = 0,
     val skippedDuplicateCount: Int = 0,
     val cancelledCount: Int = 0,
@@ -147,7 +146,6 @@ class PassbookRecurringRenewalCoordinator(
 
         return PassbookRecurringRenewalReport(
             evaluatedDetectedCount = detectedItems.size,
-            evaluatedManualCount = manualTemplates.size,
             postedCount = postedCount,
             skippedDuplicateCount = skippedDuplicateCount,
             cancelledCount = cancelledCount,

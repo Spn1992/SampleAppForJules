@@ -22,7 +22,6 @@ internal data class RemindersFeedConfig(
     val suggestedItems: List<ReminderCardUiModel>,
     val showLockedAutoPayNotice: Boolean,
     val visibleAutoPay: List<SmartReminderItem>,
-    val autoPayHeader: String,
     val showUnpaidBillsSummary: Boolean,
     val overdueActiveBills: List<ReminderCardUiModel>,
     val upcomingFilteredActive: List<ReminderCardUiModel>,

@@ -18,7 +18,6 @@ data class MmsColdStartRecoveryReport(
     val reconciledOutboundCount: Int,
     val reconciledInboundCount: Int,
     val rescheduledInFlightCount: Int,
-    val prunedOrphanFilesCount: Int,
 )
 
 /**
@@ -111,19 +110,17 @@ class MmsColdStartRecoveryCoordinator(
             runCatching { pruneScheduler.scheduleOrphanPrune(maxAgeMillis = staleThresholdMs) }
         }
 
-        val prunedOrphans =
-            runCatching {
-                stagingStore.pruneOrphanedFiles(
-                    maxAgeMillis = staleThresholdMs,
-                    nowEpochMs = nowEpochMs,
-                )
-            }.getOrDefault(0)
+        runCatching {
+            stagingStore.pruneOrphanedFiles(
+                maxAgeMillis = staleThresholdMs,
+                nowEpochMs = nowEpochMs,
+            )
+        }
 
         return MmsColdStartRecoveryReport(
             reconciledOutboundCount = reconciledOutbound,
             reconciledInboundCount = reconciledInbound,
             rescheduledInFlightCount = freshInFlight,
-            prunedOrphanFilesCount = prunedOrphans,
         )
     }
 }
