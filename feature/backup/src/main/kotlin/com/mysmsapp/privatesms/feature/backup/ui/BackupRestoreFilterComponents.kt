@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
@@ -232,7 +233,7 @@ internal fun RestoreConversationPickerSheet(
     onDismiss: () -> Unit,
     isVaultUnlocked: Boolean = false,
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val visibleConversations =
         remember(conversations, isVaultUnlocked) {
             if (isVaultUnlocked) conversations else conversations.filterNot { it.isProtected }

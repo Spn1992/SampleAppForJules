@@ -823,6 +823,7 @@
     <string name="backup_viewer_export_thread_vault_locked">Private Vault locked. Unencrypted export was cancelled.</string>
     <string name="backup_viewer_export_thread_no_matches">No visible messages available to export.</string>
     <string name="backup_viewer_export_thread_status_dismiss_cd">Dismiss export status</string>
+    <string name="backup_viewer_export_thread_interrupted_error">Archived conversation export could not be resumed. Please open the archive and try again.</string>
     <string name="backup_viewer_back_to_conversations_cd">Back to archive conversations</string>
     <string name="backup_viewer_vault_locked_banner">Private Vault &amp; Recycle Bin messages are hidden until you unlock Vault.</string>
     <string name="backup_viewer_unlock_vault_btn">Unlock Vault</string>
