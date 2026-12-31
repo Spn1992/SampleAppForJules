@@ -352,6 +352,136 @@ class PassbookReconciliationUnitTest {
         assertEquals(123456L, merged?.reconciledAtEpochMillis)
     }
 
+    @Test
+    fun calculator_resolvesAccountCurrencyAndParsesMultiCurrencyAndZeroDecimalStatements() {
+        val usdAccount = sampleAccount("usd_4321", "4321", 200_00L)
+        val usdTxn = sampleTxn("u1", "usd_4321", 50_00L, TransactionDirection.DEBIT, 2000L).copy(currencyCode = "USD")
+        val manualAdj =
+            sampleTxn(
+                id = "${MANUAL_CASH_ID_PREFIX}adj_1",
+                accountId = "usd_4321",
+                amountPaise = 10_00L,
+                direction = TransactionDirection.CREDIT,
+                timestampMillis = 3000L,
+            )
+        val usdSummary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = usdAccount,
+                allTransactions = listOf(usdTxn, manualAdj),
+                annotations = emptyMap(),
+                checkpoint = null,
+            )
+        assertEquals("USD", usdSummary.currencyCode)
+
+        val jpyAccount = sampleAccount("jpy_9999", "9999", 15_000L)
+        val jpyTxn = sampleTxn("j1", "jpy_9999", 2_500L, TransactionDirection.DEBIT, 2000L).copy(currencyCode = "JPY")
+        val jpySummary =
+            PassbookReconciliationCalculator.computeSummary(
+                account = jpyAccount,
+                allTransactions = listOf(jpyTxn),
+                annotations = emptyMap(),
+                checkpoint = null,
+            )
+        assertEquals("JPY", jpySummary.currencyCode)
+
+        assertEquals(125_50L, PassbookReconciliationCalculator.parseStatementBalancePaise("$125.50", "USD"))
+        assertEquals(-125_50L, PassbookReconciliationCalculator.parseStatementBalancePaise("-$125.50", "USD"))
+        assertEquals(-125_50L, PassbookReconciliationCalculator.parseStatementBalancePaise("$-125.50", "USD"))
+        assertEquals(-125_50L, PassbookReconciliationCalculator.parseStatementBalancePaise("USD -125.50", "USD"))
+        assertEquals(12_500L, PassbookReconciliationCalculator.parseStatementBalancePaise("¥12,500", "JPY"))
+        assertEquals(-12_500L, PassbookReconciliationCalculator.parseStatementBalancePaise("-JPY 12,500", "JPY"))
+        assertNull(PassbookReconciliationCalculator.parseStatementBalancePaise("12500.50", "JPY"))
+        assertEquals("-250.50", PassbookReconciliationCalculator.toggleStatementBalanceSign("250.50"))
+        assertEquals("250.50", PassbookReconciliationCalculator.toggleStatementBalanceSign("-250.50"))
+        assertEquals("-", PassbookReconciliationCalculator.toggleStatementBalanceSign(""))
+        assertEquals("", PassbookReconciliationCalculator.toggleStatementBalanceSign("-"))
+    }
+
+    @Test
+    fun viewModel_bulkSetReconciliationStatus_reconciledOnlyEmitsSkipFeedbackAndExitsSelectionMode() {
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val vm = createSeededViewModel(localMetadataStore = localStore)
+        val lockedIds =
+            vm.uiState.value.visibleActivityTransactions
+                .take(2)
+                .map { it.id }
+                .toSet()
+        localStore.batchSetReconciliationStatus(
+            transactionIds = lockedIds,
+            status = TransactionReconciliationStatus.RECONCILED,
+            reconciledAtEpochMillis = 8000L,
+        )
+        vm.toggleActivitySelectionMode()
+        lockedIds.forEach { vm.toggleTransactionSelection(it) }
+        assertTrue(vm.uiState.value.isActivitySelectionModeActive)
+
+        vm.bulkSetReconciliationStatus(
+            transactionIds = lockedIds,
+            targetStatus = TransactionReconciliationStatus.CLEARED,
+        )
+
+        val state = vm.uiState.value
+        assertFalse(state.isActivitySelectionModeActive)
+        assertTrue(state.selectedTransactionIds.isEmpty())
+        val feedback = state.pendingBulkActionFeedback
+        assertNotNull(feedback)
+        assertEquals(
+            PassbookBulkActionKind.MarkedCleared(affectedCount = 0, skippedReconciledCount = 2),
+            feedback?.kind,
+        )
+        val msg = formatBulkActionSnackbarMessage(context.resources, feedback!!.kind)
+        assertEquals("Skipped 2 locked reconciled transactions", msg)
+        lockedIds.forEach { id ->
+            assertEquals(
+                TransactionReconciliationStatus.RECONCILED,
+                state.transactionAnnotations[id]?.reconciliationStatus,
+            )
+        }
+    }
+
+    @Test
+    fun fallbacks_bulkReconciledOnlyEmitsSkipFeedback_andAdjustmentReturnsIdWithLocalizedStrings() {
+        val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
+        val lockedId = "fallback_locked_txn_${System.nanoTime()}"
+        store.batchSetReconciliationStatus(
+            transactionIds = setOf(lockedId),
+            status = TransactionReconciliationStatus.RECONCILED,
+            reconciledAtEpochMillis = 5000L,
+        )
+        var capturedKind: PassbookBulkActionKind? = null
+        executeBulkReconciliationAction(
+            context = context,
+            selectedIds = setOf(lockedId),
+            targetStatus = TransactionReconciliationStatus.UNCLEARED,
+            onBulkSetReconciliationStatus = null,
+            onLocalFeedback = { kind, _ -> capturedKind = kind },
+        )
+        assertEquals(
+            PassbookBulkActionKind.MarkedUncleared(affectedCount = 0, skippedReconciledCount = 1),
+            capturedKind,
+        )
+
+        val vm = createSeededViewModel(localMetadataStore = store)
+        val account =
+            vm.uiState.value.summary.accounts
+                .first()
+        val createdId =
+            executeCreateReconciliationAdjustmentFallback(
+                context = context,
+                state = vm.uiState.value,
+                accountId = account.accountId,
+                differencePaise = 325_00L,
+                callback = null,
+            )
+        assertNotNull(createdId)
+        val created = store.manualCashExpenses.value.firstOrNull { it.id == createdId }
+        assertNotNull(created)
+        assertEquals(context.getString(R.string.passbook_reconcile_adjustment_merchant), created?.merchantName)
+        assertEquals(context.getString(R.string.passbook_reconcile_adjustment_note), created?.note)
+        assertEquals(TransactionDirection.CREDIT, created?.direction)
+        store.deleteManualCashExpense(createdId!!)
+    }
+
     private fun sampleAccount(
         accountId: String,
         last4: String,

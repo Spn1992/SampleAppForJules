@@ -72,6 +72,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -142,6 +144,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -1742,20 +1745,13 @@ fun PassbookScreen(
                                 isFinanceLocked = state.isFinanceLocked,
                             )
                         }
-                    val unlockedSelectedIds =
-                        effectiveSelectedTransactionIds.filterTo(LinkedHashSet()) { txnId ->
-                            (
-                                effectiveState.transactionAnnotations[txnId]?.reconciliationStatus
-                                    ?: TransactionReconciliationStatus.UNCLEARED
-                            ) != TransactionReconciliationStatus.RECONCILED
-                        }
                     val bulkReconciliationCallback =
                         LocalPassbookReconciliationCallbacks.current.onBulkSetReconciliationStatus
                     PassbookActivityBulkSelectionBar(
                         selectedCount = effectiveSelectedTransactionIds.size,
                         allSelectedExcludedFromSpend = allSelectedExcludedFromSpend,
                         excludeSpendEnabled = eligibleExcludeIds.isNotEmpty(),
-                        reconciliationActionsEnabled = unlockedSelectedIds.isNotEmpty(),
+                        reconciliationActionsEnabled = effectiveSelectedTransactionIds.isNotEmpty(),
                         mergeEnabled = selectedPairForMerge != null,
                         onSelectAllVisible = effectiveOnSelectAllVisible,
                         onClearSelection = effectiveOnClearTransactionSelection,
@@ -3086,6 +3082,7 @@ fun PassbookScreen(
                 onUpdateManualAccount = onUpdateManualAccount,
                 onSetManualAccountHidden = effectiveOnSetManualAccountHidden,
                 onDeleteManualAccount = effectiveOnDeleteManualAccount,
+                onDeleteManualCashExpense = effectiveOnDeleteManualCashExpense,
                 onSaveOfflineFxRate = effectiveOnSaveOfflineFxRate,
                 onRemoveOfflineFxRate = effectiveOnRemoveOfflineFxRate,
             )
@@ -9047,11 +9044,13 @@ private fun PassbookManageAccountsAndFxModalsHost(
     )?,
     onSetManualAccountHidden: (String, Boolean) -> Unit,
     onDeleteManualAccount: (String) -> Unit,
+    onDeleteManualCashExpense: (String) -> Unit,
     onSaveOfflineFxRate: (String, Long) -> Unit,
     onRemoveOfflineFxRate: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val reconciliationCallbacks = LocalPassbookReconciliationCallbacks.current
     if (showManageAccountsSheet) {
@@ -9196,21 +9195,31 @@ private fun PassbookManageAccountsAndFxModalsHost(
                     }
                 },
                 onCreateAdjustment = { differencePaise ->
-                    executeCreateReconciliationAdjustmentFallback(
-                        context = context,
-                        state = state,
-                        accountId = targetAccount.accountId,
-                        differencePaise = differencePaise,
-                        callback = reconciliationCallbacks.onCreateReconciliationAdjustment,
-                    )
-                    snackbarHostState?.let { host ->
-                        coroutineScope.launch {
-                            host.showSnackbar(
-                                message =
-                                    resources.getString(
-                                        R.string.passbook_reconcile_snackbar_adjustment_created,
-                                    ),
-                            )
+                    val createdAdjustmentId =
+                        executeCreateReconciliationAdjustmentFallback(
+                            context = context,
+                            state = state,
+                            accountId = targetAccount.accountId,
+                            differencePaise = differencePaise,
+                            callback = reconciliationCallbacks.onCreateReconciliationAdjustment,
+                        )
+                    if (createdAdjustmentId != null) {
+                        snackbarHostState?.let { host ->
+                            coroutineScope.launch {
+                                val result =
+                                    showAccessibleActionSnackbar(
+                                        snackbarHostState = host,
+                                        accessibilityManager = accessibilityManager,
+                                        message =
+                                            resources.getString(
+                                                R.string.passbook_reconcile_snackbar_adjustment_created,
+                                            ),
+                                        actionLabel = resources.getString(R.string.passbook_bulk_undo_action),
+                                    )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    onDeleteManualCashExpense(createdAdjustmentId)
+                                }
+                            }
                         }
                     }
                 },

@@ -4105,41 +4105,7 @@ class PassbookViewModel(
                     else -> current.isLoading
                 }
             if (locked) {
-                current.copy(
-                    isFinanceLockEnabled = lockEnabled,
-                    isFinanceLocked = true,
-                    isLoading = nextIsLoading,
-                    selectedTransactionId = null,
-                    selectedTransactionIds = emptySet(),
-                    isActivitySelectionModeActive = false,
-                    pendingBulkActionFeedback = null,
-                    pendingMergeUndoStack = emptyList(),
-                    pendingDuplicateMergeError = null,
-                    mergedDuplicateEntries = emptyList(),
-                    duplicateCandidatePairs = emptyList(),
-                    loadedSelectedTransaction = null,
-                    loadedSelectedSourceSms = null,
-                    unavailableSelectedTransactionId = null,
-                    highlightedSmsId = null,
-                    showExportCsvDialog = false,
-                    fullSettledExportCount = null,
-                    uncapturedSenderGroups = emptyList(),
-                    recentLocalSmsForTester = emptyList(),
-                    isLoadingCustomSmsDiagnostics = false,
-                    csvImportState =
-                        current.csvImportState.copy(
-                            isSheetVisible = false,
-                            step = CsvImportWizardStep.HOME,
-                            isBusy = false,
-                            preview = null,
-                            lastCommitResult = null,
-                            lastCommitErrors = emptyList(),
-                            feedback = null,
-                        ),
-                    messages = emptyList(),
-                    persistedExcludedIncomeSmsIds = emptySet(),
-                    precomputedAnalytics = null,
-                )
+                buildLockedUiState(current, lockEnabled, nextIsLoading)
             } else {
                 current.copy(
                     isFinanceLockEnabled = lockEnabled,
@@ -4151,6 +4117,47 @@ class PassbookViewModel(
         if (shouldStartLedger) startObservingLedger(showLoading = shouldShowLoadingOnUnlock)
         if (!locked) processDueManualRecurringOccurrences()
     }
+
+    private fun buildLockedUiState(
+        current: PassbookUiState,
+        lockEnabled: Boolean,
+        nextIsLoading: Boolean,
+    ): PassbookUiState =
+        current.copy(
+            isFinanceLockEnabled = lockEnabled,
+            isFinanceLocked = true,
+            isLoading = nextIsLoading,
+            selectedTransactionId = null,
+            selectedTransactionIds = emptySet(),
+            isActivitySelectionModeActive = false,
+            pendingBulkActionFeedback = null,
+            pendingMergeUndoStack = emptyList(),
+            pendingDuplicateMergeError = null,
+            mergedDuplicateEntries = emptyList(),
+            duplicateCandidatePairs = emptyList(),
+            loadedSelectedTransaction = null,
+            loadedSelectedSourceSms = null,
+            unavailableSelectedTransactionId = null,
+            highlightedSmsId = null,
+            showExportCsvDialog = false,
+            fullSettledExportCount = null,
+            uncapturedSenderGroups = emptyList(),
+            recentLocalSmsForTester = emptyList(),
+            isLoadingCustomSmsDiagnostics = false,
+            csvImportState =
+                current.csvImportState.copy(
+                    isSheetVisible = false,
+                    step = CsvImportWizardStep.HOME,
+                    isBusy = false,
+                    preview = null,
+                    lastCommitResult = null,
+                    lastCommitErrors = emptyList(),
+                    feedback = null,
+                ),
+            messages = emptyList(),
+            persistedExcludedIncomeSmsIds = emptySet(),
+            precomputedAnalytics = null,
+        )
 
     private fun observeIouStore() {
         viewModelScope.launch {
@@ -6124,28 +6131,36 @@ class PassbookViewModel(
                 unlockedIds.add(txnId)
             }
         }
-        if (unlockedIds.isEmpty()) return
+        if (unlockedIds.isEmpty()) {
+            if (skippedReconciledCount > 0) {
+                val feedback =
+                    buildBulkReconciliationFeedback(
+                        targetStatus = targetStatus,
+                        affectedCount = 0,
+                        skippedReconciledCount = skippedReconciledCount,
+                        priorAnnotations = emptyMap(),
+                    )
+                _uiState.update { current ->
+                    current.copy(
+                        selectedTransactionIds = emptySet(),
+                        isActivitySelectionModeActive = false,
+                        pendingBulkActionFeedback = feedback,
+                    )
+                }
+            }
+            return
+        }
         val priorAnnotations = unlockedIds.associateWith { existingAnnotations[it] }
         localMetadataStore.batchSetReconciliationStatus(
             transactionIds = unlockedIds,
             status = targetStatus,
         )
         val feedback =
-            PassbookBulkActionFeedback(
-                id = bulkFeedbackSequence.incrementAndGet(),
-                kind =
-                    if (targetStatus == TransactionReconciliationStatus.CLEARED) {
-                        PassbookBulkActionKind.MarkedCleared(
-                            affectedCount = unlockedIds.size,
-                            skippedReconciledCount = skippedReconciledCount,
-                        )
-                    } else {
-                        PassbookBulkActionKind.MarkedUncleared(
-                            affectedCount = unlockedIds.size,
-                            skippedReconciledCount = skippedReconciledCount,
-                        )
-                    },
-                undoAction = PassbookBulkUndoAction.ReconciliationStatus(priorAnnotations = priorAnnotations),
+            buildBulkReconciliationFeedback(
+                targetStatus = targetStatus,
+                affectedCount = unlockedIds.size,
+                skippedReconciledCount = skippedReconciledCount,
+                priorAnnotations = priorAnnotations,
             )
         val latestAnnotations = localMetadataStore.annotations.value
         _uiState.update { current ->
@@ -6157,6 +6172,29 @@ class PassbookViewModel(
             )
         }
     }
+
+    private fun buildBulkReconciliationFeedback(
+        targetStatus: TransactionReconciliationStatus,
+        affectedCount: Int,
+        skippedReconciledCount: Int,
+        priorAnnotations: Map<String, TransactionAnnotation?>,
+    ): PassbookBulkActionFeedback =
+        PassbookBulkActionFeedback(
+            id = bulkFeedbackSequence.incrementAndGet(),
+            kind =
+                if (targetStatus == TransactionReconciliationStatus.CLEARED) {
+                    PassbookBulkActionKind.MarkedCleared(
+                        affectedCount = affectedCount,
+                        skippedReconciledCount = skippedReconciledCount,
+                    )
+                } else {
+                    PassbookBulkActionKind.MarkedUncleared(
+                        affectedCount = affectedCount,
+                        skippedReconciledCount = skippedReconciledCount,
+                    )
+                },
+            undoAction = PassbookBulkUndoAction.ReconciliationStatus(priorAnnotations = priorAnnotations),
+        )
 
     fun completeAccountReconciliation(
         accountId: String,

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
@@ -69,6 +70,7 @@ import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachResult
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentRepository
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptAttachmentViewModel
 import com.mysmsapp.privatesms.feature.finance.PassbookReceiptTestTags
+import com.mysmsapp.privatesms.feature.finance.PassbookReconciliationTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookRefundLinkingTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookTabTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
@@ -1181,6 +1183,92 @@ class FinancePassbookSectionCallbackWiringTest {
                 .contains("15"),
         )
     }
+
+    @Test
+    fun financePassbookSection_reconciliationAdjustmentUsesLocalizedStringsAndUndoDeletesEntry() {
+        val now = istEpoch(2026, 12, 20)
+        val localMetadataStore = InMemoryPassbookLocalMetadataStore()
+        val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+        val viewModel = createReconciliationWiringTestViewModel(now, financeAuth, localMetadataStore)
+        val account =
+            viewModel.uiState.value.summary.accounts
+                .first()
+
+        composeRule.setContent {
+            MySmsTheme {
+                FinancePassbookSection(
+                    activity = composeRule.activity,
+                    financeAuthSessionManager = financeAuth,
+                    vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                    onOpenSourceSms = {},
+                    passbookViewModel = viewModel,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("passbook_lazy_list")
+            .performScrollToNode(hasTestTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON))
+        composeRule.onNodeWithTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountReconcileButton(account.accountId))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT).performTextInput("99999")
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_PROCEED).performClick()
+        composeRule.waitForIdle()
+
+        val created = localMetadataStore.manualCashExpenses.value.single()
+        val expectedMerchant =
+            composeRule.activity.getString(
+                com.mysmsapp.privatesms.feature.finance.R.string.passbook_reconcile_adjustment_merchant,
+            )
+        val expectedNote =
+            composeRule.activity.getString(
+                com.mysmsapp.privatesms.feature.finance.R.string.passbook_reconcile_adjustment_note,
+            )
+        assertEquals(expectedMerchant, created.merchantName)
+        assertEquals(expectedNote, created.note)
+
+        composeRule.onNodeWithText("Undo").performClick()
+        composeRule.waitForIdle()
+        assertTrue(localMetadataStore.manualCashExpenses.value.isEmpty())
+    }
+
+    private fun createReconciliationWiringTestViewModel(
+        now: Long,
+        financeAuth: FinanceAuthSessionManager,
+        localMetadataStore: InMemoryPassbookLocalMetadataStore,
+    ): PassbookViewModel =
+        PassbookViewModel(
+            initialReferenceTimeMillis = now,
+            engine = PassbookLedgerEngine(),
+            repository = null,
+            financeAuthSessionManager = financeAuth,
+            localMetadataStore = localMetadataStore,
+            categoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
+            customCategoryStore = InMemoryPassbookCustomCategoryStore(),
+            budgetStore = InMemoryPassbookBudgetStore(),
+            defaultDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = Dispatchers.Unconfined,
+        ).apply {
+            runBlocking {
+                ingestMessages(
+                    listOf(debitSms("sms-recon-1", "Swiggy", 1200, istEpoch(2026, 12, 12))),
+                    referenceTimeMillis = now,
+                )
+            }
+        }
 }
 
 private fun createTestReceiptViewModel(

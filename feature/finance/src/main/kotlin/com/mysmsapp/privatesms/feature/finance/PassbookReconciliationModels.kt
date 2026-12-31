@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -19,7 +20,7 @@ data class PassbookReconciliationCallbacks(
     val onToggleTransactionCleared: ((String) -> Unit)? = null,
     val onBulkSetReconciliationStatus: ((Set<String>, TransactionReconciliationStatus) -> Unit)? = null,
     val onCompleteAccountReconciliation: ((String, Long) -> Unit)? = null,
-    val onCreateReconciliationAdjustment: ((String, Long) -> Unit)? = null,
+    val onCreateReconciliationAdjustment: ((String, Long) -> String?)? = null,
 )
 
 val LocalPassbookReconciliationCallbacks =
@@ -47,10 +48,15 @@ object PassbookReconciliationTestTags {
     const val RECONCILE_SHEET = "passbook_account_reconciliation_sheet"
     const val RECONCILE_CLEARED_BALANCE = "passbook_reconcile_cleared_balance"
     const val RECONCILE_STATEMENT_INPUT = "passbook_reconcile_statement_input"
+    const val RECONCILE_STATEMENT_SIGN_TOGGLE = "passbook_reconcile_statement_sign_toggle"
     const val RECONCILE_DIFFERENCE = "passbook_reconcile_difference"
     const val RECONCILE_BALANCE_LIVE_STATUS = "passbook_reconcile_balance_live_status"
     const val RECONCILE_LOCK_BUTTON = "passbook_reconcile_lock_btn"
     const val RECONCILE_ADJUSTMENT_BUTTON = "passbook_reconcile_adjustment_btn"
+    const val RECONCILE_ADJUSTMENT_PRIVACY_HELPER = "passbook_reconcile_adjustment_privacy_helper"
+    const val RECONCILE_ADJUSTMENT_CONFIRM_DIALOG = "passbook_reconcile_adjustment_confirm_dialog"
+    const val RECONCILE_ADJUSTMENT_CONFIRM_PROCEED = "passbook_reconcile_adjustment_confirm_proceed_btn"
+    const val RECONCILE_ADJUSTMENT_CONFIRM_CANCEL = "passbook_reconcile_adjustment_confirm_cancel_btn"
     const val RECONCILE_LAST_CHECKPOINT = "passbook_reconcile_last_checkpoint"
     const val RECONCILE_TRANSACTION_LIST = "passbook_reconcile_transaction_list"
     const val RECONCILED_EDIT_CONFIRM_DIALOG = "passbook_reconciled_edit_confirm_dialog"
@@ -84,6 +90,7 @@ data class AccountReconciliationSummary(
     val unclearedCount: Int,
     val reconciledCount: Int,
     val unlockedTransactions: List<AccountReconciliationCandidate>,
+    val currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val clearedUnlockedTransactionIds: List<String>
         get() =
@@ -202,6 +209,8 @@ object PassbookReconciliationCalculator {
                 clearedAndReconciledDeltaPaise = clearedAndReconciledDeltaPaise,
             )
 
+        val resolvedCurrencyCode = resolveAccountCurrencyCode(accountTransactions)
+
         return AccountReconciliationSummary(
             account = account,
             checkpoint = checkpoint,
@@ -210,6 +219,7 @@ object PassbookReconciliationCalculator {
             unclearedCount = unclearedCount,
             reconciledCount = reconciledCount,
             unlockedTransactions = unlocked,
+            currencyCode = resolvedCurrencyCode,
         )
     }
 
@@ -277,22 +287,75 @@ object PassbookReconciliationCalculator {
         clearedBalancePaise: Long,
     ): Long? = statementBalancePaise?.let { it - clearedBalancePaise }
 
-    fun parseStatementBalancePaise(rawInput: String): Long? {
-        val cleaned =
-            rawInput
-                .trim()
-                .replace(",", "")
-                .replace("₹", "")
-                .trim()
-        if (cleaned.isEmpty()) return null
+    fun toggleStatementBalanceSign(rawInput: String): String {
+        val trimmed = rawInput.trimStart()
+        return when {
+            trimmed.startsWith("-") -> trimmed.removePrefix("-")
+            trimmed.startsWith("+") -> "-${trimmed.removePrefix("+")}"
+            else -> "-$trimmed"
+        }
+    }
+
+    fun parseStatementBalancePaise(
+        rawInput: String,
+        currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
+    ): Long? {
+        val normalizedCode = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode)
+        val cleaned = stripStatementCurrencyAndSign(rawInput, normalizedCode) ?: return null
+        if (cleaned.any { it == 'e' || it == 'E' }) return null
+        val isZeroDecimal = InrCurrencyFormatter.isZeroDecimalCurrency(normalizedCode)
+        if (isZeroDecimal && cleaned.contains('.')) return null
         val parsed = cleaned.toBigDecimalOrNull() ?: return null
         val paise =
             try {
-                parsed.multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).longValueExact()
+                if (isZeroDecimal) {
+                    parsed.setScale(0, RoundingMode.UNNECESSARY).longValueExact()
+                } else {
+                    parsed.multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).longValueExact()
+                }
             } catch (_: ArithmeticException) {
                 return null
             }
-        return paise.takeIf { kotlin.math.abs(it) <= MAX_STATEMENT_PAISE }
+        return paise.takeIf { it in -MAX_STATEMENT_PAISE..MAX_STATEMENT_PAISE }
+    }
+
+    private fun stripStatementCurrencyAndSign(
+        rawInput: String,
+        normalizedCode: String,
+    ): String? {
+        val symbolPrefix = InrCurrencyFormatter.currencySymbolOrPrefix(normalizedCode).trim()
+        var working = rawInput.trim()
+        var isNegative = false
+        var hasSign = false
+        if (working.startsWith("-")) {
+            isNegative = true
+            hasSign = true
+            working = working.substring(1).trimStart()
+        } else if (working.startsWith("+")) {
+            hasSign = true
+            working = working.substring(1).trimStart()
+        }
+        if (working.startsWith(normalizedCode, ignoreCase = true)) {
+            working = working.substring(normalizedCode.length).trimStart()
+        }
+        if (symbolPrefix.isNotEmpty() && working.startsWith(symbolPrefix, ignoreCase = true)) {
+            working = working.substring(symbolPrefix.length).trimStart()
+        }
+        if (!hasSign) {
+            if (working.startsWith("-")) {
+                isNegative = true
+                working = working.substring(1).trimStart()
+            } else if (working.startsWith("+")) {
+                working = working.substring(1).trimStart()
+            }
+        }
+        val compact =
+            working
+                .replace(",", "")
+                .replace(" ", "")
+                .replace("\u00A0", "")
+        if (compact.isEmpty()) return null
+        return if (isNegative) "-$compact" else compact
     }
 
     fun adjustmentDirectionForDifference(differencePaise: Long): TransactionDirection? =
@@ -302,3 +365,9 @@ object PassbookReconciliationCalculator {
             else -> null
         }
 }
+
+private fun resolveAccountCurrencyCode(accountTransactions: List<FinancialTransaction>): String =
+    InrCurrencyFormatter.normalizeCurrencyCode(
+        accountTransactions.firstOrNull { !it.id.startsWith(MANUAL_CASH_ID_PREFIX) }?.currencyCode
+            ?: accountTransactions.firstOrNull()?.currencyCode,
+    )
