@@ -26,6 +26,9 @@ data class PassbookCategorySpendBreakdownItem(
     val groupId: String = category.defaultGroupId,
     val iconKey: String = category.defaultIconKey,
     val colorToken: String = category.defaultColorToken,
+    val priorPeriodAmountPaise: Long? = null,
+    val momDeltaPaise: Long? = null,
+    val momDeltaPercent: Int? = null,
 )
 
 /**
@@ -40,6 +43,9 @@ data class PassbookCategoryGroupSpendRollup(
     val sharePercent: Int,
     val transactionCount: Int,
     val children: List<PassbookCategorySpendBreakdownItem>,
+    val priorPeriodAmountPaise: Long? = null,
+    val momDeltaPaise: Long? = null,
+    val momDeltaPercent: Int? = null,
 )
 
 /**
@@ -52,6 +58,9 @@ data class PassbookTopMerchantSpendItem(
     val shareFraction: Float,
     val sharePercent: Int,
     val transactionCount: Int,
+    val priorPeriodAmountPaise: Long? = null,
+    val momDeltaPaise: Long? = null,
+    val momDeltaPercent: Int? = null,
 )
 
 /**
@@ -222,6 +231,7 @@ object PassbookAnalyticsCalculator {
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        priorCategoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>? = null,
     ): CategoryAggregationResult {
         val amountsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
@@ -269,6 +279,7 @@ object PassbookAnalyticsCalculator {
                 countsByKey = countsByKey,
                 resolvedByKey = resolvedByKey,
                 totalSpendPaise = totalSpendPaise,
+                priorCategoryTotalsByKeyPaise = priorCategoryTotalsByKeyPaise,
             )
         return CategoryAggregationResult(
             totalsByKey = amountsByKey,
@@ -400,6 +411,7 @@ object PassbookAnalyticsCalculator {
         countsByKey: Map<PassbookCategoryKey, Int>,
         resolvedByKey: Map<PassbookCategoryKey, PassbookResolvedCategory>,
         totalSpendPaise: Long,
+        priorCategoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>? = null,
     ): List<PassbookCategorySpendBreakdownItem> {
         if (totalSpendPaise <= 0L) return emptyList()
         return amountsByKey.entries
@@ -408,6 +420,9 @@ object PassbookAnalyticsCalculator {
             .map { (key, amount) ->
                 val resolved = resolvedByKey.getValue(key)
                 val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                val priorAmount = priorCategoryTotalsByKeyPaise?.let { (it[key] ?: 0L).coerceAtLeast(0L) }
+                val deltaPaise = priorAmount?.let { amount - it }
+                val deltaPercent = computeTrendDeltaPercent(priorAmount, deltaPaise)
                 PassbookCategorySpendBreakdownItem(
                     category = resolved.builtIn ?: PassbookExpenseCategory.OTHER,
                     amountPaise = amount,
@@ -419,6 +434,9 @@ object PassbookAnalyticsCalculator {
                     groupId = resolved.groupId,
                     iconKey = resolved.iconKey,
                     colorToken = resolved.colorToken,
+                    priorPeriodAmountPaise = priorAmount,
+                    momDeltaPaise = deltaPaise,
+                    momDeltaPercent = deltaPercent,
                 )
             }.sortedWith(
                 compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
@@ -462,6 +480,15 @@ object PassbookAnalyticsCalculator {
                     )
                 val groupTotalPaise = sortedChildren.sumOf { it.amountPaise }
                 val fraction = (groupTotalPaise.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                val hasPrior = sortedChildren.any { it.priorPeriodAmountPaise != null }
+                val priorGroupPaise =
+                    if (hasPrior) {
+                        sortedChildren.sumOf { (it.priorPeriodAmountPaise ?: 0L).coerceAtLeast(0L) }
+                    } else {
+                        null
+                    }
+                val groupDeltaPaise = priorGroupPaise?.let { groupTotalPaise - it }
+                val groupDeltaPercent = computeTrendDeltaPercent(priorGroupPaise, groupDeltaPaise)
                 PassbookCategoryGroupSpendRollup(
                     group = group,
                     totalAmountPaise = groupTotalPaise,
@@ -469,6 +496,9 @@ object PassbookAnalyticsCalculator {
                     sharePercent = (fraction * 100f).roundToInt(),
                     transactionCount = sortedChildren.sumOf { it.transactionCount },
                     children = sortedChildren,
+                    priorPeriodAmountPaise = priorGroupPaise,
+                    momDeltaPaise = groupDeltaPaise,
+                    momDeltaPercent = groupDeltaPercent,
                 )
             }.sortedWith(
                 compareByDescending<PassbookCategoryGroupSpendRollup> { it.totalAmountPaise }
@@ -550,6 +580,7 @@ object PassbookAnalyticsCalculator {
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        priorMerchantTotalsByKeyPaise: Map<String, Long>? = null,
     ): List<PassbookTopMerchantSpendItem> {
         val amountsByKey = LinkedHashMap<String, Long>()
         val countsByKey = LinkedHashMap<String, Int>()
@@ -583,6 +614,9 @@ object PassbookAnalyticsCalculator {
             .filter { it.value > 0L }
             .map { (key, amount) ->
                 val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
+                val priorAmount = priorMerchantTotalsByKeyPaise?.let { (it[key] ?: 0L).coerceAtLeast(0L) }
+                val deltaPaise = priorAmount?.let { amount - it }
+                val deltaPercent = computeTrendDeltaPercent(priorAmount, deltaPaise)
                 PassbookTopMerchantSpendItem(
                     merchantKey = key,
                     merchantDisplayName = displayByKey[key].orEmpty(),
@@ -590,6 +624,9 @@ object PassbookAnalyticsCalculator {
                     shareFraction = fraction,
                     sharePercent = (fraction * 100f).roundToInt(),
                     transactionCount = countsByKey[key] ?: 0,
+                    priorPeriodAmountPaise = priorAmount,
+                    momDeltaPaise = deltaPaise,
+                    momDeltaPercent = deltaPercent,
                 )
             }.sortedWith(
                 compareByDescending<PassbookTopMerchantSpendItem> { it.amountPaise }

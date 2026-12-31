@@ -9,7 +9,10 @@ import org.json.JSONObject
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
+import java.time.Instant
 import java.time.YearMonth
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.max
 
@@ -145,6 +148,13 @@ data class PassbookBudgetProgress(
     val merchantKey: String? = null,
     val merchantLabel: String? = null,
     val warningThresholdPercent: Int = PassbookBudgetCalculator.DEFAULT_WARNING_THRESHOLD_PERCENT,
+    val elapsedCycleFraction: Float? = null,
+    val elapsedDays: Int? = null,
+    val totalCycleDays: Int? = null,
+    val remainingDays: Int? = null,
+    val dailySafeToSpendPaise: Long? = null,
+    val projectedMonthEndSpendPaise: Long? = null,
+    val isPacingAhead: Boolean = false,
 )
 
 /**
@@ -411,6 +421,9 @@ object PassbookBudgetCalculator {
         merchantDisplayNamesByKey: Map<String, String> = emptyMap(),
         monthlyIncomePaise: Long = 0L,
         warningThresholdsByScope: Map<String, Int> = emptyMap(),
+        nowEpochMillis: Long? = null,
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        zoneId: ZoneId = ZoneId.of("Asia/Kolkata"),
     ): PassbookBudgetSummary {
         val sanitizedIncomePaise = max(0L, monthlyIncomePaise)
         if (budgets.isEmpty()) {
@@ -422,6 +435,13 @@ object PassbookBudgetCalculator {
                 isOverAllocated = false,
             )
         }
+        val cyclePaceWindow =
+            PassbookBudgetPaceCalculator.computeCyclePaceWindow(
+                activeYearMonth = activeYearMonth,
+                nowEpochMillis = nowEpochMillis,
+                financialMonthStartDay = financialMonthStartDay,
+                zoneId = zoneId,
+            )
         val customById = customCategories.associateBy { it.id }
         val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
         val overallConfig = effectiveByScope[PassbookMonthlyBudgetEntity.SCOPE_OVERALL]
@@ -442,6 +462,7 @@ object PassbookBudgetCalculator {
                     resolvedCategoryLabel = null,
                     carriedOverPaise = carriedOverPaise,
                     warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
+                    cyclePaceWindow = cyclePaceWindow,
                 )
             }
 
@@ -475,6 +496,7 @@ object PassbookBudgetCalculator {
                         resolvedCategoryLabel = label,
                         carriedOverPaise = carriedOverPaise,
                         warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
+                        cyclePaceWindow = cyclePaceWindow,
                     )
                 }.sortedWith(
                     compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
@@ -491,6 +513,7 @@ object PassbookBudgetCalculator {
                 merchantTotalsByKeyPaise = merchantTotalsByKeyPaise,
                 merchantDisplayNamesByKey = merchantDisplayNamesByKey,
                 warningThresholdsByScope = warningThresholdsByScope,
+                cyclePaceWindow = cyclePaceWindow,
             )
 
         val activeAlerts =
@@ -562,6 +585,7 @@ object PassbookBudgetCalculator {
         merchantTotalsByKeyPaise: Map<String, Long>,
         merchantDisplayNamesByKey: Map<String, String>,
         warningThresholdsByScope: Map<String, Int> = emptyMap(),
+        cyclePaceWindow: PassbookCyclePaceWindow? = null,
     ): List<PassbookBudgetProgress> =
         effectiveByScope.values
             .asSequence()
@@ -588,6 +612,7 @@ object PassbookBudgetCalculator {
                     carriedOverPaise = carriedOverPaise,
                     resolvedMerchantLabel = resolvedMerchantLabel,
                     warningThresholdPercent = resolveWarningThresholdPercent(cfg, warningThresholdsByScope),
+                    cyclePaceWindow = cyclePaceWindow,
                 )
             }.sortedWith(
                 compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
@@ -709,6 +734,7 @@ object PassbookBudgetCalculator {
         carriedOverPaise: Long = 0L,
         resolvedMerchantLabel: String? = null,
         warningThresholdPercent: Int = DEFAULT_WARNING_THRESHOLD_PERCENT,
+        cyclePaceWindow: PassbookCyclePaceWindow? = null,
     ): PassbookBudgetProgress {
         val normalizedWarningThreshold = normalizeWarningThresholdPercent(warningThresholdPercent)
         val baseLimit = config.limitPaise
@@ -716,29 +742,22 @@ object PassbookBudgetCalculator {
         val remaining = max(0L, effectiveLimit - spentPaise)
         val overspent = max(0L, spentPaise - effectiveLimit)
         val deficitConsumedBudget = effectiveLimit == 0L && carriedOverPaise < 0L
-        val ratio =
-            when {
-                effectiveLimit > 0L -> (spentPaise.toDouble() / effectiveLimit.toDouble()).toFloat()
-                deficitConsumedBudget && spentPaise > 0L -> 1f
-                else -> 0f
-            }
-        val percent =
-            when {
-                effectiveLimit > 0L -> ((spentPaise * 100L) / effectiveLimit).toInt()
-                deficitConsumedBudget && spentPaise > 0L -> 100
-                else -> 0
-            }
-        val alertLevel =
-            if (deficitConsumedBudget && spentPaise > 0L) {
-                BudgetAlertLevel.EXCEEDED_100
-            } else {
-                computeAlertLevel(
-                    spentPaise = spentPaise,
-                    limitPaise = effectiveLimit,
-                    warningThresholdPercent = normalizedWarningThreshold,
-                )
-            }
+        val (ratio, percent, alertLevel) =
+            PassbookBudgetPaceCalculator.computeUtilizationAndAlert(
+                spentPaise = spentPaise,
+                effectiveLimit = effectiveLimit,
+                deficitConsumedBudget = deficitConsumedBudget,
+                warningThresholdPercent = normalizedWarningThreshold,
+            )
         val isDismissed = isAlertDismissedForMonth(config, activeYearMonth, alertLevel)
+        val paceMetrics =
+            PassbookBudgetPaceCalculator.computePaceMetrics(
+                cyclePaceWindow = cyclePaceWindow,
+                spentPaise = spentPaise,
+                remainingPaise = remaining,
+                effectiveLimit = effectiveLimit,
+                utilizationRatio = ratio,
+            )
         return PassbookBudgetProgress(
             scopeKey = config.scopeKey,
             yearMonth = config.yearMonth,
@@ -762,6 +781,13 @@ object PassbookBudgetCalculator {
             merchantKey = config.merchantKey,
             merchantLabel = resolvedMerchantLabel,
             warningThresholdPercent = normalizedWarningThreshold,
+            elapsedCycleFraction = cyclePaceWindow?.elapsedCycleFraction,
+            elapsedDays = cyclePaceWindow?.elapsedDays,
+            totalCycleDays = cyclePaceWindow?.totalCycleDays,
+            remainingDays = cyclePaceWindow?.remainingDays,
+            dailySafeToSpendPaise = paceMetrics.dailySafeToSpendPaise,
+            projectedMonthEndSpendPaise = paceMetrics.projectedMonthEndSpendPaise,
+            isPacingAhead = paceMetrics.isPacingAhead,
         )
     }
 
@@ -800,6 +826,113 @@ object PassbookBudgetCalculator {
             merchantKey = merchantKey,
             merchantLabel = merchantLabel,
             warningThresholdPercent = warningThresholdPercent,
+        )
+    }
+}
+
+private data class PassbookCyclePaceWindow(
+    val elapsedDays: Int,
+    val totalCycleDays: Int,
+    val remainingDays: Int,
+    val elapsedCycleFraction: Float,
+)
+
+private data class PassbookBudgetPaceMetrics(
+    val dailySafeToSpendPaise: Long?,
+    val projectedMonthEndSpendPaise: Long?,
+    val isPacingAhead: Boolean,
+)
+
+private object PassbookBudgetPaceCalculator {
+    fun computeCyclePaceWindow(
+        activeYearMonth: String,
+        nowEpochMillis: Long?,
+        financialMonthStartDay: Int,
+        zoneId: ZoneId,
+    ): PassbookCyclePaceWindow? {
+        if (nowEpochMillis == null) return null
+        val activeYm = runCatching { YearMonth.parse(activeYearMonth.trim()) }.getOrNull() ?: return null
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
+        val (cycleStart, cycleEnd) =
+            SmsDateFormatter.financialCycleEpochBounds(
+                cycleYearMonth = activeYm,
+                startDay = normalizedStartDay,
+                zoneId = zoneId,
+            )
+        if (nowEpochMillis !in cycleStart until cycleEnd) return null
+        val startDate = Instant.ofEpochMilli(cycleStart).atZone(zoneId).toLocalDate()
+        val endDate = Instant.ofEpochMilli(cycleEnd).atZone(zoneId).toLocalDate()
+        val nowDate = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+        val totalCycleDays =
+            ChronoUnit.DAYS
+                .between(startDate, endDate)
+                .toInt()
+                .coerceAtLeast(1)
+        val elapsedDays = (ChronoUnit.DAYS.between(startDate, nowDate).toInt() + 1).coerceIn(1, totalCycleDays)
+        val remainingDays = (totalCycleDays - elapsedDays + 1).coerceAtLeast(1)
+        val elapsedCycleFraction = (elapsedDays.toFloat() / totalCycleDays.toFloat()).coerceIn(0f, 1f)
+        return PassbookCyclePaceWindow(
+            elapsedDays = elapsedDays,
+            totalCycleDays = totalCycleDays,
+            remainingDays = remainingDays,
+            elapsedCycleFraction = elapsedCycleFraction,
+        )
+    }
+
+    fun computeUtilizationAndAlert(
+        spentPaise: Long,
+        effectiveLimit: Long,
+        deficitConsumedBudget: Boolean,
+        warningThresholdPercent: Int,
+    ): Triple<Float, Int, BudgetAlertLevel> {
+        val ratio =
+            when {
+                effectiveLimit > 0L -> (spentPaise.toDouble() / effectiveLimit.toDouble()).toFloat()
+                deficitConsumedBudget && spentPaise > 0L -> 1f
+                else -> 0f
+            }
+        val percent =
+            when {
+                effectiveLimit > 0L -> ((spentPaise * 100L) / effectiveLimit).toInt()
+                deficitConsumedBudget && spentPaise > 0L -> 100
+                else -> 0
+            }
+        val alertLevel =
+            if (deficitConsumedBudget && spentPaise > 0L) {
+                BudgetAlertLevel.EXCEEDED_100
+            } else {
+                PassbookBudgetCalculator.computeAlertLevel(
+                    spentPaise = spentPaise,
+                    limitPaise = effectiveLimit,
+                    warningThresholdPercent = warningThresholdPercent,
+                )
+            }
+        return Triple(ratio, percent, alertLevel)
+    }
+
+    fun computePaceMetrics(
+        cyclePaceWindow: PassbookCyclePaceWindow?,
+        spentPaise: Long,
+        remainingPaise: Long,
+        effectiveLimit: Long,
+        utilizationRatio: Float,
+    ): PassbookBudgetPaceMetrics {
+        if (cyclePaceWindow == null) {
+            return PassbookBudgetPaceMetrics(
+                dailySafeToSpendPaise = null,
+                projectedMonthEndSpendPaise = null,
+                isPacingAhead = false,
+            )
+        }
+        val dailySafe = if (remainingPaise <= 0L) 0L else remainingPaise / cyclePaceWindow.remainingDays.toLong()
+        val projected = (spentPaise * cyclePaceWindow.totalCycleDays.toLong()) / cyclePaceWindow.elapsedDays.toLong()
+        val isAhead =
+            effectiveLimit > 0L &&
+                (utilizationRatio > cyclePaceWindow.elapsedCycleFraction || projected > effectiveLimit)
+        return PassbookBudgetPaceMetrics(
+            dailySafeToSpendPaise = dailySafe,
+            projectedMonthEndSpendPaise = projected,
+            isPacingAhead = isAhead,
         )
     }
 }

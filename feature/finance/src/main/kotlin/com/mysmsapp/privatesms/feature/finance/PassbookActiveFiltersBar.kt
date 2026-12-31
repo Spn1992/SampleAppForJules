@@ -46,6 +46,7 @@ object PassbookActiveFiltersTestTags {
     const val AMOUNT_CHIP = "active_filter_chip_amount"
     const val DATE_RANGE_CHIP = "active_filter_chip_date_range"
     const val CALENDAR_DAY_CHIP = "active_filter_chip_calendar_day"
+    const val SAVE_FILTER_BUTTON = "passbook_active_save_filter_button"
     const val CLEAR_ALL_BUTTON = "passbook_active_clear_filters_button"
 }
 
@@ -84,6 +85,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearAmountFilter: () -> Unit,
     onClearDateRangeFilter: () -> Unit,
     onClearCalendarDateFilter: () -> Unit = {},
+    onSaveFilterClick: (() -> Unit)? = null,
     onClearAllFilters: () -> Unit,
 ) {
     FlowRow(
@@ -232,6 +234,20 @@ internal fun ActiveFiltersSummaryRow(
                 testTag = PassbookActiveFiltersTestTags.CALENDAR_DAY_CHIP,
                 onClick = onClearCalendarDateFilter,
             )
+        }
+        if (onSaveFilterClick != null) {
+            TextButton(
+                onClick = onSaveFilterClick,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookActiveFiltersTestTags.SAVE_FILTER_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_save_filter_button),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
         }
         TextButton(
             onClick = onClearAllFilters,

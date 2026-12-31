@@ -64,6 +64,7 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
@@ -387,6 +388,7 @@ class PassbookDerivedCache {
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
         val periodBounds: Pair<Long, Long>? = null,
         val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     )
 
     private data class CategoryTotalsResult(
@@ -416,6 +418,7 @@ class PassbookDerivedCache {
         val hiddenAccountIds: Set<String> = emptySet(),
         val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
         val offlineFxRates: Map<String, OfflineFxRate> = emptyMap(),
+        val currentCalendarDay: LocalDate = LocalDate.now(ZoneId.of("Asia/Kolkata")),
     )
 
     private data class BudgetSummaryResult(
@@ -461,6 +464,7 @@ class PassbookDerivedCache {
         val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         val merchantPatternRules: List<PassbookMerchantPatternRule> = emptyList(),
         val exactMerchantRuleActions: Map<String, PassbookMerchantRuleActions> = emptyMap(),
+        val loadedLedgerWindowBounds: Pair<Long, Long>? = null,
     )
 
     internal data class CashflowTrendKey(
@@ -1741,6 +1745,7 @@ class PassbookDerivedCache {
             financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
             periodBounds = periodBounds,
             offlineFxRates = state.offlineFxRates,
+            loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
         )
 
     private fun buildSpendAnalyticsKey(state: PassbookUiState): SpendAnalyticsKey {
@@ -1761,6 +1766,7 @@ class PassbookDerivedCache {
             merchantCategoryRules = state.merchantCategoryRules,
             merchantPatternRules = state.merchantPatternRules,
             exactMerchantRuleActions = state.exactMerchantRuleActions,
+            loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
         )
     }
 
@@ -1921,22 +1927,78 @@ class PassbookDerivedCache {
             )
         }
 
+    private fun resolvePriorMonthForComparison(
+        state: PassbookUiState,
+        normalizedStartDay: Int,
+        settledActivity: List<FinancialTransaction>,
+    ): YearMonth? {
+        if (state.periodScope !is PassbookPeriodScope.Month) return null
+        val activeYm =
+            monthMetadata(
+                summary = state.summary,
+                persistedAvailableYearMonths = state.persistedAvailableYearMonths,
+                financialMonthStartDay = normalizedStartDay,
+            ).selectedYearMonth ?: return null
+        val previousYm = activeYm.minusMonths(1)
+        val prevBounds =
+            SmsDateFormatter.financialCycleEpochBounds(
+                cycleYearMonth = previousYm,
+                startDay = normalizedStartDay,
+            )
+        val loadedBounds = state.loadedLedgerWindowBounds
+        if (loadedBounds != null) {
+            return if (loadedBounds.first <= prevBounds.first) previousYm else null
+        }
+        val hasPriorActivity =
+            settledActivity.any { it.occurredAtEpochMillis in prevBounds.first until prevBounds.second } ||
+                previousYm in state.persistedAvailableYearMonths
+        return if (hasPriorActivity) previousYm else null
+    }
+
     private fun computeCategoryTotals(state: PassbookUiState): CategoryTotalsResult {
         val periodBounds = activePeriodBounds(state)
         val key = buildCategoryTotalsKey(state, periodBounds)
         cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
         categoryTotalsComputeCount.incrementAndGet()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val categorizer = buildResolvedCategorizer(state, key)
+        val effectiveAnnotations = effectiveAnnotationsForAnalytics(state)
+        val priorMonth =
+            resolvePriorMonthForComparison(
+                state = state,
+                normalizedStartDay = key.financialMonthStartDay,
+                settledActivity = state.summary.settledActivity,
+            )
+        val priorCategoryTotals =
+            priorMonth?.let { prevYm ->
+                PassbookAnalyticsCalculator
+                    .computeHistoricalMonthlySpend(
+                        settledActivity = state.summary.settledActivity,
+                        lookbackMonths = listOf(prevYm),
+                        selectedAccountId = state.selectedAccountId,
+                        categorizer = categorizer,
+                        annotations = effectiveAnnotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
+                        customCategories = key.customCategories,
+                        financialMonthStartDay = key.financialMonthStartDay,
+                        zoneId = ZoneId.of("Asia/Kolkata"),
+                        includeZeroSpendMonths = true,
+                        offlineFxRates = state.offlineFxRates,
+                    )[prevYm.toString()]
+                    ?.categoryTotalsByKeyPaise
+                    ?: emptyMap()
+            }
         val aggregated =
             PassbookAnalyticsCalculator.computeCategoryAggregation(
                 settledActivity = state.summary.settledActivity,
                 periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
-                categorizer = buildResolvedCategorizer(state, key),
-                annotations = effectiveAnnotationsForAnalytics(state),
+                categorizer = categorizer,
+                annotations = effectiveAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 customCategories = key.customCategories,
                 offlineFxRates = state.offlineFxRates,
+                priorCategoryTotalsByKeyPaise = priorCategoryTotals,
             )
         return CategoryTotalsResult(
             key = key,
@@ -1959,6 +2021,11 @@ class PassbookDerivedCache {
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
         val activeFilteredDismissals =
             if (state.selectedAccountId != null) state.filteredDismissedBudgetAlerts else emptySet()
+        val currentCalendarDay =
+            Instant
+                .ofEpochMilli(state.referenceTimeMillis)
+                .atZone(ZoneId.of("Asia/Kolkata"))
+                .toLocalDate()
         return BudgetSummaryKey(
             summary = state.summary,
             periodScope = state.periodScope,
@@ -1978,6 +2045,7 @@ class PassbookDerivedCache {
             hiddenAccountIds = state.hiddenAccountIds,
             loadedLedgerWindowBounds = state.loadedLedgerWindowBounds,
             offlineFxRates = state.offlineFxRates,
+            currentCalendarDay = currentCalendarDay,
         )
     }
 
@@ -2097,6 +2165,8 @@ class PassbookDerivedCache {
                 merchantDisplayNamesByKey = merchantDisplayNames,
                 monthlyIncomePaise = monthlyIncomePaise,
                 warningThresholdsByScope = state.budgetWarningThresholdsByScope,
+                nowEpochMillis = state.referenceTimeMillis,
+                financialMonthStartDay = normalizedStartDay,
             )
         return if (state.selectedAccountId != null && activeFilteredDismissals.isNotEmpty()) {
             applyFilteredAlertDismissals(
@@ -2269,14 +2339,40 @@ class PassbookDerivedCache {
         cachedTopMerchantSpends?.takeIf { it.key == key }?.let { return it.items }
         topMerchantSpendsComputeCount.incrementAndGet()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val displaySettledActivity = effectiveSettledActivityForDisplay(state)
+        val effectiveAnnotations = effectiveAnnotationsForAnalytics(state)
+        val priorMonth =
+            resolvePriorMonthForComparison(
+                state = state,
+                normalizedStartDay = key.financialMonthStartDay,
+                settledActivity = displaySettledActivity,
+            )
+        val priorMerchantTotals =
+            priorMonth?.let { prevYm ->
+                val prevBounds =
+                    SmsDateFormatter.financialCycleEpochBounds(
+                        cycleYearMonth = prevYm,
+                        startDay = key.financialMonthStartDay,
+                    )
+                PassbookAnalyticsCalculator
+                    .computeMerchantSpendAggregation(
+                        settledActivity = displaySettledActivity,
+                        periodBounds = prevBounds,
+                        selectedAccountId = state.selectedAccountId,
+                        annotations = effectiveAnnotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
+                        offlineFxRates = state.offlineFxRates,
+                    ).totalsByKeyPaise
+            }
         val computed =
             PassbookAnalyticsCalculator.computeTopMerchants(
-                settledActivity = effectiveSettledActivityForDisplay(state),
+                settledActivity = displaySettledActivity,
                 periodBounds = key.periodBounds,
                 selectedAccountId = state.selectedAccountId,
-                annotations = effectiveAnnotationsForAnalytics(state),
+                annotations = effectiveAnnotations,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 offlineFxRates = state.offlineFxRates,
+                priorMerchantTotalsByKeyPaise = priorMerchantTotals,
             )
         cachedTopMerchantSpends = TopMerchantSpendsResult(key = key, items = computed)
         return computed
@@ -3227,6 +3323,8 @@ data class PassbookUiState(
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val reconciliationFilter: PassbookReconciliationFilter = PassbookReconciliationFilter.ALL,
     val reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
+    val savedFilterPresets: List<PassbookSavedFilterPreset> = emptyList(),
+    val savedFilterPresetFeedback: PassbookSavedFilterPresetFeedback? = null,
     val activitySortOrder: PassbookActivitySortOrder = PassbookActivitySortOrder.NEWEST_FIRST,
     val selectedCurrencyCode: String? = null,
     val selectedTag: String? = null,
@@ -3953,6 +4051,7 @@ class PassbookViewModel(
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     reconciliationCheckpoints = localMetadataStore.reconciliationCheckpoints.value,
+                    savedFilterPresets = localMetadataStore.savedFilterPresets.value,
                     offlineFxRates = localMetadataStore.offlineFxRates.value,
                     refundLinks = localMetadataStore.refundLinks.value,
                     mergedDuplicateLinks = initialMergedDuplicateLinks,
@@ -4507,6 +4606,7 @@ class PassbookViewModel(
             }
         }
         observeReconciliationCheckpoints()
+        observeSavedFilterPresets()
         observeOfflineFxRates()
         viewModelScope.launch {
             localMetadataStore.accountNicknames.collect { nicknames ->
@@ -4544,6 +4644,20 @@ class PassbookViewModel(
                         current
                     } else {
                         current.copy(reconciliationCheckpoints = checkpoints)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun observeSavedFilterPresets() {
+        viewModelScope.launch {
+            localMetadataStore.savedFilterPresets.collect { presets ->
+                _uiState.update { current ->
+                    if (current.savedFilterPresets == presets) {
+                        current
+                    } else {
+                        current.copy(savedFilterPresets = presets)
                     }
                 }
             }
@@ -8185,6 +8299,7 @@ class PassbookViewModel(
                 minAmountPaise = null,
                 maxAmountPaise = null,
                 selectedCalendarDate = null,
+                savedFilterPresetFeedback = null,
                 periodScope =
                     if (current.periodScope is PassbookPeriodScope.CustomRange) {
                         PassbookPeriodScope.Month
@@ -8192,6 +8307,189 @@ class PassbookViewModel(
                         current.periodScope
                     },
             )
+        }
+    }
+
+    fun saveCurrentFiltersAsPreset(rawName: String): PassbookSavedFilterPresetSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.LOCKED)
+        }
+        val state = _uiState.value
+        if (!state.hasSaveableFilterFacets()) {
+            return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.NO_SAVEABLE_FILTERS)
+        }
+        val existingPresets = localMetadataStore.savedFilterPresets.value
+        val validationError =
+            validateSavedFilterPresetName(
+                rawName = rawName,
+                existingPresets = existingPresets,
+                requireCapacity = true,
+            )
+        if (validationError != null) {
+            return PassbookSavedFilterPresetSaveResult.Error(validationError)
+        }
+        val now = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis()
+        val preset =
+            PassbookSavedFilterPreset(
+                name =
+                    com.mysmsapp.privatesms.core.model
+                        .normalizeSavedFilterPresetName(rawName),
+                searchQuery = state.searchQuery.trim(),
+                directionFilter = state.directionFilter,
+                reconciliationFilter = state.reconciliationFilter,
+                selectedAccountId = state.selectedAccountId,
+                selectedCategoryKey = state.selectedCategoryKey,
+                selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTag = state.selectedTag,
+                minAmountPaise = state.minAmountPaise,
+                maxAmountPaise = state.maxAmountPaise,
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+            )
+        localMetadataStore.upsertSavedFilterPreset(preset)
+        val updatedPresets = localMetadataStore.savedFilterPresets.value
+        _uiState.update { it.copy(savedFilterPresets = updatedPresets) }
+        return PassbookSavedFilterPresetSaveResult.Saved(preset)
+    }
+
+    fun renameSavedFilterPreset(
+        presetId: String,
+        rawNewName: String,
+    ): PassbookSavedFilterPresetSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.LOCKED)
+        }
+        val existingPresets = localMetadataStore.savedFilterPresets.value
+        val target =
+            existingPresets.firstOrNull { it.id == presetId }
+                ?: return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.BLANK_NAME)
+        val validationError =
+            validateSavedFilterPresetName(
+                rawName = rawNewName,
+                existingPresets = existingPresets,
+                excludingPresetId = presetId,
+            )
+        if (validationError != null) {
+            return PassbookSavedFilterPresetSaveResult.Error(validationError)
+        }
+        val updated =
+            target.copy(
+                name =
+                    com.mysmsapp.privatesms.core.model
+                        .normalizeSavedFilterPresetName(rawNewName),
+                updatedAtEpochMillis = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
+            )
+        localMetadataStore.upsertSavedFilterPreset(updated)
+        val updatedPresets = localMetadataStore.savedFilterPresets.value
+        _uiState.update { it.copy(savedFilterPresets = updatedPresets) }
+        return PassbookSavedFilterPresetSaveResult.Saved(updated)
+    }
+
+    fun overwriteSavedFilterPresetWithCurrentFilters(presetId: String): PassbookSavedFilterPresetSaveResult {
+        if (isFinanceMutationBlocked()) {
+            return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.LOCKED)
+        }
+        val state = _uiState.value
+        if (!state.hasSaveableFilterFacets()) {
+            return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.NO_SAVEABLE_FILTERS)
+        }
+        val target =
+            localMetadataStore.savedFilterPresets.value.firstOrNull { it.id == presetId }
+                ?: return PassbookSavedFilterPresetSaveResult.Error(PassbookSavedFilterPresetSaveError.BLANK_NAME)
+        val updated =
+            target.copy(
+                searchQuery = state.searchQuery.trim(),
+                directionFilter = state.directionFilter,
+                reconciliationFilter = state.reconciliationFilter,
+                selectedAccountId = state.selectedAccountId,
+                selectedCategoryKey = state.selectedCategoryKey,
+                selectedCurrencyCode = state.selectedCurrencyCode,
+                selectedTag = state.selectedTag,
+                minAmountPaise = state.minAmountPaise,
+                maxAmountPaise = state.maxAmountPaise,
+                updatedAtEpochMillis = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
+            )
+        localMetadataStore.upsertSavedFilterPreset(updated)
+        val updatedPresets = localMetadataStore.savedFilterPresets.value
+        _uiState.update { it.copy(savedFilterPresets = updatedPresets) }
+        return PassbookSavedFilterPresetSaveResult.Saved(updated)
+    }
+
+    fun deleteSavedFilterPreset(presetId: String) {
+        if (isFinanceMutationBlocked()) return
+        localMetadataStore.deleteSavedFilterPreset(presetId)
+        val updatedPresets = localMetadataStore.savedFilterPresets.value
+        _uiState.update { it.copy(savedFilterPresets = updatedPresets) }
+    }
+
+    fun applySavedFilterPreset(presetId: String) {
+        if (isFinanceMutationBlocked()) return
+        val current = _uiState.value
+        val preset = current.savedFilterPresets.firstOrNull { it.id == presetId } ?: return
+        if (preset.matchesUiState(current)) {
+            clearSavedPresetFacets()
+            return
+        }
+        val accountValid = isSavedPresetAccountValid(preset.selectedAccountId, current)
+        val categoryValid = isSavedPresetCategoryValid(preset.selectedCategoryKey, current.customCategories)
+        val resolvedAccountId = if (accountValid) preset.selectedAccountId else null
+        val resolvedCategoryKey = if (categoryValid) preset.selectedCategoryKey else null
+        val skippedAccount = preset.selectedAccountId != null && !accountValid
+        val skippedCategory = preset.selectedCategoryKey != null && !categoryValid
+        val feedback =
+            if (skippedAccount || skippedCategory) {
+                PassbookSavedFilterPresetFeedback(
+                    presetName = preset.name,
+                    skippedAccount = skippedAccount,
+                    skippedCategory = skippedCategory,
+                )
+            } else {
+                null
+            }
+        _uiState.update { state ->
+            state.copy(
+                selectedAccountId = resolvedAccountId,
+                searchQuery = preset.searchQuery,
+                directionFilter = preset.directionFilter,
+                reconciliationFilter = preset.reconciliationFilter,
+                selectedCurrencyCode = preset.selectedCurrencyCode,
+                selectedTag = preset.selectedTag,
+                selectedCategory = resolvedCategoryKey?.builtInOrNull,
+                selectedCategoryKey = resolvedCategoryKey,
+                selectedMerchantKey = null,
+                selectedMerchantLabel = null,
+                selectedTrendYearMonth = null,
+                selectedRecurringMerchantKey = null,
+                selectedRecurringMerchantLabel = null,
+                selectedCalendarDate = null,
+                minAmountPaise = preset.minAmountPaise,
+                maxAmountPaise = preset.maxAmountPaise,
+                savedFilterPresetFeedback = feedback,
+            )
+        }
+    }
+
+    private fun clearSavedPresetFacets() {
+        _uiState.update { state ->
+            state.copy(
+                selectedAccountId = null,
+                searchQuery = "",
+                directionFilter = PassbookDirectionFilter.ALL,
+                reconciliationFilter = PassbookReconciliationFilter.ALL,
+                selectedCurrencyCode = null,
+                selectedTag = null,
+                selectedCategory = null,
+                selectedCategoryKey = null,
+                minAmountPaise = null,
+                maxAmountPaise = null,
+                savedFilterPresetFeedback = null,
+            )
+        }
+    }
+
+    fun dismissSavedFilterPresetFeedback() {
+        _uiState.update { current ->
+            if (current.savedFilterPresetFeedback == null) current else current.copy(savedFilterPresetFeedback = null)
         }
     }
 

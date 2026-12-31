@@ -270,6 +270,9 @@ private val EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW: StateFlow<Set<String>> =
 private val EMPTY_RECONCILIATION_CHECKPOINTS_FLOW: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
     MutableStateFlow(emptyMap<String, AccountReconciliationCheckpoint>()).asStateFlow()
 
+private val EMPTY_SAVED_FILTER_PRESETS_FLOW: StateFlow<List<PassbookSavedFilterPreset>> =
+    MutableStateFlow<List<PassbookSavedFilterPreset>>(emptyList()).asStateFlow()
+
 /**
  * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
  * hidden account IDs, custom bank account nicknames, and offline FX exchange rates.
@@ -290,6 +293,8 @@ interface PassbookLocalMetadataStore {
         get() = EMPTY_DISMISSED_DUPLICATE_PAIRS_FLOW
     val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>>
         get() = EMPTY_RECONCILIATION_CHECKPOINTS_FLOW
+    val savedFilterPresets: StateFlow<List<PassbookSavedFilterPreset>>
+        get() = EMPTY_SAVED_FILTER_PRESETS_FLOW
 
     suspend fun awaitHydration() {}
 
@@ -379,6 +384,10 @@ interface PassbookLocalMetadataStore {
 
     fun clearAccountReconciliationCheckpoint(accountId: String) = Unit
 
+    fun upsertSavedFilterPreset(preset: PassbookSavedFilterPreset) = Unit
+
+    fun deleteSavedFilterPreset(presetId: String) = Unit
+
     fun restoreAnnotations(priorAnnotations: Map<String, TransactionAnnotation?>)
 
     fun setAccountHidden(
@@ -447,6 +456,7 @@ class InMemoryPassbookLocalMetadataStore(
     initialMergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
     initialDismissedDuplicatePairKeys: Set<String> = emptySet(),
     initialReconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
+    initialSavedFilterPresets: List<PassbookSavedFilterPreset> = emptyList(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -494,6 +504,11 @@ class InMemoryPassbookLocalMetadataStore(
         MutableStateFlow(normalizeReconciliationCheckpointsMap(initialReconciliationCheckpoints))
     override val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
         _reconciliationCheckpoints.asStateFlow()
+
+    private val _savedFilterPresets: MutableStateFlow<List<PassbookSavedFilterPreset>> =
+        MutableStateFlow(normalizeSavedFilterPresetsList(initialSavedFilterPresets))
+    override val savedFilterPresets: StateFlow<List<PassbookSavedFilterPreset>> =
+        _savedFilterPresets.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -752,6 +767,31 @@ class InMemoryPassbookLocalMetadataStore(
         }
     }
 
+    override fun upsertSavedFilterPreset(preset: PassbookSavedFilterPreset) {
+        val trimmedId = preset.id.trim()
+        if (trimmedId.isEmpty() || !preset.hasAnyFacet) return
+        val now = clockMillis()
+        _savedFilterPresets.update { current ->
+            val existing = current.firstOrNull { it.id == trimmedId }
+            val createdAt = existing?.createdAtEpochMillis ?: preset.createdAtEpochMillis.takeIf { it > 0L } ?: now
+            val updated =
+                preset.copy(
+                    id = trimmedId,
+                    createdAtEpochMillis = createdAt,
+                    updatedAtEpochMillis = preset.updatedAtEpochMillis.takeIf { it >= createdAt } ?: now,
+                )
+            normalizeSavedFilterPresetsList(current.filterNot { it.id == trimmedId } + updated)
+        }
+    }
+
+    override fun deleteSavedFilterPreset(presetId: String) {
+        val trimmedId = presetId.trim()
+        if (trimmedId.isEmpty()) return
+        _savedFilterPresets.update { current ->
+            current.filterNot { it.id == trimmedId }
+        }
+    }
+
     override fun setAccountHidden(
         accountId: String,
         hidden: Boolean,
@@ -886,6 +926,7 @@ class InMemoryPassbookLocalMetadataStore(
         _mergedDuplicateLinks.value = emptyList()
         _dismissedDuplicatePairKeys.value = emptySet()
         _reconciliationCheckpoints.value = emptyMap()
+        _savedFilterPresets.value = emptyList()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -959,6 +1000,11 @@ class RoomPassbookLocalMetadataStore(
         MutableStateFlow<Map<String, AccountReconciliationCheckpoint>>(emptyMap())
     override val reconciliationCheckpoints: StateFlow<Map<String, AccountReconciliationCheckpoint>> =
         _reconciliationCheckpoints.asStateFlow()
+
+    private val _savedFilterPresets =
+        MutableStateFlow<List<PassbookSavedFilterPreset>>(emptyList())
+    override val savedFilterPresets: StateFlow<List<PassbookSavedFilterPreset>> =
+        _savedFilterPresets.asStateFlow()
 
     private val coordinator =
         PassbookRoomStoreCoordinator(
@@ -1215,6 +1261,18 @@ class RoomPassbookLocalMetadataStore(
         dispatchMutation(MutationCommand.ClearAccountReconciliationCheckpoint(trimmedId))
     }
 
+    override fun upsertSavedFilterPreset(preset: PassbookSavedFilterPreset) {
+        val trimmedId = preset.id.trim()
+        if (trimmedId.isEmpty() || !preset.hasAnyFacet) return
+        dispatchMutation(MutationCommand.UpsertSavedFilterPreset(preset.copy(id = trimmedId)))
+    }
+
+    override fun deleteSavedFilterPreset(presetId: String) {
+        val trimmedId = presetId.trim()
+        if (trimmedId.isEmpty()) return
+        dispatchMutation(MutationCommand.DeleteSavedFilterPreset(trimmedId))
+    }
+
     override fun setAccountHidden(
         accountId: String,
         hidden: Boolean,
@@ -1445,6 +1503,7 @@ class RoomPassbookLocalMetadataStore(
             mergedDuplicateLinks = _mergedDuplicateLinks.value,
             dismissedDuplicatePairKeys = _dismissedDuplicatePairKeys.value,
             reconciliationCheckpoints = _reconciliationCheckpoints.value,
+            savedFilterPresets = _savedFilterPresets.value,
         )
 
     private fun publishSnapshotLocked(snapshot: PersistedPassbookLocalMetadata) {
@@ -1459,6 +1518,7 @@ class RoomPassbookLocalMetadataStore(
         _mergedDuplicateLinks.value = snapshot.mergedDuplicateLinks
         _dismissedDuplicatePairKeys.value = snapshot.dismissedDuplicatePairKeys
         _reconciliationCheckpoints.value = snapshot.reconciliationCheckpoints
+        _savedFilterPresets.value = snapshot.savedFilterPresets
     }
 
     private fun publishDirtyDomainsLocked(
@@ -1497,6 +1557,9 @@ class RoomPassbookLocalMetadataStore(
         }
         if (PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS in domains) {
             _reconciliationCheckpoints.value = snapshot.reconciliationCheckpoints
+        }
+        if (PassbookMetadataDomain.SAVED_FILTER_PRESETS in domains) {
+            _savedFilterPresets.value = snapshot.savedFilterPresets
         }
     }
 
@@ -1551,6 +1614,14 @@ class RoomPassbookLocalMetadataStore(
 
         data class ClearAccountReconciliationCheckpoint(
             val accountId: String,
+        ) : MutationCommand
+
+        data class UpsertSavedFilterPreset(
+            val preset: PassbookSavedFilterPreset,
+        ) : MutationCommand
+
+        data class DeleteSavedFilterPreset(
+            val presetId: String,
         ) : MutationCommand
 
         data class SetAnnotations(
@@ -1652,6 +1723,10 @@ class RoomPassbookLocalMetadataStore(
                 applySetAccountReconciliationCheckpoint(state, command.checkpoint)
             is MutationCommand.ClearAccountReconciliationCheckpoint ->
                 applyClearAccountReconciliationCheckpoint(state, command.accountId)
+            is MutationCommand.UpsertSavedFilterPreset ->
+                applyUpsertSavedFilterPreset(state, command.preset)
+            is MutationCommand.DeleteSavedFilterPreset ->
+                applyDeleteSavedFilterPreset(state, command.presetId)
             is MutationCommand.SetAnnotations -> applySetAnnotations(state, command)
             is MutationCommand.SetExcludeFromSpendOverrides -> applySetExcludeFromSpendOverrides(state, command)
             is MutationCommand.ClearAnnotations -> applyClearAnnotations(state, command)
@@ -1804,6 +1879,45 @@ class RoomPassbookLocalMetadataStore(
                 emptySet()
             }
         return AppliedMutation(state.copy(reconciliationCheckpoints = nextCheckpoints), dirty)
+    }
+
+    private fun applyUpsertSavedFilterPreset(
+        state: PersistedPassbookLocalMetadata,
+        preset: PassbookSavedFilterPreset,
+    ): AppliedMutation {
+        val now = clockMillis()
+        val existing = state.savedFilterPresets.firstOrNull { it.id == preset.id }
+        val createdAt = existing?.createdAtEpochMillis ?: preset.createdAtEpochMillis.takeIf { it > 0L } ?: now
+        val updated =
+            preset.copy(
+                createdAtEpochMillis = createdAt,
+                updatedAtEpochMillis = preset.updatedAtEpochMillis.takeIf { it >= createdAt } ?: now,
+            )
+        val nextPresets =
+            normalizeSavedFilterPresetsList(
+                state.savedFilterPresets.filterNot { it.id == preset.id } + updated,
+            )
+        val dirty =
+            if (nextPresets != state.savedFilterPresets) {
+                setOf(PassbookMetadataDomain.SAVED_FILTER_PRESETS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(savedFilterPresets = nextPresets), dirty)
+    }
+
+    private fun applyDeleteSavedFilterPreset(
+        state: PersistedPassbookLocalMetadata,
+        presetId: String,
+    ): AppliedMutation {
+        val nextPresets = state.savedFilterPresets.filterNot { it.id == presetId }
+        val dirty =
+            if (nextPresets != state.savedFilterPresets) {
+                setOf(PassbookMetadataDomain.SAVED_FILTER_PRESETS)
+            } else {
+                emptySet()
+            }
+        return AppliedMutation(state.copy(savedFilterPresets = nextPresets), dirty)
     }
 
     private fun applySetAnnotations(
@@ -2119,6 +2233,8 @@ class RoomPassbookLocalMetadataStore(
             PassbookLocalMetadataJsonCodec.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS
         internal const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String =
             PassbookLocalMetadataJsonCodec.METADATA_KEY_RECONCILIATION_CHECKPOINTS
+        internal const val METADATA_KEY_SAVED_FILTER_PRESETS: String =
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_SAVED_FILTER_PRESETS
 
         internal val OBSERVED_METADATA_KEYS: List<String> =
             listOf(
@@ -2133,6 +2249,7 @@ class RoomPassbookLocalMetadataStore(
                 METADATA_KEY_MERGED_DUPLICATE_LINKS,
                 METADATA_KEY_DISMISSED_DUPLICATE_PAIRS,
                 METADATA_KEY_RECONCILIATION_CHECKPOINTS,
+                METADATA_KEY_SAVED_FILTER_PRESETS,
             )
     }
 }

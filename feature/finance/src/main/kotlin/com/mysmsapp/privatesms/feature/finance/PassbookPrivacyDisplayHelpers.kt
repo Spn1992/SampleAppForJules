@@ -1,10 +1,17 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
@@ -29,6 +36,7 @@ internal fun passbookPrivacyStatusColor(
     maskedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ): Color = if (hideBalances) maskedColor else visibleColor
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookPrivacyGatedProgressBar(
     hideBalances: Boolean,
@@ -36,16 +44,88 @@ internal fun PassbookPrivacyGatedProgressBar(
     progress: () -> Float,
     color: Color,
     modifier: Modifier = Modifier,
+    markerFraction: Float? = null,
+    markerColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+    markerTestTag: String? = null,
 ) {
     if (!hideBalances) {
-        AccessibleProgressIndicator(
-            contentDescription = contentDescription,
-            variant = AccessibleProgressIndicatorVariant.Linear,
-            progress = progress,
-            modifier = modifier,
-            color = color,
-        )
+        if (markerFraction == null) {
+            AccessibleProgressIndicator(
+                contentDescription = contentDescription,
+                variant = AccessibleProgressIndicatorVariant.Linear,
+                progress = progress,
+                modifier = modifier,
+                color = color,
+            )
+        } else {
+            val clampedFraction = markerFraction.coerceIn(0f, 1f)
+            Box(modifier = modifier) {
+                AccessibleProgressIndicator(
+                    contentDescription = contentDescription,
+                    variant = AccessibleProgressIndicatorVariant.Linear,
+                    progress = progress,
+                    modifier = Modifier.fillMaxSize(),
+                    color = color,
+                )
+                Canvas(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (markerTestTag != null) Modifier.testTag(markerTestTag) else Modifier),
+                ) {
+                    val strokePx = 2.dp.toPx()
+                    val x = (size.width * clampedFraction).coerceIn(strokePx / 2f, (size.width - strokePx / 2f).coerceAtLeast(0f))
+                    drawLine(
+                        color = markerColor,
+                        start = Offset(x = x, y = 0f),
+                        end = Offset(x = x, y = size.height),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
     }
+}
+
+internal data class BudgetPaceLineCopy(
+    val visualText: String,
+    val spokenText: String,
+)
+
+@Composable
+internal fun budgetPaceLineCopy(
+    progress: PassbookBudgetProgress,
+    hideBalances: Boolean,
+): BudgetPaceLineCopy? {
+    if (hideBalances) return null
+    val elapsedDays = progress.elapsedDays ?: return null
+    val totalCycleDays = progress.totalCycleDays ?: return null
+    val dailySafePaise = progress.dailySafeToSpendPaise ?: return null
+    val projectedPaise = progress.projectedMonthEndSpendPaise ?: return null
+    val dailyDisplay = passbookMaskedAmountDisplay(dailySafePaise, hideBalances = false)
+    val projectedDisplay = passbookMaskedAmountDisplay(projectedPaise, hideBalances = false)
+    val visual =
+        stringResource(
+            R.string.passbook_budget_pace_line,
+            elapsedDays,
+            totalCycleDays,
+            dailyDisplay.visualText,
+            projectedDisplay.visualText,
+        )
+    val spoken =
+        stringResource(
+            if (progress.isPacingAhead) {
+                R.string.passbook_budget_pace_line_ahead_cd
+            } else {
+                R.string.passbook_budget_pace_line_on_track_cd
+            },
+            elapsedDays,
+            totalCycleDays,
+            dailyDisplay.spokenText,
+            projectedDisplay.spokenText,
+        )
+    return BudgetPaceLineCopy(visualText = visual, spokenText = spoken)
 }
 
 @Composable
@@ -217,21 +297,33 @@ internal fun budgetProgressContentDescription(
                     limitSpokenText,
                 )
         }
-    if (!progress.rolloverPolicy.isEnabled && progress.carriedOverPaise == 0L) {
-        return baseCd
-    }
-    val rolloverCopy =
-        budgetRolloverBreakdownCopy(
-            baseLimitPaise = progress.baseLimitPaise,
-            carriedOverPaise = progress.carriedOverPaise,
-            effectiveLimitPaise = progress.effectiveLimitPaise,
-            hideBalances = hideBalances,
+    val withRolloverCd =
+        if (!progress.rolloverPolicy.isEnabled && progress.carriedOverPaise == 0L) {
+            baseCd
+        } else {
+            val rolloverCopy =
+                budgetRolloverBreakdownCopy(
+                    baseLimitPaise = progress.baseLimitPaise,
+                    carriedOverPaise = progress.carriedOverPaise,
+                    effectiveLimitPaise = progress.effectiveLimitPaise,
+                    hideBalances = hideBalances,
+                )
+            stringResource(
+                R.string.passbook_budget_progress_with_rollover_cd,
+                baseCd,
+                rolloverCopy.spokenText,
+            )
+        }
+    val paceCopy = budgetPaceLineCopy(progress = progress, hideBalances = hideBalances)
+    return if (paceCopy != null) {
+        stringResource(
+            R.string.passbook_budget_progress_with_pace_cd,
+            withRolloverCd,
+            paceCopy.spokenText,
         )
-    return stringResource(
-        R.string.passbook_budget_progress_with_rollover_cd,
-        baseCd,
-        rolloverCopy.spokenText,
-    )
+    } else {
+        withRolloverCd
+    }
 }
 
 @Composable

@@ -13,7 +13,9 @@ import com.mysmsapp.privatesms.core.model.PassbookOfflineFxRateWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.decodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.decodeSavedFilterPresets
 import com.mysmsapp.privatesms.core.model.encodeAccountReconciliationCheckpoints
+import com.mysmsapp.privatesms.core.model.encodeSavedFilterPresets
 import com.mysmsapp.privatesms.core.model.normalizeReconciliationStatus
 
 internal enum class PassbookMetadataDomain {
@@ -28,6 +30,7 @@ internal enum class PassbookMetadataDomain {
     MERGED_DUPLICATE_LINKS,
     DISMISSED_DUPLICATE_PAIRS,
     RECONCILIATION_CHECKPOINTS,
+    SAVED_FILTER_PRESETS,
 }
 
 internal data class PersistedPassbookLocalMetadata(
@@ -42,6 +45,7 @@ internal data class PersistedPassbookLocalMetadata(
     val mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
     val dismissedDuplicatePairKeys: Set<String> = emptySet(),
     val reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
+    val savedFilterPresets: List<PassbookSavedFilterPreset> = emptyList(),
 ) {
     companion object {
         val EMPTY: PersistedPassbookLocalMetadata =
@@ -57,6 +61,7 @@ internal data class PersistedPassbookLocalMetadata(
                 mergedDuplicateLinks = emptyList(),
                 dismissedDuplicatePairKeys = emptySet(),
                 reconciliationCheckpoints = emptyMap(),
+                savedFilterPresets = emptyList(),
             )
     }
 }
@@ -181,59 +186,38 @@ internal object PassbookLocalMetadataCodec {
         valuesByKey: Map<String, String>,
         seedAnnotations: Boolean,
     ): PersistedPassbookLocalMetadata {
-        val expenses =
-            decodeManualExpenses(
-                valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES],
-            )
-        val rawAnnotations =
-            decodeAnnotations(
-                valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS],
-            )
-        val annotations =
-            if (seedAnnotations) {
-                seedAnnotations(expenses = expenses, annotations = rawAnnotations)
-            } else {
-                rawAnnotations
-            }
+        fun valueFor(key: String): String? = valuesByKey[key]
+
+        val expenses = decodeManualExpenses(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES))
+        val rawAnnotations = decodeAnnotations(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS))
+        val annotations = if (seedAnnotations) seedAnnotations(expenses, rawAnnotations) else rawAnnotations
         return PersistedPassbookLocalMetadata(
             expenses = expenses,
             annotations = annotations,
-            hiddenAccountIds =
-                decodeHiddenAccountIds(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS],
-                ),
-            accountNicknames =
-                decodeAccountNicknames(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES],
-                ),
-            refundLinks =
-                decodeRefundLinks(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS],
-                ),
+            hiddenAccountIds = decodeHiddenAccountIds(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)),
+            accountNicknames = decodeAccountNicknames(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)),
+            refundLinks = decodeRefundLinks(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)),
             financialMonthStartDay =
                 PassbookLocalMetadataJsonCodec.decodeFinancialMonthStartDay(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY],
+                    valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_FINANCIAL_MONTH_START_DAY),
                 ),
             cashWalletOpeningBalance =
                 decodeCashWalletOpeningBalance(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE],
+                    valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_CASH_WALLET_OPENING_BALANCE),
                 ),
-            offlineFxRates =
-                decodeOfflineFxRates(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES],
-                ),
+            offlineFxRates = decodeOfflineFxRates(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES)),
             mergedDuplicateLinks =
-                decodeMergedDuplicateLinks(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS],
-                ),
+                decodeMergedDuplicateLinks(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS)),
             dismissedDuplicatePairKeys =
                 decodeDismissedDuplicatePairKeys(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS],
+                    valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS),
                 ),
             reconciliationCheckpoints =
                 decodeReconciliationCheckpoints(
-                    valuesByKey[RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS],
+                    valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS),
                 ),
+            savedFilterPresets =
+                decodeSavedFilterPresets(valueFor(RoomPassbookLocalMetadataStore.METADATA_KEY_SAVED_FILTER_PRESETS)),
         )
     }
 
@@ -251,6 +235,7 @@ internal object PassbookLocalMetadataCodec {
         mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
         dismissedDuplicatePairKeys: Set<String> = emptySet(),
         reconciliationCheckpoints: Map<String, AccountReconciliationCheckpoint> = emptyMap(),
+        savedFilterPresets: List<PassbookSavedFilterPreset> = emptyList(),
         nowMillis: Long,
     ) {
         writeDomains(
@@ -268,6 +253,7 @@ internal object PassbookLocalMetadataCodec {
                     mergedDuplicateLinks = mergedDuplicateLinks,
                     dismissedDuplicatePairKeys = dismissedDuplicatePairKeys,
                     reconciliationCheckpoints = reconciliationCheckpoints,
+                    savedFilterPresets = savedFilterPresets,
                 ),
             domains = PassbookMetadataDomain.entries.toSet(),
             nowMillis = nowMillis,
@@ -321,6 +307,7 @@ internal object PassbookLocalMetadataCodec {
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_DISMISSED_DUPLICATE_PAIRS)
         appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS)
+        appMetadataDao.deleteByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_SAVED_FILTER_PRESETS)
     }
 
     private fun encodeDomain(
@@ -358,7 +345,21 @@ internal object PassbookLocalMetadataCodec {
             PassbookMetadataDomain.RECONCILIATION_CHECKPOINTS ->
                 RoomPassbookLocalMetadataStore.METADATA_KEY_RECONCILIATION_CHECKPOINTS to
                     encodeReconciliationCheckpoints(snapshot.reconciliationCheckpoints)
+            PassbookMetadataDomain.SAVED_FILTER_PRESETS ->
+                RoomPassbookLocalMetadataStore.METADATA_KEY_SAVED_FILTER_PRESETS to
+                    encodeSavedFilterPresets(snapshot.savedFilterPresets)
         }
+
+    fun encodeSavedFilterPresets(presets: List<PassbookSavedFilterPreset>): String =
+        PassbookLocalMetadataJsonCodec.encodeSavedFilterPresets(
+            normalizeSavedFilterPresetsList(presets).map { it.toWireRecord() },
+        )
+
+    fun decodeSavedFilterPresets(rawJson: String?): List<PassbookSavedFilterPreset> =
+        PassbookLocalMetadataJsonCodec
+            .decodeSavedFilterPresets(rawJson)
+            .mapNotNull { it.toDomainModel() }
+            .let(::normalizeSavedFilterPresetsList)
 
     fun encodeOfflineFxRates(rates: Map<String, OfflineFxRate>): String =
         PassbookLocalMetadataJsonCodec.encodeOfflineFxRates(

@@ -114,6 +114,7 @@ internal enum class PassbookListContentType {
     NET_WORTH_TREND_CARD,
     SETTLED_ACTIVITY_HEADER,
     DUPLICATE_REVIEW_BANNER,
+    SETTLED_ACTIVITY_SAVED_PRESETS,
     SETTLED_ACTIVITY_ACTIVE_FILTERS,
     SETTLED_ACTIVITY_FILTERS,
     SETTLED_ACTIVITY_CALENDAR_GRID,
@@ -137,6 +138,36 @@ private val EmptySelectedTransactionIdsState: State<Set<String>> =
 
 internal val LocalSettledActivityRowCompositionObserver =
     staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+@Suppress("LongParameterList")
+private fun LazyListScope.savedFilterPresetStripItem(
+    savedFilterPresets: List<PassbookSavedFilterPreset>,
+    activeSavedFilterPresetId: String?,
+    hasSaveableFilters: Boolean,
+    savedFilterPresetFeedback: PassbookSavedFilterPresetFeedback?,
+    onApplySavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
+    onRequestRenameSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
+    onOverwriteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
+    onRequestDeleteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)?,
+) {
+    if (onApplySavedFilterPreset == null) return
+    if (savedFilterPresets.isEmpty() && savedFilterPresetFeedback == null) return
+    item(
+        key = "settled_activity_saved_presets",
+        contentType = PassbookListContentType.SETTLED_ACTIVITY_SAVED_PRESETS,
+    ) {
+        PassbookSavedFilterPresetStrip(
+            presets = savedFilterPresets,
+            activePresetId = activeSavedFilterPresetId,
+            hasSaveableFilters = hasSaveableFilters,
+            feedback = savedFilterPresetFeedback,
+            onApplyPreset = onApplySavedFilterPreset,
+            onRequestRenamePreset = { onRequestRenameSavedFilterPreset?.invoke(it) },
+            onOverwritePreset = { onOverwriteSavedFilterPreset?.invoke(it) },
+            onRequestDeletePreset = { onRequestDeleteSavedFilterPreset?.invoke(it) },
+        )
+    }
+}
 
 @Suppress("LongMethod", "LongParameterList")
 internal fun LazyListScope.settledActivityItems(
@@ -220,6 +251,15 @@ internal fun LazyListScope.settledActivityItems(
     onReviewDuplicatesClick: (() -> Unit)? = null,
     onDismissDuplicateBannerClick: (() -> Unit)? = null,
     onToggleTransactionCleared: ((String) -> Unit)? = null,
+    savedFilterPresets: List<PassbookSavedFilterPreset> = emptyList(),
+    activeSavedFilterPresetId: String? = null,
+    hasSaveableFilters: Boolean = false,
+    savedFilterPresetFeedback: PassbookSavedFilterPresetFeedback? = null,
+    onSaveFilterClick: (() -> Unit)? = null,
+    onApplySavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
+    onRequestRenameSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
+    onOverwriteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
+    onRequestDeleteSavedFilterPreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
     val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
@@ -271,6 +311,17 @@ internal fun LazyListScope.settledActivityItems(
         }
     }
 
+    savedFilterPresetStripItem(
+        savedFilterPresets = savedFilterPresets,
+        activeSavedFilterPresetId = activeSavedFilterPresetId,
+        hasSaveableFilters = hasSaveableFilters,
+        savedFilterPresetFeedback = savedFilterPresetFeedback,
+        onApplySavedFilterPreset = onApplySavedFilterPreset,
+        onRequestRenameSavedFilterPreset = onRequestRenameSavedFilterPreset,
+        onOverwriteSavedFilterPreset = onOverwriteSavedFilterPreset,
+        onRequestDeleteSavedFilterPreset = onRequestDeleteSavedFilterPreset,
+    )
+
     if (hasActiveFilters) {
         item(
             key = "settled_activity_active_filters",
@@ -309,6 +360,7 @@ internal fun LazyListScope.settledActivityItems(
                 onClearAmountFilter = onClearAmountFilter,
                 onClearDateRangeFilter = onClearDateRangeFilter,
                 onClearCalendarDateFilter = { onClearCalendarDate?.invoke() },
+                onSaveFilterClick = onSaveFilterClick?.takeIf { hasSaveableFilters },
                 onClearAllFilters = onClearAllFilters,
             )
         }

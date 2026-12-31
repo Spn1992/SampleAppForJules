@@ -1,0 +1,244 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+import java.time.ZoneId
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class PassbookBudgetPaceTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val indiaZone: ZoneId = ZoneId.of("Asia/Kolkata")
+
+    private fun epochAtIndiaNoon(date: LocalDate): Long =
+        date
+            .atTime(12, 0)
+            .atZone(indiaZone)
+            .toInstant()
+            .toEpochMilli()
+
+    @Test
+    fun computeSummary_midMonthOnTrackAndAheadOfPace_calculatesAllowanceAndProjection() {
+        val nowMillis = epochAtIndiaNoon(LocalDate.of(2026, 4, 15))
+        val foodKey = PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING)
+        val budgets =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = "2026-04",
+                    limitPaise = 300_000L,
+                ),
+                PassbookBudgetConfig(
+                    scopeKey = foodKey.rawKey,
+                    yearMonth = "2026-04",
+                    limitPaise = 100_000L,
+                ),
+            )
+        val summary =
+            PassbookBudgetCalculator.computeSummaryByCategoryKey(
+                activeYearMonth = "2026-04",
+                netSpendPaise = 120_000L,
+                categoryTotalsByKeyPaise = mapOf(foodKey to 80_000L),
+                budgets = budgets,
+                nowEpochMillis = nowMillis,
+                financialMonthStartDay = 1,
+                zoneId = indiaZone,
+            )
+
+        val overall = summary.overallProgress
+        assertNotNull(overall)
+        assertEquals(15, overall?.elapsedDays)
+        assertEquals(30, overall?.totalCycleDays)
+        assertEquals(16, overall?.remainingDays)
+        assertEquals(0.5f, overall?.elapsedCycleFraction ?: 0f, 0.01f)
+        assertEquals(11_250L, overall?.dailySafeToSpendPaise)
+        assertEquals(240_000L, overall?.projectedMonthEndSpendPaise)
+        assertFalse(overall?.isPacingAhead == true)
+
+        val food = summary.categoryProgresses.single()
+        assertTrue(food.isPacingAhead)
+        assertEquals(160_000L, food.projectedMonthEndSpendPaise)
+    }
+
+    @Test
+    fun computeSummary_overspentAndCustomStartDayAndPastFutureCycles() {
+        val customNow = epochAtIndiaNoon(LocalDate.of(2026, 4, 24))
+        val budgets =
+            listOf(
+                PassbookBudgetConfig(
+                    scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                    yearMonth = "2026-04",
+                    limitPaise = 100_000L,
+                ),
+            )
+        val overspent =
+            PassbookBudgetCalculator
+                .computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-04",
+                    netSpendPaise = 150_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets = budgets,
+                    nowEpochMillis = customNow,
+                    financialMonthStartDay = 20,
+                    zoneId = indiaZone,
+                ).overallProgress
+
+        assertNotNull(overspent)
+        assertEquals(5, overspent?.elapsedDays)
+        assertEquals(0L, overspent?.dailySafeToSpendPaise)
+        assertTrue(overspent?.isPacingAhead == true)
+
+        val pastCycle =
+            PassbookBudgetCalculator
+                .computeSummaryByCategoryKey(
+                    activeYearMonth = "2026-03",
+                    netSpendPaise = 50_000L,
+                    categoryTotalsByKeyPaise = emptyMap(),
+                    budgets =
+                        listOf(
+                            PassbookBudgetConfig(
+                                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                                yearMonth = "2026-03",
+                                limitPaise = 100_000L,
+                            ),
+                        ),
+                    nowEpochMillis = customNow,
+                    financialMonthStartDay = 1,
+                    zoneId = indiaZone,
+                ).overallProgress
+        assertNull(pastCycle?.elapsedCycleFraction)
+        assertNull(pastCycle?.dailySafeToSpendPaise)
+        assertNull(pastCycle?.projectedMonthEndSpendPaise)
+    }
+
+    @Test
+    fun budgetHeroStrip_rendersPaceMarkerAndLine_andMasksUnderHideBalances() {
+        val progress =
+            PassbookBudgetProgress(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = "2026-04",
+                isMonthOverride = false,
+                category = null,
+                limitPaise = 300_000L,
+                spentPaise = 180_000L,
+                remainingPaise = 120_000L,
+                overspentPaise = 0L,
+                utilizationRatio = 0.6f,
+                utilizationPercent = 60,
+                alertLevel = BudgetAlertLevel.NORMAL,
+                isAlertDismissed = false,
+                elapsedCycleFraction = 0.5f,
+                elapsedDays = 15,
+                totalCycleDays = 30,
+                remainingDays = 16,
+                dailySafeToSpendPaise = 7_500L,
+                projectedMonthEndSpendPaise = 360_000L,
+                isPacingAhead = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetHeroStrip(
+                    overallProgress = progress,
+                    hasAnyBudget = true,
+                    monthLabel = "Apr 2026",
+                    hideBalances = false,
+                    onOpenBudgetEditor = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_MARKER, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE, useUnmergedTree = true)
+            .assertIsDisplayed()
+        val progressCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertTrue(progressCd.contains("Projected"))
+    }
+
+    @Test
+    fun budgetHeroStrip_whenHideBalancesTrue_omitsPaceMarkerAndMasksAmountsInTalkBack() {
+        val progress =
+            PassbookBudgetProgress(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = "2026-04",
+                isMonthOverride = false,
+                category = null,
+                limitPaise = 300_000L,
+                spentPaise = 180_000L,
+                remainingPaise = 120_000L,
+                overspentPaise = 0L,
+                utilizationRatio = 0.6f,
+                utilizationPercent = 60,
+                alertLevel = BudgetAlertLevel.NORMAL,
+                isAlertDismissed = false,
+                elapsedCycleFraction = 0.5f,
+                elapsedDays = 15,
+                totalCycleDays = 30,
+                remainingDays = 16,
+                dailySafeToSpendPaise = 7_500L,
+                projectedMonthEndSpendPaise = 360_000L,
+                isPacingAhead = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetHeroStrip(
+                    overallProgress = progress,
+                    hasAnyBudget = true,
+                    monthLabel = "Apr 2026",
+                    hideBalances = true,
+                    onOpenBudgetEditor = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_MARKER, useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE, useUnmergedTree = true)
+            .assertDoesNotExist()
+        val progressCd =
+            composeRule
+                .onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS)
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+        assertFalse(progressCd.contains("75"))
+        assertFalse(progressCd.contains("3,600"))
+    }
+}

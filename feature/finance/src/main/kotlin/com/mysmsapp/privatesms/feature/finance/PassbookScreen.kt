@@ -374,6 +374,7 @@ fun PassbookScreen(
     onOpenManualCashEditorConsumed: () -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
+    val savedFilterPresetController = rememberPassbookSavedFilterPresetUiController(state.isFinanceLocked)
     val context = LocalContext.current
     val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
@@ -873,11 +874,15 @@ fun PassbookScreen(
     var budgetEditorInitialMerchantDisplayName by remember { mutableStateOf<String?>(null) }
     var showManualCashEditor by remember { mutableStateOf(false) }
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
+    var duplicateManualCashDraft by remember { mutableStateOf<ManualCashExpense?>(null) }
+    var duplicateManualCashCategoryKey by remember { mutableStateOf<PassbookCategoryKey?>(null) }
     val latestOpenManualCashEditorRequested by rememberUpdatedState(openManualCashEditorRequested)
     val latestOnOpenManualCashEditorConsumed by rememberUpdatedState(onOpenManualCashEditorConsumed)
     LaunchedEffect(openManualCashEditorRequested, state.isFinanceLocked) {
         if (openManualCashEditorRequested && !state.isFinanceLocked) {
             editingManualCashExpense = null
+            duplicateManualCashDraft = null
+            duplicateManualCashCategoryKey = null
             showManualCashEditor = true
             latestOnOpenManualCashEditorConsumed()
         }
@@ -908,6 +913,8 @@ fun PassbookScreen(
         if (state.isFinanceLocked) {
             showManualCashEditor = false
             editingManualCashExpense = null
+            duplicateManualCashDraft = null
+            duplicateManualCashCategoryKey = null
             showMerchantRulesSheet = false
             merchantRulesInitialPattern = ""
             historySheetAccountId = null
@@ -2355,8 +2362,61 @@ fun PassbookScreen(
                                     effectiveOnClearCalendarDate()
                                     onClearAllFilters()
                                 },
+                                savedFilterPresets =
+                                    if (!state.isFinanceLocked) {
+                                        effectiveState.savedFilterPresets
+                                    } else {
+                                        emptyList()
+                                    },
+                                activeSavedFilterPresetId =
+                                    if (!state.isFinanceLocked) {
+                                        effectiveState.savedFilterPresets
+                                            .firstOrNull { it.matchesUiState(effectiveState) }
+                                            ?.id
+                                    } else {
+                                        null
+                                    },
+                                hasSaveableFilters = !state.isFinanceLocked && effectiveState.hasSaveableFilterFacets(),
+                                savedFilterPresetFeedback =
+                                    if (!state.isFinanceLocked) {
+                                        effectiveState.savedFilterPresetFeedback
+                                    } else {
+                                        null
+                                    },
+                                onSaveFilterClick =
+                                    if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onSaveCurrentFilters != null) {
+                                        savedFilterPresetController::openSaveDialog
+                                    } else {
+                                        null
+                                    },
+                                onApplySavedFilterPreset =
+                                    if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onApplyPreset != null) {
+                                        { preset -> savedFilterPresetController.callbacks.onApplyPreset.invoke(preset.id) }
+                                    } else {
+                                        null
+                                    },
+                                onRequestRenameSavedFilterPreset =
+                                    if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onRenamePreset != null) {
+                                        savedFilterPresetController::openRenameDialog
+                                    } else {
+                                        null
+                                    },
+                                onOverwriteSavedFilterPreset =
+                                    if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onOverwritePreset != null) {
+                                        { preset -> savedFilterPresetController.callbacks.onOverwritePreset.invoke(preset.id) }
+                                    } else {
+                                        null
+                                    },
+                                onRequestDeleteSavedFilterPreset =
+                                    if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onDeletePreset != null) {
+                                        savedFilterPresetController::openDeleteDialog
+                                    } else {
+                                        null
+                                    },
                                 onAddManualCashClick = {
                                     editingManualCashExpense = null
+                                    duplicateManualCashDraft = null
+                                    duplicateManualCashCategoryKey = null
                                     showManualCashEditor = true
                                 },
                                 onOpenMerchantRules =
@@ -2934,61 +2994,40 @@ fun PassbookScreen(
             },
         )
 
-        if (showManualCashEditor && !state.isFinanceLocked) {
-            val editingInitialCategoryKey =
-                editingManualCashExpense?.let { expense ->
-                    state.effectiveCategoryKeyOverrides[expense.id]
-                        ?: expense.category?.let(PassbookCategoryKey::of)
+        PassbookManualEntryAndPresetDialogsHost(
+            state = state,
+            effectiveState = effectiveState,
+            summary = summary,
+            hideBalances = hideBalances,
+            selectedAccountDisplayName = selectedAccountDisplayName,
+            savedFilterPresetController = savedFilterPresetController,
+            showManualCashEditor = showManualCashEditor,
+            editingManualCashExpense = editingManualCashExpense,
+            duplicateManualCashDraft = duplicateManualCashDraft,
+            duplicateManualCashCategoryKey = duplicateManualCashCategoryKey,
+            showManualRecurringSheet = showManualRecurringSheet,
+            editingManualRecurringTemplate = editingManualRecurringTemplate,
+            onDismissManualCashEditor = {
+                showManualCashEditor = false
+                editingManualCashExpense = null
+                duplicateManualCashDraft = null
+                duplicateManualCashCategoryKey = null
+            },
+            onSaveManualCashExpense = effectiveOnSaveManualCashExpense,
+            onSaveManualCashWithCategoryKey = effectiveOnSaveManualCashWithCategoryKey,
+            onSaveManualRecurringTemplate = effectiveOnSaveManualRecurringTemplate,
+            onDeleteManualCashExpense = { expenseId ->
+                effectiveOnDeleteManualCashExpense(expenseId)
+                if (state.selectedTransactionId == expenseId) {
+                    onSelectTransaction(null)
                 }
-            PassbookManualCashEditorSheet(
-                existingExpense = editingManualCashExpense,
-                defaultEpochMillis = state.referenceTimeMillis,
-                hideBalances = hideBalances,
-                customCategories = state.customCategories,
-                initialCategoryKey = editingInitialCategoryKey,
-                availableAccounts = summary.accounts,
-                manualAccounts = state.manualAccounts,
-                accountNicknames = state.accountNicknames,
-                onDismiss = {
-                    showManualCashEditor = false
-                    editingManualCashExpense = null
-                },
-                onSave = { expense ->
-                    effectiveOnSaveManualCashExpense(expense)
-                },
-                onSaveWithCategoryKey = { expense, categoryKey ->
-                    effectiveOnSaveManualCashWithCategoryKey(expense, categoryKey)
-                },
-                onSaveRecurringTemplate = effectiveOnSaveManualRecurringTemplate,
-                onDelete =
-                    editingManualCashExpense?.let {
-                        { expenseId ->
-                            effectiveOnDeleteManualCashExpense(expenseId)
-                            if (state.selectedTransactionId == expenseId) {
-                                onSelectTransaction(null)
-                            }
-                        }
-                    },
-            )
-        }
-
-        if (showManualRecurringSheet && !state.isFinanceLocked) {
-            PassbookManualRecurringTemplateSheet(
-                existingTemplate = editingManualRecurringTemplate,
-                defaultEpochMillis = state.referenceTimeMillis,
-                hideBalances = hideBalances,
-                customCategories = state.customCategories,
-                onDismiss = {
-                    showManualRecurringSheet = false
-                    editingManualRecurringTemplate = null
-                },
-                onSave = effectiveOnSaveManualRecurringTemplate,
-                onDelete =
-                    editingManualRecurringTemplate?.let {
-                        effectiveOnDeleteManualRecurringTemplate
-                    },
-            )
-        }
+            },
+            onDismissManualRecurringSheet = {
+                showManualRecurringSheet = false
+                editingManualRecurringTemplate = null
+            },
+            onDeleteManualRecurringTemplate = effectiveOnDeleteManualRecurringTemplate,
+        )
 
         val editingDueTarget = editingDueManualOccurrence
         if (editingDueTarget != null && !state.isFinanceLocked) {
@@ -3006,6 +3045,7 @@ fun PassbookScreen(
                 customCategories = state.customCategories,
                 initialCategoryKey = editingDueTarget.template.categoryKey,
                 allowRepeatToggle = false,
+                allowSaveAndAddAnother = false,
                 availableAccounts = summary.accounts,
                 manualAccounts = state.manualAccounts,
                 accountNicknames = state.accountNicknames,
@@ -3169,7 +3209,16 @@ fun PassbookScreen(
                 },
                 onEditManualCash = { expenseToEdit ->
                     onSelectTransaction(null)
+                    duplicateManualCashDraft = null
+                    duplicateManualCashCategoryKey = null
                     editingManualCashExpense = expenseToEdit
+                    showManualCashEditor = true
+                },
+                onDuplicateTransaction = { draft, categoryKey ->
+                    onSelectTransaction(null)
+                    editingManualCashExpense = null
+                    duplicateManualCashDraft = draft
+                    duplicateManualCashCategoryKey = categoryKey
                     showManualCashEditor = true
                 },
                 onDeleteManualCash = { expense -> pendingDeleteManualCashExpense = expense },
@@ -3405,6 +3454,7 @@ private fun PassbookTransactionDetailHost(
     effectiveOnSaveTransactionBilledInrOverride: (String, Long?) -> Unit,
     onOpenOfflineFxRates: (String) -> Unit,
     onEditManualCash: (ManualCashExpense) -> Unit,
+    onDuplicateTransaction: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
     onDeleteManualCash: (ManualCashExpense) -> Unit,
     onMergeManualCash: (FinancialTransaction) -> Unit,
     mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
@@ -3568,6 +3618,8 @@ private fun PassbookTransactionDetailHost(
             selectedManualExpense?.let {
                 { expenseToEdit -> guardReconciledEdit { onEditManualCash(expenseToEdit) } }
             },
+        onDuplicateTransaction = onDuplicateTransaction,
+        referenceTimeMillis = effectiveState.referenceTimeMillis,
         onDeleteManualCash =
             selectedManualExpense?.let { expense ->
                 { guardReconciledEdit { onDeleteManualCash(expense) } }
@@ -5732,6 +5784,8 @@ private sealed interface PendingDetailUnsavedAction {
 
     data object EditManualCash : PendingDetailUnsavedAction
 
+    data object DuplicateTransaction : PendingDetailUnsavedAction
+
     data object OpenSourceSms : PendingDetailUnsavedAction
 
     data class OpenPairedTransaction(
@@ -5792,6 +5846,8 @@ private fun TransactionDetailOverlay(
     onSaveBilledInrOverride: ((Long?) -> Unit)? = null,
     onOpenOfflineFxRates: ((String) -> Unit)? = null,
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
+    onDuplicateTransaction: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
+    referenceTimeMillis: Long = System.currentTimeMillis(),
     onDeleteManualCash: (() -> Unit)? = null,
     onMergeManualCash: (() -> Unit)? = null,
     mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
@@ -6184,6 +6240,46 @@ private fun TransactionDetailOverlay(
             null
         }
 
+    val invokeDuplicateTransaction: (Boolean) -> Unit = { useBufferedEdits ->
+        val callback = onDuplicateTransaction
+        if (callback != null) {
+            val resolvedCategoryKey =
+                if (useBufferedEdits) selectedCategoryKeyOverride else currentCategoryKeyOverride
+            val draft =
+                buildDuplicateManualCashDraft(
+                    transaction = transaction,
+                    manualCashExpense = manualCashExpense,
+                    merchantName =
+                        if (useBufferedEdits) {
+                            merchantInput
+                        } else {
+                            manualCashExpense?.merchantName ?: transaction.merchantDisplayName
+                        },
+                    categoryKey = resolvedCategoryKey,
+                    note = if (useBufferedEdits) noteInput else annotation?.note ?: manualCashExpense?.note.orEmpty(),
+                    tags = if (useBufferedEdits) parsedTags else annotation?.tags ?: manualCashExpense?.tags.orEmpty(),
+                    state = if (useBufferedEdits) selectedState else transaction.state,
+                    referenceTimeMillis = referenceTimeMillis,
+                )
+            callback(draft, resolvedCategoryKey)
+        } else {
+            onDismiss()
+        }
+    }
+
+    val requestDuplicateTransaction: (() -> Unit)? =
+        if (onDuplicateTransaction != null) {
+            {
+                if (hasUnsavedChanges) {
+                    pendingUnsavedAction = PendingDetailUnsavedAction.DuplicateTransaction
+                } else {
+                    invokeDuplicateTransaction(false)
+                }
+            }
+        } else {
+            null
+        }
+
     val requestOpenSourceSms: () -> Unit = {
         val smsId = sourceSms?.smsId
         if (smsId != null) {
@@ -6307,6 +6403,7 @@ private fun TransactionDetailOverlay(
                     TransactionDetailManualCashCard(
                         direction = manualCashExpense.direction,
                         requestEditManualCash = requestEditManualCash,
+                        onDuplicateManualCash = requestDuplicateTransaction,
                         onDeleteManualCash = onDeleteManualCash,
                         onMergeManualCash = onMergeManualCash,
                     )
@@ -6581,6 +6678,7 @@ private fun TransactionDetailOverlay(
             TransactionDetailStickyFooter(
                 enabled = canSaveDetailChanges,
                 onSave = { commitBufferedChanges(true) },
+                onDuplicate = if (manualCashExpense == null) requestDuplicateTransaction else null,
             )
         }
     }
@@ -6642,6 +6740,9 @@ private fun TransactionDetailOverlay(
                             onDismiss()
                         }
                     }
+                    PendingDetailUnsavedAction.DuplicateTransaction -> {
+                        invokeDuplicateTransaction(false)
+                    }
                     PendingDetailUnsavedAction.OpenSourceSms -> {
                         sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
                     }
@@ -6672,6 +6773,11 @@ private fun TransactionDetailOverlay(
                             } else {
                                 onDismiss()
                             }
+                        }
+                    }
+                    PendingDetailUnsavedAction.DuplicateTransaction -> {
+                        if (commitBufferedChanges(false)) {
+                            invokeDuplicateTransaction(true)
                         }
                     }
                     PendingDetailUnsavedAction.OpenSourceSms -> {
@@ -7088,6 +7194,7 @@ private fun TransactionDetailSmsAmountEditor(
 private fun TransactionDetailManualCashCard(
     direction: TransactionDirection,
     requestEditManualCash: (() -> Unit)?,
+    onDuplicateManualCash: (() -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)?,
     onMergeManualCash: (() -> Unit)? = null,
 ) {
@@ -7118,7 +7225,14 @@ private fun TransactionDetailManualCashCard(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(end = 8.dp),
             )
-            if (requestEditManualCash != null || onDeleteManualCash != null || onMergeManualCash != null) {
+            val hasManualCashActions =
+                listOfNotNull(
+                    requestEditManualCash,
+                    onDuplicateManualCash,
+                    onDeleteManualCash,
+                    onMergeManualCash,
+                ).isNotEmpty()
+            if (hasManualCashActions) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -7133,6 +7247,17 @@ private fun TransactionDetailManualCashCard(
                                     .testTag(PassbookBulkSelectionTestTags.DETAIL_MERGE_BUTTON),
                         ) {
                             Text(stringResource(R.string.passbook_detail_merge_cash_button))
+                        }
+                    }
+                    if (onDuplicateManualCash != null) {
+                        TextButton(
+                            onClick = onDuplicateManualCash,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("detail_duplicate_cash_button"),
+                        ) {
+                            Text(stringResource(R.string.passbook_detail_duplicate_button))
                         }
                     }
                     if (requestEditManualCash != null) {
@@ -7563,17 +7688,31 @@ private fun TransactionDetailSourceSmsCard(
 private fun TransactionDetailStickyFooter(
     enabled: Boolean,
     onSave: () -> Unit,
+    onDuplicate: (() -> Unit)? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(
+        Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (onDuplicate != null) {
+                PrivateSmsOutlinedButton(
+                    onClick = onDuplicate,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("detail_duplicate_transaction_button"),
+                ) {
+                    Text(stringResource(R.string.passbook_detail_duplicate_button))
+                }
+            }
             Button(
                 onClick = onSave,
                 enabled = enabled,
@@ -7581,7 +7720,7 @@ private fun TransactionDetailStickyFooter(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier =
                     Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("save_override_button"),
             ) {

@@ -76,6 +76,8 @@ object PassbookBudgetTestTags {
     const val BUDGET_ACTION_BUTTON = "passbook_budget_action_button"
     const val OVERALL_BUDGET_PROGRESS = "passbook_overall_budget_progress"
     const val OVERALL_BUDGET_ROLLOVER_BREAKDOWN = "passbook_overall_budget_rollover_breakdown"
+    const val OVERALL_BUDGET_PACE_MARKER = "passbook_overall_budget_pace_marker"
+    const val OVERALL_BUDGET_PACE_LINE = "passbook_overall_budget_pace_line"
     const val HERO_BUDGET_SCOPE_NOTE = "passbook_hero_budget_scope_note"
     const val MONTHLY_BUDGET_SUMMARY_CARD = "passbook_monthly_budget_summary_card"
     const val MONTHLY_BUDGET_SCOPE_NOTE = "passbook_monthly_budget_scope_note"
@@ -126,6 +128,10 @@ object PassbookBudgetTestTags {
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_budget_category_${category.name}"
 
     fun categoryRowByKey(categoryKey: PassbookCategoryKey): String = "passbook_budget_category_${categoryKey.rawKey}"
+
+    fun paceMarker(scopeKey: String): String = "passbook_budget_pace_marker_$scopeKey"
+
+    fun paceLine(scopeKey: String): String = "passbook_budget_pace_line_$scopeKey"
 
     fun scopeChip(category: PassbookExpenseCategory?): String =
         if (category == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${category.name}"
@@ -443,12 +449,28 @@ private fun OverallBudgetProgressContent(
                     .fillMaxWidth()
                     .height(8.dp),
             color = indicatorColor,
+            markerFraction = overallProgress.elapsedCycleFraction,
+            markerTestTag = PassbookBudgetTestTags.OVERALL_BUDGET_PACE_MARKER,
         )
         Text(
             text = statusLabel,
             style = statusTextStyle,
             color = statusColor,
         )
+        val overallPaceCopy = budgetPaceLineCopy(progress = overallProgress, hideBalances = hideBalances)
+        if (overallPaceCopy != null) {
+            Text(
+                text = overallPaceCopy.visualText,
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                    if (overallProgress.isPacingAhead) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.testTag(PassbookBudgetTestTags.OVERALL_BUDGET_PACE_LINE),
+            )
+        }
         if (overallProgress.rolloverPolicy.isEnabled || overallProgress.carriedOverPaise != 0L) {
             PassbookBudgetRolloverBreakdownLine(
                 baseLimitPaise = overallProgress.baseLimitPaise,
@@ -782,12 +804,28 @@ private fun PassbookBudgetProgressCard(
                                 .fillMaxWidth()
                                 .height(6.dp),
                         color = indicatorColor,
+                        markerFraction = progress.elapsedCycleFraction,
+                        markerTestTag = PassbookBudgetTestTags.paceMarker(progress.scopeKey),
                     )
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = statusColor,
                     )
+                    val rowPaceCopy = budgetPaceLineCopy(progress = progress, hideBalances = hideBalances)
+                    if (rowPaceCopy != null) {
+                        Text(
+                            text = rowPaceCopy.visualText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (progress.isPacingAhead) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            modifier = Modifier.testTag(PassbookBudgetTestTags.paceLine(progress.scopeKey)),
+                        )
+                    }
                     if (progress.rolloverPolicy.isEnabled || progress.carriedOverPaise != 0L) {
                         PassbookBudgetRolloverBreakdownLine(
                             baseLimitPaise = progress.baseLimitPaise,
