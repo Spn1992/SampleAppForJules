@@ -388,6 +388,12 @@ class VaultPinGateAndRecoveryUiTest {
         composeRule.onNodeWithTag("manage_vault_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodesWithText("+919811122233")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("+919811122233").assertIsDisplayed().performClick()
