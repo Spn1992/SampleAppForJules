@@ -46,6 +46,7 @@ data class VaultPinRecord(
     val throttledUntilMillis: Long = 0L,
     val appLockEnabled: Boolean = false,
     val inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
+    val backgroundGraceTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_BACKGROUND_GRACE_TIMEOUT_MILLIS,
     val unacknowledgedFailedAttempts: Int = 0,
     val intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
     val hideVaultEntryPoints: Boolean = false,
