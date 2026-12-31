@@ -567,6 +567,11 @@ class BackupOrchestrator
                                                 referencedMmsProviderIds,
                                             )
                                         }
+                                        collectReminderReferencedProviderIds(
+                                            reminder = reminder,
+                                            referencedSmsProviderIds = referencedSmsProviderIds,
+                                            referencedMmsProviderIds = referencedMmsProviderIds,
+                                        )
                                     }
                                     val smsFingerprintsByProviderId = HashMap<Long, String>(referencedSmsProviderIds.size)
                                     val mmsFingerprintsByProviderId = HashMap<Long, String>(referencedMmsProviderIds.size)
@@ -935,9 +940,15 @@ class BackupOrchestrator
                                                     }
                                                 if (!keepReminder) continue
                                             }
+                                            val enrichedReminder =
+                                                enrichReminderRecord(
+                                                    reminder = reminder,
+                                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                )
                                             ndjsonWriter.writeRecord(
                                                 NdjsonArchiveRecord.Reminder(
-                                                    record = reminder,
+                                                    record = enrichedReminder,
                                                     sourceMessageId = srcId,
                                                     sourceMessageFingerprint = resolvedFp,
                                                     protocol = resolvedProtocol,

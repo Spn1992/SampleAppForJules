@@ -4039,6 +4039,36 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v75 -> v76 (Wave N1287): Non-destructive idempotent index migration adding
+     * `idx_rem_matched_txn` on `reminders(matched_transaction_id)`,
+     * `idx_rem_pay_linked_txn` on `reminder_payments(linked_transaction_id)`, and
+     * `index_financial_transactions_direction_occurredAtEpochMillis` on
+     * `financial_transactions(direction ASC, occurredAtEpochMillis DESC)` so
+     * `PassbookDao.observeRecentUnlinkedDebitTransactions` executes via index lookups without
+     * correlated table scans or temporary B-tree sorting.
+     */
+    val MIGRATION_75_76: Migration =
+        object : Migration(75, 76) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`idx_rem_matched_txn` " +
+                        "ON `reminders` (`matched_transaction_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`idx_rem_pay_linked_txn` " +
+                        "ON `reminder_payments` (`linked_transaction_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_financial_transactions_direction_occurredAtEpochMillis` " +
+                        "ON `financial_transactions` (`direction` ASC, `occurredAtEpochMillis` DESC)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4115,6 +4145,7 @@ object DatabaseMigrations {
             MIGRATION_72_73,
             MIGRATION_73_74,
             MIGRATION_74_75,
+            MIGRATION_75_76,
         )
 }
 
@@ -4175,7 +4206,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 75,
+    version = 76,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

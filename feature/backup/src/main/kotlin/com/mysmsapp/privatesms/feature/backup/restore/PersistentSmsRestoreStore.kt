@@ -2635,6 +2635,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             resolvedStatus = resolvedStatus,
                             resolvedSourceMessageId = resolvedSourceMessageId,
                             keepExistingUserEdit = keepExistingUserEdit,
+                            resolveSmsProviderId = resolveSmsProviderId,
                         ),
                     )
                     if (!keepExistingUserEdit) {
@@ -2649,6 +2650,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                             seenReminderTxnPairs = seenReminderTxnPairs,
                             existingEditAt = existingReminder?.userModifiedAtEpochMillis,
                             incomingEditAt = item.userModifiedAtEpochMillis,
+                            resolveSmsProviderId = resolveSmsProviderId,
                         ),
                     )
                 }
@@ -2724,20 +2726,21 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun mergeReconciledWatermark(
         existing: ReminderEntity,
         incoming: ReminderRecord,
+        resolvedIncomingLastReconciledTransactionId: String?,
     ): Pair<Long?, String?> {
         val existingTs = existing.lastReconciledPaymentEpochMillis
         val incomingTs = incoming.lastReconciledPaymentEpochMillis
         return when {
             existingTs == null && incomingTs == null ->
-                null to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+                null to (resolvedIncomingLastReconciledTransactionId ?: existing.lastReconciledTransactionId)
             existingTs == null ->
-                incomingTs to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+                incomingTs to (resolvedIncomingLastReconciledTransactionId ?: existing.lastReconciledTransactionId)
             incomingTs == null ->
-                existingTs to (existing.lastReconciledTransactionId ?: incoming.lastReconciledTransactionId)
+                existingTs to (existing.lastReconciledTransactionId ?: resolvedIncomingLastReconciledTransactionId)
             incomingTs > existingTs ->
-                incomingTs to (incoming.lastReconciledTransactionId ?: existing.lastReconciledTransactionId)
+                incomingTs to (resolvedIncomingLastReconciledTransactionId ?: existing.lastReconciledTransactionId)
             else ->
-                existingTs to (existing.lastReconciledTransactionId ?: incoming.lastReconciledTransactionId)
+                existingTs to (existing.lastReconciledTransactionId ?: resolvedIncomingLastReconciledTransactionId)
         }
     }
 
@@ -2745,9 +2748,22 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         resolvedStatus: ReminderStatus,
         record: ReminderRecord,
         existing: ReminderEntity?,
+        resolveSmsProviderId: (String) -> Long?,
     ): String? {
         if (resolvedStatus != ReminderStatus.COMPLETED) return null
-        return record.matchedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+        val relinkedIncoming =
+            record.matchedTransactionId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { originalId ->
+                    resolveRelinkedTransactionId(
+                        originalTransactionId = originalId,
+                        fingerprint = record.matchedTransactionMessageFingerprint,
+                        protocol = record.matchedTransactionProtocol,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    )
+                }
+        return relinkedIncoming
             ?: existing?.matchedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
     }
 
@@ -2792,9 +2808,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         resolvedStatus: ReminderStatus,
         resolvedSourceMessageId: Long?,
         keepExistingUserEdit: Boolean,
+        resolveSmsProviderId: (String) -> Long?,
     ): ReminderEntity {
         val record = item.record
-        val resolvedMatchedTransactionId = resolveRestoredMatchedTransactionId(resolvedStatus, record, existing)
+        val resolvedMatchedTransactionId =
+            resolveRestoredMatchedTransactionId(
+                resolvedStatus = resolvedStatus,
+                record = record,
+                existing = existing,
+                resolveSmsProviderId = resolveSmsProviderId,
+            )
+        val resolvedLastReconciledTransactionId =
+            resolveRestoredLastReconciledTransactionId(record, resolveSmsProviderId)
         val resolvedDeliveryStage =
             resolveRestoredDeliveryStage(
                 resolvedType = resolvedType,
@@ -2812,6 +2837,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 resolvedSourceMessageId = resolvedSourceMessageId,
                 keepExistingUserEdit = keepExistingUserEdit,
                 resolvedMatchedTransactionId = resolvedMatchedTransactionId,
+                resolvedLastReconciledTransactionId = resolvedLastReconciledTransactionId,
                 resolvedDeliveryStage = resolvedDeliveryStage,
             )
         }
@@ -2831,10 +2857,26 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             userModifiedAtEpochMillis = item.userModifiedAtEpochMillis,
             matchedTransactionId = resolvedMatchedTransactionId,
             lastReconciledPaymentEpochMillis = record.lastReconciledPaymentEpochMillis,
-            lastReconciledTransactionId = record.lastReconciledTransactionId,
+            lastReconciledTransactionId = resolvedLastReconciledTransactionId,
             deliveryStage = resolvedDeliveryStage,
         )
     }
+
+    private fun resolveRestoredLastReconciledTransactionId(
+        record: ReminderRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? =
+        record.lastReconciledTransactionId
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { originalId ->
+                resolveRelinkedTransactionId(
+                    originalTransactionId = originalId,
+                    fingerprint = record.lastReconciledTransactionMessageFingerprint,
+                    protocol = record.lastReconciledTransactionProtocol,
+                    resolveSmsProviderId = resolveSmsProviderId,
+                )
+            }
 
     @Suppress("LongParameterList")
     private fun mergeRestoredReminderEntity(
@@ -2845,6 +2887,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         resolvedSourceMessageId: Long?,
         keepExistingUserEdit: Boolean,
         resolvedMatchedTransactionId: String?,
+        resolvedLastReconciledTransactionId: String?,
         resolvedDeliveryStage: String?,
     ): ReminderEntity {
         if (keepExistingUserEdit) {
@@ -2863,7 +2906,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 item.updatedAtEpochMillis ?: record.dueEpochMs,
             )
         val (mergedWatermarkEpochMillis, mergedWatermarkTransactionId) =
-            mergeReconciledWatermark(existing, record)
+            mergeReconciledWatermark(existing, record, resolvedLastReconciledTransactionId)
         return existing.copy(
             sourceMessageId = resolvedSourceMessageId,
             reminderType = resolvedType.name,
@@ -2941,12 +2984,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return paymentCreatedAtEpochMillis > existingEditAt
     }
 
+    @Suppress("LongParameterList")
     private fun buildRestoredReminderPaymentEntities(
         record: ReminderRecord,
         seenPaymentIds: MutableSet<String>,
         seenReminderTxnPairs: MutableSet<Pair<String, String>>,
         existingEditAt: Long?,
         incomingEditAt: Long?,
+        resolveSmsProviderId: (String) -> Long?,
     ): List<ReminderPaymentEntity> {
         if (record.payments.isEmpty()) return emptyList()
         val restored = ArrayList<ReminderPaymentEntity>(record.payments.size)
@@ -2954,7 +2999,18 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val paymentId = payment.paymentId.trim()
             if (paymentId.isEmpty() || payment.amountPaise <= 0L) continue
             if (!shouldRestoreReminderPayment(payment.createdAtEpochMillis, existingEditAt, incomingEditAt)) continue
-            val linkedTransactionId = payment.linkedTransactionId?.trim()?.takeIf { it.isNotEmpty() }
+            val linkedTransactionId =
+                payment.linkedTransactionId
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { originalId ->
+                        resolveRelinkedTransactionId(
+                            originalTransactionId = originalId,
+                            fingerprint = payment.linkedTransactionMessageFingerprint,
+                            protocol = payment.linkedTransactionProtocol,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        )
+                    }
             val reminderTxnKey = linkedTransactionId?.let { record.id to it }
             val isDuplicate =
                 paymentId in seenPaymentIds || (reminderTxnKey != null && reminderTxnKey in seenReminderTxnPairs)

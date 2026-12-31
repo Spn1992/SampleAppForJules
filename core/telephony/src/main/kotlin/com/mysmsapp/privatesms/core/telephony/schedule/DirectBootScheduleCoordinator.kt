@@ -15,6 +15,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
@@ -58,6 +59,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -120,6 +122,7 @@ data class ManualBillPaymentOutcome(
     val settledCurrentCycle: Boolean = false,
     val advancedToNextCycleEpochMillis: Long? = null,
     val duplicateLinkedTransaction: Boolean = false,
+    val unsupportedCurrency: Boolean = false,
 )
 
 interface FallbackWorkScheduler {
@@ -263,6 +266,7 @@ class DirectBootScheduleCoordinator(
     private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
     private val systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator? = null,
     private val vaultMembershipResolverProvider: Provider<VaultMembershipResolver>? = null,
+    private val passbookDaoProvider: Provider<PassbookDao>? = null,
 ) {
     @Inject
     constructor(
@@ -277,6 +281,7 @@ class DirectBootScheduleCoordinator(
         radioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
         systemCapabilityCoordinator: SystemCapabilitySnapshotCoordinator,
         vaultMembershipResolverProvider: Provider<VaultMembershipResolver>,
+        passbookDaoProvider: Provider<PassbookDao>,
     ) : this(
         context = context,
         directBootIndexStore = directBootIndexStore,
@@ -291,6 +296,7 @@ class DirectBootScheduleCoordinator(
         zoneIdProvider = ZoneId::systemDefault,
         systemCapabilityCoordinator = systemCapabilityCoordinator,
         vaultMembershipResolverProvider = vaultMembershipResolverProvider,
+        passbookDaoProvider = passbookDaoProvider,
     )
 
     constructor(
@@ -1185,6 +1191,22 @@ class DirectBootScheduleCoordinator(
                     "Cannot log bill payment before user unlock."
                 }
                 val reminderDao = reminderDaoProvider.get()
+                if (normalizedLinkedTransactionId != null) {
+                    val linkedTxn = passbookDaoProvider?.get()?.getTransactionById(normalizedLinkedTransactionId)
+                    if (linkedTxn != null) {
+                        val normalizedCurrency =
+                            linkedTxn.currencyCode
+                                .trim()
+                                .uppercase(Locale.ENGLISH)
+                                .ifEmpty { "INR" }
+                        if (normalizedCurrency != "INR") {
+                            return@withContext ManualBillPaymentOutcome(
+                                logged = false,
+                                unsupportedCurrency = true,
+                            )
+                        }
+                    }
+                }
                 val bundle =
                     reminderDao.getReminderWithSchedules(reminderId)
                         ?: return@withContext ManualBillPaymentOutcome(logged = false)

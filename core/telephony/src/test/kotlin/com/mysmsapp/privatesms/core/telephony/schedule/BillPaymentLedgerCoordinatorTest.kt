@@ -7,15 +7,23 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AutoReconciledPaymentsBatchResult
+import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
@@ -29,6 +37,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -42,6 +51,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
 
+@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -167,6 +177,7 @@ class BillPaymentLedgerCoordinatorTest {
                 reminderDaoProvider = Provider { activeReminderDao },
                 ledgerDaoProvider = Provider { db.scheduledMessageLedgerDao() },
                 radioDispatcherProvider = Provider { dispatcher },
+                passbookDaoProvider = Provider { db.passbookDao() },
                 ioDispatcher = testDispatcher,
             )
     }
@@ -672,6 +683,139 @@ class BillPaymentLedgerCoordinatorTest {
             assertEquals(300_000L, stateAfterDup.paidAmountPaise)
             assertEquals(1, stateAfterDup.payments.size)
             assertNull(stateAfterDup.reminder.matchedTransactionId)
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun `manual bill payment rejects non-INR linked passbook transaction and accepts INR`() =
+        runTest {
+            seedBillReminder(reminderId = "bill-inr-guard", amountPaise = 200_000L, recurrenceRule = null)
+            val passbookDao = db.passbookDao()
+            passbookDao.upsertSmsMessages(
+                listOf("sms-usd-1", "sms-inr-1").map { smsId ->
+                    SmsMessageMetaEntity(
+                        smsId = smsId,
+                        senderAddress = "AX-HDFCBK",
+                        previewBody = "Debit",
+                        timestampEpochMillis = dueEpoch - 50_000L,
+                        simSlot = 0,
+                        category = "FINANCE",
+                        createdAt = dueEpoch - 50_000L,
+                        updatedAt = dueEpoch - 50_000L,
+                    )
+                },
+            )
+            passbookDao.upsertAccounts(
+                listOf(
+                    FinancialAccountEntity(
+                        accountId = "acct-hdfc-4821",
+                        institution = "HDFC Bank",
+                        displayName = "HDFC XX4821",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        reportedBalancePaise = 500_000L,
+                        availableCreditLimitPaise = null,
+                        cycleUpiSpendPaise = 0L,
+                        lastSmsTimestampMillis = dueEpoch - 50_000L,
+                        lastSmsId = "sms-inr-1",
+                        createdAt = dueEpoch - 50_000L,
+                        updatedAt = dueEpoch - 50_000L,
+                    ),
+                ),
+            )
+            passbookDao.upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "txn-usd-1",
+                        sourceSmsId = "sms-usd-1",
+                        pairedSourceSmsId = null,
+                        accountId = "acct-hdfc-4821",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = null,
+                        merchantRaw = "AWS",
+                        merchantNormalized = "aws",
+                        merchantDisplayName = "AWS",
+                        amountPaise = 200_000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = dueEpoch - 50_000L,
+                        paymentRail = PaymentRail.CARD,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = null,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.95f,
+                        userOverridden = false,
+                        createdAt = dueEpoch - 50_000L,
+                        updatedAt = dueEpoch - 50_000L,
+                        currencyCode = "USD",
+                    ),
+                    FinancialTransactionEntity(
+                        id = "txn-inr-1",
+                        sourceSmsId = "sms-inr-1",
+                        pairedSourceSmsId = null,
+                        accountId = "acct-hdfc-4821",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = null,
+                        merchantRaw = "HDFC Bank",
+                        merchantNormalized = "hdfc bank",
+                        merchantDisplayName = "HDFC Bank",
+                        amountPaise = 200_000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = dueEpoch - 40_000L,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = null,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.95f,
+                        userOverridden = false,
+                        createdAt = dueEpoch - 40_000L,
+                        updatedAt = dueEpoch - 40_000L,
+                        currencyCode = "INR",
+                    ),
+                ),
+            )
+
+            val rejectedOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-inr-guard",
+                    amountPaise = 200_000L,
+                    paidAtEpochMillis = dueEpoch - 30_000L,
+                    linkedTransactionId = "txn-usd-1",
+                )
+            assertFalse(rejectedOutcome.logged)
+            assertTrue(rejectedOutcome.unsupportedCurrency)
+            assertFalse(rejectedOutcome.duplicateLinkedTransaction)
+            assertTrue(db.reminderScheduleDao().getPaymentsForReminder("bill-inr-guard").isEmpty())
+
+            val acceptedOutcome =
+                coordinator.logManualBillPaymentWithOutcome(
+                    reminderId = "bill-inr-guard",
+                    amountPaise = 200_000L,
+                    paidAtEpochMillis = dueEpoch - 20_000L,
+                    linkedTransactionId = "txn-inr-1",
+                )
+            assertTrue(acceptedOutcome.logged)
+            assertFalse(acceptedOutcome.unsupportedCurrency)
+            assertEquals(1, db.reminderScheduleDao().getPaymentsForReminder("bill-inr-guard").size)
         }
 
     private suspend fun seedBillReminder(

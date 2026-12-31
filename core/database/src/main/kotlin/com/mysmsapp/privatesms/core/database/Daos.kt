@@ -936,6 +936,7 @@ interface PassbookDao {
         SELECT t.* FROM financial_transactions AS t
         WHERE t.direction = 'DEBIT'
           AND t.amountPaise > 0
+          AND UPPER(COALESCE(t.currencyCode, 'INR')) = 'INR'
           AND t.state IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND', 'INTERNAL_TRANSFER')
           AND NOT EXISTS (
               SELECT 1 FROM reminder_payments AS rp

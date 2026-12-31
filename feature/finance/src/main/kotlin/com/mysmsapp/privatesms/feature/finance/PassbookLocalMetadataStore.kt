@@ -4,6 +4,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.PassbookMergedDuplicateObserver
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -19,9 +20,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.util.Locale
 import java.util.UUID
@@ -2771,5 +2775,15 @@ object PassbookLocalMetadataModule {
             appMetadataDao = appMetadataDao,
         ).also { store ->
             PassbookLocalMetadataStoreRegistry.register(context, store)
+        }
+
+    @Provides
+    @Singleton
+    fun providePassbookMergedDuplicateObserver(store: PassbookLocalMetadataStore): PassbookMergedDuplicateObserver =
+        object : PassbookMergedDuplicateObserver {
+            override fun observeDroppedDuplicateTransactionIds(): Flow<Set<String>> =
+                store.mergedDuplicateLinks
+                    .map(PassbookDuplicateMatcher::droppedTransactionIds)
+                    .distinctUntilChanged()
         }
 }
