@@ -245,6 +245,19 @@
                 android:resource="@xml/inbox_unread_widget_info" />
         </receiver>
 
+        <!-- Home screen Upcoming Bills App Widget (zero new permissions) -->
+        <receiver
+            android:name=".UpcomingBillsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_upcoming_bills_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/upcoming_bills_widget_info" />
+        </receiver>
+
         <!-- Disable default WorkManagerInitializer so PrivateSmsApplication provides BackupWorkerFactory -->
         <provider
             android:name="androidx.startup.InitializationProvider"

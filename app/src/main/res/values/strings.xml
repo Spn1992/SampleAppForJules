@@ -442,6 +442,35 @@
     </plurals>
     <string name="widget_row_unread_messages_overflow_cd">More than 99 unread messages</string>
 
+    <!-- Home screen upcoming bills widget -->
+    <string name="widget_upcoming_bills_label">Upcoming Bills</string>
+    <string name="widget_upcoming_bills_description">View unpaid bill totals, overdue count, and up to 5 upcoming bill reminders.</string>
+    <string name="widget_upcoming_bills_title">Upcoming bills</string>
+    <string name="widget_bills_total_remaining_label">Total remaining</string>
+    <string name="widget_bills_default_title">Bill reminder</string>
+    <string name="widget_bills_locked_title">Upcoming bills locked</string>
+    <string name="widget_bills_locked_subtitle">Tap to unlock and view upcoming bills</string>
+    <string name="widget_bills_empty_title">No upcoming bills</string>
+    <string name="widget_bills_empty_subtitle">Active bill reminders will appear here</string>
+    <string name="widget_bills_load_error_title">Unable to load upcoming bills</string>
+    <string name="widget_bills_load_error_subtitle">Tap to open reminders</string>
+    <string name="widget_bills_overdue_badge">%1$s overdue</string>
+    <string name="widget_bills_due_date">Due %1$s</string>
+    <string name="widget_bills_overdue_with_date">Overdue · %1$s</string>
+    <string name="widget_bills_overdue_label">Overdue</string>
+    <string name="widget_bills_hidden_amount_cd">Amount hidden</string>
+    <string name="widget_bills_total_remaining_cd">Total remaining %1$s</string>
+    <plurals name="widget_bills_unpaid_count_cd">
+        <item quantity="one">%1$d unpaid bill</item>
+        <item quantity="other">%1$d unpaid bills</item>
+    </plurals>
+    <string name="widget_bills_unpaid_count_overflow_cd">More than 99 unpaid bills</string>
+    <plurals name="widget_bills_overdue_count_cd">
+        <item quantity="one">%1$d overdue bill</item>
+        <item quantity="other">%1$d overdue bills</item>
+    </plurals>
+    <string name="widget_bills_overdue_count_overflow_cd">More than 99 overdue bills</string>
+
     <!-- Disguised launcher activity-alias labels -->
     <string name="launcher_alias_calculator_label">Calculator</string>
     <string name="launcher_alias_notes_label">Notes</string>
