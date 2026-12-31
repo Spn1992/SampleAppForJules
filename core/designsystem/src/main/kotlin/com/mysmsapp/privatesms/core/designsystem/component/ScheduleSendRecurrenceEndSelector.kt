@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -217,7 +218,8 @@ private fun RecurrenceEndDateButton(
     testTag: String,
     onClick: () -> Unit,
 ) {
-    val formattedDate = ScheduleSendTimeCalculator.formatDateOnly(endEpochMillis)
+    val locale = LocalLocale.current.platformLocale
+    val formattedDate = ScheduleSendTimeCalculator.formatDateOnly(endEpochMillis, locale = locale)
     val label = stringResource(R.string.schedule_send_ends_date_button_format, formattedDate)
     val cd = stringResource(R.string.schedule_send_ends_pick_date_cd)
     OutlinedButton(
