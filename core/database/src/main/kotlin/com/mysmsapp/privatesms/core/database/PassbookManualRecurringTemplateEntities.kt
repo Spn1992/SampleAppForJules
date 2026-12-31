@@ -140,6 +140,9 @@ interface PassbookManualRecurringTemplateDao {
     @Query("SELECT * FROM passbook_manual_recurring_occurrences ORDER BY due_local_date_iso DESC, occurrence_key ASC")
     suspend fun getAllOccurrencesSnapshot(): List<PassbookManualRecurringOccurrenceEntity>
 
+    @Query("SELECT occurrence_key FROM passbook_manual_recurring_occurrences")
+    suspend fun getAllOccurrenceKeysSnapshot(): List<String>
+
     suspend fun getOccurrencesPageAfter(
         afterKey: String,
         limit: Int,

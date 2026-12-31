@@ -1812,4 +1812,10 @@
     <string name="passbook_recurring_reminder_lead_1_day">1 day</string>
     <string name="passbook_recurring_reminder_lead_3_days">3 days</string>
     <string name="passbook_recurring_reminder_lead_7_days">7 days</string>
+    <string name="passbook_recurring_alerts_action">Alerts</string>
+    <string name="passbook_recurring_alerts_action_cd">Configure recurring renewal alerts</string>
+    <string name="passbook_recurring_alerts_dialog_title">Renewal alerts</string>
+    <string name="passbook_recurring_alerts_dialog_subtitle">Notify before upcoming recurring bills and subscriptions renew. Applies as the default lead time for items without a custom schedule.</string>
+    <string name="passbook_recurring_alerts_permission_blocked">Notifications are currently blocked for this app. Allow notifications in system settings to receive renewal alerts.</string>
+    <string name="passbook_recurring_alerts_done">Done</string>
 </resources>

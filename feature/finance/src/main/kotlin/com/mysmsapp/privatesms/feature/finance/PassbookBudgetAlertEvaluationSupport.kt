@@ -274,9 +274,10 @@ object PassbookBudgetAlertEvaluationSupport {
         window: LongRange,
     ): List<FinancialTransaction> {
         val visibleTransactions =
-            PassbookDuplicateMatcher.excludeMergedDuplicates(
+            PassbookTransactionVisibilityFilter.filterVisibleTransactions(
                 transactions = monthTransactions,
-                mergedLinks = localMeta.mergedDuplicateLinks,
+                mergedDuplicateLinks = localMeta.mergedDuplicateLinks,
+                hiddenAccountIds = localMeta.hiddenAccountIds,
             )
         val droppedIds = PassbookDuplicateMatcher.droppedTransactionIds(localMeta.mergedDuplicateLinks)
         return buildList {
@@ -288,7 +289,7 @@ object PassbookBudgetAlertEvaluationSupport {
                             annotation = localMeta.annotations[txn.id],
                             offlineFxRates = localMeta.offlineFxRates,
                         ) != null
-                if (txn.occurredAtEpochMillis in window && txn.accountId !in localMeta.hiddenAccountIds && hasInrAmount) {
+                if (txn.occurredAtEpochMillis in window && hasInrAmount) {
                     add(txn)
                 }
             }
@@ -302,7 +303,13 @@ object PassbookBudgetAlertEvaluationSupport {
                                 annotation = localMeta.annotations[txn.id],
                                 offlineFxRates = localMeta.offlineFxRates,
                             ) != null
-                    if (txn.accountId !in localMeta.hiddenAccountIds && hasInrAmount) {
+                    if (
+                        PassbookTransactionVisibilityFilter.isAccountVisible(
+                            txn.accountId,
+                            localMeta.hiddenAccountIds,
+                        ) &&
+                        hasInrAmount
+                    ) {
                         add(txn)
                     }
                 }

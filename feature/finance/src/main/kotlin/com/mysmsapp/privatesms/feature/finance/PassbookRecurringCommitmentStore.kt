@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentDao
 import com.mysmsapp.privatesms.core.database.PassbookRecurringCommitmentEntity
 import dagger.Module
@@ -21,8 +22,23 @@ import javax.inject.Singleton
  * `CANCELLED`), optional EMI remaining installment counts, and user recurring overrides stored
  * inside SQLCipher (`passbook_recurring_commitments`).
  */
+@Suppress("TooManyFunctions")
 interface PassbookRecurringCommitmentStore {
     val overrides: StateFlow<Map<String, PassbookRecurringCommitmentOverride>>
+
+    val renewalAlertNotificationsEnabled: StateFlow<Boolean>
+        get() = MutableStateFlow(true)
+
+    val renewalAlertDefaultLeadDays: StateFlow<Int>
+        get() = MutableStateFlow(PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS)
+
+    fun setRenewalAlertNotificationsEnabled(enabled: Boolean) {
+        // Default no-op for legacy test doubles.
+    }
+
+    fun setRenewalAlertDefaultLeadDays(leadDays: Int) {
+        // Default no-op for legacy test doubles.
+    }
 
     fun setLifecycleState(
         merchantKey: String,
@@ -119,9 +135,29 @@ interface PassbookRecurringCommitmentStore {
 
 class InMemoryPassbookRecurringCommitmentStore(
     initialOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    initialRenewalAlertNotificationsEnabled: Boolean = true,
+    initialRenewalAlertDefaultLeadDays: Int = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
 ) : PassbookRecurringCommitmentStore {
     private val _overrides = MutableStateFlow(initialOverrides)
     override val overrides: StateFlow<Map<String, PassbookRecurringCommitmentOverride>> = _overrides.asStateFlow()
+    private val _renewalAlertNotificationsEnabled = MutableStateFlow(initialRenewalAlertNotificationsEnabled)
+    override val renewalAlertNotificationsEnabled: StateFlow<Boolean> =
+        _renewalAlertNotificationsEnabled.asStateFlow()
+    private val _renewalAlertDefaultLeadDays =
+        MutableStateFlow(
+            PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(initialRenewalAlertDefaultLeadDays)
+                ?: PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS,
+        )
+    override val renewalAlertDefaultLeadDays: StateFlow<Int> = _renewalAlertDefaultLeadDays.asStateFlow()
+
+    override fun setRenewalAlertNotificationsEnabled(enabled: Boolean) {
+        _renewalAlertNotificationsEnabled.value = enabled
+    }
+
+    override fun setRenewalAlertDefaultLeadDays(leadDays: Int) {
+        val sanitized = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(leadDays) ?: return
+        _renewalAlertDefaultLeadDays.value = sanitized
+    }
 
     override fun setLifecycleState(
         merchantKey: String,
@@ -221,21 +257,35 @@ class InMemoryPassbookRecurringCommitmentStore(
 
     fun clearAllInMemory() {
         _overrides.value = emptyMap()
+        _renewalAlertNotificationsEnabled.value = true
+        _renewalAlertDefaultLeadDays.value = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS
     }
 }
 
+@Suppress("TooManyFunctions")
 class RoomPassbookRecurringCommitmentStore(
     private val dao: PassbookRecurringCommitmentDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val appMetadataDao: AppMetadataDao? = null,
 ) : PassbookRecurringCommitmentStore {
     private val _overrides = MutableStateFlow<Map<String, PassbookRecurringCommitmentOverride>>(emptyMap())
     override val overrides: StateFlow<Map<String, PassbookRecurringCommitmentOverride>> = _overrides.asStateFlow()
+    private val _renewalAlertNotificationsEnabled = MutableStateFlow(true)
+    override val renewalAlertNotificationsEnabled: StateFlow<Boolean> =
+        _renewalAlertNotificationsEnabled.asStateFlow()
+    private val _renewalAlertDefaultLeadDays =
+        MutableStateFlow(PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS)
+    override val renewalAlertDefaultLeadDays: StateFlow<Int> = _renewalAlertDefaultLeadDays.asStateFlow()
 
     private val coordinator =
         PassbookRoomStoreCoordinator(
             ioDispatcher = ioDispatcher,
-            onEraseLocked = { _overrides.value = emptyMap() },
+            onEraseLocked = {
+                _overrides.value = emptyMap()
+                _renewalAlertNotificationsEnabled.value = true
+                _renewalAlertDefaultLeadDays.value = PassbookRecurringRenewalAlertKeys.DEFAULT_REMINDER_LEAD_DAYS
+            },
         )
 
     init {
@@ -245,6 +295,51 @@ class RoomPassbookRecurringCommitmentStore(
             map = { entities -> entities.toDomainMap() },
             applyLocked = { mapped -> _overrides.value = mapped },
         )
+        if (appMetadataDao != null) {
+            coordinator.observeStream(
+                flow = appMetadataDao.observeByKey(PassbookRecurringRenewalAlertKeys.NOTIFICATIONS_ENABLED),
+                fetchSnapshot = { appMetadataDao.getByKey(PassbookRecurringRenewalAlertKeys.NOTIFICATIONS_ENABLED) },
+                map = { entity -> PassbookRecurringRenewalAlertKeys.isNotificationsEnabled(entity?.metadataValue) },
+                applyLocked = { enabled -> _renewalAlertNotificationsEnabled.value = enabled },
+            )
+            coordinator.observeStream(
+                flow = appMetadataDao.observeByKey(PassbookRecurringRenewalAlertKeys.DEFAULT_LEAD_DAYS),
+                fetchSnapshot = { appMetadataDao.getByKey(PassbookRecurringRenewalAlertKeys.DEFAULT_LEAD_DAYS) },
+                map = { entity -> PassbookRecurringRenewalAlertKeys.parseDefaultLeadDays(entity?.metadataValue) },
+                applyLocked = { leadDays -> _renewalAlertDefaultLeadDays.value = leadDays },
+            )
+        }
+    }
+
+    override fun setRenewalAlertNotificationsEnabled(enabled: Boolean) {
+        coordinator.withLock {
+            _renewalAlertNotificationsEnabled.value = enabled
+            val metadataDao = appMetadataDao ?: return@withLock
+            val now = clockMillis()
+            coordinator.enqueuePersistLocked {
+                metadataDao.upsertValue(
+                    key = PassbookRecurringRenewalAlertKeys.NOTIFICATIONS_ENABLED,
+                    value = enabled.toString(),
+                    nowMillis = now,
+                )
+            }
+        }
+    }
+
+    override fun setRenewalAlertDefaultLeadDays(leadDays: Int) {
+        val sanitized = PassbookRecurringRenewalAlertKeys.sanitizeLeadDays(leadDays) ?: return
+        coordinator.withLock {
+            _renewalAlertDefaultLeadDays.value = sanitized
+            val metadataDao = appMetadataDao ?: return@withLock
+            val now = clockMillis()
+            coordinator.enqueuePersistLocked {
+                metadataDao.upsertValue(
+                    key = PassbookRecurringRenewalAlertKeys.DEFAULT_LEAD_DAYS,
+                    value = sanitized.toString(),
+                    nowMillis = now,
+                )
+            }
+        }
     }
 
     internal suspend fun awaitPendingWrites() {
@@ -391,8 +486,12 @@ object PassbookRecurringCommitmentModule {
     fun providePassbookRecurringCommitmentStore(
         @ApplicationContext context: Context,
         dao: PassbookRecurringCommitmentDao,
+        appMetadataDao: AppMetadataDao,
     ): PassbookRecurringCommitmentStore =
-        RoomPassbookRecurringCommitmentStore(dao = dao).also { store ->
+        RoomPassbookRecurringCommitmentStore(
+            dao = dao,
+            appMetadataDao = appMetadataDao,
+        ).also { store ->
             PassbookRecurringCommitmentStoreRegistry.register(context, store)
         }
 }

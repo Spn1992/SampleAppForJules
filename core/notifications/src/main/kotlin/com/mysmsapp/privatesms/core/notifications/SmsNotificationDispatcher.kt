@@ -2690,21 +2690,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             text
         }
 
-    private suspend fun resolvePreviewPrivacyModeSuspend(): NotificationPreviewPrivacyMode {
-        val provider = previewPreferencesStoreProvider
-        val store =
-            if (provider != null) {
-                runCatching { provider.invoke() }.getOrElse {
-                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-                }
-            } else {
-                null
-            }
-        return NotificationPreviewPrivacyModeResolver.resolveSuspend(
-            preferencesStore = store,
+    private suspend fun resolvePreviewPrivacyModeSuspend(): NotificationPreviewPrivacyMode =
+        NotificationPreviewPrivacyModeResolver.resolveSuspendFailClosed(
+            provider = previewPreferencesStoreProvider,
             stores = resolveRoutingStores(),
         )
-    }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
     private fun buildIncomingMessagingNotification(

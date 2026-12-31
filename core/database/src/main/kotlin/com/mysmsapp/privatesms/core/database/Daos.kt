@@ -891,6 +891,46 @@ interface PassbookDao {
 
     @Query(
         """
+        SELECT
+            CASE
+                WHEN o.overriddenMerchantName IS NOT NULL AND TRIM(o.overriddenMerchantName) != ''
+                    THEN LOWER(TRIM(o.overriddenMerchantName))
+                WHEN TRIM(t.merchantNormalized) != ''
+                    THEN LOWER(TRIM(t.merchantNormalized))
+                WHEN TRIM(t.merchantDisplayName) != ''
+                    THEN LOWER(TRIM(t.merchantDisplayName))
+                ELSE LOWER(TRIM(t.merchantRaw))
+            END AS merchantKey,
+            t.accountId AS accountId,
+            t.occurredAtEpochMillis AS occurredAtEpochMillis
+        FROM financial_transactions AS t
+        LEFT JOIN user_transaction_overrides AS o
+            ON o.transactionId = t.id
+        WHERE t.occurredAtEpochMillis >= :startInclusiveMillis
+          AND t.occurredAtEpochMillis < :endExclusiveMillis
+          AND COALESCE(o.overriddenState, t.state) IN ('POSTED_EXPENSE', 'CREDIT_CARD_UPI_SPEND')
+          AND t.direction = 'DEBIT'
+          AND t.amountPaise > 0
+          AND UPPER(t.currencyCode) = 'INR'
+        ORDER BY t.occurredAtEpochMillis ASC
+        """,
+    )
+    suspend fun getRecurringCadenceHistoryInWindowSnapshot(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): List<RecurringCadenceDebitProjection>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE (state = 'UPCOMING_MANDATE' AND mandateStatus IN ('OPEN', 'EXPIRED'))
+           OR state = 'MANDATE_REGISTRATION'
+        """,
+    )
+    suspend fun getActiveMandatesSnapshot(): List<FinancialTransactionEntity>
+
+    @Query(
+        """
         SELECT MIN(occurredAtEpochMillis) AS minTimestampMillis,
                MAX(occurredAtEpochMillis) AS maxTimestampMillis
         FROM financial_transactions

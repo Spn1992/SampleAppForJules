@@ -2582,6 +2582,10 @@ fun PassbookScreen(
                                                     editingManualRecurringTemplate = template
                                                     showManualRecurringSheet = true
                                                 },
+                                                recurringRenewalAlertsEnabled =
+                                                    effectiveState.recurringRenewalAlertsEnabled,
+                                                recurringRenewalDefaultLeadDays =
+                                                    effectiveState.recurringRenewalDefaultLeadDays,
                                                 modifier = Modifier.padding(horizontal = 16.dp),
                                             )
                                         },
@@ -3308,6 +3312,7 @@ private fun PassbookRecurringAndMonthStartModalsHost(
         val activeOverride = effectiveState.recurringCommitmentOverrides[managingRecurringCommitment.merchantKey]
         val hasRecurringOverride = hasRecurringCommitmentOverride(managingRecurringCommitment, activeOverride)
         val context = androidx.compose.ui.platform.LocalContext.current
+        val recurringRenewalCallbacks = LocalPassbookRecurringRenewalCallbacks.current
         PassbookRecurringCommitmentSheet(
             item = managingRecurringCommitment,
             hideBalances = hideBalances,
@@ -3333,13 +3338,22 @@ private fun PassbookRecurringAndMonthStartModalsHost(
                 )
             },
             onSaveReminderSettings = { reminderEnabled, reminderLeadDays ->
-                PassbookRecurringCommitmentStoreRegistry
-                    .getOrCreate(context)
-                    .setReminderSettings(
-                        merchantKey = managingRecurringCommitment.merchantKey,
-                        reminderEnabled = reminderEnabled,
-                        reminderLeadDays = reminderLeadDays,
+                val handler = recurringRenewalCallbacks?.onSetRecurringCommitmentReminderSettings
+                if (handler != null) {
+                    handler(
+                        managingRecurringCommitment.merchantKey,
+                        reminderEnabled,
+                        reminderLeadDays,
                     )
+                } else {
+                    PassbookRecurringCommitmentStoreRegistry
+                        .getOrCreate(context)
+                        .setReminderSettings(
+                            merchantKey = managingRecurringCommitment.merchantKey,
+                            reminderEnabled = reminderEnabled,
+                            reminderLeadDays = reminderLeadDays,
+                        )
+                }
             },
             onReset = { onClearRecurringOverride(managingRecurringCommitment.merchantKey) },
         )
