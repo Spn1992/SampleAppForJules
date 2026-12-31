@@ -82,6 +82,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.RetryDismissErrorBann
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandler
 import com.mysmsapp.privatesms.core.designsystem.component.SimBadgePill
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
@@ -1431,8 +1433,8 @@ private fun ScheduledQueueCardContent(
                     text = stringResource(R.string.scheduler_mms_subject_format, item.mmsSubject),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = adaptiveMaxLines(),
+                    overflow = adaptiveTextOverflow(),
                     modifier = Modifier.testTag("scheduled_mms_subject_${item.scheduleUuid}"),
                 )
             }
