@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -398,5 +399,71 @@ class PassbookLocalMetadataStoreAnnotationParityTest {
             assertNull(replayingRoom.annotations.value["sms-pre-2"])
             assertEquals("Ride", replayingRoom.annotations.value[cash.id]?.note)
             assertEquals(listOf(setOf(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)), replayDao.writtenKeys)
+        }
+
+    @Test
+    fun overrideSetters_preserveReconciliationFieldsAcrossStoresIdentically() =
+        runBlocking {
+            val pair = createStorePair()
+            val reconciledAt = 1_750_000_099_000L
+            pair.applyBoth {
+                it.batchSetReconciliationStatus(
+                    transactionIds = setOf("sms-rec-1", "sms-rec-2"),
+                    status = TransactionReconciliationStatus.RECONCILED,
+                    reconciledAtEpochMillis = reconciledAt,
+                )
+            }
+            pair.assertParity()
+
+            pair.applyBoth {
+                it.setBilledInrOverride("sms-rec-1", 125_000L)
+                it.setExcludeFromSpendOverride("sms-rec-1", true)
+                it.setExcludeFromSpendOverrides(listOf("sms-rec-2"), false)
+            }
+            pair.assertParity()
+
+            val rec1 = pair.room.annotations.value["sms-rec-1"]
+            assertEquals(125_000L, rec1?.billedInrOverridePaise)
+            assertEquals(true, rec1?.excludeFromSpendOverride)
+            assertEquals(TransactionReconciliationStatus.RECONCILED, rec1?.reconciliationStatus)
+            assertEquals(reconciledAt, rec1?.reconciledAtEpochMillis)
+
+            val rec2 = pair.room.annotations.value["sms-rec-2"]
+            assertEquals(false, rec2?.excludeFromSpendOverride)
+            assertEquals(TransactionReconciliationStatus.RECONCILED, rec2?.reconciliationStatus)
+            assertEquals(reconciledAt, rec2?.reconciledAtEpochMillis)
+
+            // Clearing overrides must keep the entry alive while reconciled, then prune once uncleared.
+            pair.applyBoth {
+                it.setBilledInrOverride("sms-rec-1", null)
+                it.setExcludeFromSpendOverride("sms-rec-1", null)
+                it.setExcludeFromSpendOverrides(listOf("sms-rec-2"), null)
+            }
+            pair.assertParity()
+            assertEquals(
+                TransactionReconciliationStatus.RECONCILED,
+                pair.room.annotations.value["sms-rec-1"]
+                    ?.reconciliationStatus,
+            )
+            assertEquals(
+                reconciledAt,
+                pair.room.annotations.value["sms-rec-1"]
+                    ?.reconciledAtEpochMillis,
+            )
+            assertEquals(
+                TransactionReconciliationStatus.RECONCILED,
+                pair.room.annotations.value["sms-rec-2"]
+                    ?.reconciliationStatus,
+            )
+
+            pair.applyBoth {
+                it.batchSetReconciliationStatus(
+                    transactionIds = setOf("sms-rec-1", "sms-rec-2"),
+                    status = TransactionReconciliationStatus.UNCLEARED,
+                )
+            }
+            pair.assertParity()
+            assertNull(pair.room.annotations.value["sms-rec-1"])
+            assertNull(pair.room.annotations.value["sms-rec-2"])
         }
 }
