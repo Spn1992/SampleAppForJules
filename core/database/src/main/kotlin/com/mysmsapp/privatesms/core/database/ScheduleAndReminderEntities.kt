@@ -38,6 +38,7 @@ private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
         Index(value = ["event_epoch_millis"], name = "idx_rem_event_time"),
         Index(value = ["source_thread_id"], name = "idx_rem_source_thread"),
         Index(value = ["normalized_sender_key"], name = "idx_rem_norm_sender"),
+        Index(value = ["matched_transaction_id"], name = "idx_rem_matched_txn"),
     ],
 )
 data class ReminderEntity(
@@ -144,6 +145,7 @@ object ReminderPaymentSource {
             unique = true,
             name = "idx_rem_pay_reminder_txn",
         ),
+        Index(value = ["linked_transaction_id"], name = "idx_rem_pay_linked_txn"),
     ],
 )
 data class ReminderPaymentEntity(

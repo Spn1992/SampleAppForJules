@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
+import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
 import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
@@ -351,6 +352,91 @@ internal fun collectFinanceReferencedProviderIds(
             )
         }
     }
+}
+
+internal fun collectReminderReferencedProviderIds(
+    reminder: ReminderRecord,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (!isCanonicalFingerprint(reminder.matchedTransactionMessageFingerprint)) {
+        reminder.matchedTransactionId?.let { matchedId ->
+            collectReferencedProviderId(
+                CanonicalMessageIdCodec.parseTransactionId(matchedId),
+                referencedSmsProviderIds,
+                referencedMmsProviderIds,
+            )
+        }
+    }
+    if (!isCanonicalFingerprint(reminder.lastReconciledTransactionMessageFingerprint)) {
+        reminder.lastReconciledTransactionId?.let { reconciledId ->
+            collectReferencedProviderId(
+                CanonicalMessageIdCodec.parseTransactionId(reconciledId),
+                referencedSmsProviderIds,
+                referencedMmsProviderIds,
+            )
+        }
+    }
+    for (payment in reminder.payments) {
+        if (!isCanonicalFingerprint(payment.linkedTransactionMessageFingerprint)) {
+            payment.linkedTransactionId?.let { linkedId ->
+                collectReferencedProviderId(
+                    CanonicalMessageIdCodec.parseTransactionId(linkedId),
+                    referencedSmsProviderIds,
+                    referencedMmsProviderIds,
+                )
+            }
+        }
+    }
+}
+
+internal fun enrichReminderRecord(
+    reminder: ReminderRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): ReminderRecord {
+    val (matchedFp, matchedProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = reminder.matchedTransactionMessageFingerprint,
+            existingProtocol = reminder.matchedTransactionProtocol,
+            parsed = reminder.matchedTransactionId?.let(CanonicalMessageIdCodec::parseTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    val (reconciledFp, reconciledProtocol) =
+        resolvePointerFingerprintAndProtocol(
+            existingFingerprint = reminder.lastReconciledTransactionMessageFingerprint,
+            existingProtocol = reminder.lastReconciledTransactionProtocol,
+            parsed = reminder.lastReconciledTransactionId?.let(CanonicalMessageIdCodec::parseTransactionId),
+            smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+            mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+        )
+    val enrichedPayments =
+        if (reminder.payments.isEmpty()) {
+            reminder.payments
+        } else {
+            reminder.payments.map { payment ->
+                val (linkedFp, linkedProtocol) =
+                    resolvePointerFingerprintAndProtocol(
+                        existingFingerprint = payment.linkedTransactionMessageFingerprint,
+                        existingProtocol = payment.linkedTransactionProtocol,
+                        parsed = payment.linkedTransactionId?.let(CanonicalMessageIdCodec::parseTransactionId),
+                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                    )
+                payment.copy(
+                    linkedTransactionMessageFingerprint = linkedFp,
+                    linkedTransactionProtocol = linkedProtocol,
+                )
+            }
+        }
+    return reminder.copy(
+        payments = enrichedPayments,
+        matchedTransactionMessageFingerprint = matchedFp,
+        matchedTransactionProtocol = matchedProtocol,
+        lastReconciledTransactionMessageFingerprint = reconciledFp,
+        lastReconciledTransactionProtocol = reconciledProtocol,
+    )
 }
 
 private fun resolvePointerFingerprintAndProtocol(

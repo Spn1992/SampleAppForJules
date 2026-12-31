@@ -43,6 +43,8 @@ data class ReminderPaymentRecord(
     val linkedTransactionId: String? = null,
     val cycleEventEpochMillis: Long,
     val createdAtEpochMillis: Long,
+    val linkedTransactionMessageFingerprint: String? = null,
+    val linkedTransactionProtocol: String? = null,
 )
 
 @Serializable
@@ -62,6 +64,10 @@ data class ReminderRecord(
     val lastReconciledTransactionId: String? = null,
     val matchedTransactionId: String? = null,
     val deliveryStage: String? = null,
+    val matchedTransactionMessageFingerprint: String? = null,
+    val matchedTransactionProtocol: String? = null,
+    val lastReconciledTransactionMessageFingerprint: String? = null,
+    val lastReconciledTransactionProtocol: String? = null,
 )
 
 @Serializable

@@ -1307,7 +1307,7 @@ class MainActivity : FragmentActivity() {
                         }
                         var highlightedSmsId by remember { mutableStateOf<String?>(null) }
                         var focusedBillReminderId by remember { mutableStateOf<String?>(null) }
-                        var focusedPassbookTransactionId by remember { mutableStateOf<String?>(null) }
+                        var focusedPassbookTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
                         var pendingPassbookAddCashRequest by rememberSaveable { mutableStateOf(false) }
                         var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                         var preLockPinError by remember { mutableStateOf<String?>(null) }

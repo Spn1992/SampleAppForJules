@@ -213,4 +213,21 @@
     <string name="reminder_bill_payment_amount_hidden">₹••••</string>
     <string name="reminder_bill_payment_amount_hidden_cd">Amount hidden</string>
     <string name="reminder_bill_payment_duplicate_transaction_error">That Passbook transaction is already linked to this bill.</string>
+    <string name="reminder_bill_payment_unsupported_currency_error">Only INR Passbook transactions can be linked to bill reminders.</string>
+    <string name="reminder_bill_payment_dialog_title">Bill payments · %1$s</string>
+    <string name="reminder_bill_payment_close_cta">Close</string>
+    <string name="reminder_bill_payment_summary_with_total">Paid %1$s of %2$s · Remaining %3$s</string>
+    <string name="reminder_bill_payment_summary_paid_only">Paid %1$s</string>
+    <string name="reminder_bill_payment_history_title">Payment history</string>
+    <string name="reminder_bill_payment_amount_label">Payment amount (%1$s)</string>
+    <string name="reminder_bill_payment_note_label">Note (optional)</string>
+    <string name="reminder_bill_payment_log_cta">Log payment</string>
+    <string name="reminder_bill_payment_source_auto_reconciled">Auto-reconciled</string>
+    <string name="reminder_bill_payment_source_manual">Manual</string>
+    <string name="reminder_bill_payment_delete_action">Delete payment</string>
+    <string name="reminder_bill_payment_link_search_label">Search debits (merchant, account, date)</string>
+    <string name="reminder_bill_payment_link_search_empty">No Passbook debits match your search.</string>
+    <string name="reminder_bill_payment_link_show_more">Show more (%1$d more)</string>
+    <string name="reminder_bill_payment_link_show_fewer">Show fewer</string>
+    <string name="reminder_bill_payment_hidden_amount_helper">Linked Passbook debit amount will be used automatically.</string>
 </resources>

@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentEntity
 import com.mysmsapp.privatesms.core.database.ReminderPaymentSource
@@ -65,6 +66,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -127,6 +129,7 @@ data class ManualBillPaymentOutcome(
     val settledCurrentCycle: Boolean = false,
     val advancedToNextCycleEpochMillis: Long? = null,
     val duplicateLinkedTransaction: Boolean = false,
+    val unsupportedCurrency: Boolean = false,
 )
 
 interface FallbackWorkScheduler {
@@ -275,6 +278,7 @@ class DirectBootScheduleCoordinator(
     private val threadTriageStateDaoProvider: Provider<ThreadTriageStateDao>? = null,
     private val conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>? = null,
     private val inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>? = null,
+    private val passbookDaoProvider: Provider<PassbookDao>? = null,
 ) {
     @Inject
     constructor(
@@ -294,6 +298,7 @@ class DirectBootScheduleCoordinator(
         threadTriageStateDaoProvider: Provider<ThreadTriageStateDao>,
         conversationNotificationPreferenceDaoProvider: Provider<ConversationNotificationPreferenceDao>,
         inboxThreadSummaryDaoProvider: Provider<InboxThreadSummaryDao>,
+        passbookDaoProvider: Provider<PassbookDao>,
     ) : this(
         context = context,
         directBootIndexStore = directBootIndexStore,
@@ -313,6 +318,7 @@ class DirectBootScheduleCoordinator(
         threadTriageStateDaoProvider = threadTriageStateDaoProvider,
         conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDaoProvider,
         inboxThreadSummaryDaoProvider = inboxThreadSummaryDaoProvider,
+        passbookDaoProvider = passbookDaoProvider,
     )
 
     constructor(
@@ -1290,6 +1296,22 @@ class DirectBootScheduleCoordinator(
                     "Cannot log bill payment before user unlock."
                 }
                 val reminderDao = reminderDaoProvider.get()
+                if (normalizedLinkedTransactionId != null) {
+                    val linkedTxn = passbookDaoProvider?.get()?.getTransactionById(normalizedLinkedTransactionId)
+                    if (linkedTxn != null) {
+                        val normalizedCurrency =
+                            linkedTxn.currencyCode
+                                .trim()
+                                .uppercase(Locale.ENGLISH)
+                                .ifEmpty { "INR" }
+                        if (normalizedCurrency != "INR") {
+                            return@withContext ManualBillPaymentOutcome(
+                                logged = false,
+                                unsupportedCurrency = true,
+                            )
+                        }
+                    }
+                }
                 val bundle =
                     reminderDao.getReminderWithSchedules(reminderId)
                         ?: return@withContext ManualBillPaymentOutcome(logged = false)

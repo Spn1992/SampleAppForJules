@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -930,6 +931,111 @@ class PassbookDuplicateMergeUnitTest {
             assertTrue(restoredState.mergedDuplicateEntries.isEmpty())
             assertTrue(metadataStore.mergedDuplicateLinks.value.isEmpty())
             assertEquals(1, restoredState.duplicateCandidatePairs.size)
+        }
+
+    @Suppress("LongMethod")
+    @Test
+    fun selectTransaction_andObserver_redirectMergedDuplicateToCanonical_andHandleUnavailableAndCycles() =
+        runBlocking {
+            val authManager =
+                FinanceAuthSessionManager().apply {
+                    setFinanceLockEnabled(enabled = false)
+                }
+            val metadataStore =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = database.appMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                )
+            metadataStore.awaitPendingWrites()
+            val observer = PassbookLocalMetadataModule.providePassbookMergedDuplicateObserver(metadataStore)
+            val viewModel =
+                viewModelTeardown.track(
+                    PassbookViewModel(
+                        financeAuthSessionManager = authManager,
+                        localMetadataStore = metadataStore,
+                        defaultDispatcher = Dispatchers.Main.immediate,
+                        ioDispatcher = Dispatchers.Main.immediate,
+                    ),
+                )
+
+            val baseTime = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS - 3 * 24 * 60 * 60 * 1000L
+            val smsA =
+                PassbookSmsRecord(
+                    smsId = "sms_redir_a",
+                    senderAddress = "HDFCBK",
+                    body = "Spent Rs.900.00 on HDFC Bank Card XX1234 at BESCOM on 27-Nov-26.",
+                    timestampEpochMillis = baseTime,
+                )
+            val smsB =
+                PassbookSmsRecord(
+                    smsId = "sms_redir_b",
+                    senderAddress = "HDFCBK",
+                    body = "Rs.900.00 debited from HDFC Card XX1234 at BESCOM India on 27-Nov-26. Avl bal Rs.9,100.00.",
+                    timestampEpochMillis = baseTime + 5 * 60 * 1000L,
+                )
+            viewModel.ingestMessages(
+                messages = listOf(smsA, smsB),
+                referenceTimeMillis = SamplePassbookCorpus.NOV_30_MONTH_END_MILLIS,
+                monthLabelOverride = "Nov 2026",
+            )
+            ShadowLooper.idleMainLooper()
+
+            val pair =
+                viewModel.uiState.value.duplicateCandidatePairs
+                    .single()
+            assertTrue(observer.observeDroppedDuplicateTransactionIds().first().isEmpty())
+
+            assertTrue(viewModel.mergeDuplicateTransactions(pair.keptTransaction.id, pair.droppedTransaction.id).isSuccess)
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+
+            // Observer exposes dropped transaction ID live
+            assertEquals(setOf(pair.droppedTransaction.id), observer.observeDroppedDuplicateTransactionIds().first())
+
+            // Selecting dropped ID redirects to kept canonical ID
+            viewModel.selectTransaction(pair.droppedTransaction.id)
+            ShadowLooper.idleMainLooper()
+            assertEquals(
+                pair.keptTransaction.id,
+                viewModel.uiState.value.selectedTransaction
+                    ?.id,
+            )
+            assertNull(viewModel.uiState.value.unavailableSelectedTransactionId)
+
+            // Selecting a dropped ID whose kept target is missing surfaces unavailableSelectedTransactionId
+            metadataStore.recordMergedDuplicateLink(
+                keptTransactionId = "txn_ghost_missing",
+                droppedTransactionId = "txn_ghost_dropped",
+            )
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+            viewModel.selectTransaction("txn_ghost_dropped")
+            ShadowLooper.idleMainLooper()
+            assertNull(viewModel.uiState.value.selectedTransaction)
+            assertEquals("txn_ghost_missing", viewModel.uiState.value.unavailableSelectedTransactionId)
+
+            // Cyclic merge chain terminates safely without infinite loop
+            metadataStore.recordMergedDuplicateLink(
+                keptTransactionId = "txn_cycle_b",
+                droppedTransactionId = "txn_cycle_a",
+            )
+            metadataStore.recordMergedDuplicateLink(
+                keptTransactionId = "txn_cycle_a",
+                droppedTransactionId = "txn_cycle_b",
+            )
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+            viewModel.selectTransaction("txn_cycle_a")
+            ShadowLooper.idleMainLooper()
+            assertNull(viewModel.uiState.value.selectedTransaction)
+            assertNotNull(viewModel.uiState.value.unavailableSelectedTransactionId)
+
+            // Unmerging removes dropped ID from observer live
+            assertTrue(viewModel.unmergeDuplicateLink(pair.droppedTransaction.id))
+            metadataStore.awaitPendingWrites()
+            ShadowLooper.idleMainLooper()
+            assertFalse(pair.droppedTransaction.id in observer.observeDroppedDuplicateTransactionIds().first())
         }
 
     @Suppress("LongParameterList")
