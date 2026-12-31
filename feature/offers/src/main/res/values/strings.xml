@@ -25,6 +25,17 @@
     <string name="offers_filter_brand_chip">Brand</string>
     <string name="offers_filter_brand_selected">Brand: %1$s</string>
     <string name="offers_filter_brand_sheet_title">Filter by brand</string>
+    <string name="offers_view_mode_grid">Grid</string>
+    <string name="offers_view_mode_by_merchant">By merchant</string>
+    <string name="offers_view_mode_toggle_cd">View offers as %1$s</string>
+    <plurals name="offers_merchant_group_offer_count">
+        <item quantity="one">%1$d offer</item>
+        <item quantity="other">%1$d offers</item>
+    </plurals>
+    <string name="offers_merchant_group_expanded_state">Expanded</string>
+    <string name="offers_merchant_group_collapsed_state">Collapsed</string>
+    <string name="offers_merchant_group_collapse_action">Collapse %1$s offers</string>
+    <string name="offers_merchant_group_expand_action">Expand %1$s offers</string>
     <string name="offers_category_food">Food &amp; Dining</string>
     <string name="offers_category_shopping">Shopping</string>
     <string name="offers_category_travel">Travel</string>
