@@ -202,7 +202,7 @@ run_isolation_checks() {
 
 run_serialized_release_assembly() {
   # Serialize release R8 minification tasks so standardRelease and offlineRelease
-  # never run R8 concurrently inside the 2560m Gradle daemon heap on 7 GB CI runners.
+  # never run R8 concurrently inside the 2560m Gradle daemon heap on 16 GB CI runners.
   run_gradle \
     :app:assembleStandardRelease
 
@@ -356,7 +356,7 @@ ROBORAZZI_VERIFY_TASKS=(
 
 run_roborazzi_stage() {
   # Run Roborazzi screenshot verification in a separate Gradle invocation to keep
-  # peak JVM heap within the 2560m limit on 7 GB CI runners.
+  # peak JVM heap within the 2560m limit on 16 GB CI runners.
   run_gradle \
     -ProborazziOnly=true \
     "${ROBORAZZI_VERIFY_TASKS[@]}"
@@ -395,6 +395,7 @@ resolve_shard_unit_test_tasks() {
   esac
 
   SHARD_UNIT_TEST_TASKS=()
+  SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS=()
   local module
   for module in "${modules[@]}"; do
     if [[ "$module" == ":app" ]]; then
@@ -426,23 +427,15 @@ resolve_shard_unit_test_tasks() {
     if [[ "$module" == ":feature:backup" ]]; then
       case "$shard" in
         backup-standard)
-          if [[ "$PR_MODE" == "true" ]]; then
-            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")
-          else
-            SHARD_UNIT_TEST_TASKS+=(
-              ":feature:backup:testStandardDebugUnitTest"
-              ":feature:backup:testStandardReleaseUnitTest"
-            )
+          SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")
+          if [[ "$PR_MODE" != "true" ]]; then
+            SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")
           fi
           ;;
         backup-offline-and-security)
-          if [[ "$PR_MODE" == "true" ]]; then
-            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")
-          else
-            SHARD_UNIT_TEST_TASKS+=(
-              ":feature:backup:testOfflineDebugUnitTest"
-              ":feature:backup:testOfflineReleaseUnitTest"
-            )
+          SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")
+          if [[ "$PR_MODE" != "true" ]]; then
+            SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")
           fi
           ;;
         *)
@@ -483,8 +476,33 @@ run_sharded_test_stage() {
       :build-logic:convention:check
   fi
 
+  if [[ "${#SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS[@]}" -eq 0 ]]; then
+    run_gradle \
+      "${SHARD_UNIT_TEST_TASKS[@]}"
+    return
+  fi
+
+  # Run :feature:backup debug/sibling unit tests and release unit tests in separate
+  # sequential Gradle invocations on full runs so the two heavy Robolectric/Compose
+  # variants do not contend under --max-workers=2 and exceed the 20m per-task timeout.
+  local primary_rc=0
   run_gradle \
-    "${SHARD_UNIT_TEST_TASKS[@]}"
+    "${SHARD_UNIT_TEST_TASKS[@]}" || primary_rc=$?
+  if [[ "$primary_rc" -ne 0 ]]; then
+    echo "Sharded unit-test primary phase failed for '${shard}' (exit ${primary_rc}); continuing with serialized release test phase." >&2
+  fi
+
+  local release_rc=0
+  run_gradle \
+    "${SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS[@]}" || release_rc=$?
+
+  if [[ "$primary_rc" -ne 0 || "$release_rc" -ne 0 ]]; then
+    echo "Sharded unit-test stage failed for '${shard}' (primary exit=${primary_rc}, serialized release exit=${release_rc})." >&2
+    if [[ "$primary_rc" -ne 0 ]]; then
+      return "$primary_rc"
+    fi
+    return "$release_rc"
+  fi
 }
 
 run_test_stage() {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.util.Properties
 
 @Suppress("LargeClass")
 class CiVerificationAndSbomGuardrailsTest {
@@ -839,6 +840,41 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `gradle properties configures Kotlin daemon heap within 16 GB CI runner memory budget`() {
+        val properties =
+            Properties().apply {
+                File(repoRoot, "gradle.properties").inputStream().use(::load)
+            }
+        val kotlinJvmArgs =
+            properties.getProperty("kotlin.daemon.jvmargs")
+                ?: error("gradle.properties must define kotlin.daemon.jvmargs")
+        val gradleJvmArgs =
+            properties.getProperty("org.gradle.jvmargs")
+                ?: error("gradle.properties must define org.gradle.jvmargs")
+
+        val kotlinXmxMb = parseJvmSizeFlagMiB(kotlinJvmArgs, "-Xmx", "kotlin.daemon.jvmargs")
+        val kotlinMetaspaceMb =
+            parseJvmSizeFlagMiB(kotlinJvmArgs, "-XX:MaxMetaspaceSize=", "kotlin.daemon.jvmargs")
+        val gradleXmxMb = parseJvmSizeFlagMiB(gradleJvmArgs, "-Xmx", "org.gradle.jvmargs")
+        val gradleMetaspaceMb =
+            parseJvmSizeFlagMiB(gradleJvmArgs, "-XX:MaxMetaspaceSize=", "org.gradle.jvmargs")
+
+        assertTrue(
+            kotlinXmxMb in 3072..4096,
+            "kotlin.daemon.jvmargs -Xmx must stay within 3072m..4096m for parallel --max-workers=2 compilation; got ${kotlinXmxMb}m",
+        )
+        assertTrue(
+            kotlinMetaspaceMb in 256..1024,
+            "kotlin.daemon.jvmargs -XX:MaxMetaspaceSize must be bounded within 256m..1024m; got ${kotlinMetaspaceMb}m",
+        )
+        val combinedDaemonCapMb = kotlinXmxMb + kotlinMetaspaceMb + gradleXmxMb + gradleMetaspaceMb
+        assertTrue(
+            combinedDaemonCapMb <= 8192,
+            "Combined Gradle + Kotlin daemon heap/metaspace caps (${combinedDaemonCapMb}m) must leave headroom for test workers and OS within 16 GB CI runners",
+        )
+    }
+
+    @Test
     fun `verify_gradle_gates test stage runs app standardRelease plus debug unit tests in PR mode`() {
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val prUnitTestTasksBody = extractShellArrayBody(script, "PR_UNIT_TEST_TASKS")
@@ -1576,9 +1612,11 @@ class CiVerificationAndSbomGuardrailsTest {
                 ?: error("Unable to locate backup-offline-and-security case in :feature:backup flavor split")
 
         assertTrue(
-            standardBranch.contains(":feature:backup:testStandardDebugUnitTest") &&
-                standardBranch.contains(":feature:backup:testStandardReleaseUnitTest"),
-            "backup-standard must map :feature:backup to standardDebug (PR) and standardDebug + standardRelease (full)",
+            standardBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")""") &&
+                standardBranch.contains(
+                    """SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testStandardReleaseUnitTest")""",
+                ),
+            "backup-standard must map :feature:backup debug to SHARD_UNIT_TEST_TASKS and full-mode release to SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS",
         )
         assertFalse(
             standardBranch.contains("Offline"),
@@ -1586,13 +1624,25 @@ class CiVerificationAndSbomGuardrailsTest {
         )
 
         assertTrue(
-            offlineBranch.contains(":feature:backup:testOfflineDebugUnitTest") &&
-                offlineBranch.contains(":feature:backup:testOfflineReleaseUnitTest"),
-            "backup-offline-and-security must map :feature:backup to offlineDebug (PR) and offlineDebug + offlineRelease (full)",
+            offlineBranch.contains("""SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")""") &&
+                offlineBranch.contains(
+                    """SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS+=(":feature:backup:testOfflineReleaseUnitTest")""",
+                ),
+            "backup-offline-and-security must map :feature:backup debug to SHARD_UNIT_TEST_TASKS and full-mode release to SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS",
         )
         assertFalse(
             offlineBranch.contains("Standard"),
             "backup-offline-and-security must not execute standard :feature:backup unit tests",
+        )
+
+        val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
+        assertTrue(
+            shardedStageBody.contains("SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS") &&
+                shardedStageBody.contains("primary_rc") &&
+                shardedStageBody.contains("release_rc") &&
+                Regex("""run_gradle[\s\S]*SHARD_UNIT_TEST_TASKS[\s\S]*run_gradle[\s\S]*SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS""")
+                    .containsMatchIn(shardedStageBody),
+            "run_sharded_test_stage() must execute SHARD_UNIT_TEST_TASKS and SHARD_SERIALIZED_RELEASE_UNIT_TEST_TASKS in separate sequential run_gradle calls with exit-code tracking",
         )
     }
 
@@ -1743,4 +1793,20 @@ private fun assertVerificationDependenciesConventionPluginWiring(repoRoot: File)
         isolationPluginSource.contains("AndroidComponentsExtension") && isolationPluginSource.contains(".onVariants"),
         "IsolationVerificationConventionPlugin.kt must register Android verification via AndroidComponentsExtension.onVariants",
     )
+}
+
+private fun parseJvmSizeFlagMiB(
+    jvmArgs: String,
+    flagPrefix: String,
+    propertyName: String,
+): Int {
+    val match =
+        Regex("""(?:^|\s)${Regex.escape(flagPrefix)}(\d+)([mMgG])(?:\s|$)""")
+            .find(jvmArgs)
+            ?: error("$propertyName must specify $flagPrefix<size>[m|g]; got '$jvmArgs'")
+    val rawAmount = match.groupValues[1].toInt()
+    return when (match.groupValues[2].lowercase()) {
+        "g" -> rawAmount * 1024
+        else -> rawAmount
+    }
 }
