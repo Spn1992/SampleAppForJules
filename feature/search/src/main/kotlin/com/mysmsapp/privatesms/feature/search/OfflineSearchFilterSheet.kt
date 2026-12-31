@@ -206,6 +206,8 @@ internal fun OfflineSearchFiltersBottomSheet(
                 suggestedContacts = suggestedContacts,
                 filterSheetContactSuggestions = filterSheetContactSuggestions,
                 filterSheetContactSuggestionsScopeHint = filterSheetContactSuggestionsScopeHint,
+                isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                onRequestContactsPermission = onRequestContactsPermission,
                 onContactFilterChange = callbacks.onContactFilterChange,
                 onSelectContactSuggestion = callbacks.onSelectContactSuggestion,
             )
@@ -869,6 +871,8 @@ private fun SenderTextFilterSection(
     suggestedContacts: List<SearchContactSuggestion> = emptyList(),
     filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
     filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
+    isContactsPermissionPermanentlyDenied: Boolean = false,
+    onRequestContactsPermission: (() -> Unit)? = null,
     onContactFilterChange: ((String) -> Unit)?,
     onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
@@ -906,6 +910,8 @@ private fun SenderTextFilterSection(
             FilterSheetContactAutocompleteList(
                 suggestions = autocompleteSuggestions,
                 scopeHint = effectiveScopeHint,
+                isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                onRequestContactsPermission = onRequestContactsPermission,
                 onSelectContact = { suggestion ->
                     if (onSelectContactSuggestion != null) {
                         onSelectContactSuggestion(suggestion)

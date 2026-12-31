@@ -421,14 +421,17 @@ fun OfflineSearchTab(
             }
 
             val isTypingUnfilteredQuery = query.isNotBlank() && filters.contactFilter.isBlank()
-            if (isTypingUnfilteredQuery &&
-                matchingContactSuggestions.isNotEmpty() &&
-                effectiveSelectLiveContactSuggestion != null
-            ) {
+            val hasSelectableLiveContacts =
+                matchingContactSuggestions.isNotEmpty() && effectiveSelectLiveContactSuggestion != null
+            val showPermissionDeniedLiveHint =
+                matchingContactSuggestionsScopeHint == ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED
+            if (isTypingUnfilteredQuery && (hasSelectableLiveContacts || showPermissionDeniedLiveHint)) {
                 LiveContactSuggestionsStrip(
-                    suggestions = matchingContactSuggestions,
-                    onSelectContact = effectiveSelectLiveContactSuggestion,
+                    suggestions = if (hasSelectableLiveContacts) matchingContactSuggestions else emptyList(),
+                    onSelectContact = effectiveSelectLiveContactSuggestion ?: {},
                     scopeHint = matchingContactSuggestionsScopeHint,
+                    isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                    onRequestContactsPermission = onRequestContactsPermission,
                 )
             }
 
