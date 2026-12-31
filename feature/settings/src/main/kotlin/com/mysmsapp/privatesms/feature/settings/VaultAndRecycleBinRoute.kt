@@ -785,6 +785,7 @@ private fun VaultDestinationContent(
     appMetadataDao: AppMetadataDao? = null,
     modifier: Modifier = Modifier,
 ) {
+    val resources = LocalResources.current
     var vaultSearchQuery by remember { mutableStateOf("") }
     var vaultFilteredMessages by remember { mutableStateOf<List<MessageMetaRecord>?>(null) }
     val vaultMessages =
@@ -1039,7 +1040,7 @@ private fun VaultDestinationContent(
                                 if (restored.size == 1) {
                                     strings.restoredToVaultMsg
                                 } else {
-                                    context.resources.getQuantityString(
+                                    resources.getQuantityString(
                                         R.plurals.recycle_bin_restored_vault_batch_status,
                                         restored.size,
                                         restored.size,
@@ -1146,7 +1147,7 @@ private fun VaultDestinationContent(
                             onSuccess = { restored ->
                                 val count = restored.size
                                 val message =
-                                    context.resources.getQuantityString(
+                                    resources.getQuantityString(
                                         R.plurals.private_vault_unvaulted_batch_status,
                                         count,
                                         count,
@@ -1170,7 +1171,7 @@ private fun VaultDestinationContent(
                                 val movedIds = moved.map { it.messageMetaId }
                                 val count = movedIds.size
                                 val message =
-                                    context.resources.getQuantityString(
+                                    resources.getQuantityString(
                                         R.plurals.private_vault_trashed_batch_status,
                                         count,
                                         count,

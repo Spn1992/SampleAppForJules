@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -124,6 +125,7 @@ internal fun rememberPassbookReceiptPickerLaunchers(
     onPickerBlockedWhileLocked: ((String) -> Unit)? = null,
     onPickerUnavailable: ((transactionId: String, message: String) -> Unit)? = null,
 ): PassbookReceiptPickerLaunchers {
+    val resources = LocalResources.current
     var pendingTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var unavailableTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var unavailableMessage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -178,7 +180,7 @@ internal fun rememberPassbookReceiptPickerLaunchers(
             )
         }
 
-    return remember(context, pickPhotoLauncher, openPdfLauncher) {
+    return remember(resources, pickPhotoLauncher, openPdfLauncher) {
         PassbookReceiptPickerLaunchers(
             launchPhotoPicker = { transactionId ->
                 if (!currentIsFinanceLocked) {
@@ -193,7 +195,7 @@ internal fun rememberPassbookReceiptPickerLaunchers(
                     } catch (_: ActivityNotFoundException) {
                         pendingTransactionId = null
                         currentOnPickerReturned?.invoke()
-                        val message = context.getString(R.string.passbook_receipt_error_photo_picker_unavailable)
+                        val message = resources.getString(R.string.passbook_receipt_error_photo_picker_unavailable)
                         unavailableTransactionId = transactionId
                         unavailableMessage = message
                         currentOnPickerUnavailable?.invoke(transactionId, message)
@@ -211,7 +213,7 @@ internal fun rememberPassbookReceiptPickerLaunchers(
                     } catch (_: ActivityNotFoundException) {
                         pendingTransactionId = null
                         currentOnPickerReturned?.invoke()
-                        val message = context.getString(R.string.passbook_receipt_error_pdf_picker_unavailable)
+                        val message = resources.getString(R.string.passbook_receipt_error_pdf_picker_unavailable)
                         unavailableTransactionId = transactionId
                         unavailableMessage = message
                         currentOnPickerUnavailable?.invoke(transactionId, message)

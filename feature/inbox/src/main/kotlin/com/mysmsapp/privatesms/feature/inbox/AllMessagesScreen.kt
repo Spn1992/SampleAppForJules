@@ -41,7 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -172,7 +172,7 @@ fun AllMessagesScreen(
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
     onClearCustomFolderFilter: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val surfaceColor = MaterialTheme.colorScheme.surface
     val isDarkTheme = surfaceColor.luminance() < 0.5f
@@ -321,7 +321,7 @@ fun AllMessagesScreen(
                 val message =
                     result.errorMessage?.takeIf { it.isNotBlank() }
                         ?: if (confirmedIds.isNotEmpty() && failedIds.isNotEmpty()) {
-                            context.resources.getQuantityString(
+                            resources.getQuantityString(
                                 R.plurals.inbox_all_messages_partial_delete_failed,
                                 failedIds.size,
                                 failedIds.size,

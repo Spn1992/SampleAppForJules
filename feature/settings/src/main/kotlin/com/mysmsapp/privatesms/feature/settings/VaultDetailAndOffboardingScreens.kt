@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -452,6 +453,7 @@ fun PrivateVaultManagementScreen(
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
+    val resources = LocalResources.current
     val extended = LocalPrivateSmsExtendedColors.current
     val scope = rememberCoroutineScope()
     val replySendFailedMsg = stringResource(R.string.private_vault_reply_send_failed)
@@ -893,7 +895,7 @@ fun PrivateVaultManagementScreen(
                                 val res = outcome.result
                                 val statusMsg =
                                     if (res.redactedOtpMessageCount > 0) {
-                                        context.resources.getQuantityString(
+                                        resources.getQuantityString(
                                             R.plurals.private_vault_export_success_redacted_status,
                                             res.redactedOtpMessageCount,
                                             res.exportedMessageCount,
@@ -901,7 +903,7 @@ fun PrivateVaultManagementScreen(
                                             res.redactedOtpMessageCount,
                                         )
                                     } else {
-                                        context.resources.getQuantityString(
+                                        resources.getQuantityString(
                                             R.plurals.private_vault_export_success_status,
                                             res.exportedMessageCount,
                                             res.exportedMessageCount,
