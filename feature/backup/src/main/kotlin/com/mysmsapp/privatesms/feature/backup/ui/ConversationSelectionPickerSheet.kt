@@ -58,6 +58,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButt
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
 import com.mysmsapp.privatesms.core.designsystem.component.rememberSelectionStateHolder
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -445,8 +447,8 @@ private fun ConversationSelectionPickerItemRow(
     onToggle: (Boolean) -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    val maxLines = if (truncateItemText) 1 else Int.MAX_VALUE
-    val overflow = if (truncateItemText) TextOverflow.Ellipsis else TextOverflow.Clip
+    val maxLines = if (truncateItemText) adaptiveMaxLines(standardMaxLines = 1) else Int.MAX_VALUE
+    val overflow = if (truncateItemText) adaptiveTextOverflow() else TextOverflow.Clip
     Row(
         modifier =
             Modifier

@@ -54,6 +54,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveLayoutDefault
 import com.mysmsapp.privatesms.core.designsystem.component.PhotoLightboxLabels
 import com.mysmsapp.privatesms.core.designsystem.component.PhotoLightboxLoadedImage
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPhotoLightbox
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.feature.backup.R
@@ -152,6 +154,9 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                     stringResource(R.string.backup_viewer_photo_thumbnail_default_cd)
                 }
             val openPhotoAction = stringResource(R.string.backup_viewer_photo_thumbnail_open_action)
+            val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
+            val filenameMaxLines = adaptiveMaxLines(standardMaxLines = 1)
+            val filenameOverflow = adaptiveTextOverflow()
             Surface(
                 color = containerColor,
                 border = borderColor?.let { BorderStroke(1.dp, it) },
@@ -159,7 +164,7 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                 modifier =
                     Modifier
                         .widthIn(min = 140.dp, max = 220.dp)
-                        .heightIn(min = 48.dp, max = 180.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(
                             onClickLabel = openPhotoAction,
@@ -167,12 +172,12 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                             onClick = onClick,
                         ).testTag("archive_viewer_attachment_thumb_$mediaKey"),
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(150.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp)) {
                     Image(
                         bitmap = imageBitmap,
                         contentDescription = photoDescription,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.matchParentSize(),
                     )
                     if (attachment.fileName.isNotBlank()) {
                         Box(
@@ -180,15 +185,15 @@ internal fun ArchiveAttachmentImageThumbnailCard(
                                 Modifier
                                     .align(Alignment.BottomStart)
                                     .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = 0.52f))
+                                    .background(mediaOverlay.container)
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = attachment.fileName,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                color = mediaOverlay.content,
+                                maxLines = filenameMaxLines,
+                                overflow = filenameOverflow,
                             )
                         }
                     }
