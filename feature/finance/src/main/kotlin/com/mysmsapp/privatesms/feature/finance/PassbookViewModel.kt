@@ -3793,6 +3793,7 @@ class PassbookViewModel(
         val csvBatches: List<CsvImportBatchSummary>,
         val manualCashExpenses: List<ManualCashExpense>,
         val hiddenAccountIds: Set<String>,
+        val mergedDuplicateLinks: List<PassbookDuplicateMergeLink>,
     )
 
     private data class FullSettledExportSnapshotEntry(
@@ -3888,7 +3889,7 @@ class PassbookViewModel(
                             excludeMergedDuplicatesFromSummary(
                                 baseSummary = rawAdjusted,
                                 mergedDroppedTransactionIds =
-                                    initialMergedDuplicateLinks.mapTo(HashSet()) { it.droppedTransactionId },
+                                    PassbookDuplicateMatcher.droppedTransactionIds(initialMergedDuplicateLinks),
                                 referenceTimeMillis = initialEffectiveRefTime,
                                 monthLabelOverride = null,
                                 financialMonthStartDay = initialFinancialMonthStartDay,
@@ -4597,16 +4598,11 @@ class PassbookViewModel(
                     return@collectLatest
                 }
                 val (baseAdjusted, hiddenAccounts) = runLocalSummaryAdjustments(base, local)
-                val mergedDroppedIds =
-                    local.mergedDuplicateLinks.mapTo(HashSet(local.mergedDuplicateLinks.size)) {
-                        it.droppedTransactionId
-                    }
                 val visibleInMemoryImported =
-                    if (mergedDroppedIds.isEmpty()) {
-                        local.inMemoryImportedTransactions
-                    } else {
-                        local.inMemoryImportedTransactions.filterNot { it.id in mergedDroppedIds }
-                    }
+                    PassbookDuplicateMatcher.excludeMergedDuplicates(
+                        transactions = local.inMemoryImportedTransactions,
+                        mergedLinks = local.mergedDuplicateLinks,
+                    )
                 val adjustedSummary =
                     if (visibleInMemoryImported.isNotEmpty()) {
                         mergeImportedCsvIntoSummary(
@@ -5284,24 +5280,19 @@ class PassbookViewModel(
         local: LocalSummaryAdjustments,
     ): List<FinancialTransaction>? {
         if (baseForecastSettledActivity == null) return null
-        val adjusted =
-            applyLocalAdjustmentsToSettledActivity(
-                baseSettledActivity = baseForecastSettledActivity,
-                manualExpenses = local.manualExpenses,
-                hiddenAccountIds = local.hiddenAccountIds,
-            )
-        if (local.mergedDuplicateLinks.isEmpty()) return adjusted
-        val droppedIds =
-            local.mergedDuplicateLinks.mapTo(HashSet(local.mergedDuplicateLinks.size)) {
-                it.droppedTransactionId
-            }
-        return adjusted.filterNot { it.id in droppedIds }
+        return applyLocalAdjustmentsToSettledActivity(
+            baseSettledActivity = baseForecastSettledActivity,
+            manualExpenses = local.manualExpenses,
+            hiddenAccountIds = local.hiddenAccountIds,
+            mergedDuplicateLinks = local.mergedDuplicateLinks,
+        )
     }
 
     private fun applyLocalAdjustmentsToSettledActivity(
         baseSettledActivity: List<FinancialTransaction>,
         manualExpenses: List<ManualCashExpense>,
         hiddenAccountIds: Set<String>,
+        mergedDuplicateLinks: List<PassbookDuplicateMergeLink> = emptyList(),
     ): List<FinancialTransaction> {
         val merged =
             if (manualExpenses.isEmpty()) {
@@ -5311,11 +5302,16 @@ class PassbookViewModel(
                     ensureDescendingByTimestamp(manualExpenses.map { it.toFinancialTransaction() })
                 mergeDescendingByTimestamp(baseSettledActivity, sortedManualTxns)
             }
-        return if (hiddenAccountIds.isEmpty()) {
-            merged
-        } else {
-            merged.filterNot { it.accountId in hiddenAccountIds }
-        }
+        val visible =
+            if (hiddenAccountIds.isEmpty()) {
+                merged
+            } else {
+                merged.filterNot { it.accountId in hiddenAccountIds }
+            }
+        return PassbookDuplicateMatcher.excludeMergedDuplicates(
+            transactions = visible,
+            mergedLinks = mergedDuplicateLinks,
+        )
     }
 
     private fun runLocalSummaryAdjustments(
@@ -5336,10 +5332,7 @@ class PassbookViewModel(
             } else {
                 excludeMergedDuplicatesFromSummary(
                     baseSummary = adjusted,
-                    mergedDroppedTransactionIds =
-                        local.mergedDuplicateLinks.mapTo(HashSet(local.mergedDuplicateLinks.size)) {
-                            it.droppedTransactionId
-                        },
+                    mergedDroppedTransactionIds = PassbookDuplicateMatcher.droppedTransactionIds(local.mergedDuplicateLinks),
                     referenceTimeMillis = base.referenceTimeMillis,
                     monthLabelOverride = base.monthLabelOverride,
                     financialMonthStartDay = local.financialMonthStartDay,
@@ -8682,6 +8675,7 @@ class PassbookViewModel(
             csvBatches = csvImportStore.recentBatches.value,
             manualCashExpenses = localMetadataStore.manualCashExpenses.value,
             hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+            mergedDuplicateLinks = localMetadataStore.mergedDuplicateLinks.value,
         )
 
     private fun isExportSnapshotEntryFresh(
@@ -8807,6 +8801,7 @@ class PassbookViewModel(
                 baseSettledActivity = baseSettled,
                 manualExpenses = localMetadataStore.manualCashExpenses.value,
                 hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
+                mergedDuplicateLinks = localMetadataStore.mergedDuplicateLinks.value,
             )
         }
     }
@@ -8815,8 +8810,12 @@ class PassbookViewModel(
         if (isFinanceCurrentlyLocked() || _uiState.value.isFinanceLocked) return emptyList()
         val repo = repository
         if (repo == null) {
-            return _uiState.value.summary.allTransactions
-                .filter { it.accountId == accountId }
+            return PassbookDuplicateMatcher.excludeMergedDuplicates(
+                transactions =
+                    _uiState.value.summary.allTransactions
+                        .filter { it.accountId == accountId },
+                mergedLinks = localMetadataStore.mergedDuplicateLinks.value,
+            )
         }
         return withContext(ioDispatcher) {
             val smsTransactions = ensureDescendingByTimestamp(repo.getTransactionsByAccountIds(listOf(accountId)))
@@ -8831,9 +8830,14 @@ class PassbookViewModel(
                 } else {
                     repo.getUserOverridesByTransactionIds(combined.map { it.id })
                 }
-            engine.buildSettledActivityFromPersistedRows(
-                transactions = combined,
-                userOverrides = overrides,
+            val settled =
+                engine.buildSettledActivityFromPersistedRows(
+                    transactions = combined,
+                    userOverrides = overrides,
+                )
+            PassbookDuplicateMatcher.excludeMergedDuplicates(
+                transactions = settled,
+                mergedLinks = localMetadataStore.mergedDuplicateLinks.value,
             )
         }
     }
