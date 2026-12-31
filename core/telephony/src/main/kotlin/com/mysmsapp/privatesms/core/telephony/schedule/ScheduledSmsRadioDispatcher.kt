@@ -515,7 +515,11 @@ class ScheduledSmsRadioDispatcher(
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
             val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
             val resolvedEndEpochMillis =
-                if (normalizedRecurrenceRule != null) recurrenceEndEpochMillis?.takeIf { it > 0L } else null
+                if (normalizedRecurrenceRule != null) {
+                    recurrenceEndEpochMillis?.takeIf { it > 0L && it > scheduledForEpochMillis }
+                } else {
+                    null
+                }
             val resolvedMaxOccurrences =
                 if (normalizedRecurrenceRule != null) recurrenceMaxOccurrences?.takeIf { it > 0 } else null
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
@@ -609,7 +613,11 @@ class ScheduledSmsRadioDispatcher(
             val normalizedSubject = mmsSubject?.trim()?.takeIf { it.isNotEmpty() }
             val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
             val resolvedEndEpochMillis =
-                if (normalizedRecurrenceRule != null) recurrenceEndEpochMillis?.takeIf { it > 0L } else null
+                if (normalizedRecurrenceRule != null) {
+                    recurrenceEndEpochMillis?.takeIf { it > 0L && it > scheduledForEpochMillis }
+                } else {
+                    null
+                }
             val resolvedMaxOccurrences =
                 if (normalizedRecurrenceRule != null) recurrenceMaxOccurrences?.takeIf { it > 0 } else null
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
@@ -627,6 +635,12 @@ class ScheduledSmsRadioDispatcher(
                     sourceStagedAttachments = sourceStagedAttachments,
                     nowEpochMillis = nowEpochMillis,
                 )
+            ensureNonEmptyMmsPayload(
+                bodyText = bodyText,
+                normalizedSubject = normalizedSubject,
+                stagedAttachments = stagedAttachments,
+                sourceStagedAttachments = sourceStagedAttachments,
+            )
 
             val part =
                 ScheduledMessagePartEntity(
@@ -723,6 +737,25 @@ class ScheduledSmsRadioDispatcher(
             }
             else -> emptyList()
         }
+
+    private fun ensureNonEmptyMmsPayload(
+        bodyText: String,
+        normalizedSubject: String?,
+        stagedAttachments: List<ScheduledMessageAttachmentEntity>,
+        sourceStagedAttachments: List<ScheduledMessageAttachmentEntity>,
+    ) {
+        if (bodyText.isNotBlank() || normalizedSubject != null || stagedAttachments.isNotEmpty()) {
+            return
+        }
+        if (sourceStagedAttachments.isNotEmpty()) {
+            throw ScheduledMmsAttachmentStagingException(
+                "Scheduled MMS attachments could not be staged and no text or subject was provided.",
+            )
+        }
+        throw IllegalArgumentException(
+            "Scheduled MMS requires non-blank text, a subject, or at least one attachment.",
+        )
+    }
 
     private fun buildScheduledParts(
         canonicalUuid: String,
