@@ -1729,12 +1729,13 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Transaction
     suspend fun insertRestoredVaultTrashSmsBatch(items: List<RestoredVaultTrashSmsBatchItem>): List<Long> {
         if (items.isEmpty()) return emptyList()
-        val insertedIds = ArrayList<Long>(items.size)
-        for (item in items) {
-            val insertedMetaId = insertMessageMeta(item.meta.copy(messageMetaId = 0L, providerMessageId = null))
-            upsertArchivedSms(item.smsEnvelope.copy(messageMetaId = insertedMetaId))
-            insertedIds += insertedMetaId
-        }
+        val insertedIds =
+            insertMessageMetas(
+                items.map { item -> item.meta.copy(messageMetaId = 0L, providerMessageId = null) },
+            )
+        upsertArchivedSmsBatch(
+            items.mapIndexed { index, item -> item.smsEnvelope.copy(messageMetaId = insertedIds[index]) },
+        )
         for (chunk in insertedIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
             deleteFtsEntriesByIds(chunk)
         }
@@ -1744,17 +1745,28 @@ interface VaultTrashDao : VaultedThreadLookupDao {
     @Transaction
     suspend fun insertRestoredVaultTrashMmsBatch(items: List<RestoredVaultTrashMmsBatchItem>): List<Long> {
         if (items.isEmpty()) return emptyList()
-        val insertedIds = ArrayList<Long>(items.size)
-        for (item in items) {
-            val insertedMetaId = insertMessageMeta(item.meta.copy(messageMetaId = 0L, providerMessageId = null))
-            upsertArchivedMmsPdu(item.pdu.copy(messageMetaId = insertedMetaId))
-            if (item.addrs.isNotEmpty()) {
-                insertArchivedMmsAddrs(item.addrs.map { it.copy(archivedAddrId = 0L, messageMetaId = insertedMetaId) })
+        val insertedIds =
+            insertMessageMetas(
+                items.map { item -> item.meta.copy(messageMetaId = 0L, providerMessageId = null) },
+            )
+        upsertArchivedMmsPdus(
+            items.mapIndexed { index, item -> item.pdu.copy(messageMetaId = insertedIds[index]) },
+        )
+        val allAddrs =
+            items.flatMapIndexed { index, item ->
+                val insertedMetaId = insertedIds[index]
+                item.addrs.map { it.copy(archivedAddrId = 0L, messageMetaId = insertedMetaId) }
             }
-            if (item.parts.isNotEmpty()) {
-                insertArchivedMmsParts(item.parts.map { it.copy(archivedPartId = 0L, messageMetaId = insertedMetaId) })
+        if (allAddrs.isNotEmpty()) {
+            insertArchivedMmsAddrs(allAddrs)
+        }
+        val allParts =
+            items.flatMapIndexed { index, item ->
+                val insertedMetaId = insertedIds[index]
+                item.parts.map { it.copy(archivedPartId = 0L, messageMetaId = insertedMetaId) }
             }
-            insertedIds += insertedMetaId
+        if (allParts.isNotEmpty()) {
+            insertArchivedMmsParts(allParts)
         }
         for (chunk in insertedIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
             deleteFtsEntriesByIds(chunk)
