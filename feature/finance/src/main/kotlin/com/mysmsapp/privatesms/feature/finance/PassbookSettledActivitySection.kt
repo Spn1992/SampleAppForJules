@@ -216,6 +216,7 @@ internal fun LazyListScope.settledActivityItems(
     onReturnToMonthScope: (() -> Unit)? = null,
     onCalendarBillClick: ((PassbookCalendarBillItem) -> Unit)? = null,
     duplicateCandidateCount: Int = 0,
+    mergedDuplicateCount: Int = 0,
     onReviewDuplicatesClick: (() -> Unit)? = null,
     onDismissDuplicateBannerClick: (() -> Unit)? = null,
     onToggleTransactionCleared: ((String) -> Unit)? = null,
@@ -256,6 +257,16 @@ internal fun LazyListScope.settledActivityItems(
                 candidateCount = duplicateCandidateCount,
                 onReviewClick = onReviewDuplicatesClick,
                 onDismissClick = onDismissDuplicateBannerClick,
+            )
+        }
+    } else if (mergedDuplicateCount > 0 && onReviewDuplicatesClick != null) {
+        item(
+            key = "settled_activity_merged_duplicates_banner",
+            contentType = PassbookListContentType.DUPLICATE_REVIEW_BANNER,
+        ) {
+            PassbookMergedDuplicatesChipBanner(
+                mergedCount = mergedDuplicateCount,
+                onOpenMergedDuplicates = onReviewDuplicatesClick,
             )
         }
     }

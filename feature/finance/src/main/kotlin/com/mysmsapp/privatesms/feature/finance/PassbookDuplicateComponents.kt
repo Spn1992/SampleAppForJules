@@ -199,6 +199,7 @@ private fun DuplicateReviewBannerActions(
     }
 }
 
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun PassbookDuplicateReviewSheet(
     pairs: List<PassbookDuplicateCandidatePair>,
@@ -208,7 +209,15 @@ internal fun PassbookDuplicateReviewSheet(
     onMergePair: (keptId: String, droppedId: String) -> Unit,
     onDismissPair: (firstId: String, secondId: String) -> Unit,
     onDismissSheet: () -> Unit,
+    activeMergeFeedback: PassbookBulkActionFeedback? = null,
+    onUndoMerge: ((PassbookBulkUndoAction.Merged) -> Unit)? = null,
+    onDismissMergeFeedback: ((Long) -> Unit)? = null,
+    mergeErrorMessage: String? = null,
+    onDismissMergeError: (() -> Unit)? = null,
+    mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
 ) {
+    val resources = androidx.compose.ui.platform.LocalResources.current
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
         allowScrimDismiss = true,
@@ -237,7 +246,23 @@ internal fun PassbookDuplicateReviewSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (pairs.isEmpty()) {
+            if (mergeErrorMessage != null) {
+                DuplicateReviewErrorBanner(
+                    message = mergeErrorMessage,
+                    onDismissClick = { onDismissMergeError?.invoke() },
+                )
+            }
+            val mergeUndoAction = activeMergeFeedback?.undoAction as? PassbookBulkUndoAction.Merged
+            if (activeMergeFeedback != null && mergeUndoAction != null && onUndoMerge != null) {
+                DuplicateReviewUndoBanner(
+                    message = formatBulkActionSnackbarMessage(resources, activeMergeFeedback.kind),
+                    onUndoClick = { onUndoMerge(mergeUndoAction) },
+                    onDismissClick = { onDismissMergeFeedback?.invoke(activeMergeFeedback.id) },
+                )
+            }
+            val showMergedSection =
+                showDismissPairAction && mergedDuplicateEntries.isNotEmpty() && onUnmergeDuplicateLink != null
+            if (pairs.isEmpty() && !showMergedSection) {
                 Text(
                     text = stringResource(R.string.passbook_duplicate_review_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -259,6 +284,16 @@ internal fun PassbookDuplicateReviewSheet(
                         },
                     )
                 }
+            }
+            if (showMergedSection) {
+                if (pairs.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                }
+                MergedDuplicatesRecoverySection(
+                    entries = mergedDuplicateEntries,
+                    hideBalances = hideBalances,
+                    onUnmergeDuplicateLink = onUnmergeDuplicateLink!!,
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -374,6 +409,14 @@ private fun DuplicatePairComparisonCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (isManualCashTransaction(pair.droppedTransaction)) {
+                Text(
+                    text = stringResource(R.string.passbook_duplicate_manual_removal_undo_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag(PassbookBulkSelectionTestTags.MANUAL_REMOVAL_WARNING),
+                )
+            }
             if (showDismissPairAction) {
                 AdaptiveEqualButtonRow(
                     firstButton = { buttonModifier, _ ->
@@ -927,6 +970,14 @@ internal fun PassbookBulkAndDuplicateModalsHost(
     hideBalances: Boolean,
     onMergeDuplicateTransactions: (String, String) -> Unit,
     onDismissDuplicatePair: (String, String) -> Unit,
+    activeMergeFeedback: PassbookBulkActionFeedback? = null,
+    onUndoMerge: ((PassbookBulkUndoAction.Merged) -> Unit)? = null,
+    onDismissMergeFeedback: ((Long) -> Unit)? = null,
+    mergeErrorMessage: String? = null,
+    onDismissMergeError: (() -> Unit)? = null,
+    mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
+    onOpenDetailMergePreview: ((String, String) -> Unit)? = null,
 ) {
     if (isFinanceLocked) return
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -997,6 +1048,14 @@ internal fun PassbookBulkAndDuplicateModalsHost(
         hideBalances = hideBalances,
         onMergeDuplicateTransactions = onMergeDuplicateTransactions,
         onDismissDuplicatePair = onDismissDuplicatePair,
+        activeMergeFeedback = activeMergeFeedback,
+        onUndoMerge = onUndoMerge,
+        onDismissMergeFeedback = onDismissMergeFeedback,
+        mergeErrorMessage = mergeErrorMessage,
+        onDismissMergeError = onDismissMergeError,
+        mergedDuplicateEntries = mergedDuplicateEntries,
+        onUnmergeDuplicateLink = onUnmergeDuplicateLink,
+        onOpenDetailMergePreview = onOpenDetailMergePreview,
     )
 }
 
@@ -1016,10 +1075,18 @@ internal fun PassbookDuplicateModalsHost(
     hideBalances: Boolean,
     onMergeDuplicateTransactions: (String, String) -> Unit,
     onDismissDuplicatePair: (String, String) -> Unit,
+    activeMergeFeedback: PassbookBulkActionFeedback? = null,
+    onUndoMerge: ((PassbookBulkUndoAction.Merged) -> Unit)? = null,
+    onDismissMergeFeedback: ((Long) -> Unit)? = null,
+    mergeErrorMessage: String? = null,
+    onDismissMergeError: (() -> Unit)? = null,
+    mergedDuplicateEntries: List<PassbookMergedDuplicateEntry> = emptyList(),
+    onUnmergeDuplicateLink: ((String) -> Unit)? = null,
+    onOpenDetailMergePreview: ((String, String) -> Unit)? = null,
 ) {
     if (isFinanceLocked) return
     if (showDuplicateReviewSheet) {
-        if (duplicateCandidatePairs.isEmpty()) {
+        if (duplicateCandidatePairs.isEmpty() && mergedDuplicateEntries.isEmpty()) {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 onDismissDuplicateReviewSheet()
             }
@@ -1031,6 +1098,13 @@ internal fun PassbookDuplicateModalsHost(
                 onMergePair = onMergeDuplicateTransactions,
                 onDismissPair = onDismissDuplicatePair,
                 onDismissSheet = onDismissDuplicateReviewSheet,
+                activeMergeFeedback = activeMergeFeedback,
+                onUndoMerge = onUndoMerge,
+                onDismissMergeFeedback = onDismissMergeFeedback,
+                mergeErrorMessage = mergeErrorMessage,
+                onDismissMergeError = onDismissMergeError,
+                mergedDuplicateEntries = mergedDuplicateEntries,
+                onUnmergeDuplicateLink = onUnmergeDuplicateLink,
             )
         }
     }
@@ -1047,6 +1121,8 @@ internal fun PassbookDuplicateModalsHost(
             onDismissPair = { _, _ -> onDismissBulkMergePreview() },
             onDismissSheet = onDismissBulkMergePreview,
             showDismissPairAction = false,
+            mergeErrorMessage = mergeErrorMessage,
+            onDismissMergeError = onDismissMergeError,
         )
     }
 
@@ -1069,7 +1145,11 @@ internal fun PassbookDuplicateModalsHost(
             hideBalances = hideBalances,
             onSelectCandidate = { candidateTxn ->
                 onDismissDetailMergeTarget()
-                onMergeDuplicateTransactions(detailMergeTargetTransaction.id, candidateTxn.id)
+                if (onOpenDetailMergePreview != null) {
+                    onOpenDetailMergePreview(detailMergeTargetTransaction.id, candidateTxn.id)
+                } else {
+                    onMergeDuplicateTransactions(detailMergeTargetTransaction.id, candidateTxn.id)
+                }
             },
             onDismiss = onDismissDetailMergeTarget,
         )

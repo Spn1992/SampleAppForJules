@@ -68,7 +68,7 @@ class PassbookSharedDuplicateFilteringTest {
             assertEquals(3, fx.vm.uiState.value.fullSettledExportCount)
             assertEquals(1, fx.dao.snapshotCalls.get())
 
-            assertTrue(fx.vm.mergeDuplicateTransactions("txn_dup_kept", "txn_dup_drop"))
+            assertTrue(fx.vm.mergeDuplicateTransactions("txn_dup_kept", "txn_dup_drop").isSuccess)
             ShadowLooper.idleMainLooper()
             val mergeUndo =
                 fx.vm.uiState.value.pendingBulkActionFeedback
@@ -115,7 +115,7 @@ class PassbookSharedDuplicateFilteringTest {
             val initial = runBlocking { fx.vm.loadAccountBalanceHistoryTransactions("bank_hdfc_1234") }
             assertEquals(listOf("txn_other", "txn_dup_kept", "txn_dup_drop"), initial.map { it.id })
 
-            assertTrue(fx.vm.mergeDuplicateTransactions("txn_dup_kept", "txn_dup_drop"))
+            assertTrue(fx.vm.mergeDuplicateTransactions("txn_dup_kept", "txn_dup_drop").isSuccess)
             ShadowLooper.idleMainLooper()
             val mergeUndo =
                 requireNotNull(

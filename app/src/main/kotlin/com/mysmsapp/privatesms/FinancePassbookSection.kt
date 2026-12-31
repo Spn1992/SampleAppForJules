@@ -507,6 +507,16 @@ internal fun FinancePassbookSection(
                 onBulkSetExcludedFromSpend = passbookViewModel::bulkSetExcludedFromSpend,
                 onUndoBulkAction = passbookViewModel::undoBulkAction,
                 onDismissBulkActionFeedback = passbookViewModel::dismissBulkActionFeedback,
+                onMergeDuplicateTransactions = { firstId, secondId ->
+                    passbookViewModel.mergeDuplicateTransactions(firstId, secondId)
+                },
+                onDismissDuplicatePair = { firstId, secondId ->
+                    passbookViewModel.dismissDuplicatePair(firstId, secondId)
+                },
+                onUnmergeDuplicateLink = { droppedId ->
+                    passbookViewModel.unmergeDuplicateLink(droppedId)
+                },
+                onDismissDuplicateMergeError = passbookViewModel::dismissDuplicateMergeError,
                 onSelectActivityViewMode = passbookViewModel::setActivityViewMode,
                 onToggleCalendarDate = passbookViewModel::toggleCalendarDateSelection,
                 onClearCalendarDate = passbookViewModel::clearCalendarDateSelection,
