@@ -2,6 +2,16 @@
     <string name="reminder_sheet_title_label">Reminder title</string>
     <string name="reminder_sheet_title_placeholder">e.g. Pay electricity bill</string>
     <string name="reminder_sheet_title_required_error">Enter a reminder title.</string>
+    <string name="reminder_sheet_biller_label">Biller name (optional)</string>
+    <string name="reminder_sheet_biller_placeholder">e.g. BESCOM, HDFC Bank, Landlord</string>
+    <string name="reminder_sheet_bill_amount_label">Bill amount (₹, optional)</string>
+    <string name="reminder_sheet_bill_amount_placeholder">e.g. 1250 or 1250.50</string>
+    <string name="reminder_sheet_bill_amount_error_invalid">Enter a valid positive amount in rupees (up to 2 decimal places).</string>
+    <string name="reminder_sheet_bill_amount_error_overflow">Enter a smaller bill amount.</string>
+    <string name="reminder_sheet_bill_amount_locked_helper">Finance Lock is active. Saved bill amount is hidden and preserved.</string>
+    <string name="reminder_sheet_bill_amount_hidden_helper">Saved bill amount is hidden. Leave blank to keep it, or enter a new amount to replace it.</string>
+    <string name="reminder_sheet_bill_amount_hidden_placeholder">₹••••</string>
+    <string name="reminder_sheet_bill_amount_hidden_cd">Amount hidden</string>
     <string name="reminder_sheet_rings_at_format">Rings at %1$s · Works after restart</string>
     <string name="reminder_sheet_past_time_error">Choose a future date and time to arm this reminder.</string>
     <string name="reminder_sheet_save_cta">Save Reminder</string>
