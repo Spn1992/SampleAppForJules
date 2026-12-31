@@ -43,12 +43,19 @@ import kotlin.math.abs
 internal fun formatSignedCashflowDisplay(
     netCashflowPaise: Long,
     hideBalances: Boolean,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ): String {
-    if (hideBalances) return passbookMaskedAmountDisplay(netCashflowPaise, hideBalances = true).visualText
+    if (hideBalances) {
+        return passbookMaskedAmountDisplay(
+            paise = netCashflowPaise,
+            hideBalances = true,
+            currencyCode = currencyCode,
+        ).visualText
+    }
     return when {
-        netCashflowPaise > 0L -> "+${InrCurrencyFormatter.formatRupeesFromPaise(netCashflowPaise)}"
-        netCashflowPaise < 0L -> InrCurrencyFormatter.formatRupeesFromPaise(netCashflowPaise)
-        else -> InrCurrencyFormatter.formatRupeesFromPaise(0L)
+        netCashflowPaise > 0L -> "+${InrCurrencyFormatter.formatAmount(netCashflowPaise, currencyCode = currencyCode)}"
+        netCashflowPaise < 0L -> InrCurrencyFormatter.formatAmount(netCashflowPaise, currencyCode = currencyCode)
+        else -> InrCurrencyFormatter.formatAmount(0L, currencyCode = currencyCode)
     }
 }
 
@@ -56,9 +63,10 @@ internal fun formatSignedCashflowDisplay(
 internal fun formatSignedCashflowContentDescription(
     netCashflowPaise: Long,
     hideBalances: Boolean,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ): String {
     if (hideBalances) return passbookHiddenAmountLabel()
-    val absFormatted = InrCurrencyFormatter.formatRupeesFromPaise(abs(netCashflowPaise))
+    val absFormatted = InrCurrencyFormatter.formatAmount(abs(netCashflowPaise), currencyCode = currencyCode)
     return when {
         netCashflowPaise > 0L -> stringResource(R.string.passbook_cashflow_net_positive_cd, absFormatted)
         netCashflowPaise < 0L -> stringResource(R.string.passbook_cashflow_net_negative_cd, absFormatted)

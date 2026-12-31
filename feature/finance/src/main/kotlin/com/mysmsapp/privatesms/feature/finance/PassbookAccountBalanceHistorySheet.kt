@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -76,6 +78,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import kotlin.math.abs
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 object PassbookAccountBalanceHistoryTestTags {
     const val SHEET = "passbook_account_balance_history_sheet"
@@ -87,6 +90,7 @@ object PassbookAccountBalanceHistoryTestTags {
     const val RANGE_ALL = "passbook_account_balance_history_range_all"
     const val SUMMARY_STRIP = "passbook_account_balance_history_summary"
     const val CHART = "passbook_account_balance_history_chart"
+    const val LOADING_STATE = "passbook_account_balance_history_loading"
     const val EMPTY_STATE = "passbook_account_balance_history_empty"
     const val SHOW_ALL_TIME_BUTTON = "passbook_account_balance_history_show_all_time"
 
@@ -103,6 +107,7 @@ internal fun PassbookAccountBalanceHistorySheet(
     onSelectTransaction: (String) -> Unit,
     onDismiss: () -> Unit,
     initialRange: AccountBalanceHistoryRange = AccountBalanceHistoryRange.DAYS_30,
+    isLoadingHistory: Boolean = false,
 ) {
     var selectedRange by rememberSaveable(account.accountId, initialRange) {
         mutableStateOf(initialRange)
@@ -176,7 +181,41 @@ internal fun PassbookAccountBalanceHistorySheet(
                     }
                 }
 
-                if (history.isEmpty) {
+                if (isLoadingHistory && history.isEmpty) {
+                    item(key = "loading_card") {
+                        val loadingLabel = stringResource(DesignSystemR.string.state_placeholder_loading_cd)
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AccessibleProgressIndicator(
+                                    contentDescription = loadingLabel,
+                                    variant = AccessibleProgressIndicatorVariant.Circular,
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.5.dp,
+                                )
+                                Text(
+                                    text = loadingLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else if (history.isEmpty) {
                     item(key = "empty_card") {
                         AccountBalanceHistoryEmptyCard(
                             hasCheckpointsInAllTime = history.totalAccountCheckpointCount > 0,
@@ -243,6 +282,7 @@ internal fun PassbookAccountBalanceHistorySheet(
                             }
                             AccountBalanceCheckpointRow(
                                 checkpoint = checkpoint,
+                                currencyCode = history.currencyCode,
                                 hideBalances = hideBalances,
                                 onClick = { onSelectTransaction(checkpoint.transactionId) },
                             )
@@ -347,14 +387,17 @@ private fun AccountBalanceHistorySummaryStrip(
     hideBalances: Boolean,
 ) {
     val latestPaise = history.latestBalancePaise ?: return
-    val latestDisplay = passbookMaskedAmountDisplay(latestPaise, hideBalances)
-    val minDisplay = passbookMaskedAmountDisplay(history.minBalancePaise ?: latestPaise, hideBalances)
-    val maxDisplay = passbookMaskedAmountDisplay(history.maxBalancePaise ?: latestPaise, hideBalances)
+    val currencyCode = history.currencyCode
+    val latestDisplay = passbookMaskedAmountDisplay(latestPaise, hideBalances, currencyCode = currencyCode)
+    val minDisplay = passbookMaskedAmountDisplay(history.minBalancePaise ?: latestPaise, hideBalances, currencyCode = currencyCode)
+    val maxDisplay = passbookMaskedAmountDisplay(history.maxBalancePaise ?: latestPaise, hideBalances, currencyCode = currencyCode)
     val boundsVisual = stringResource(R.string.passbook_account_history_range_bounds, minDisplay.visualText, maxDisplay.visualText)
     val boundsSpoken = stringResource(R.string.passbook_account_history_range_bounds, minDisplay.spokenText, maxDisplay.spokenText)
     val latestLabel = stringResource(R.string.passbook_account_history_latest_label)
-    val deltaVisual = history.periodDeltaPaise?.let { formatSignedCashflowDisplay(it, hideBalances) }
-    val deltaSpoken = history.periodDeltaPaise?.let { formatSignedCashflowContentDescription(it, hideBalances) }
+    val deltaVisual =
+        history.periodDeltaPaise?.let { formatSignedCashflowDisplay(it, hideBalances, currencyCode = currencyCode) }
+    val deltaSpoken =
+        history.periodDeltaPaise?.let { formatSignedCashflowContentDescription(it, hideBalances, currencyCode = currencyCode) }
     val summaryCd =
         buildString {
             append(stringResource(R.string.passbook_account_history_summary_cd, latestLabel, latestDisplay.spokenText, boundsSpoken))
@@ -446,11 +489,12 @@ private fun AccountBalanceHistoryChartCard(
 ) {
     val checkpoints = history.checkpoints
     val latestPaise = history.latestBalancePaise ?: return
+    val currencyCode = history.currencyCode
     val minPaise = history.minBalancePaise ?: latestPaise
     val maxPaise = history.maxBalancePaise ?: latestPaise
-    val latestDisplay = passbookMaskedAmountDisplay(latestPaise, hideBalances)
-    val minDisplay = passbookMaskedAmountDisplay(minPaise, hideBalances)
-    val maxDisplay = passbookMaskedAmountDisplay(maxPaise, hideBalances)
+    val latestDisplay = passbookMaskedAmountDisplay(latestPaise, hideBalances, currencyCode = currencyCode)
+    val minDisplay = passbookMaskedAmountDisplay(minPaise, hideBalances, currencyCode = currencyCode)
+    val maxDisplay = passbookMaskedAmountDisplay(maxPaise, hideBalances, currencyCode = currencyCode)
     val chartCd =
         if (hideBalances) {
             stringResource(R.string.passbook_account_history_chart_masked_cd, title, checkpoints.size)
@@ -507,18 +551,21 @@ private fun AccountBalanceHistoryChartCard(
                     )
                 }
             } else {
+                val density = LocalDensity.current
+                val chartPaddingPx = remember(density) { with(density) { 12.dp.toPx() } }
                 Spacer(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .height(148.dp)
-                            .pointerInput(checkpoints) {
+                            .pointerInput(checkpoints, chartPaddingPx) {
                                 detectTapGestures { tapOffset ->
                                     val idx =
                                         resolveChartTapCheckpointIndex(
                                             tapX = tapOffset.x,
                                             canvasWidth = size.width.toFloat(),
                                             checkpointCount = checkpoints.size,
+                                            paddingPx = chartPaddingPx,
                                         )
                                     checkpoints.getOrNull(idx)?.let(onSelectCheckpoint)
                                 }
@@ -754,13 +801,15 @@ internal fun resolveChartTapCheckpointIndex(
     tapX: Float,
     canvasWidth: Float,
     checkpointCount: Int,
+    paddingPx: Float = 0f,
 ): Int {
     if (checkpointCount <= 1 || canvasWidth <= 0f) return 0
-    val step = canvasWidth / (checkpointCount - 1).toFloat()
+    val plotWidth = (canvasWidth - paddingPx * 2f).coerceAtLeast(1f)
     var bestIndex = 0
     var bestDistance = Float.MAX_VALUE
     for (i in 0 until checkpointCount) {
-        val distance = abs(tapX - i * step)
+        val pointX = paddingPx + (plotWidth * i.toFloat() / (checkpointCount - 1).toFloat())
+        val distance = abs(tapX - pointX)
         if (distance < bestDistance) {
             bestDistance = distance
             bestIndex = i
@@ -830,6 +879,7 @@ private fun AccountBalanceHistoryEmptyCard(
 @Composable
 private fun AccountBalanceCheckpointRow(
     checkpoint: AccountBalanceCheckpoint,
+    currencyCode: String,
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
@@ -841,14 +891,22 @@ private fun AccountBalanceCheckpointRow(
             showNegativeSign = checkpoint.direction == TransactionDirection.DEBIT,
             currencyCode = checkpoint.transactionCurrencyCode,
         )
-    val balanceDisplay = passbookMaskedAmountDisplay(checkpoint.balancePaise, hideBalances)
+    val balanceDisplay =
+        passbookMaskedAmountDisplay(
+            paise = checkpoint.balancePaise,
+            hideBalances = hideBalances,
+            currencyCode = currencyCode,
+        )
     val balanceSpoken =
         if (checkpoint.balanceKind == PostTransactionBalanceKind.AVAILABLE_CREDIT_LIMIT) {
             stringResource(R.string.passbook_running_limit_spoken, balanceDisplay.spokenText)
         } else {
             stringResource(R.string.passbook_running_balance_spoken, balanceDisplay.spokenText)
         }
-    val deltaVisual = checkpoint.deltaFromPreviousPaise?.let { formatSignedCashflowDisplay(it, hideBalances) }
+    val deltaVisual =
+        checkpoint.deltaFromPreviousPaise?.let {
+            formatSignedCashflowDisplay(it, hideBalances, currencyCode = currencyCode)
+        }
     val rowCd =
         stringResource(
             R.string.passbook_account_history_checkpoint_cd,

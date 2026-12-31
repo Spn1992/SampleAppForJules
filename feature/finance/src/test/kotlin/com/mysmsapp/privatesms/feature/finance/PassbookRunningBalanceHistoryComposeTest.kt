@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -299,6 +302,184 @@ class PassbookRunningBalanceHistoryComposeTest {
             .assertSubtreeVoiceLabelAndToggleSemantics()
     }
 
+    @Test
+    fun accountHistoryHost_showsLoadingCardWhileQueryInFlightAndClearsOnEmptyResult() {
+        val bankAccount = sampleBankAccount("hdfc-1234")
+        val pendingHistory = CompletableDeferred<List<FinancialTransaction>>()
+        val stateHolder =
+            mutableStateOf(
+                sampleUiState(
+                    accounts = listOf(bankAccount),
+                    transactions = emptyList(),
+                    hideBalances = false,
+                ),
+            )
+        setPassbookScreenContent(
+            stateHolder = stateHolder,
+            onLoadAccountHistoryTransactions = { pendingHistory.await() },
+        )
+
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("accounts_carousel"))
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBalanceHistoryButton(bankAccount.accountId))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE).assertIsDisplayed()
+        composeRule.onAllNodesWithTag(PassbookAccountBalanceHistoryTestTags.EMPTY_STATE).assertCountEquals(0)
+        composeRule
+            .onNodeWithTag(PassbookAccountBalanceHistoryTestTags.SHEET)
+            .fetchSemanticsNode()
+            .assertSubtreeVoiceLabelAndToggleSemantics()
+
+        pendingHistory.complete(emptyList())
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE).assertCountEquals(0)
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.EMPTY_STATE).assertIsDisplayed()
+    }
+
+    @Test
+    fun accountHistoryHost_preservesPersistedHistoryAcrossFallbackTransactionsUpdates() {
+        val bankAccount = sampleBankAccount("hdfc-1234")
+        val persistedTxns = buildMultiRangeBankTransactions(bankAccount.accountId)
+        val pendingHistory = CompletableDeferred<List<FinancialTransaction>>()
+        val stateHolder =
+            mutableStateOf(
+                sampleUiState(
+                    accounts = listOf(bankAccount),
+                    transactions = emptyList(),
+                    hideBalances = false,
+                ),
+            )
+        setPassbookScreenContent(
+            stateHolder = stateHolder,
+            onLoadAccountHistoryTransactions = { pendingHistory.await() },
+        )
+
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("accounts_carousel"))
+        composeRule
+            .onNodeWithTag(PassbookAccountCardsTestTags.accountBalanceHistoryButton(bankAccount.accountId))
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE).assertIsDisplayed()
+        pendingHistory.complete(persistedTxns)
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE).assertCountEquals(0)
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.RANGE_ALL).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.checkpointRow("txn-140d")).performScrollTo().assertIsDisplayed()
+
+        // Background Passbook refresh updates fallbackTransactions without older checkpoints.
+        val refreshedFallback =
+            listOf(
+                sampleTransaction(
+                    id = "txn-fresh-month",
+                    accountId = bankAccount.accountId,
+                    merchant = "Fresh Coffee",
+                    occurredAtEpochMillis = referenceTimeMillis - TimeUnit.DAYS.toMillis(1),
+                    reportedBalanceAfterPaise = 2_950_000L,
+                ),
+            )
+        stateHolder.value =
+            sampleUiState(
+                accounts = listOf(bankAccount),
+                transactions = refreshedFallback,
+                hideBalances = false,
+            )
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(PassbookAccountBalanceHistoryTestTags.checkpointRow("txn-140d")).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun accountHistorySheet_formatsUsdBalancesDeltasAndTalkBackWithDollarSymbol() {
+        val usdAccount = sampleBankAccount("chase-4444").copy(institution = "Chase", displayName = "Chase Checking")
+        val olderUsdTxn =
+            sampleTransaction(
+                id = "txn-usd-old",
+                accountId = usdAccount.accountId,
+                merchant = "Seattle Coffee",
+                occurredAtEpochMillis = referenceTimeMillis - TimeUnit.DAYS.toMillis(10),
+                reportedBalanceAfterPaise = 100_000L,
+            ).copy(amountPaise = 1_500L, currencyCode = "USD")
+        val newerUsdTxn =
+            sampleTransaction(
+                id = "txn-usd-new",
+                accountId = usdAccount.accountId,
+                merchant = "Payroll Deposit",
+                occurredAtEpochMillis = referenceTimeMillis - TimeUnit.DAYS.toMillis(2),
+                reportedBalanceAfterPaise = 125_000L,
+            ).copy(amountPaise = 25_000L, currencyCode = "USD", direction = TransactionDirection.CREDIT)
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAccountBalanceHistorySheet(
+                    account = usdAccount,
+                    accountDisplayLabel = "Chase Checking ··4444",
+                    transactions = listOf(olderUsdTxn, newerUsdTxn),
+                    hideBalances = false,
+                    referenceTimeMillis = referenceTimeMillis,
+                    onSelectTransaction = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("$1,250.00", useUnmergedTree = true).assertCountEquals(2)
+        composeRule.onAllNodesWithText("+$250.00", useUnmergedTree = true).assertCountEquals(2)
+
+        val summaryCd = contentDescriptionForTag(PassbookAccountBalanceHistoryTestTags.SUMMARY_STRIP)
+        assertTrue("Summary TalkBack must use USD latest balance: $summaryCd", summaryCd.contains("$1,250.00"))
+        assertTrue("Summary TalkBack must use USD min bound: $summaryCd", summaryCd.contains("$1,000.00"))
+        assertTrue("Summary TalkBack must use USD period delta: $summaryCd", summaryCd.contains("$250.00"))
+        assertFalse("Summary TalkBack must not use INR symbol: $summaryCd", summaryCd.contains("₹"))
+
+        val chartCd = contentDescriptionForTag(PassbookAccountBalanceHistoryTestTags.CHART)
+        assertTrue("Chart TalkBack must use USD latest balance: $chartCd", chartCd.contains("$1,250.00"))
+        assertTrue("Chart TalkBack must use USD min bound: $chartCd", chartCd.contains("$1,000.00"))
+        assertFalse("Chart TalkBack must not use INR symbol: $chartCd", chartCd.contains("₹"))
+
+        val rowCd = contentDescriptionForTag(PassbookAccountBalanceHistoryTestTags.checkpointRow("txn-usd-new"), scroll = true)
+        assertTrue("Checkpoint TalkBack must use USD running balance: $rowCd", rowCd.contains("$1,250.00"))
+        assertTrue("Checkpoint TalkBack must use USD transaction amount: $rowCd", rowCd.contains("$250.00"))
+        assertFalse("Checkpoint TalkBack must not use INR symbol: $rowCd", rowCd.contains("₹"))
+    }
+
+    @Test
+    fun resolveChartTapCheckpointIndex_matchesBuildAccountBalanceChartGeometryPointsWithInset() {
+        val account = sampleBankAccount("hdfc-1234")
+        val transactions = buildMultiRangeBankTransactions(account.accountId)
+        val history =
+            PassbookAccountBalanceHistoryCalculator.buildHistory(
+                account = account,
+                transactions = transactions,
+                range = AccountBalanceHistoryRange.ALL_TIME,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        val canvasWidth = 300f
+        val paddingPx = 36f
+        val geometry =
+            buildAccountBalanceChartGeometry(
+                checkpoints = history.checkpoints,
+                minPaise = history.minBalancePaise!!,
+                maxPaise = history.maxBalancePaise!!,
+                canvasSize = Size(canvasWidth, 148f),
+                paddingPx = paddingPx,
+            )
+
+        assertEquals(0, resolveChartTapCheckpointIndex(0f, canvasWidth, geometry.points.size, paddingPx))
+        assertEquals(geometry.points.lastIndex, resolveChartTapCheckpointIndex(canvasWidth, canvasWidth, geometry.points.size, paddingPx))
+        geometry.points.forEachIndexed { index, point ->
+            assertEquals(index, resolveChartTapCheckpointIndex(point.x, canvasWidth, geometry.points.size, paddingPx))
+        }
+    }
+
     private fun buildMultiRangeBankTransactions(accountId: String): List<FinancialTransaction> =
         listOf(
             sampleTransaction(
@@ -324,7 +505,10 @@ class PassbookRunningBalanceHistoryComposeTest {
             ),
         )
 
-    private fun setPassbookScreenContent(stateHolder: androidx.compose.runtime.MutableState<PassbookUiState>) {
+    private fun setPassbookScreenContent(
+        stateHolder: androidx.compose.runtime.MutableState<PassbookUiState>,
+        onLoadAccountHistoryTransactions: (suspend (String) -> List<FinancialTransaction>)? = null,
+    ) {
         composeRule.setContent {
             MySmsTheme {
                 PassbookScreen(
@@ -338,6 +522,7 @@ class PassbookRunningBalanceHistoryComposeTest {
                     onSelectTransaction = { id -> stateHolder.value = stateHolder.value.copy(selectedTransactionId = id) },
                     onApplyOverride = { _, _, _ -> },
                     onOpenSourceSms = {},
+                    onLoadAccountHistoryTransactions = onLoadAccountHistoryTransactions,
                 )
             }
         }

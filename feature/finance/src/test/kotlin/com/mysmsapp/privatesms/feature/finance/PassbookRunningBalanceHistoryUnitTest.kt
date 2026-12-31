@@ -223,6 +223,72 @@ class PassbookRunningBalanceHistoryUnitTest {
         assertEquals(0, resolveChartTapCheckpointIndex(tapX = 120f, canvasWidth = 300f, checkpointCount = 1))
     }
 
+    @Test
+    fun resolveChartTapCheckpointIndex_respectsHorizontalPaddingAndInsetBoundaries() {
+        val canvasWidth = 300f
+        val paddingPx = 36f
+        val checkpointCount = 5
+        val plotWidth = (canvasWidth - paddingPx * 2f).coerceAtLeast(1f)
+        val expectedPointsX =
+            (0 until checkpointCount).map { index ->
+                paddingPx + (plotWidth * index.toFloat() / (checkpointCount - 1).toFloat())
+            }
+
+        // Taps inside the left and right 12 dp insets resolve to the first and last checkpoints.
+        assertEquals(0, resolveChartTapCheckpointIndex(0f, canvasWidth, checkpointCount, paddingPx))
+        assertEquals(0, resolveChartTapCheckpointIndex(18f, canvasWidth, checkpointCount, paddingPx))
+        assertEquals(0, resolveChartTapCheckpointIndex(35f, canvasWidth, checkpointCount, paddingPx))
+        assertEquals(4, resolveChartTapCheckpointIndex(265f, canvasWidth, checkpointCount, paddingPx))
+        assertEquals(4, resolveChartTapCheckpointIndex(300f, canvasWidth, checkpointCount, paddingPx))
+
+        // Taps at each plotted point x-coordinate and near the inset-shifted midpoint match geometry.
+        expectedPointsX.forEachIndexed { index, pointX ->
+            assertEquals(index, resolveChartTapCheckpointIndex(pointX, canvasWidth, checkpointCount, paddingPx))
+        }
+        assertEquals(0, resolveChartTapCheckpointIndex(64f, canvasWidth, checkpointCount, paddingPx))
+        assertEquals(1, resolveChartTapCheckpointIndex(65f, canvasWidth, checkpointCount, paddingPx))
+    }
+
+    @Test
+    fun buildHistory_resolvesNormalizedCurrencyCodeFromCheckpointsAndDefaultsToInr() {
+        val account = sampleBankAccount("chase-4444")
+        val oldUsdTxn =
+            sampleTransaction(
+                id = "txn-usd-old",
+                accountId = account.accountId,
+                occurredAtEpochMillis = referenceTimeMillis - TimeUnit.DAYS.toMillis(60),
+                reportedBalanceAfterPaise = 120_000L,
+            ).copy(currencyCode = " usd ")
+
+        val emptyWindowHistory =
+            PassbookAccountBalanceHistoryCalculator.buildHistory(
+                account = account,
+                transactions = listOf(oldUsdTxn),
+                range = AccountBalanceHistoryRange.DAYS_30,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        assertTrue(emptyWindowHistory.isEmpty)
+        assertEquals("USD", emptyWindowHistory.currencyCode)
+
+        val allTimeHistory =
+            PassbookAccountBalanceHistoryCalculator.buildHistory(
+                account = account,
+                transactions = listOf(oldUsdTxn),
+                range = AccountBalanceHistoryRange.ALL_TIME,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        assertEquals("USD", allTimeHistory.currencyCode)
+
+        val noCheckpointsHistory =
+            PassbookAccountBalanceHistoryCalculator.buildHistory(
+                account = account,
+                transactions = emptyList(),
+                range = AccountBalanceHistoryRange.ALL_TIME,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        assertEquals("INR", noCheckpointsHistory.currencyCode)
+    }
+
     private fun sampleBankAccount(accountId: String): FinancialAccountRef =
         FinancialAccountRef(
             accountId = accountId,
