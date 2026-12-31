@@ -56,6 +56,7 @@ object PassbookBudgetAlertEvaluationSupport {
             RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
             RoomPassbookLocalMetadataStore.METADATA_KEY_OFFLINE_FX_RATES,
+            RoomPassbookLocalMetadataStore.METADATA_KEY_MERGED_DUPLICATE_LINKS,
             PassbookBudgetAlertKeys.WARNING_THRESHOLDS_BY_SCOPE,
         )
 
@@ -171,11 +172,18 @@ object PassbookBudgetAlertEvaluationSupport {
                 )
             rolloverHistory =
                 if (hasHistoricalLoader) {
+                    val droppedIds = PassbookDuplicateMatcher.droppedTransactionIds(localMeta.mergedDuplicateLinks)
+                    val eligibleManualExpenses =
+                        if (droppedIds.isEmpty()) {
+                            localMeta.expenses
+                        } else {
+                            localMeta.expenses.filterNot { it.id in droppedIds }
+                        }
                     BudgetRolloverHistoryResolver.resolveHistoricalSpend(
                         RolloverHistoryResolutionInput(
                             lookbackMonths = lookbackMonths,
                             transactions = eligibleHistoricalTxns,
-                            manualCashExpenses = localMeta.expenses,
+                            manualCashExpenses = eligibleManualExpenses,
                             hiddenAccountIds = localMeta.hiddenAccountIds,
                             categoryKeyOverrides = categoryKeyOverrides,
                             merchantCategoryRules = customMeta.merchantRules,
@@ -264,9 +272,15 @@ object PassbookBudgetAlertEvaluationSupport {
         monthTransactions: List<FinancialTransaction>,
         localMeta: PersistedPassbookLocalMetadata,
         window: LongRange,
-    ): List<FinancialTransaction> =
-        buildList {
-            for (txn in monthTransactions) {
+    ): List<FinancialTransaction> {
+        val visibleTransactions =
+            PassbookDuplicateMatcher.excludeMergedDuplicates(
+                transactions = monthTransactions,
+                mergedLinks = localMeta.mergedDuplicateLinks,
+            )
+        val droppedIds = PassbookDuplicateMatcher.droppedTransactionIds(localMeta.mergedDuplicateLinks)
+        return buildList {
+            for (txn in visibleTransactions) {
                 val hasInrAmount =
                     txn.isInr ||
                         PassbookOfflineFxResolver.resolveInrPaise(
@@ -279,7 +293,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 }
             }
             for (expense in localMeta.expenses) {
-                if (expense.occurredAtEpochMillis in window) {
+                if (expense.occurredAtEpochMillis in window && expense.id !in droppedIds) {
                     val txn = expense.toFinancialTransaction()
                     if (txn.accountId !in localMeta.hiddenAccountIds) {
                         add(txn)
@@ -287,6 +301,7 @@ object PassbookBudgetAlertEvaluationSupport {
                 }
             }
         }
+    }
 
     private suspend fun loadCategoryKeyOverrides(
         categoryOverrideDao: PassbookCategoryOverrideDao,

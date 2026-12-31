@@ -408,6 +408,30 @@ object PassbookDuplicateMatcher {
     }
 
     /**
+     * Derives the set of dropped transaction IDs from persisted [mergedLinks], matching the
+     * dropped-ID semantics used by summary and ledger duplicate exclusion.
+     */
+    fun droppedTransactionIds(mergedLinks: List<PassbookDuplicateMergeLink>): Set<String> =
+        if (mergedLinks.isEmpty()) {
+            emptySet()
+        } else {
+            mergedLinks.mapTo(HashSet(mergedLinks.size)) { it.droppedTransactionId }
+        }
+
+    /**
+     * Filters out transactions whose [FinancialTransaction.id] appears as a dropped duplicate in
+     * [mergedLinks] without mutating raw persisted rows or merge links.
+     */
+    fun excludeMergedDuplicates(
+        transactions: List<FinancialTransaction>,
+        mergedLinks: List<PassbookDuplicateMergeLink>,
+    ): List<FinancialTransaction> {
+        if (transactions.isEmpty() || mergedLinks.isEmpty()) return transactions
+        val droppedIds = droppedTransactionIds(mergedLinks)
+        return transactions.filterNot { it.id in droppedIds }
+    }
+
+    /**
      * Scans [transactions] offline for candidate duplicate pairs across SMS, manual, and imported
      * rows, excluding already merged secondary rows and dismissed pair keys.
      */
@@ -418,7 +442,7 @@ object PassbookDuplicateMatcher {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): List<PassbookDuplicateCandidatePair> {
         if (transactions.size < 2) return emptyList()
-        val droppedIds = mergedLinks.mapTo(HashSet(mergedLinks.size)) { it.droppedTransactionId }
+        val droppedIds = droppedTransactionIds(mergedLinks)
         val activeTxns =
             transactions.filter { txn ->
                 txn.id !in droppedIds && txn.direction != TransactionDirection.NOTICE
@@ -472,7 +496,7 @@ object PassbookDuplicateMatcher {
         mergedLinks: List<PassbookDuplicateMergeLink> = emptyList(),
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): List<PassbookDetailMergeCandidate> {
-        val droppedIds = mergedLinks.mapTo(HashSet(mergedLinks.size)) { it.droppedTransactionId }
+        val droppedIds = droppedTransactionIds(mergedLinks)
         val targetFp = DuplicateFingerprint.fromTransaction(target, zoneId)
         val candidates = ArrayList<PassbookDetailMergeCandidate>()
 
