@@ -41,6 +41,7 @@ import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -208,7 +209,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
             .assertTextContains("+919876543210", substring = true)
 
         composeRule.onNodeWithTag("private_vault_save_contact_only_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { savedAddress != null }
         assertEquals("+919876543210", savedAddress)
         assertEquals(null, removedAddress)
     }
@@ -247,7 +248,9 @@ class WaveN912PrivateVaultDirectChatUiTest {
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("+91 98765-43210")
         composeRule.onNodeWithTag("private_vault_contact_name_input").performScrollTo().performTextInput("Alex")
         composeRule.onNodeWithTag("private_vault_start_chat_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_conversation_screen").fetchSemanticsNodes().isNotEmpty()
+        }
 
         composeRule.onNodeWithTag("private_vault_conversation_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_conversation_empty_state").assertIsDisplayed()
@@ -255,7 +258,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
 
         composeRule.onNodeWithTag("vault_composer_input").performTextInput("Encrypted first message")
         composeRule.onNodeWithTag("vault_composer_send_btn").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { sentThread != null }
 
         assertEquals("+919876543210", sentThread?.normalizedAddress)
         assertEquals(0L, sentThread?.threadId)
@@ -456,6 +459,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
                             onDismiss = { showSheet = false },
                             onStartPrivateChat = { _, _ -> },
                             onSavePrivateContactOnly = { _, _ -> },
+                            ioDispatcher = Dispatchers.Main.immediate,
                         )
                     }
                 }
@@ -469,7 +473,9 @@ class WaveN912PrivateVaultDirectChatUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("9876")
         composeRule.mainClock.advanceTimeBy(VAULT_SEARCH_DEBOUNCE_MS + 50L)
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag("private_vault_contact_suggestion_0").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("private_vault_contact_suggestion_0").performScrollTo().assertIsDisplayed()
 
         val titleNode = composeRule.onNodeWithText(longSuggestionName, useUnmergedTree = true).fetchSemanticsNode()
@@ -514,6 +520,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
                     onDismiss = {},
                     onStartPrivateChat = { _, _ -> },
                     onSavePrivateContactOnly = { _, _ -> },
+                    ioDispatcher = Dispatchers.Main.immediate,
                 )
             }
         }
@@ -592,6 +599,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
                     onStartPrivateChat = { _, _ -> },
                     onSavePrivateContactOnly = { _, _ -> },
                     searchDebounceMs = VAULT_SEARCH_DEBOUNCE_MS,
+                    ioDispatcher = Dispatchers.Main.immediate,
                 )
             }
         }
@@ -661,7 +669,7 @@ class WaveN912PrivateVaultDirectChatUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("private_vault_contact_phone_input").performScrollTo().performTextInput("+91 98765-43210")
         composeRule.onNodeWithTag("private_vault_save_contact_only_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        waitForTagPresent("private_vault_new_chat_error_banner")
 
         composeRule
             .onNodeWithTag("private_vault_new_chat_error_banner")
@@ -676,14 +684,20 @@ class WaveN912PrivateVaultDirectChatUiTest {
         assertEquals(0, composeRule.onAllNodesWithTag("private_vault_new_chat_error_banner").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithTag("private_vault_save_contact_only_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        waitForTagPresent("private_vault_new_chat_error_banner")
         composeRule.onNodeWithTag("private_vault_new_chat_error_banner").performScrollTo().assertIsDisplayed()
 
         shouldFailSave = false
         composeRule.onNodeWithTag("private_vault_save_contact_only_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { dismissed }
         assertTrue(dismissed && composeRule.onAllNodesWithTag("private_vault_new_chat_sheet").fetchSemanticsNodes().isEmpty())
         assertEquals(listOf("Private contact rule saved."), transientMessages)
+    }
+
+    private fun waitForTagPresent(tag: String) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun nodeHeight(tag: String): Float =
