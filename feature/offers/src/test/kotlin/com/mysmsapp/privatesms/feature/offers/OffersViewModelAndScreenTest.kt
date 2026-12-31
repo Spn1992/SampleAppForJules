@@ -67,6 +67,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -769,6 +770,226 @@ class OffersViewModelAndScreenTest {
             assertFalse(fallbackViewModel.undoPromoOptOut("   "))
             assertEquals("56161", PromoOptOutClassifier.normalizeSenderKey("56161"))
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun mapper_sortsOffersDeterministicallyAcrossAllSortOptionsWithNullExpiryTieBreaking() {
+        val inOneDay = nowMillis + 86_400_000L
+        val inThreeDays = nowMillis + 3L * 86_400_000L
+        val entities =
+            listOf(
+                ExtractedOfferEntity(
+                    offerId = "offer-swiggy-later",
+                    sourceSmsId = "sms:101",
+                    senderAddress = "VM-SWIGGY-P",
+                    merchantNormalized = "swiggy",
+                    merchantDisplayName = "Swiggy",
+                    couponCode = "SWIGGY3",
+                    discountSummary = "30% off",
+                    expiryEpochMillis = inThreeDays,
+                    confidence = 0.95f,
+                    status = ExtractedOfferStatus.ACTIVE,
+                    sourceBodyPreview = "Swiggy 30% off",
+                    receivedAtEpochMillis = nowMillis - 1_000L,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                ExtractedOfferEntity(
+                    offerId = "offer-swiggy-no-expiry-old",
+                    sourceSmsId = "sms:102",
+                    senderAddress = "VM-SWIGGY-P",
+                    merchantNormalized = "swiggy",
+                    merchantDisplayName = "Swiggy",
+                    couponCode = "SWIGGY0",
+                    discountSummary = "10% off",
+                    expiryEpochMillis = null,
+                    confidence = 0.95f,
+                    status = ExtractedOfferStatus.ACTIVE,
+                    sourceBodyPreview = "Swiggy 10% off",
+                    receivedAtEpochMillis = nowMillis - 50_000L,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                ExtractedOfferEntity(
+                    offerId = "offer-zomato-soon",
+                    sourceSmsId = "sms:103",
+                    senderAddress = "VM-ZOMATO-P",
+                    merchantNormalized = "zomato",
+                    merchantDisplayName = "zomato",
+                    couponCode = "ZOM1",
+                    discountSummary = "20% off",
+                    expiryEpochMillis = inOneDay,
+                    confidence = 0.95f,
+                    status = ExtractedOfferStatus.ACTIVE,
+                    sourceBodyPreview = "zomato 20% off",
+                    receivedAtEpochMillis = nowMillis - 20_000L,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                ExtractedOfferEntity(
+                    offerId = "offer-amazon-no-expiry-new",
+                    sourceSmsId = "sms:104",
+                    senderAddress = "AD-AMAZON-P",
+                    merchantNormalized = "amazon",
+                    merchantDisplayName = "Amazon",
+                    couponCode = "AMZ0",
+                    discountSummary = "15% off",
+                    expiryEpochMillis = null,
+                    confidence = 0.95f,
+                    status = ExtractedOfferStatus.ACTIVE,
+                    sourceBodyPreview = "Amazon 15% off",
+                    receivedAtEpochMillis = nowMillis - 5_000L,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+        fun mapWithSort(sortOption: OfferSortOption): OffersUiState =
+            OffersUiStateMapper.map(
+                entities = entities,
+                inputs =
+                    OffersFilterInputs(
+                        query = "",
+                        selectedFilter = OfferFilterTab.ALL_ACTIVE,
+                        selectedOfferId = null,
+                        nowMillis = nowMillis,
+                        errorMessage = null,
+                        selectedSort = sortOption,
+                    ),
+                zoneId = istZone,
+                locale = Locale.US,
+            )
+
+        val expiringSoonest = mapWithSort(OfferSortOption.EXPIRING_SOONEST)
+        assertEquals(OfferSortOption.EXPIRING_SOONEST, expiringSoonest.selectedSort)
+        assertEquals(
+            listOf(
+                "offer-zomato-soon",
+                "offer-swiggy-later",
+                "offer-amazon-no-expiry-new",
+                "offer-swiggy-no-expiry-old",
+            ),
+            expiringSoonest.visibleOffers.map { it.offerId },
+        )
+        assertEquals(
+            listOf("swiggy", "amazon", "zomato"),
+            expiringSoonest.merchantGroups.map { it.merchantKey },
+        )
+        assertEquals(
+            listOf("offer-swiggy-later", "offer-swiggy-no-expiry-old"),
+            expiringSoonest.merchantGroups
+                .first()
+                .offers
+                .map { it.offerId },
+        )
+
+        val newestReceived = mapWithSort(OfferSortOption.NEWEST_RECEIVED)
+        assertEquals(OfferSortOption.NEWEST_RECEIVED, newestReceived.selectedSort)
+        assertEquals(
+            listOf(
+                "offer-swiggy-later",
+                "offer-amazon-no-expiry-new",
+                "offer-zomato-soon",
+                "offer-swiggy-no-expiry-old",
+            ),
+            newestReceived.visibleOffers.map { it.offerId },
+        )
+        assertEquals(
+            listOf("swiggy", "amazon", "zomato"),
+            newestReceived.merchantGroups.map { it.merchantKey },
+        )
+        assertEquals(
+            listOf("offer-swiggy-later", "offer-swiggy-no-expiry-old"),
+            newestReceived.merchantGroups
+                .first()
+                .offers
+                .map { it.offerId },
+        )
+
+        val merchantAz = mapWithSort(OfferSortOption.MERCHANT_AZ)
+        assertEquals(OfferSortOption.MERCHANT_AZ, merchantAz.selectedSort)
+        assertEquals(
+            listOf(
+                "offer-amazon-no-expiry-new",
+                "offer-swiggy-later",
+                "offer-swiggy-no-expiry-old",
+                "offer-zomato-soon",
+            ),
+            merchantAz.visibleOffers.map { it.offerId },
+        )
+        assertEquals(
+            listOf("amazon", "swiggy", "zomato"),
+            merchantAz.merchantGroups.map { it.merchantKey },
+        )
+        assertEquals(
+            listOf("offer-swiggy-later", "offer-swiggy-no-expiry-old"),
+            merchantAz.merchantGroups[1].offers.map { it.offerId },
+        )
+    }
+
+    @Test
+    fun viewModel_preservesSelectedSortAcrossTabSwitchesAndFilterClear_andKeepsSecondaryFiltersVisible() {
+        val viewModel = createViewModel()
+        val stateHolder = AtomicReference(viewModel.uiState.value)
+        composeRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            stateHolder.set(state)
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            !stateHolder.get().isLoading
+        }
+
+        assertEquals(OfferSortOption.EXPIRING_SOONEST, stateHolder.get().selectedSort)
+
+        viewModel.onSelectSort(OfferSortOption.MERCHANT_AZ)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            stateHolder.get().selectedSort == OfferSortOption.MERCHANT_AZ
+        }
+        assertEquals(
+            listOf("offer-myntra", "offer-zomato"),
+            stateHolder.get().visibleOffers.map { it.offerId },
+        )
+
+        viewModel.onSelectFilter(OfferFilterTab.EXPIRED)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            stateHolder.get().selectedFilter == OfferFilterTab.EXPIRED
+        }
+        assertEquals(OfferSortOption.MERCHANT_AZ, stateHolder.get().selectedSort)
+
+        viewModel.onSelectFilter(OfferFilterTab.SAVED)
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            stateHolder.get().selectedFilter == OfferFilterTab.SAVED
+        }
+        assertEquals(OfferSortOption.MERCHANT_AZ, stateHolder.get().selectedSort)
+
+        viewModel.onSelectFilter(OfferFilterTab.ALL_ACTIVE)
+        viewModel.onQueryChange("myntra")
+        viewModel.onSelectBrand("myntra")
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            stateHolder.get().query == "myntra" && stateHolder.get().selectedBrand == "myntra"
+        }
+
+        viewModel.onClearFilters()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            ShadowLooper.idleMainLooper()
+            stateHolder.get().query.isEmpty() && stateHolder.get().selectedBrand == null
+        }
+        assertEquals(OfferSortOption.MERCHANT_AZ, stateHolder.get().selectedSort)
+
+        val stateWithOffersOnly =
+            OffersUiState(
+                isLoading = false,
+                visibleOffers = stateHolder.get().visibleOffers,
+                availableBrands = emptyList(),
+                availableCategories = emptyList(),
+            )
+        assertTrue(stateWithOffersOnly.showSecondaryFilters)
+    }
 
     private class FailingUpdateOfferDao(
         private val delegate: ExtractedOfferDao,

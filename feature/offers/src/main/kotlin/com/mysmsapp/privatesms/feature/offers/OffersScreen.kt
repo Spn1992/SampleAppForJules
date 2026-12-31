@@ -155,6 +155,9 @@ object OffersTestTags {
     const val AUTO_REMIND_TOGGLE = "offers_auto_remind_toggle"
     const val BRAND_FILTER_CHIP = "offers_brand_filter_chip"
     const val BRAND_FILTER_SHEET = "offers_brand_filter_sheet"
+    const val SORT_CHIP = "offers_sort_chip"
+    const val SORT_SHEET = "offers_sort_sheet"
+    const val SORT_OPTIONS_GROUP = "offers_sort_options_group"
     const val CATEGORY_FILTERS_ROW = "offers_category_filters_row"
     const val VIEW_MODE_TOGGLE_GROUP = "offers_view_mode_toggle_group"
     const val VIEW_MODE_GRID = "offers_view_mode_grid"
@@ -200,6 +203,8 @@ object OffersTestTags {
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
 
     fun brandFilterCountBadge(normalizedKey: String): String = "offers_brand_count_$normalizedKey"
+
+    fun sortOptionRow(option: OfferSortOption): String = "offers_sort_option_${option.name.lowercase(Locale.ROOT)}"
 
     fun merchantHeader(merchantKey: String): String = "offers_merchant_header_$merchantKey"
 
@@ -278,6 +283,7 @@ fun OffersRoute(
         onRetryError = viewModel::retryError,
         onSelectBrand = viewModel::onSelectBrand,
         onSelectCategory = viewModel::onSelectCategory,
+        onSelectSort = viewModel::onSelectSort,
         onSelectViewMode = viewModel::onSelectViewMode,
         onToggleMerchantGroup = viewModel::onToggleMerchantGroup,
         onToggleBookmark = viewModel::toggleBookmark,
@@ -318,6 +324,7 @@ fun OffersScreen(
     onRetryError: () -> Unit = {},
     onSelectBrand: (String?) -> Unit = {},
     onSelectCategory: (OfferCategory?) -> Unit = {},
+    onSelectSort: (OfferSortOption) -> Unit = {},
     onSelectViewMode: (OffersViewMode) -> Unit = {},
     onToggleMerchantGroup: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
@@ -340,6 +347,7 @@ fun OffersScreen(
     val scope = rememberCoroutineScope()
     var activeSnackbarJob by remember { mutableStateOf<Job?>(null) }
     var showBrandPickerSheet by rememberSaveable { mutableStateOf(false) }
+    var showSortPickerSheet by rememberSaveable { mutableStateOf(false) }
     var showClearExpiredConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     val showTransientSnackbar: (String) -> Unit = { message ->
@@ -476,6 +484,8 @@ fun OffersScreen(
                     categories = state.availableCategories,
                     selectedCategory = state.selectedCategory,
                     onSelectCategory = onSelectCategory,
+                    selectedSort = state.selectedSort,
+                    onOpenSortPicker = { showSortPickerSheet = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 )
             }
@@ -553,6 +563,17 @@ fun OffersScreen(
                 showBrandPickerSheet = false
             },
             onDismiss = { showBrandPickerSheet = false },
+        )
+    }
+
+    if (showSortPickerSheet) {
+        OffersSortSheet(
+            selectedSort = state.selectedSort,
+            onSelectSort = { option ->
+                onSelectSort(option)
+                showSortPickerSheet = false
+            },
+            onDismiss = { showSortPickerSheet = false },
         )
     }
 
