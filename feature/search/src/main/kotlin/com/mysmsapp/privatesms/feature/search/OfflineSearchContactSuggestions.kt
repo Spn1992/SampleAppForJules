@@ -122,6 +122,7 @@ internal fun LiveContactSuggestionsStrip(
     suggestions: List<SearchContactSuggestion>,
     onSelectContact: (SearchContactSuggestion) -> Unit,
     modifier: Modifier = Modifier,
+    scopeHint: ContactSuggestionScopeHint? = null,
 ) {
     if (suggestions.isEmpty()) return
     val visibleSuggestions = suggestions.take(OfflineSearchViewModel.MAX_LIVE_MATCHING_CONTACTS)
@@ -191,6 +192,12 @@ internal fun LiveContactSuggestionsStrip(
                 }
             }
         }
+        if (scopeHint != null) {
+            ContactSuggestionScopeHintText(
+                scopeHint = scopeHint,
+                testTag = "live_contact_suggestions_scope_hint",
+            )
+        }
     }
 }
 
@@ -199,8 +206,9 @@ internal fun FilterSheetContactAutocompleteList(
     suggestions: List<SearchContactSuggestion>,
     onSelectContact: (SearchContactSuggestion) -> Unit,
     modifier: Modifier = Modifier,
+    scopeHint: ContactSuggestionScopeHint? = null,
 ) {
-    if (suggestions.isEmpty()) return
+    if (suggestions.isEmpty() && scopeHint == null) return
     val availableWidth = currentChipAvailableWidth()
     val textMaxLines = adaptiveMaxLines(standardMaxLines = 1, availableWidth = availableWidth)
     val textOverflow = adaptiveTextOverflow(availableWidth = availableWidth)
@@ -211,12 +219,14 @@ internal fun FilterSheetContactAutocompleteList(
                 .testTag("filter_sheet_contact_suggestions"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = stringResource(R.string.offline_search_filter_sender_suggestions_header),
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics { heading() },
-        )
+        if (suggestions.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.offline_search_filter_sender_suggestions_header),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
         suggestions.forEachIndexed { index, suggestion ->
             PrivateSmsInteractiveRowSurface(
                 onClick = { onSelectContact(suggestion) },
@@ -269,5 +279,31 @@ internal fun FilterSheetContactAutocompleteList(
                 }
             }
         }
+        if (scopeHint != null) {
+            ContactSuggestionScopeHintText(
+                scopeHint = scopeHint,
+                testTag = "filter_sheet_contact_suggestions_scope_hint",
+            )
+        }
     }
+}
+
+@Composable
+private fun ContactSuggestionScopeHintText(
+    scopeHint: ContactSuggestionScopeHint,
+    testTag: String,
+) {
+    val hintRes =
+        when (scopeHint) {
+            ContactSuggestionScopeHint.CONTACTS_PERMISSION_DENIED ->
+                R.string.offline_search_contact_suggestions_hint_permission_denied
+            ContactSuggestionScopeHint.FALLBACK_SCAN_CAP_REACHED ->
+                R.string.offline_search_contact_suggestions_hint_scan_cap
+        }
+    Text(
+        text = stringResource(hintRes),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag(testTag),
+    )
 }

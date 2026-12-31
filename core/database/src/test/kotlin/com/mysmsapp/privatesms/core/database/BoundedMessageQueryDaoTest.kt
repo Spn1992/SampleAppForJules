@@ -1077,7 +1077,7 @@ class BoundedMessageQueryDaoTest {
         }
 
     @Test
-    fun `EXPLAIN QUERY PLAN for getRecentProviderBackedSenders bounds message_meta scan before LIKE and vault checks`() =
+    fun `EXPLAIN QUERY PLAN for getRecentProviderBackedSenders bounds message_meta scan with inner vault check`() =
         runTest {
             val now = 1_767_200_000_000L
             for (i in 1..20) {
@@ -1107,32 +1107,23 @@ class BoundedMessageQueryDaoTest {
                         .replace(":contactLikePattern", "'%no-match%'")
                         .replace(":limit", "20")
 
-            val planLines = mutableListOf<String>()
-            db.openHelper.readableDatabase.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
-                val detailIndex = cursor.getColumnIndexOrThrow("detail")
-                while (cursor.moveToNext()) {
-                    planLines += cursor.getString(detailIndex)
+            val planLines =
+                buildList {
+                    db.openHelper.readableDatabase.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+                        val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                        while (cursor.moveToNext()) add(cursor.getString(detailIndex))
+                    }
                 }
-            }
             val combinedPlan = planLines.joinToString("\n")
             val coroutineIndex = planLines.indexOfFirst { it.contains("CO-ROUTINE") || it.contains("MATERIALIZE") }
-            val metaSearchIndex =
-                planLines.indexOfFirst {
-                    it.contains("index_message_meta_storage_state_timestamp_millis")
-                }
+            val metaSearchIndex = planLines.indexOfFirst { it.contains("index_message_meta_storage_state_timestamp_millis") }
             val vaultSubqueryIndex = planLines.indexOfFirst { it.contains("vaulted_thread_rule") }
+            val outerRecentScanIndex = planLines.indexOfFirst { it.contains("AS recent") }
+            assertTrue("Expected bounded recent subquery in plan:\n$combinedPlan", coroutineIndex >= 0)
+            assertTrue("Expected message_meta index lookup in plan:\n$combinedPlan", metaSearchIndex > coroutineIndex)
             assertTrue(
-                "Expected bounded recent subquery (CO-ROUTINE or MATERIALIZE) in plan:\n$combinedPlan",
-                coroutineIndex >= 0,
-            )
-            assertTrue(
-                "Expected message_meta index lookup on (storage_state, timestamp_millis) in plan:\n$combinedPlan",
-                metaSearchIndex > coroutineIndex,
-            )
-            assertTrue(
-                "Expected vaulted_thread_rule check to run outside bounded recent subquery in plan:\n$combinedPlan",
-                vaultSubqueryIndex > metaSearchIndex &&
-                    planLines.subList(metaSearchIndex, vaultSubqueryIndex).any { it.contains("AS recent") },
+                "Expected vaulted_thread_rule check inside bounded recent subquery in plan:\n$combinedPlan",
+                vaultSubqueryIndex > metaSearchIndex && outerRecentScanIndex > vaultSubqueryIndex,
             )
             assertTrue(
                 "Expected no full table SCAN on message_meta in plan:\n$combinedPlan",
@@ -1264,4 +1255,146 @@ class BoundedMessageQueryDaoTest {
                 )
             assertTrue(nonMatching.isEmpty())
         }
+
+    @Test
+    fun `getRecentProviderBackedSenders excludes 500 newer vaulted messages before applying scanLimit`() =
+        runTest {
+            val baseTime = 1_767_300_000_000L
+            val publicThreadId = 70_001L
+            val vaultedThreadId = 70_002L
+            val vaultedAddress = "+15550770002"
+
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = vaultedThreadId,
+                    normalizedAddressKey = vaultedAddress,
+                    lockedAtMillis = baseTime,
+                ),
+            )
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = publicThreadId,
+                    address = "+15550770001",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 1L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = baseTime,
+                    isRead = true,
+                    displayTitle = "Public Older Sender",
+                    previewSummary = "Hello from public sender",
+                    createdAtMillis = baseTime,
+                    updatedAtMillis = baseTime,
+                ),
+            )
+            seedBulkProviderBackedRows(
+                count = 500,
+                startTimeMillis = baseTime + 1_000L,
+                threadId = vaultedThreadId,
+                address = vaultedAddress,
+                displayTitle = "Vaulted Flood",
+            )
+
+            val dao = db.boundedMessageQueryDao()
+            val recent = dao.getRecentProviderBackedSenders(scanLimit = 500, limit = 20)
+            assertEquals(listOf("Public Older Sender"), recent.map { it.displayTitle })
+            assertEquals(false, dao.hasProviderBackedMessagesBeyondScanLimit(scanLimit = 500))
+        }
+
+    @Test
+    fun `tier2 sender fallback queries surface older non-vaulted senders and exclude vaulted rows`() =
+        runTest {
+            val baseTime = 1_767_400_000_000L
+            val targetAddress = "+15550881234"
+            val vaultedAddress = "+15550889999"
+            db.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(threadId = 80_999L, normalizedAddressKey = vaultedAddress, lockedAtMillis = baseTime),
+            )
+            insertSenderRow(80_001L, "+1 (555) 088-1234", targetAddress, "Older Target", baseTime)
+            insertSenderRow(80_999L, vaultedAddress, vaultedAddress, "Vaulted Older", baseTime + 500L)
+            seedBulkProviderBackedRows(
+                count = 600,
+                startTimeMillis = baseTime + 1_000L,
+                threadId = 80_100L,
+                address = "+15550880000",
+                displayTitle = "Recent Filler",
+            )
+
+            val dao = db.boundedMessageQueryDao()
+            val byNormalized =
+                dao.getProviderBackedSendersByNormalizedAddresses(
+                    normalizedAddresses = listOf(targetAddress, vaultedAddress),
+                    limit = 10,
+                )
+            assertEquals(listOf(targetAddress), byNormalized.map { it.normalizedAddress })
+
+            val byFallbackDigits =
+                dao.searchProviderBackedSendersFallback(
+                    contactLikePattern = "%088-1234%",
+                    digitLikePattern = "%0881234%",
+                    scanLimit = 2_500,
+                    limit = 10,
+                )
+            assertEquals(listOf("Older Target"), byFallbackDigits.map { it.displayTitle })
+            assertEquals(true, dao.hasProviderBackedMessagesBeyondScanLimit(scanLimit = 500))
+        }
+
+    private suspend fun insertSenderRow(
+        threadId: Long,
+        address: String,
+        normalizedAddress: String,
+        displayTitle: String,
+        timestampMillis: Long,
+    ) {
+        db.vaultTrashDao().insertMessageMeta(
+            MessageMetaEntity(
+                threadId = threadId,
+                address = address,
+                normalizedAddress = normalizedAddress,
+                protocol = MessageProtocol.SMS,
+                providerMessageId = threadId,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                timestampMillis = timestampMillis,
+                isRead = true,
+                displayTitle = displayTitle,
+                previewSummary = "Message from $displayTitle",
+                createdAtMillis = timestampMillis,
+                updatedAtMillis = timestampMillis,
+            ),
+        )
+    }
+
+    private fun seedBulkProviderBackedRows(
+        count: Int,
+        startTimeMillis: Long,
+        threadId: Long,
+        address: String,
+        displayTitle: String,
+    ) {
+        db.runInTransaction {
+            val sqliteDb = db.openHelper.writableDatabase
+            val sql =
+                """
+                INSERT INTO message_meta (
+                    thread_id, address, normalized_address, protocol, provider_message_id,
+                    storage_state, timestamp_millis, is_read, display_title, preview_summary,
+                    attachment_count, mms_photo_count, is_outbound, sim_slot, subscription_id,
+                    created_at_millis, updated_at_millis
+                ) VALUES (?, ?, ?, 'SMS', ?, 'PROVIDER_BACKED', ?, 1, ?, 'body', 0, 0, 0, 0, -1, ?, ?)
+                """.trimIndent()
+            val stmt = sqliteDb.compileStatement(sql)
+            for (i in 1..count) {
+                val ts = startTimeMillis + i.toLong()
+                stmt.clearBindings()
+                stmt.bindLong(1, threadId)
+                stmt.bindString(2, address)
+                stmt.bindString(3, address)
+                stmt.bindLong(4, 1_000L + i.toLong())
+                stmt.bindLong(5, ts)
+                stmt.bindString(6, displayTitle)
+                stmt.bindLong(7, ts)
+                stmt.bindLong(8, ts)
+                stmt.executeInsert()
+            }
+        }
+    }
 }

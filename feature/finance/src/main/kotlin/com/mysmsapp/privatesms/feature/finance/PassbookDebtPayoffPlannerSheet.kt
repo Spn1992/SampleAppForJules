@@ -46,11 +46,17 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
 object PassbookDebtPayoffPlannerTestTags {
     const val SHEET = "passbook_debt_payoff_planner_sheet"
@@ -89,7 +95,127 @@ internal data class PassbookDebtPlannerDraftState(
     val cardAprInput: String = "36",
 )
 
+private const val DEBT_PLANNER_INPUT_DEBOUNCE_MILLIS = 150L
 private val MONTH_YEAR_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.US)
+
+private data class DebtPlannerBaselineKey(
+    val manualAccounts: List<PassbookManualAccount>,
+    val cardBillDues: Map<String, CardBillDueSummary>,
+    val includeCardBills: Boolean,
+    val cardAprBps: Int,
+    val currencyCode: String,
+    val referenceTimeMillis: Long,
+) {
+    fun compare(
+        extraMonthlyPaymentPaise: Long,
+        zeroExtraBaselines: DebtPayoffZeroExtraBaselines? = null,
+    ): DebtPayoffComparison =
+        PassbookDebtPayoffEngine.compareStrategies(
+            manualAccounts = manualAccounts,
+            extraMonthlyPaymentPaise = extraMonthlyPaymentPaise,
+            referenceTimeMillis = referenceTimeMillis,
+            includeCardBills = includeCardBills,
+            cardBillDues = cardBillDues,
+            cardBillSimulationAprBps = cardAprBps,
+            currencyCode = currencyCode,
+            zeroExtraBaselines = zeroExtraBaselines,
+        )
+}
+
+private data class DebtPlannerSimulationRequest(
+    val baselineKey: DebtPlannerBaselineKey,
+    val extraPaymentPaise: Long,
+) {
+    suspend fun computeWithBaselines(
+        cachedBaselines: DebtPayoffZeroExtraBaselines?,
+    ): Pair<DebtPayoffComparison, DebtPayoffZeroExtraBaselines> {
+        if (cachedBaselines != null) {
+            return baselineKey.compare(extraPaymentPaise, cachedBaselines) to cachedBaselines
+        }
+        val zeroExtraComparison = baselineKey.compare(extraMonthlyPaymentPaise = 0L)
+        val baselines =
+            DebtPayoffZeroExtraBaselines(
+                snowball = zeroExtraComparison.snowball,
+                avalanche = zeroExtraComparison.avalanche,
+            )
+        if (extraPaymentPaise == 0L) {
+            return zeroExtraComparison to baselines
+        }
+        coroutineContext.ensureActive()
+        return baselineKey.compare(extraPaymentPaise, baselines) to baselines
+    }
+}
+
+private data class CachedDebtPlannerBaselines(
+    val key: DebtPlannerBaselineKey,
+    val baselines: DebtPayoffZeroExtraBaselines,
+)
+
+private object DebtPlannerAsyncSimulator {
+    @Suppress("LongParameterList")
+    @Composable
+    fun rememberComparison(
+        manualAccounts: List<PassbookManualAccount>,
+        cardBillDues: Map<String, CardBillDueSummary>,
+        includeCardBills: Boolean,
+        activeCurrencyCode: String,
+        referenceTimeMillis: Long,
+        extraPaymentPaise: Long,
+        cardAprBps: Int,
+        simulationDispatcher: CoroutineDispatcher,
+        debounceMillis: Long,
+    ): DebtPayoffComparison? {
+        var debouncedExtraPaymentPaise by remember(activeCurrencyCode) { mutableStateOf(extraPaymentPaise) }
+        var debouncedCardAprBps by remember { mutableStateOf(cardAprBps) }
+
+        LaunchedEffect(activeCurrencyCode, extraPaymentPaise, debounceMillis) {
+            if (debouncedExtraPaymentPaise != extraPaymentPaise) {
+                if (debounceMillis > 0L) {
+                    delay(debounceMillis)
+                }
+                debouncedExtraPaymentPaise = extraPaymentPaise
+            }
+        }
+        LaunchedEffect(cardAprBps, debounceMillis) {
+            if (debouncedCardAprBps != cardAprBps) {
+                if (debounceMillis > 0L) {
+                    delay(debounceMillis)
+                }
+                debouncedCardAprBps = cardAprBps
+            }
+        }
+
+        val baselineKey =
+            DebtPlannerBaselineKey(
+                manualAccounts = manualAccounts,
+                cardBillDues = cardBillDues,
+                includeCardBills = includeCardBills,
+                cardAprBps = debouncedCardAprBps,
+                currencyCode = activeCurrencyCode,
+                referenceTimeMillis = referenceTimeMillis,
+            )
+        val simulationRequest =
+            DebtPlannerSimulationRequest(
+                baselineKey = baselineKey,
+                extraPaymentPaise = debouncedExtraPaymentPaise,
+            )
+
+        var cachedBaselines by remember { mutableStateOf<CachedDebtPlannerBaselines?>(null) }
+        var comparison by remember { mutableStateOf<DebtPayoffComparison?>(null) }
+
+        LaunchedEffect(simulationRequest, simulationDispatcher) {
+            val reusableBaselines = cachedBaselines?.takeIf { it.key == simulationRequest.baselineKey }?.baselines
+            val (nextComparison, nextBaselines) =
+                withContext(simulationDispatcher) {
+                    simulationRequest.computeWithBaselines(reusableBaselines)
+                }
+            cachedBaselines = CachedDebtPlannerBaselines(simulationRequest.baselineKey, nextBaselines)
+            comparison = nextComparison
+        }
+
+        return comparison
+    }
+}
 
 @Composable
 private fun resolveDebtPlannerDraftHolder(
@@ -120,6 +246,8 @@ internal fun PassbookDebtPayoffPlannerSheet(
     onEditLiabilityClick: (PassbookManualAccount) -> Unit,
     draftState: PassbookDebtPlannerDraftState? = null,
     onDraftStateChange: ((PassbookDebtPlannerDraftState) -> Unit)? = null,
+    simulationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    debounceMillis: Long = DEBT_PLANNER_INPUT_DEBOUNCE_MILLIS,
 ) {
     val availableCurrencyCodes =
         remember(manualAccounts, cardBillDues) {
@@ -192,31 +320,17 @@ internal fun PassbookDebtPayoffPlannerSheet(
         activeCardDuesCount > 0 && activeCurrencyCode == InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
 
     val comparison =
-        remember(
-            manualAccounts,
-            extraPaymentPaise,
-            referenceTimeMillis,
-            includeCardDues,
-            showCardDuesToggle,
-            cardBillDues,
-            cardAprBps,
-            activeCurrencyCode,
-        ) {
-            PassbookDebtPayoffEngine.compareStrategies(
-                manualAccounts = manualAccounts,
-                extraMonthlyPaymentPaise = extraPaymentPaise,
-                referenceTimeMillis = referenceTimeMillis,
-                includeCardBills = includeCardDues && showCardDuesToggle,
-                cardBillDues = cardBillDues,
-                cardBillSimulationAprBps = cardAprBps,
-                currencyCode = activeCurrencyCode,
-            )
-        }
-    val activeSchedule =
-        when (selectedStrategy) {
-            DebtPayoffStrategy.SNOWBALL -> comparison.snowball
-            DebtPayoffStrategy.AVALANCHE -> comparison.avalanche
-        }
+        DebtPlannerAsyncSimulator.rememberComparison(
+            manualAccounts = manualAccounts,
+            cardBillDues = cardBillDues,
+            includeCardBills = includeCardDues && showCardDuesToggle,
+            activeCurrencyCode = activeCurrencyCode,
+            referenceTimeMillis = referenceTimeMillis,
+            extraPaymentPaise = extraPaymentPaise,
+            cardAprBps = cardAprBps,
+            simulationDispatcher = simulationDispatcher,
+            debounceMillis = debounceMillis,
+        )
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -274,45 +388,52 @@ internal fun PassbookDebtPayoffPlannerSheet(
                 },
             )
 
-            if (comparison.simulatedAccounts.isEmpty()) {
-                AccessibleInlineEmptyState(
-                    title = stringResource(R.string.passbook_debt_planner_empty_title),
-                    message = stringResource(R.string.passbook_debt_planner_empty_body),
-                    modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE),
-                    actionContent = {
-                        PrivateSmsOutlinedButton(
-                            onClick = onAddLiabilityClick,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag(PassbookDebtPayoffPlannerTestTags.ADD_LIABILITY_BUTTON),
-                        ) {
-                            Text(text = stringResource(R.string.passbook_debt_planner_add_liability_cta))
-                        }
-                    },
-                )
-            } else {
-                DebtPlannerProjectionSummaryCard(
-                    schedule = activeSchedule,
-                    comparison = comparison,
-                    hideBalances = hideBalances,
-                )
+            comparison?.let { resolvedComparison ->
+                val activeSchedule =
+                    when (selectedStrategy) {
+                        DebtPayoffStrategy.SNOWBALL -> resolvedComparison.snowball
+                        DebtPayoffStrategy.AVALANCHE -> resolvedComparison.avalanche
+                    }
+                if (resolvedComparison.simulatedAccounts.isEmpty()) {
+                    AccessibleInlineEmptyState(
+                        title = stringResource(R.string.passbook_debt_planner_empty_title),
+                        message = stringResource(R.string.passbook_debt_planner_empty_body),
+                        modifier = Modifier.testTag(PassbookDebtPayoffPlannerTestTags.EMPTY_STATE),
+                        actionContent = {
+                            PrivateSmsOutlinedButton(
+                                onClick = onAddLiabilityClick,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag(PassbookDebtPayoffPlannerTestTags.ADD_LIABILITY_BUTTON),
+                            ) {
+                                Text(text = stringResource(R.string.passbook_debt_planner_add_liability_cta))
+                            }
+                        },
+                    )
+                } else {
+                    DebtPlannerProjectionSummaryCard(
+                        schedule = activeSchedule,
+                        comparison = resolvedComparison,
+                        hideBalances = hideBalances,
+                    )
 
-                DebtPlannerPayoffOrderSection(
-                    schedule = activeSchedule,
-                    startMonth = startMonth,
-                    hideBalances = hideBalances,
-                )
-            }
+                    DebtPlannerPayoffOrderSection(
+                        schedule = activeSchedule,
+                        startMonth = startMonth,
+                        hideBalances = hideBalances,
+                    )
+                }
 
-            if (comparison.incompleteLiabilities.isNotEmpty()) {
-                HorizontalDivider()
-                DebtPlannerIncompleteLiabilitiesSection(
-                    incompleteLiabilities = comparison.incompleteLiabilities,
-                    hideBalances = hideBalances,
-                    onEditLiabilityClick = onEditLiabilityClick,
-                )
+                if (resolvedComparison.incompleteLiabilities.isNotEmpty()) {
+                    HorizontalDivider()
+                    DebtPlannerIncompleteLiabilitiesSection(
+                        incompleteLiabilities = resolvedComparison.incompleteLiabilities,
+                        hideBalances = hideBalances,
+                        onEditLiabilityClick = onEditLiabilityClick,
+                    )
+                }
             }
 
             Button(

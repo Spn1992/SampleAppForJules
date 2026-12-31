@@ -7,6 +7,8 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +106,13 @@ class WaveN1150PassbookCategoryGroupsAndIconsTest {
             assertEquals(category.defaultIconKey, resolved.iconKey)
             assertEquals(category.defaultColorToken, resolved.colorToken)
         }
+    }
+
+    @Test
+    fun resolveIcon_receiptLongUsesAutoMirroredOutlinedReceiptLong() {
+        val resolvedIcon = PassbookCategoryVisualPalette.resolveIcon("receipt_long")
+        assertEquals(Icons.AutoMirrored.Outlined.ReceiptLong, resolvedIcon)
+        assertTrue(resolvedIcon.autoMirror)
     }
 
     @Test

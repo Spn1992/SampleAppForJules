@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.AndroidDocumentFileTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.AndroidSafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.flow.Flow
@@ -62,10 +63,12 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -333,6 +336,199 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun listBlobs_returnsIsolatedReadOnlySnapshotDuringDeleteIteration() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val index = gateway.openBlobIndex(treeUriString)
+        val shas = (0 until 25).map { idx -> syntheticBlobSha(idx) }
+        for (sha in shas) {
+            index.writeBlobStream(sha) { it.write("payload-$sha".toByteArray()) }
+        }
+
+        val snapshot = index.listBlobs()
+        assertEquals(shas.toSet(), snapshot)
+
+        val visited = mutableListOf<String>()
+        for (sha in snapshot) {
+            visited.add(sha)
+            assertTrue(index.deleteBlob(sha))
+        }
+
+        val addedSha = syntheticBlobSha(999)
+        index.writeBlobStream(addedSha) { it.write("post-snapshot".toByteArray()) }
+
+        assertEquals(shas.size, visited.size)
+        assertEquals(shas.toSet(), snapshot)
+        assertEquals(setOf(addedSha), index.listBlobs())
+        assertFalse(addedSha in snapshot)
+    }
+
+    @Test
+    fun pausedRefreshQuery_replaysConcurrentWritesAndDeletesOnSwappedSnapshot() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val retainedSha = syntheticBlobSha(1)
+        val staleSha1 = syntheticBlobSha(2)
+        val staleSha2 = syntheticBlobSha(3)
+        val deletedDuringRefreshSha = syntheticBlobSha(4)
+        val writtenDuringRefreshSha = syntheticBlobSha(5)
+        for (sha in listOf(retainedSha, staleSha1, staleSha2, deletedDuringRefreshSha)) {
+            gateway.writeBlobStream(treeUriString, sha) { it.write("seed-$sha".toByteArray()) }
+        }
+        val index = gateway.openBlobIndex(treeUriString) as AndroidSafBlobIndex
+        val blobsDir = File(provider.rootDir, SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(staleSha1)).delete())
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(staleSha2)).delete())
+
+        val queryEntered = CountDownLatch(1)
+        val releaseQuery = CountDownLatch(1)
+        val coalesced = CountDownLatch(1)
+        provider.resetCounters()
+        provider.onBlobsChildQuery = {
+            queryEntered.countDown()
+            assertTrue(releaseQuery.await(10, TimeUnit.SECONDS))
+        }
+        index.onCoalescedRefreshJoin = { coalesced.countDown() }
+
+        val executor = Executors.newFixedThreadPool(4)
+        try {
+            val staleRead1 = executor.submit<Boolean> { expectNotFound(index, staleSha1) }
+            assertTrue(queryEntered.await(5, TimeUnit.SECONDS))
+            val staleRead2 = executor.submit<Boolean> { expectNotFound(index, staleSha2) }
+            assertTrue(coalesced.await(5, TimeUnit.SECONDS))
+
+            val payload = "written-during-refresh".toByteArray()
+            val writeTask = executor.submit<Long> { index.writeBlobStream(writtenDuringRefreshSha) { it.write(payload) } }
+            val deleteTask = executor.submit<Boolean> { index.deleteBlob(deletedDuringRefreshSha) }
+            assertEquals(payload.size.toLong(), writeTask.get(5, TimeUnit.SECONDS))
+            assertTrue(deleteTask.get(5, TimeUnit.SECONDS))
+            assertTrue(index.contains(writtenDuringRefreshSha) && !index.contains(deletedDuringRefreshSha))
+
+            releaseQuery.countDown()
+            assertTrue(staleRead1.get(5, TimeUnit.SECONDS) && staleRead2.get(5, TimeUnit.SECONDS))
+            assertEquals(1, provider.blobsChildQueryCount.get())
+            assertEquals(setOf(retainedSha, writtenDuringRefreshSha), index.listBlobs())
+            assertArrayEquals(payload, index.openInputStream(writtenDuringRefreshSha).use { it.readBytes() })
+        } finally {
+            index.onCoalescedRefreshJoin = null
+            provider.onBlobsChildQuery = null
+            releaseQuery.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentReadsWritesDeletesAndRefreshes_remainThreadSafeAndConsistent() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val retainedShas = (0 until 12).map { syntheticBlobSha(100 + it) }
+        val deleteShas = (0 until 12).map { syntheticBlobSha(200 + it) }
+        val staleShas = (0 until 4).map { syntheticBlobSha(300 + it) }
+        val writeShas = (0 until 12).map { syntheticBlobSha(400 + it) }
+
+        for (sha in retainedShas + deleteShas + staleShas) {
+            gateway.writeBlobStream(treeUriString, sha) { it.write("seed-$sha".toByteArray()) }
+        }
+        val index = gateway.openBlobIndex(treeUriString)
+        val blobsDir = File(provider.rootDir, SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
+        staleShas.forEach { sha -> assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(sha)).delete()) }
+
+        runConcurrentIndexWorkload(index, retainedShas, deleteShas, staleShas, writeShas)
+
+        assertEquals((retainedShas + writeShas).toSet(), index.listBlobs())
+        for (sha in writeShas) {
+            assertArrayEquals("written-$sha".toByteArray(), index.openInputStream(sha).use { it.readBytes() })
+        }
+    }
+
+    private fun runConcurrentIndexWorkload(
+        index: SafBlobIndex,
+        retainedShas: List<String>,
+        deleteShas: List<String>,
+        staleShas: List<String>,
+        writeShas: List<String>,
+    ) {
+        val startBarrier = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(6)
+        try {
+            val futures = mutableListOf<Future<*>>()
+            futures +=
+                executor.submit {
+                    assertTrue(startBarrier.await(5, TimeUnit.SECONDS))
+                    writeShas.forEach { sha -> index.writeBlobStream(sha) { it.write("written-$sha".toByteArray()) } }
+                }
+            futures +=
+                executor.submit {
+                    assertTrue(startBarrier.await(5, TimeUnit.SECONDS))
+                    deleteShas.forEach { sha -> assertTrue(index.deleteBlob(sha)) }
+                }
+            repeat(2) {
+                futures +=
+                    executor.submit {
+                        assertTrue(startBarrier.await(5, TimeUnit.SECONDS))
+                        repeat(20) { round ->
+                            val target = retainedShas[round % retainedShas.size]
+                            assertTrue(index.contains(target) && target in index.listBlobs())
+                            assertArrayEquals("seed-$target".toByteArray(), index.openInputStream(target).use { it.readBytes() })
+                        }
+                    }
+            }
+            staleShas.take(2).forEach { staleSha ->
+                futures +=
+                    executor.submit {
+                        assertTrue(startBarrier.await(5, TimeUnit.SECONDS))
+                        assertTrue(expectNotFound(index, staleSha))
+                    }
+            }
+            startBarrier.countDown()
+            futures.forEach { it.get(15, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun bulkWriteAndDeleteOverOneThousandBlobs_maintainsExactIndexConsistencyWithZeroExtraQueries() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        provider.resetCounters()
+        val index = gateway.openBlobIndex(treeUriString)
+        val blobCount = 1_024
+        val shas = (0 until blobCount).map { idx -> syntheticBlobSha(idx) }
+
+        for ((idx, sha) in shas.withIndex()) {
+            val payload = "bulk-$idx".toByteArray()
+            val bytesWritten = index.writeBlobStream(sha) { it.write(payload) }
+            assertEquals(payload.size.toLong(), bytesWritten)
+        }
+        assertEquals(0, provider.blobsChildQueryCount.get())
+        assertEquals(blobCount, index.listBlobs().size)
+        assertArrayEquals("bulk-0".toByteArray(), index.openInputStream(shas.first()).use { it.readBytes() })
+        assertArrayEquals("bulk-${blobCount - 1}".toByteArray(), index.openInputStream(shas.last()).use { it.readBytes() })
+
+        val fullSnapshot = index.listBlobs()
+        val firstHalf = shas.take(blobCount / 2)
+        val secondHalf = shas.drop(blobCount / 2)
+        for (sha in firstHalf) {
+            assertTrue(index.deleteBlob(sha))
+        }
+        assertEquals(blobCount, fullSnapshot.size)
+        assertEquals(secondHalf.toSet(), index.listBlobs())
+        assertFalse(index.contains(firstHalf.first()))
+        assertTrue(index.contains(secondHalf.first()))
+        assertEquals(0, provider.blobsChildQueryCount.get())
+
+        for (sha in secondHalf) {
+            assertTrue(index.deleteBlob(sha))
+        }
+        assertTrue(index.listBlobs().isEmpty())
+        assertEquals(0, provider.blobsChildQueryCount.get())
+    }
+
+    private fun syntheticBlobSha(index: Int): String = String.format(Locale.ROOT, "%064x", index + 1)
+
+    private fun expectNotFound(
+        index: SafBlobIndex,
+        sha: String,
+    ): Boolean = runCatching { index.openInputStream(sha).use { it.readBytes() } }.exceptionOrNull() is FileNotFoundException
 
     @Suppress("LongParameterList")
     private suspend fun seedInitialBlobsAndOrphans(

@@ -12,6 +12,7 @@ import java.io.OutputStream
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 internal class FallbackSafBlobIndex(
@@ -38,7 +39,7 @@ internal class AndroidSafBlobIndex(
     private val checkWritePermission: () -> Boolean,
 ) : SafBlobIndex {
     private data class SafSnapshot(
-        val blobsBySha: Map<String, Uri> = emptyMap(),
+        val blobsBySha: ConcurrentHashMap<String, Uri> = ConcurrentHashMap(),
         val blobsDirUri: Uri? = null,
     )
 
@@ -56,9 +57,9 @@ internal class AndroidSafBlobIndex(
         refreshIndex()
     }
 
-    override fun contains(sha256Hex: String): Boolean = normalizeSha(sha256Hex) in snapshotRef.get().blobsBySha
+    override fun contains(sha256Hex: String): Boolean = snapshotRef.get().blobsBySha.containsKey(normalizeSha(sha256Hex))
 
-    override fun listBlobs(): Set<String> = snapshotRef.get().blobsBySha.keys
+    override fun listBlobs(): Set<String> = buildSet { addAll(snapshotRef.get().blobsBySha.keys) }
 
     override fun openInputStream(sha256Hex: String): InputStream {
         val sha = normalizeSha(sha256Hex)
@@ -212,23 +213,13 @@ internal class AndroidSafBlobIndex(
         uri: Uri?,
     ): Uri? =
         synchronized(stateLock) {
-            val current = snapshotRef.get()
-            val previous = current.blobsBySha[sha]
-            if (uri != null) {
-                val updated =
-                    buildMap(current.blobsBySha.size + 1) {
-                        putAll(current.blobsBySha)
-                        put(sha, uri)
-                    }
-                snapshotRef.set(current.copy(blobsBySha = updated))
-            } else if (previous != null) {
-                val updated =
-                    buildMap(current.blobsBySha.size) {
-                        putAll(current.blobsBySha)
-                        remove(sha)
-                    }
-                snapshotRef.set(current.copy(blobsBySha = updated))
-            }
+            val blobsBySha = snapshotRef.get().blobsBySha
+            val previous =
+                if (uri != null) {
+                    blobsBySha.put(sha, uri)
+                } else {
+                    blobsBySha.remove(sha)
+                }
             if (inFlightRefresh != null) {
                 pendingMutations[sha] = uri
             }
@@ -263,13 +254,7 @@ internal class AndroidSafBlobIndex(
                 val resolvedDirUri = pendingDirUri ?: scannedDirUri
                 snapshotRef.set(
                     SafSnapshot(
-                        blobsBySha =
-                            buildMap(scannedBlobs.size + pendingMutations.size) {
-                                putAll(scannedBlobs)
-                                for ((sha, uri) in pendingMutations) {
-                                    if (uri != null) put(sha, uri) else remove(sha)
-                                }
-                            },
+                        blobsBySha = buildRefreshedBlobsMap(scannedBlobs, pendingMutations),
                         blobsDirUri = resolvedDirUri,
                     ),
                 )
@@ -302,6 +287,22 @@ internal class AndroidSafBlobIndex(
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
             )
     }
+}
+
+private fun buildRefreshedBlobsMap(
+    scannedBlobs: Map<String, Uri>,
+    pendingMutations: Map<String, Uri?>,
+): ConcurrentHashMap<String, Uri> {
+    val refreshed = ConcurrentHashMap<String, Uri>(scannedBlobs.size + pendingMutations.size)
+    refreshed.putAll(scannedBlobs)
+    for ((sha, uri) in pendingMutations) {
+        if (uri != null) {
+            refreshed[sha] = uri
+        } else {
+            refreshed.remove(sha)
+        }
+    }
+    return refreshed
 }
 
 private fun scanSafBlobsDirectory(

@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -149,9 +150,10 @@ internal fun InlineScheduledMessageCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val locale = LocalLocale.current.platformLocale
     val formattedTime =
-        remember(scheduled.scheduledForEpochMillis) {
-            ScheduleSendTimeCalculator.formatDateTime(scheduled.scheduledForEpochMillis)
+        remember(scheduled.scheduledForEpochMillis, locale) {
+            ScheduleSendTimeCalculator.formatDateTime(scheduled.scheduledForEpochMillis, locale = locale)
         }
     val recurrenceOption =
         remember(scheduled.recurrenceRule) {
@@ -398,9 +400,10 @@ private fun resolveInlineRecurrenceProgressLabel(
     if (recurrenceOption == ScheduleSendRecurrenceOption.NEVER) return null
     val maxOccurrences = scheduled.recurrenceMaxOccurrences?.takeIf { it > 0 }
     val endEpochMillis = scheduled.recurrenceEndEpochMillis
+    val locale = LocalLocale.current.platformLocale
     val formattedEndDate =
-        remember(endEpochMillis) {
-            endEpochMillis?.let { ScheduleSendTimeCalculator.formatDateOnly(it) }
+        remember(endEpochMillis, locale) {
+            endEpochMillis?.let { ScheduleSendTimeCalculator.formatDateOnly(it, locale = locale) }
         }
     val completedCount = scheduled.recurrenceCompletedCount.coerceAtLeast(0)
     return when {
@@ -516,9 +519,10 @@ internal fun EditScheduledMessageDialog(
         },
     )
 
+    val locale = LocalLocale.current.platformLocale
     val formattedTime =
-        remember(targetEpochMillis) {
-            ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
+        remember(targetEpochMillis, locale) {
+            ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis, locale = locale)
         }
 
     MySmsModalBottomSheet(

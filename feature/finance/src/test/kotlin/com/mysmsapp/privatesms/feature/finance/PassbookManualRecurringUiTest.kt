@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -21,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -195,5 +198,38 @@ class PassbookManualRecurringUiTest {
         assertEquals("Maid Salary", savedTemplate?.merchantName)
         assertEquals(80_000L, savedTemplate?.amountPaise)
         assertEquals(PassbookRecurringCadence.MONTHLY, savedTemplate?.cadence)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "fr-rFR")
+    fun manualRecurringTemplateSheet_formatsStartDateUsingLocalLocale() {
+        val previousDefault = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val startDateEpoch = PassbookManualRecurringScheduleEngine.dueDateNoonEpochMillis(LocalDate.of(2026, 5, 15))
+            val expectedFr = formatEpochMillisForCashDateDisplay(startDateEpoch, locale = Locale.FRANCE)
+            val expectedUs = formatEpochMillisForCashDateDisplay(startDateEpoch, locale = Locale.US)
+            assertNotEquals(expectedFr, expectedUs)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    PassbookManualRecurringTemplateSheet(
+                        existingTemplate = null,
+                        defaultEpochMillis = startDateEpoch,
+                        hideBalances = false,
+                        onDismiss = {},
+                        onSave = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag(PassbookManualRecurringTestTags.START_DATE_VALUE, useUnmergedTree = true)
+                .performScrollTo()
+                .assertTextContains(expectedFr, substring = true)
+        } finally {
+            Locale.setDefault(previousDefault)
+        }
     }
 }

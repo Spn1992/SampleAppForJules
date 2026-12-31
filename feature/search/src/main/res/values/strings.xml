@@ -96,6 +96,8 @@
     <string name="offline_search_live_contacts_header">Matching contacts</string>
     <string name="offline_search_live_contact_cd">Filter search by contact %1$s</string>
     <string name="offline_search_filter_sender_suggestions_header">Suggested senders</string>
+    <string name="offline_search_contact_suggestions_hint_permission_denied">Matching numbers &amp; titles only. Allow Contacts to search saved names.</string>
+    <string name="offline_search_contact_suggestions_hint_scan_cap">Showing matches from recent messages. Type a saved name or number for older threads.</string>
     <string name="offline_search_sim_badge">SIM %1$d</string>
     <string name="offline_search_category_transactions">Transactions</string>
     <string name="offline_search_category_promotions">Promotions</string>

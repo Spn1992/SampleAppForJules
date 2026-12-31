@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
@@ -322,6 +323,7 @@ class NotificationActionReceiver(
             NotificationActionContract.ACTION_DISMISS_NOTIFICATION -> handleDismissNotification(context, intent)
             NotificationActionContract.ACTION_BLOCK_SENDER -> handleBlockSender(context, intent)
             NotificationActionContract.ACTION_MUTE_CONVERSATION -> handleMuteConversation(context, intent)
+            NotificationActionContract.ACTION_SNOOZE_CONVERSATION -> handleSnoozeConversation(context, intent)
             NotificationActionContract.ACTION_ARCHIVE_CONVERSATION -> handleArchiveConversation(context, intent)
             else -> return false
         }
@@ -978,6 +980,56 @@ class NotificationActionReceiver(
                 dispatcher.cancelThreadNotification(notificationId)
             }
             inboxSorter?.requestDebouncedRefreshIfAuthorized()
+        }
+    }
+
+    private fun handleSnoozeConversation(
+        context: Context,
+        intent: Intent,
+    ) {
+        val threadId = intent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L)
+        val sender = intent.getStringExtra(NotificationActionContract.EXTRA_SENDER)?.trim().orEmpty()
+        val notificationId = intent.getIntExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, -1)
+        val snoozeDurationMillis =
+            NotificationActionContract.resolveSnoozeDurationMillis(
+                intent.getLongExtra(NotificationActionContract.EXTRA_SNOOZE_DURATION_MILLIS, -1L),
+            )
+
+        launchUnlockedAsync(context) {
+            val resolved =
+                if (directBootScheduleCoordinatorOverride != null && notificationDispatcherOverride != null) {
+                    null
+                } else {
+                    NotificationActionDependencyResolver.resolve(context)
+                }
+            val dispatcher = notificationDispatcherOverride ?: resolved!!.notificationDispatcher
+            val coordinator = directBootScheduleCoordinatorOverride ?: resolved?.directBootScheduleCoordinator
+
+            val threadIdOpt = threadId.takeIf { it > 0L }
+            val hasConversationTarget = sender.isNotEmpty() || threadIdOpt != null
+            if (hasConversationTarget && coordinator != null) {
+                val nowMillis = clockMillisOverride?.invoke() ?: System.currentTimeMillis()
+                val targetEpochMillis = nowMillis + snoozeDurationMillis
+                val title =
+                    if (sender.isNotEmpty()) {
+                        "Follow up with $sender"
+                    } else {
+                        "Follow up on conversation"
+                    }
+                runCatching {
+                    coordinator.scheduleReminder(
+                        reminderType = ReminderType.CUSTOM,
+                        title = title,
+                        providerName = sender.ifEmpty { null },
+                        eventEpochMillis = targetEpochMillis,
+                        triggerEpochMillis = targetEpochMillis,
+                        nowEpochMillis = nowMillis,
+                    )
+                }.onFailure { if (it is CancellationException) throw it }
+            }
+            if (notificationId > 0) {
+                dispatcher.cancelThreadNotification(notificationId)
+            }
         }
     }
 

@@ -84,7 +84,9 @@ data class OfflineSearchUiState(
     val availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
     val suggestedContacts: List<SearchContactSuggestion> = emptyList(),
     val matchingContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    val matchingContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     val filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    val filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
@@ -272,7 +274,12 @@ class OfflineSearchViewModel(
             _uiState.value.filters.contactFilter
                 .isNotBlank()
         ) {
-            _uiState.update { it.copy(matchingContactSuggestions = emptyList()) }
+            _uiState.update {
+                it.copy(
+                    matchingContactSuggestions = emptyList(),
+                    matchingContactSuggestionsScopeHint = null,
+                )
+            }
             return
         }
         matchingContactsJob =
@@ -284,20 +291,23 @@ class OfflineSearchViewModel(
                 if (latest.query.trim() != trimmed || latest.filters.contactFilter.isNotBlank()) {
                     return@launch
                 }
-                val matches =
+                val matchResult =
                     runCatching {
                         withContext(ioDispatcher) {
-                            repository.loadMatchingContactSuggestions(
+                            repository.loadMatchingContactSuggestionsWithScope(
                                 rawQuery = trimmed,
                                 limit = MAX_LIVE_MATCHING_CONTACTS,
                             )
                         }
                     }.onFailure { error ->
                         if (error is CancellationException) throw error
-                    }.getOrDefault(emptyList())
+                    }.getOrDefault(ContactSuggestionMatchResult.Empty)
                 _uiState.update { state ->
                     if (state.query.trim() == trimmed && state.filters.contactFilter.isBlank()) {
-                        state.copy(matchingContactSuggestions = matches)
+                        state.copy(
+                            matchingContactSuggestions = matchResult.suggestions,
+                            matchingContactSuggestionsScopeHint = matchResult.scopeHint,
+                        )
                     } else {
                         state
                     }
@@ -312,7 +322,12 @@ class OfflineSearchViewModel(
         filterSheetContactsJob?.cancel()
         val trimmed = rawContactFilter.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(filterSheetContactSuggestions = emptyList()) }
+            _uiState.update {
+                it.copy(
+                    filterSheetContactSuggestions = emptyList(),
+                    filterSheetContactSuggestionsScopeHint = null,
+                )
+            }
             return
         }
         filterSheetContactsJob =
@@ -325,20 +340,23 @@ class OfflineSearchViewModel(
                 ) {
                     return@launch
                 }
-                val matches =
+                val matchResult =
                     runCatching {
                         withContext(ioDispatcher) {
-                            repository.loadMatchingContactSuggestions(
+                            repository.loadMatchingContactSuggestionsWithScope(
                                 rawQuery = trimmed,
                                 limit = MAX_FILTER_SHEET_CONTACT_SUGGESTIONS,
                             )
                         }
                     }.onFailure { error ->
                         if (error is CancellationException) throw error
-                    }.getOrDefault(emptyList())
+                    }.getOrDefault(ContactSuggestionMatchResult.Empty)
                 _uiState.update { state ->
                     if (state.filters.contactFilter.trim() == trimmed) {
-                        state.copy(filterSheetContactSuggestions = matches)
+                        state.copy(
+                            filterSheetContactSuggestions = matchResult.suggestions,
+                            filterSheetContactSuggestionsScopeHint = matchResult.scopeHint,
+                        )
                     } else {
                         state
                     }
@@ -539,6 +557,7 @@ class OfflineSearchViewModel(
                 it.copy(
                     query = "",
                     matchingContactSuggestions = emptyList(),
+                    matchingContactSuggestionsScopeHint = null,
                     errorMessage = null,
                     errorMessageRes = null,
                 )
@@ -559,6 +578,7 @@ class OfflineSearchViewModel(
                     categoriesByMetaId = emptyMap(),
                     archivedMetaIds = emptySet(),
                     matchingContactSuggestions = emptyList(),
+                    matchingContactSuggestionsScopeHint = null,
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -880,7 +900,11 @@ class OfflineSearchViewModel(
             current.copy(
                 filters = current.filters.copy(contactFilter = contact),
                 matchingContactSuggestions = if (hasContact) emptyList() else current.matchingContactSuggestions,
+                matchingContactSuggestionsScopeHint =
+                    if (hasContact) null else current.matchingContactSuggestionsScopeHint,
                 filterSheetContactSuggestions = if (hasContact) current.filterSheetContactSuggestions else emptyList(),
+                filterSheetContactSuggestionsScopeHint =
+                    if (hasContact) current.filterSheetContactSuggestionsScopeHint else null,
             )
         }
         scheduleSearch(debounce = true, recordRecent = false)
@@ -895,7 +919,10 @@ class OfflineSearchViewModel(
         }
     }
 
-    fun selectContactSuggestion(suggestion: SearchContactSuggestion) {
+    fun selectContactSuggestion(
+        suggestion: SearchContactSuggestion,
+        clearQuery: Boolean = false,
+    ) {
         pendingRetryAction = null
         matchingContactsJob?.cancel()
         filterSheetContactsJob?.cancel()
@@ -903,9 +930,12 @@ class OfflineSearchViewModel(
         if (contactToken.isEmpty()) return
         _uiState.update { current ->
             current.copy(
+                query = if (clearQuery) "" else current.query,
                 filters = current.filters.copy(contactFilter = contactToken),
                 matchingContactSuggestions = emptyList(),
+                matchingContactSuggestionsScopeHint = null,
                 filterSheetContactSuggestions = emptyList(),
+                filterSheetContactSuggestionsScopeHint = null,
                 errorMessage = null,
                 errorMessageRes = null,
             )
@@ -1163,6 +1193,7 @@ class OfflineSearchViewModel(
                         resultGrouping = current.filters.resultGrouping,
                     ),
                 filterSheetContactSuggestions = emptyList(),
+                filterSheetContactSuggestionsScopeHint = null,
             )
         }
         scheduleSearch(debounce = false, recordRecent = false)

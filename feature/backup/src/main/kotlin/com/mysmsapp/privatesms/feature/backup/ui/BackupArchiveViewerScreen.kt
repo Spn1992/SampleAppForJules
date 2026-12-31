@@ -113,14 +113,13 @@ object BackupArchiveViewerTestTags {
 private const val PAGE_PREFETCH_THRESHOLD = 8
 
 @Composable
-@Suppress("LongParameterList", "UnusedParameter")
+@Suppress("LongParameterList")
 internal fun BackupArchiveViewerScreen(
     state: BackupArchiveViewerUiState,
     onSearchQueryChange: (String) -> Unit,
     onLoadMoreConversations: () -> Unit,
     onLoadMoreSearchHits: () -> Unit,
     onOpenConversation: (conversationKey: String, highlightQuery: String?) -> Unit,
-    onBackToConversations: () -> Unit = {},
     onLoadMoreMessages: () -> Unit,
     onRestoreConversation: (String) -> Unit,
     onRequestUnlockVault: () -> Unit,

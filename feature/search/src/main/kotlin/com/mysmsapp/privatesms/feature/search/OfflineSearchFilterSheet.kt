@@ -122,6 +122,7 @@ internal fun OfflineSearchFiltersBottomSheet(
     availableCustomFolderOptions: List<CustomFolderPresentation> = emptyList(),
     suggestedContacts: List<SearchContactSuggestion> = emptyList(),
     filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     callbacks: OfflineSearchFilterCallbacks,
     onDismissRequest: () -> Unit,
 ) {
@@ -204,6 +205,7 @@ internal fun OfflineSearchFiltersBottomSheet(
                 contactFilter = filters.contactFilter,
                 suggestedContacts = suggestedContacts,
                 filterSheetContactSuggestions = filterSheetContactSuggestions,
+                filterSheetContactSuggestionsScopeHint = filterSheetContactSuggestionsScopeHint,
                 onContactFilterChange = callbacks.onContactFilterChange,
                 onSelectContactSuggestion = callbacks.onSelectContactSuggestion,
             )
@@ -860,11 +862,13 @@ private fun StatusAndContentFilterSection(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun SenderTextFilterSection(
     contactFilter: String,
     suggestedContacts: List<SearchContactSuggestion> = emptyList(),
     filterSheetContactSuggestions: List<SearchContactSuggestion> = emptyList(),
+    filterSheetContactSuggestionsScopeHint: ContactSuggestionScopeHint? = null,
     onContactFilterChange: ((String) -> Unit)?,
     onSelectContactSuggestion: ((SearchContactSuggestion) -> Unit)? = null,
 ) {
@@ -876,15 +880,21 @@ private fun SenderTextFilterSection(
         } else {
             suggestedContacts.take(OfflineSearchViewModel.MAX_FILTER_SHEET_CONTACT_SUGGESTIONS)
         }
-    val autocompleteSuggestions =
-        if (
-            trimmed.isNotEmpty() &&
+    val isExactSingleSelection =
+        trimmed.isNotEmpty() &&
             rawAutocomplete.size == 1 &&
             rawAutocomplete.first().filterQueryValue.equals(trimmed, ignoreCase = true)
-        ) {
+    val autocompleteSuggestions =
+        if (isExactSingleSelection) {
             emptyList()
         } else {
             rawAutocomplete
+        }
+    val effectiveScopeHint =
+        if (trimmed.isNotEmpty() && !isExactSingleSelection) {
+            filterSheetContactSuggestionsScopeHint
+        } else {
+            null
         }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_sender))
@@ -892,9 +902,10 @@ private fun SenderTextFilterSection(
             contactFilter = contactFilter,
             onContactFilterChange = onContactFilterChange,
         )
-        if (autocompleteSuggestions.isNotEmpty()) {
+        if (autocompleteSuggestions.isNotEmpty() || effectiveScopeHint != null) {
             FilterSheetContactAutocompleteList(
                 suggestions = autocompleteSuggestions,
+                scopeHint = effectiveScopeHint,
                 onSelectContact = { suggestion ->
                     if (onSelectContactSuggestion != null) {
                         onSelectContactSuggestion(suggestion)

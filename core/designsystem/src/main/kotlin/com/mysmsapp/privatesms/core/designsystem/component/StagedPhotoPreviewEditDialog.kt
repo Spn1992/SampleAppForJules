@@ -340,8 +340,10 @@ private fun StagedPhotoEditorTopBarActions(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             colors =
                 ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = mediaOverlay.accent.container,
+                    contentColor = mediaOverlay.accent.content,
+                    disabledContainerColor = mediaOverlay.content.copy(alpha = 0.12f),
+                    disabledContentColor = mediaOverlay.content.copy(alpha = 0.38f),
                 ),
             modifier =
                 Modifier
@@ -352,7 +354,7 @@ private fun StagedPhotoEditorTopBarActions(
             if (isSaving) {
                 AccessibleProgressIndicator(
                     contentDescription = stringResource(R.string.staged_photo_editor_saving_cd),
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = mediaOverlay.accent.content,
                     modifier = Modifier.size(18.dp),
                 )
             } else {
@@ -456,9 +458,18 @@ internal fun StagedPhotoEditorBottomBar(
                                 FilterChipDefaults.filterChipColors(
                                     containerColor = Color.White.copy(alpha = 0.14f),
                                     labelColor = mediaOverlay.content,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedContainerColor = mediaOverlay.accent.container,
+                                    selectedLabelColor = mediaOverlay.accent.content,
+                                    selectedLeadingIconColor = mediaOverlay.accent.content,
+                                ),
+                            border =
+                                FilterChipDefaults.filterChipBorder(
+                                    enabled = !isSaving,
+                                    selected = activePreset == preset,
+                                    borderColor = mediaOverlay.border,
+                                    selectedBorderColor = mediaOverlay.accent.container,
+                                    borderWidth = 1.dp,
+                                    selectedBorderWidth = 1.5.dp,
                                 ),
                             modifier =
                                 Modifier
@@ -521,7 +532,7 @@ private fun StagedPhotoEditorBottomActionRow(
         }
 
         Surface(
-            color = if (isCropMode && canEditImage) MaterialTheme.colorScheme.primary else Color.Transparent,
+            color = if (isCropMode && canEditImage) mediaOverlay.accent.container else Color.Transparent,
             shape = CircleShape,
             modifier = Modifier.size(48.dp),
         ) {
@@ -531,7 +542,7 @@ private fun StagedPhotoEditorBottomActionRow(
                 testTag = "${testTagPrefix}_crop",
                 focusColor =
                     if (isCropMode) {
-                        MaterialTheme.colorScheme.onPrimary
+                        mediaOverlay.accent.content
                     } else {
                         mediaOverlay.content
                     },
@@ -553,7 +564,7 @@ private fun StagedPhotoEditorBottomActionRow(
                     tint =
                         when {
                             !canEditImage -> disabledIconTint
-                            isCropMode -> MaterialTheme.colorScheme.onPrimary
+                            isCropMode -> mediaOverlay.accent.content
                             else -> mediaOverlay.content
                         },
                 )

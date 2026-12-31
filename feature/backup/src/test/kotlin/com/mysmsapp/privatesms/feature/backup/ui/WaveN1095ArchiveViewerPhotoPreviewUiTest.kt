@@ -166,7 +166,6 @@ class WaveN1095ArchiveViewerPhotoPreviewUiTest {
                     onLoadMoreConversations = {},
                     onLoadMoreSearchHits = {},
                     onOpenConversation = { _, _ -> },
-                    onBackToConversations = {},
                     onLoadMoreMessages = {},
                     onRestoreConversation = {},
                     onRequestUnlockVault = {},

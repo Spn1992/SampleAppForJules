@@ -14,6 +14,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +22,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -140,6 +142,11 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalAccessibilityManager
@@ -185,6 +192,7 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.ConversationVibrationPattern
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -225,6 +233,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
 import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
+import com.mysmsapp.privatesms.core.designsystem.component.disclosureState
 import com.mysmsapp.privatesms.core.designsystem.component.enterToSendKeyEvent
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.mergedSemanticGroup
@@ -5151,79 +5160,43 @@ private fun GroupParticipantRow(
     val hasActionMenu =
         !participant.isSelf &&
             (onMessageClick != null || onCallClick != null || onOpenOrAddContactClick != null || onCopyNumberClick != null)
-    val rowClickLabel =
-        if (hasActionMenu) {
-            stringResource(R.string.inbox_group_participant_actions_cd, participant.primaryLabel)
-        } else {
-            null
-        }
-    val rowModifier =
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .let { base ->
-                if (hasActionMenu) {
-                    base
-                        .pointerInput(participant.address, index) {
-                            detectTapGestures(onTap = { menuExpanded = true })
-                        }.semantics(mergeDescendants = false) {
-                            onClick(label = rowClickLabel) {
-                                menuExpanded = true
-                                true
-                            }
-                        }
-                } else {
-                    base
-                }
-            }.padding(vertical = 8.dp)
-            .testTag("group_participant_row_$index")
 
     Box(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = rowModifier,
+        AccessibleActionRowLayout(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalSpacing = 12.dp,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            DecorativeInitialsCircle(
-                initials = participant.initials,
-                size = 40.dp,
-                containerColor = colors.secondaryContainer,
-                contentColor = colors.onSecondaryContainer,
-                textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            trailing =
+                if (onMessageClick != null && !participant.isSelf) {
+                    {
+                        IconButton(
+                            onClick = onMessageClick,
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .testTag("group_participant_message_$index"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription =
+                                    stringResource(R.string.inbox_group_message_participant_cd, participant.primaryLabel),
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+        ) { primaryModifier ->
+            GroupParticipantPrimaryContent(
+                participant = participant,
+                index = index,
+                hasActionMenu = hasActionMenu,
+                menuExpanded = menuExpanded,
+                onOpenMenu = { menuExpanded = true },
+                modifier = primaryModifier,
             )
-            Column(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .mergedSemanticGroup(),
-            ) {
-                Text(
-                    text = participant.primaryLabel,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = participant.secondaryLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            if (onMessageClick != null && !participant.isSelf) {
-                IconButton(
-                    onClick = onMessageClick,
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag("group_participant_message_$index"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.ChatBubbleOutline,
-                        contentDescription = stringResource(R.string.inbox_group_message_participant_cd, participant.primaryLabel),
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
         }
         if (hasActionMenu) {
             GroupParticipantActionMenu(
@@ -5235,6 +5208,89 @@ private fun GroupParticipantRow(
                 onCallClick = onCallClick,
                 onOpenOrAddContactClick = onOpenOrAddContactClick,
                 onCopyNumberClick = onCopyNumberClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupParticipantPrimaryContent(
+    participant: GroupParticipantUiModel,
+    index: Int,
+    hasActionMenu: Boolean,
+    menuExpanded: Boolean,
+    onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val rowClickLabel =
+        if (hasActionMenu) {
+            stringResource(R.string.inbox_group_participant_actions_cd, participant.primaryLabel)
+        } else {
+            null
+        }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val focusShape = MaterialTheme.shapes.small
+    val focusBorderModifier =
+        if (hasActionMenu && isFocused) {
+            Modifier.border(
+                width = 2.dp,
+                color = colors.primary,
+                shape = focusShape,
+            )
+        } else {
+            Modifier
+        }
+    val interactiveModifier =
+        if (hasActionMenu) {
+            Modifier
+                .clip(focusShape)
+                .then(focusBorderModifier)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClickLabel = rowClickLabel,
+                    onClick = onOpenMenu,
+                ).disclosureState(menuExpanded)
+        } else {
+            Modifier
+        }
+    val primaryRowModifier =
+        modifier
+            .heightIn(min = 56.dp)
+            .then(interactiveModifier)
+            .padding(vertical = 8.dp)
+            .testTag("group_participant_row_$index")
+
+    Row(
+        modifier = primaryRowModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DecorativeInitialsCircle(
+            initials = participant.initials,
+            size = 40.dp,
+            containerColor = colors.secondaryContainer,
+            contentColor = colors.onSecondaryContainer,
+            textStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+        )
+        Column(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .let { base -> if (hasActionMenu) base else base.mergedSemanticGroup() },
+        ) {
+            Text(
+                text = participant.primaryLabel,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = participant.secondaryLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
             )
         }
     }
@@ -5258,7 +5314,16 @@ private fun GroupParticipantActionMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.testTag("group_participant_action_menu_$index"),
+        modifier =
+            Modifier
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Escape || event.key == Key.Back)) {
+                        onDismissRequest()
+                        true
+                    } else {
+                        false
+                    }
+                }.testTag("group_participant_action_menu_$index"),
     ) {
         if (onMessageClick != null) {
             DropdownMenuItem(

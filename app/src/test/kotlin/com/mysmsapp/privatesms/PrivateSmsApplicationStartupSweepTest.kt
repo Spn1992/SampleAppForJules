@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -346,23 +347,96 @@ class PrivateSmsApplicationStartupSweepTest {
         }
     }
 
-    private fun createFixtureFile(
-        root: File,
-        relativePath: String,
-    ): File =
-        File(root, relativePath).also { file ->
-            file.parentFile?.mkdirs()
-            file.writeText("fixture")
-        }
+    @Test
+    fun `onCreate sweeps orphaned sidecar blob staging files off the main thread`() {
+        val app = ApplicationProvider.getApplicationContext<PrivateSmsApplication>()
+        val originalExecutor = app.startupCleanupExecutor
+        val initialSweepBarrier = FutureTask {}
+        originalExecutor.execute(initialSweepBarrier)
+        initialSweepBarrier.get(30, TimeUnit.SECONDS)
 
-    private fun runOnWorkerThread(runnable: Runnable) {
-        val future = FutureTask(runnable, Unit)
-        Thread(future, SWEEPER_TEST_THREAD_NAME).start()
-        future.get(10, TimeUnit.SECONDS)
+        val prefix = SidecarBlobCipher.STAGE_TEMP_FILE_PREFIX
+        val suffix = SidecarBlobCipher.STAGE_TEMP_FILE_SUFFIX
+        val cacheStage = File(app.cacheDir, "${prefix}cache$suffix").apply { writeText("orphaned cache") }
+        val filesStage = File(app.filesDir, "${prefix}files$suffix").apply { writeText("orphaned files") }
+        val backupStagingDir = File(app.filesDir, "backup_staging").apply { mkdirs() }
+        val backupStage = File(backupStagingDir, "${prefix}backup$suffix").apply { writeText("orphaned backup") }
+        val keepTink = File(app.cacheDir, "unrelated-blob.tink").apply { writeText("keep tink") }
+        val keepPrefixOnly = File(app.filesDir, "${prefix}not-tink.tmp").apply { writeText("keep tmp") }
+        val keepSuffixOnly = File(backupStagingDir, "unrelated$suffix").apply { writeText("keep suffix") }
+
+        val submittedTasks = mutableListOf<Runnable>()
+        try {
+            app.startupCleanupExecutor = Executor { runnable -> submittedTasks += runnable }
+
+            app.onCreate()
+
+            assertEquals("onCreate must submit exactly one startup cleanup task", 1, submittedTasks.size)
+            assertTrue("cacheDir stage file must not be deleted on the main thread", cacheStage.exists())
+            assertTrue("filesDir stage file must not be deleted on the main thread", filesStage.exists())
+            assertTrue("backup_staging stage file must not be deleted on the main thread", backupStage.exists())
+
+            submittedTasks.single().run()
+
+            assertFalse("cacheDir sidecar staging file must be deleted", cacheStage.exists())
+            assertFalse("filesDir sidecar staging file must be deleted", filesStage.exists())
+            assertFalse("backup_staging sidecar staging file must be deleted", backupStage.exists())
+            assertTrue("Unrelated .tink file must be preserved", keepTink.exists())
+            assertTrue("Prefix-only .tmp file must be preserved", keepPrefixOnly.exists())
+            assertTrue("Suffix-only .tink.tmp file must be preserved", keepSuffixOnly.exists())
+        } finally {
+            app.startupCleanupExecutor = originalExecutor
+            cacheStage.delete()
+            filesStage.delete()
+            backupStage.delete()
+            keepTink.delete()
+            keepPrefixOnly.delete()
+            keepSuffixOnly.delete()
+        }
+    }
+
+    @Test
+    fun `sweepLegacyBackupTempFiles deletes orphaned sidecar staging files and skips media dirs`() {
+        val root = Files.createTempDirectory("startup-sweep-sidecar-stage").toFile()
+        val prefix = SidecarBlobCipher.STAGE_TEMP_FILE_PREFIX
+        val suffix = SidecarBlobCipher.STAGE_TEMP_FILE_SUFFIX
+        try {
+            val topStage = createFixtureFile(root, "${prefix}top$suffix")
+            val backupStage = createFixtureFile(root, "backup_staging/${prefix}nested$suffix")
+            val keepUnrelatedTink = createFixtureFile(root, "media-item.tink")
+            val keepWrongSuffix = createFixtureFile(root, "${prefix}wrong-ext.tmp")
+            val keepNoTmp = createFixtureFile(root, "${prefix}no-tmp.tink")
+            val keepWrongPrefix = createFixtureFile(root, "backup_staging/other$suffix")
+            val vaultDecoy = createFixtureFile(root, "vault_attachments/${prefix}decoy$suffix")
+            val passbookDecoy = createFixtureFile(root, "passbook_receipts/${prefix}decoy$suffix")
+
+            val listedDirs = mutableListOf<String>()
+            val visitedEntries = AtomicInteger(0)
+            val trackedRoot = TrackingDirectoryFile(root.absolutePath, listedDirs, visitedEntries)
+
+            val deleted = PrivateSmsApplication.sweepLegacyBackupTempFiles(listOf(trackedRoot))
+
+            assertEquals("Only the 2 orphaned sidecar staging files should be deleted", 2, deleted)
+            assertFalse("Top-level sidecar staging file must be deleted", topStage.exists())
+            assertFalse("backup_staging sidecar staging file must be deleted", backupStage.exists())
+            listOf(
+                keepUnrelatedTink,
+                keepWrongSuffix,
+                keepNoTmp,
+                keepWrongPrefix,
+                vaultDecoy,
+                passbookDecoy,
+            ).forEach { preserved ->
+                assertTrue("Expected ${preserved.name} to be preserved", preserved.exists())
+            }
+            assertFalse("vault_attachments must not be walked", "vault_attachments" in listedDirs)
+            assertFalse("passbook_receipts must not be walked", "passbook_receipts" in listedDirs)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private companion object {
-        private const val SWEEPER_TEST_THREAD_NAME = "test-sweeper-worker"
         private val UNRELATED_MEDIA_DIRS =
             listOf(
                 "vault_attachments",
@@ -372,4 +446,21 @@ class PrivateSmsApplicationStartupSweepTest {
                 "attachment_temp",
             )
     }
+}
+
+private const val SWEEPER_TEST_THREAD_NAME = "test-sweeper-worker"
+
+private fun createFixtureFile(
+    root: File,
+    relativePath: String,
+): File =
+    File(root, relativePath).also { file ->
+        file.parentFile?.mkdirs()
+        file.writeText("fixture")
+    }
+
+private fun runOnWorkerThread(runnable: Runnable) {
+    val future = FutureTask(runnable, Unit)
+    Thread(future, SWEEPER_TEST_THREAD_NAME).start()
+    future.get(10, TimeUnit.SECONDS)
 }
