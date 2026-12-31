@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveRowSurface
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 @Suppress("LongParameterList")
@@ -496,8 +498,9 @@ internal fun ForwardDispatchProgressStep(
                         ) {
                             Text(text = stringResource(R.string.inbox_forward_in_flight_keep_open))
                         }
-                        OutlinedButton(
+                        PrivateSmsOutlinedButton(
                             onClick = onDismissAnyway,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSecondaryContainer),
                             modifier =
                                 Modifier
                                     .heightIn(min = 48.dp)
