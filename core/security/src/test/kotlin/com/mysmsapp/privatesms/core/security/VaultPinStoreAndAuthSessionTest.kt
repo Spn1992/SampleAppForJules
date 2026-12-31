@@ -757,6 +757,56 @@ class VaultPinStoreAndAuthSessionTest {
     }
 }
 
+class VaultPinBiometricUnlockPersistenceTest {
+    @TempDir
+    lateinit var tempDir: File
+
+    private fun testWrappingKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    @Test
+    fun `biometricUnlockEnabled defaults true, requires PIN to disable, persists across reloads, and resets on erasure`() {
+        val wrappingKey = testWrappingKey()
+        val store1 = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey })
+        val session1 = VaultAuthSessionManager(pinStore = store1, pbkdf2Iterations = 10_000)
+
+        assertTrue(session1.isBiometricUnlockEnabled.value)
+        assertThrows(IllegalStateException::class.java) {
+            session1.setBiometricUnlockEnabled(false)
+        }
+        assertTrue(session1.isBiometricUnlockEnabled.value)
+
+        session1.unlockVaultWithBiometricSuccess()
+        session1.configureVaultPin("4829".toCharArray())
+        session1.setBiometricUnlockEnabled(false)
+        assertFalse(session1.isBiometricUnlockEnabled.value)
+
+        // Survives cold restart with a new store and session instance
+        val session2 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                pbkdf2Iterations = 10_000,
+            )
+        assertFalse(session2.isBiometricUnlockEnabled.value)
+
+        // Re-enabling persists across restart
+        session2.setBiometricUnlockEnabled(true)
+        assertTrue(session2.isBiometricUnlockEnabled.value)
+        val session3 =
+            VaultAuthSessionManager(
+                pinStore = KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }),
+                pbkdf2Iterations = 10_000,
+            )
+        assertTrue(session3.isBiometricUnlockEnabled.value)
+
+        // Disabling again then calling clearForErasure() resets back to true
+        session3.setBiometricUnlockEnabled(false)
+        assertFalse(session3.isBiometricUnlockEnabled.value)
+        session3.clearForErasure()
+        assertTrue(session3.isBiometricUnlockEnabled.value)
+        assertTrue(KeystoreVaultPinStore(noBackupDir = tempDir, wrappingKeyProvider = { wrappingKey }).read().biometricUnlockEnabled)
+    }
+}
+
 internal class ThreadRecordingDelayedVaultPinStore(
     initialRecord: VaultPinRecord = VaultPinRecord(),
     private val delayMillis: Long = 50L,
