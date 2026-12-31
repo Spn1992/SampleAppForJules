@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -67,14 +68,17 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTonalButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.util.Locale
 
@@ -354,8 +358,8 @@ internal fun PassbookCategoryPillBadge(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = adaptiveMaxLines(standardMaxLines = 1),
+                overflow = adaptiveTextOverflow(),
             )
         }
     }
@@ -397,8 +401,8 @@ internal fun PassbookCategoryGroupSectionHeader(
             text = groupLabel,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            maxLines = adaptiveMaxLines(standardMaxLines = 1),
+            overflow = adaptiveTextOverflow(),
         )
     }
 }
@@ -424,7 +428,10 @@ internal fun PassbookCategoryIconPicker(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -502,7 +509,10 @@ internal fun PassbookCategoryColorPicker(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -592,40 +602,46 @@ internal fun PassbookCustomCategoryCreatorPanel(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PassbookCategoryIconBadge(
-                    iconKey = selectedIconKey,
-                    colorToken = selectedColorToken,
-                    badgeSize = 36.dp,
-                    iconSize = 20.dp,
-                )
-                PrivateSmsLabeledTextField(
-                    value = name,
-                    onValueChange = onNameChange,
-                    label = stringResource(R.string.passbook_custom_category_name_label),
-                    placeholder = stringResource(R.string.passbook_custom_category_name_placeholder),
-                    errorMessage = errorText,
-                    errorTestTag = "custom_category_name_error",
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag("custom_category_name_input"),
-                )
-                PrivateSmsTonalButton(
-                    onClick = onCreateClick,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("custom_category_create_button"),
-                ) {
-                    Text(stringResource(R.string.passbook_custom_category_create_action))
-                }
-            }
+            AdaptiveActionRow(
+                primaryAction = { primaryModifier ->
+                    Row(
+                        modifier = primaryModifier,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PassbookCategoryIconBadge(
+                            iconKey = selectedIconKey,
+                            colorToken = selectedColorToken,
+                            badgeSize = 36.dp,
+                            iconSize = 20.dp,
+                        )
+                        PrivateSmsLabeledTextField(
+                            value = name,
+                            onValueChange = onNameChange,
+                            label = stringResource(R.string.passbook_custom_category_name_label),
+                            placeholder = stringResource(R.string.passbook_custom_category_name_placeholder),
+                            errorMessage = errorText,
+                            errorTestTag = "custom_category_name_error",
+                            singleLine = true,
+                            modifier =
+                                Modifier
+                                    .weight(1f)
+                                    .testTag("custom_category_name_input"),
+                        )
+                    }
+                },
+                secondaryAction = { secondaryModifier ->
+                    PrivateSmsTonalButton(
+                        onClick = onCreateClick,
+                        modifier =
+                            secondaryModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("custom_category_create_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_custom_category_create_action))
+                    }
+                },
+            )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -634,7 +650,10 @@ internal fun PassbookCustomCategoryCreatorPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -718,48 +737,47 @@ internal fun PassbookCategoryGroupManagerSection(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PrivateSmsLabeledTextField(
-                    value = newGroupName,
-                    onValueChange = {
-                        newGroupName = it
-                        newGroupError = null
-                    },
-                    label = stringResource(R.string.passbook_category_group_name_label),
-                    placeholder = stringResource(R.string.passbook_category_group_name_placeholder),
-                    errorMessage = newGroupError?.let { groupValidationErrorMessage(it) },
-                    errorTestTag = PassbookCategoryVisualTestTags.GROUP_NAME_ERROR,
-                    singleLine = true,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .testTag(PassbookCategoryVisualTestTags.GROUP_NAME_INPUT),
-                )
-                PrivateSmsTonalButton(
-                    onClick = {
-                        when (val result = onAddCategoryGroup(newGroupName, DEFAULT_CUSTOM_CATEGORY_ICON_KEY, newGroupColorToken)) {
-                            is PassbookCategoryGroupSaveResult.Saved -> {
-                                newGroupName = ""
-                                newGroupError = null
-                            }
+            AdaptiveActionRow(
+                primaryAction = { primaryModifier ->
+                    PrivateSmsLabeledTextField(
+                        value = newGroupName,
+                        onValueChange = {
+                            newGroupName = it
+                            newGroupError = null
+                        },
+                        label = stringResource(R.string.passbook_category_group_name_label),
+                        placeholder = stringResource(R.string.passbook_category_group_name_placeholder),
+                        errorMessage = newGroupError?.let { groupValidationErrorMessage(it) },
+                        errorTestTag = PassbookCategoryVisualTestTags.GROUP_NAME_ERROR,
+                        singleLine = true,
+                        modifier =
+                            primaryModifier
+                                .testTag(PassbookCategoryVisualTestTags.GROUP_NAME_INPUT),
+                    )
+                },
+                secondaryAction = { secondaryModifier ->
+                    PrivateSmsTonalButton(
+                        onClick = {
+                            when (val result = onAddCategoryGroup(newGroupName, DEFAULT_CUSTOM_CATEGORY_ICON_KEY, newGroupColorToken)) {
+                                is PassbookCategoryGroupSaveResult.Saved -> {
+                                    newGroupName = ""
+                                    newGroupError = null
+                                }
 
-                            is PassbookCategoryGroupSaveResult.Invalid -> {
-                                newGroupError = result.error
+                                is PassbookCategoryGroupSaveResult.Invalid -> {
+                                    newGroupError = result.error
+                                }
                             }
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(PassbookCategoryVisualTestTags.GROUP_ADD_BUTTON),
-                ) {
-                    Text(stringResource(R.string.passbook_category_group_add_action))
-                }
-            }
+                        },
+                        modifier =
+                            secondaryModifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookCategoryVisualTestTags.GROUP_ADD_BUTTON),
+                    ) {
+                        Text(stringResource(R.string.passbook_category_group_add_action))
+                    }
+                },
+            )
 
             PassbookCategoryColorPicker(
                 selectedColorToken = newGroupColorToken,
@@ -767,7 +785,7 @@ internal fun PassbookCategoryGroupManagerSection(
             )
 
             if (customGroups.isEmpty()) {
-                Text(
+                AccessibleInlineStatusText(
                     text = stringResource(R.string.passbook_category_group_empty_custom),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -783,47 +801,46 @@ internal fun PassbookCategoryGroupManagerSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (isEditing) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PrivateSmsLabeledTextField(
-                                    value = editingGroupName,
-                                    onValueChange = {
-                                        editingGroupName = it
-                                        editingGroupError = null
-                                    },
-                                    label = stringResource(R.string.passbook_category_group_name_label),
-                                    errorMessage = editingGroupError?.let { groupValidationErrorMessage(it) },
-                                    singleLine = true,
-                                    modifier =
-                                        Modifier
-                                            .weight(1f)
-                                            .testTag(PassbookCategoryVisualTestTags.groupRenameInput(group.id)),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        when (val result = onRenameCategoryGroup(group.id, editingGroupName, null, null)) {
-                                            is PassbookCategoryGroupSaveResult.Saved -> {
-                                                editingGroupId = null
-                                                editingGroupName = ""
-                                                editingGroupError = null
-                                            }
+                            AdaptiveActionRow(
+                                primaryAction = { primaryModifier ->
+                                    PrivateSmsLabeledTextField(
+                                        value = editingGroupName,
+                                        onValueChange = {
+                                            editingGroupName = it
+                                            editingGroupError = null
+                                        },
+                                        label = stringResource(R.string.passbook_category_group_name_label),
+                                        errorMessage = editingGroupError?.let { groupValidationErrorMessage(it) },
+                                        singleLine = true,
+                                        modifier =
+                                            primaryModifier
+                                                .testTag(PassbookCategoryVisualTestTags.groupRenameInput(group.id)),
+                                    )
+                                },
+                                secondaryAction = { secondaryModifier ->
+                                    TextButton(
+                                        onClick = {
+                                            when (val result = onRenameCategoryGroup(group.id, editingGroupName, null, null)) {
+                                                is PassbookCategoryGroupSaveResult.Saved -> {
+                                                    editingGroupId = null
+                                                    editingGroupName = ""
+                                                    editingGroupError = null
+                                                }
 
-                                            is PassbookCategoryGroupSaveResult.Invalid -> {
-                                                editingGroupError = result.error
+                                                is PassbookCategoryGroupSaveResult.Invalid -> {
+                                                    editingGroupError = result.error
+                                                }
                                             }
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag(PassbookCategoryVisualTestTags.groupRenameSaveButton(group.id)),
-                                ) {
-                                    Text(stringResource(R.string.passbook_category_group_rename_save_action))
-                                }
-                            }
+                                        },
+                                        modifier =
+                                            secondaryModifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag(PassbookCategoryVisualTestTags.groupRenameSaveButton(group.id)),
+                                    ) {
+                                        Text(stringResource(R.string.passbook_category_group_rename_save_action))
+                                    }
+                                },
+                            )
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -845,8 +862,8 @@ internal fun PassbookCategoryGroupManagerSection(
                                         text = group.label,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        maxLines = adaptiveMaxLines(standardMaxLines = 1),
+                                        overflow = adaptiveTextOverflow(),
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {

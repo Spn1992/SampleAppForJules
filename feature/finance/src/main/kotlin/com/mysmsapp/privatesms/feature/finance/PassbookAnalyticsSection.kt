@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.MaskedAmountDisplay
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.YearMonth
@@ -265,46 +266,42 @@ private fun CategoryGroupRollupHeaderRow(
                 },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        AdaptiveKeyValueRow(
+            leadingContent = {
                 PassbookCategoryIconBadge(
                     iconKey = rollup.group.iconKey,
                     colorToken = rollup.group.colorToken,
                     badgeSize = 24.dp,
                     iconSize = 14.dp,
                 )
+            },
+            labelContent = { labelModifier ->
                 Text(
                     text = "$groupLabel · $countText",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(end = 8.dp),
+                    modifier = labelModifier,
                 )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = groupColors.accent,
-                )
-                Icon(
-                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
+            },
+            valueContent = {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = groupColors.accent,
+                    )
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+        )
         PassbookPrivacyGatedProgressBar(
             hideBalances = hideBalances,
             contentDescription = rowCd,
