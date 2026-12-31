@@ -4,11 +4,26 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -20,8 +35,12 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -36,6 +55,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +67,8 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w390dp-h1180dp-xxhdpi")
@@ -349,6 +371,185 @@ class PassbookReconciliationComposeTest {
         val message = formatBulkActionSnackbarMessage(context.resources, feedback!!.kind)
         assertFalse("Snackbar must not contain currency symbol", message.contains("₹"))
         assertFalse("Snackbar must not contain digits of account last4", message.contains("1234"))
+    }
+
+    @Test
+    fun candidateRow_exposesToggleableCheckboxStateAndFullPrivacySafeDescription() {
+        val summary = sampleReconciliationSummary(transactionCount = 2)
+        val clearedCandidate = summary.unlockedTransactions.first { it.transaction.id == "t1" }
+        val unclearedCandidate = summary.unlockedTransactions.first { it.transaction.id == "t2" }
+        val expectedDate = PassbookDateFormatters.formatCashDate(clearedCandidate.transaction.occurredAtEpochMillis)
+
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    ReconciliationCandidateRow(candidate = clearedCandidate, hideBalances = false, onToggle = {})
+                    ReconciliationCandidateRow(candidate = unclearedCandidate, hideBalances = true, onToggle = {})
+                }
+            }
+        }
+
+        val clearedNode = composeRule.onNodeWithTag(PassbookReconciliationTestTags.reconcileRowToggleTag("t1")).fetchSemanticsNode()
+        assertEquals(Role.Checkbox, clearedNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(ToggleableState.On, clearedNode.config.getOrNull(SemanticsProperties.ToggleableState))
+        val clearedCd = clearedNode.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
+        assertTrue("Expected merchant in spoken row: $clearedCd", clearedCd.contains("Coffee Shop"))
+        assertTrue("Expected date $expectedDate in spoken row: $clearedCd", clearedCd.contains(expectedDate))
+        assertTrue("Expected amount in spoken row: $clearedCd", clearedCd.contains("2,000"))
+        assertTrue("Expected status in spoken row: $clearedCd", clearedCd.contains("Cleared"))
+
+        val maskedNode = composeRule.onNodeWithTag(PassbookReconciliationTestTags.reconcileRowToggleTag("t2")).fetchSemanticsNode()
+        assertEquals(Role.Checkbox, maskedNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(ToggleableState.Off, maskedNode.config.getOrNull(SemanticsProperties.ToggleableState))
+        val maskedCd = maskedNode.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
+        assertTrue("Expected merchant in masked row: $maskedCd", maskedCd.contains("Coffee Shop 2"))
+        assertTrue("Expected hidden amount label in masked row: $maskedCd", maskedCd.contains("Amount hidden"))
+        assertFalse("Masked row must not leak digits", maskedCd.contains("100"))
+        assertFalse("Masked row must not leak currency symbol", maskedCd.contains("₹"))
+    }
+
+    @Test
+    fun balanceCardAndInlineNotices_announcePoliteLiveStatusSafely() {
+        val summary = sampleReconciliationSummary(transactionCount = 0)
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAccountReconciliationSheet(
+                    summary = summary,
+                    accountDisplayName = "HDFC Bank ••1234",
+                    hideBalances = true,
+                    onToggleTransactionCleared = {},
+                    onLockReconciled = {},
+                    onCreateAdjustment = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        val liveNodeBefore = composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_BALANCE_LIVE_STATUS).fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, liveNodeBefore.config.getOrNull(SemanticsProperties.LiveRegion))
+        assertNull(liveNodeBefore.config.getOrNull(SemanticsActions.OnClick))
+        val spokenBefore = liveNodeBefore.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
+        assertTrue("Expected hidden balance in live status: $spokenBefore", spokenBefore.contains("Amount hidden"))
+        assertFalse("Live status must not leak masked amount", spokenBefore.contains("10,000") || spokenBefore.contains("₹"))
+
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT).performTextInput("10000")
+        composeRule.waitForIdle()
+        val liveNodeBalanced = composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_BALANCE_LIVE_STATUS).fetchSemanticsNode()
+        val spokenBalanced = liveNodeBalanced.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
+        assertTrue("Expected Balanced in live status: $spokenBalanced", spokenBalanced.contains("Balanced"))
+
+        val emptyNode = composeRule.onNodeWithText("All transactions in this account are already reconciled.").fetchSemanticsNode()
+        assertEquals(LiveRegionMode.Polite, emptyNode.config.getOrNull(SemanticsProperties.LiveRegion))
+    }
+
+    @Test
+    fun activityControl_exposesMerchantScopedLabelsAndToggleableSemantics() {
+        var toggled = 0
+        val cases =
+            listOf(
+                Triple("sms_u", TransactionReconciliationStatus.UNCLEARED, "Blue Tokai Coffee"),
+                Triple("sms_c", TransactionReconciliationStatus.CLEARED, "Swiggy Instamart"),
+                Triple("sms_r", TransactionReconciliationStatus.RECONCILED, "HDFC Rent Transfer"),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                Column {
+                    cases.forEach { (smsId, status, merchant) ->
+                        ActivityReconciliationStatusControl(
+                            sourceSmsId = smsId,
+                            status = status,
+                            onToggleCleared = { toggled++ },
+                            merchantDisplayName = merchant,
+                        )
+                    }
+                }
+            }
+        }
+
+        val uncleared = composeRule.onNodeWithTag(PassbookReconciliationTestTags.rowStatusToggleTag("sms_u")).fetchSemanticsNode().config
+        assertEquals(Role.Checkbox, uncleared.getOrNull(SemanticsProperties.Role))
+        assertEquals(ToggleableState.Off, uncleared.getOrNull(SemanticsProperties.ToggleableState))
+        assertTrue(
+            uncleared
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+                .contains("Blue Tokai Coffee"),
+        )
+
+        val cleared = composeRule.onNodeWithTag(PassbookReconciliationTestTags.rowStatusToggleTag("sms_c")).fetchSemanticsNode().config
+        assertEquals(Role.Checkbox, cleared.getOrNull(SemanticsProperties.Role))
+        assertEquals(ToggleableState.On, cleared.getOrNull(SemanticsProperties.ToggleableState))
+        assertTrue(
+            cleared
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+                .contains("Swiggy Instamart"),
+        )
+
+        val lockedTag = PassbookReconciliationTestTags.rowStatusToggleTag("sms_r")
+        val locked = composeRule.onNodeWithTag(lockedTag, useUnmergedTree = true).fetchSemanticsNode().config
+        assertNull("Reconciled control must not expose checkbox role", locked.getOrNull(SemanticsProperties.Role))
+        assertNull("Reconciled control must not expose toggleable state", locked.getOrNull(SemanticsProperties.ToggleableState))
+        assertTrue(
+            locked
+                .getOrNull(SemanticsProperties.ContentDescription)
+                .orEmpty()
+                .joinToString(" ")
+                .contains("HDFC Rent Transfer"),
+        )
+
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.rowStatusToggleTag("sms_u")).performClick()
+        assertEquals(1, toggled)
+    }
+
+    @Test
+    fun reconciliationRows_reflowAt200PercentFontScaleAndMeetThemeContrast() {
+        val longMerchant = "International Specialty Coffee Roasters & Bakery Pvt Ltd"
+        val baseSummary = sampleReconciliationSummary(transactionCount = 1)
+        val longCandidate =
+            baseSummary.unlockedTransactions.first().let { item ->
+                item.copy(transaction = item.transaction.copy(merchantDisplayName = longMerchant))
+            }
+        val schemes = linkedMapOf<ThemePreference, ColorScheme>()
+
+        composeRule.setContent {
+            for (pref in listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)) {
+                MySmsTheme(themePreference = pref) { schemes[pref] = MaterialTheme.colorScheme }
+            }
+            CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 2f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        Column {
+                            ReconciliationBalanceCard(clearedBalancePaise = 800_000L, differencePaise = 150_000L, hideBalances = false)
+                            ReconciliationCandidateRow(candidate = longCandidate, hideBalances = false, onToggle = {})
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val rowNode = composeRule.onNodeWithTag(PassbookReconciliationTestTags.reconcileRowToggleTag("t1"))
+        val rowBounds = rowNode.getUnclippedBoundsInRoot()
+        assertTrue("Candidate row must fit within 320dp width, right=${rowBounds.right}", rowBounds.right <= 321.dp)
+        assertTrue("Candidate row must keep >= 48dp touch target, height=${rowBounds.height}", rowBounds.height >= 48.dp)
+        val balanceBounds = composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_CLEARED_BALANCE).getUnclippedBoundsInRoot()
+        assertTrue("Balance row must fit within 320dp width, right=${balanceBounds.right}", balanceBounds.right <= 321.dp)
+        composeRule.onNodeWithText(longMerchant, useUnmergedTree = true).assertIsDisplayed()
+
+        for ((pref, scheme) in schemes) {
+            val unclearedTint = reconciliationStatusTint(TransactionReconciliationStatus.UNCLEARED, scheme)
+            assertEquals("UNCLEARED icon must be opaque in $pref", 1f, unclearedTint.alpha)
+            for (surface in listOf(scheme.surfaceContainerLowest, scheme.surfaceContainerLow)) {
+                val fg = if (unclearedTint.alpha < 1f) unclearedTint.compositeOver(surface) else unclearedTint
+                val l1 = fg.luminance().toDouble()
+                val l2 = surface.luminance().toDouble()
+                val ratio = (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+                assertTrue("Expected UNCLEARED icon contrast >= 3.0 in $pref, got $ratio", ratio >= 3.0)
+            }
+        }
     }
 
     private fun sampleReconciliationSummary(transactionCount: Int = 1): AccountReconciliationSummary {

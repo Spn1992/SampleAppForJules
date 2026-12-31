@@ -48,6 +48,7 @@ object PassbookReconciliationTestTags {
     const val RECONCILE_CLEARED_BALANCE = "passbook_reconcile_cleared_balance"
     const val RECONCILE_STATEMENT_INPUT = "passbook_reconcile_statement_input"
     const val RECONCILE_DIFFERENCE = "passbook_reconcile_difference"
+    const val RECONCILE_BALANCE_LIVE_STATUS = "passbook_reconcile_balance_live_status"
     const val RECONCILE_LOCK_BUTTON = "passbook_reconcile_lock_btn"
     const val RECONCILE_ADJUSTMENT_BUTTON = "passbook_reconcile_adjustment_btn"
     const val RECONCILE_LAST_CHECKPOINT = "passbook_reconcile_last_checkpoint"

@@ -1,23 +1,15 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -28,39 +20,32 @@ internal fun ActivityReconciliationStatusControl(
     sourceSmsId: String,
     status: TransactionReconciliationStatus,
     onToggleCleared: (() -> Unit)?,
+    merchantDisplayName: String = "",
 ) {
     if (onToggleCleared == null && status == TransactionReconciliationStatus.UNCLEARED) return
     val isReconciled = status == TransactionReconciliationStatus.RECONCILED
-    val isInteractive = !isReconciled && onToggleCleared != null
-    val statusCd = stringResource(reconciliationStatusDescriptionRes(status))
-    val icon = reconciliationStatusIcon(status)
-    val tint =
-        if (status == TransactionReconciliationStatus.UNCLEARED) {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.primary
+    val resolvedMerchant =
+        merchantDisplayName.ifBlank {
+            stringResource(R.string.passbook_unknown_merchant)
         }
-    val interactionModifier =
-        if (isInteractive) {
-            Modifier.clickable(role = Role.Checkbox, onClick = onToggleCleared)
-        } else {
-            Modifier
-        }
+    val statusCd = stringResource(reconciliationStatusDescriptionRes(status), resolvedMerchant)
+    val visual = reconciliationStatusVisual(status)
     Box(
         contentAlignment = Alignment.Center,
         modifier =
             Modifier
                 .size(48.dp)
-                .then(interactionModifier)
-                .semantics {
-                    if (isInteractive) role = Role.Checkbox
+                .reconciliationToggleable(
+                    status = status,
+                    onToggle = onToggleCleared,
+                ).semantics {
                     contentDescription = statusCd
                 }.testTag(PassbookReconciliationTestTags.rowStatusToggleTag(sourceSmsId)),
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = visual.icon,
             contentDescription = null,
-            tint = tint,
+            tint = visual.tint,
             modifier = Modifier.size(if (isReconciled) 16.dp else 18.dp),
         )
     }
@@ -71,13 +56,6 @@ private fun reconciliationStatusDescriptionRes(status: TransactionReconciliation
         TransactionReconciliationStatus.UNCLEARED -> R.string.passbook_reconciliation_toggle_to_cleared_cd
         TransactionReconciliationStatus.CLEARED -> R.string.passbook_reconciliation_toggle_to_uncleared_cd
         TransactionReconciliationStatus.RECONCILED -> R.string.passbook_reconciliation_locked_cd
-    }
-
-private fun reconciliationStatusIcon(status: TransactionReconciliationStatus) =
-    when (status) {
-        TransactionReconciliationStatus.UNCLEARED -> Icons.Outlined.RadioButtonUnchecked
-        TransactionReconciliationStatus.CLEARED -> Icons.Filled.CheckCircle
-        TransactionReconciliationStatus.RECONCILED -> Icons.Outlined.Lock
     }
 
 internal fun executeBulkReconciliationAction(
