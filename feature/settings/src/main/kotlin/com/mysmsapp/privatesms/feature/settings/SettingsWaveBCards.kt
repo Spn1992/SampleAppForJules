@@ -447,17 +447,20 @@ internal fun SettingsRepeatUnreadAlertsSection(
     onSelectIntervalMinutes: (Int) -> Unit,
     onSelectMaxCount: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.settings_repeat_unread_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (showTitle) {
+                Text(
+                    text = stringResource(R.string.settings_repeat_unread_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(
                 text = stringResource(R.string.settings_repeat_unread_subtitle),
                 style = MaterialTheme.typography.bodySmall,

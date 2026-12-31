@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,6 +18,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.ConversationDoubleTapAction
@@ -692,12 +695,31 @@ private fun LazyListScope.privacyOptionalNoticeItems(
     }
 }
 
+private fun settingsTransferProgressTrailing(inProgress: Boolean): (@Composable () -> Unit)? =
+    if (inProgress) {
+        {
+            AccessibleProgressIndicator(
+                contentDescription = stringResource(R.string.settings_transfer_in_progress_cd),
+                variant = AccessibleProgressIndicatorVariant.Circular,
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .testTag(SettingsTestTags.SETTINGS_TRANSFER_PROGRESS_INDICATOR),
+                strokeWidth = 2.dp,
+            )
+        }
+    } else {
+        null
+    }
+
+@Suppress("LongParameterList")
 internal fun LazyListScope.backupStorageSubScreenItems(
     summaries: SettingsHubSummaryTexts,
     onOpenBackupClick: (() -> Unit)?,
     onOpenAutoDelete: () -> Unit,
     onExportSettingsAndRulesClick: (() -> Unit)? = null,
     onImportSettingsAndRulesClick: (() -> Unit)? = null,
+    isSettingsRulesTransferInProgress: Boolean = false,
 ) {
     if (onOpenBackupClick != null) {
         item(
@@ -712,6 +734,7 @@ internal fun LazyListScope.backupStorageSubScreenItems(
             )
         }
     }
+    val transferProgressTrailing = settingsTransferProgressTrailing(isSettingsRulesTransferInProgress)
     if (onExportSettingsAndRulesClick != null) {
         item(
             key = SettingsItemKeys.BS_EXPORT_SETTINGS_RULES,
@@ -722,6 +745,8 @@ internal fun LazyListScope.backupStorageSubScreenItems(
                 summary = stringResource(R.string.settings_export_settings_rules_subtitle),
                 testTag = SettingsTestTags.SETTINGS_EXPORT_SETTINGS_RULES_BUTTON,
                 onClick = onExportSettingsAndRulesClick,
+                enabled = !isSettingsRulesTransferInProgress,
+                trailingContent = transferProgressTrailing,
             )
         }
     }
@@ -735,6 +760,8 @@ internal fun LazyListScope.backupStorageSubScreenItems(
                 summary = stringResource(R.string.settings_import_settings_rules_subtitle),
                 testTag = SettingsTestTags.SETTINGS_IMPORT_SETTINGS_RULES_BUTTON,
                 onClick = onImportSettingsAndRulesClick,
+                enabled = !isSettingsRulesTransferInProgress,
+                trailingContent = transferProgressTrailing,
             )
         }
     }

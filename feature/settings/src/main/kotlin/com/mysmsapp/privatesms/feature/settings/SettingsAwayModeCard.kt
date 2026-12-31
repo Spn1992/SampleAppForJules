@@ -34,6 +34,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,14 +212,20 @@ internal fun SettingsAwayModeCard(
     zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     FlagSecureScreenEffect(enabled = true)
-    var pendingCarrierCostAction by remember { mutableStateOf<PendingCarrierCostAction?>(null) }
-    var showCustomExpiryDialog by remember { mutableStateOf(false) }
-    var showScheduleEditorDialog by remember { mutableStateOf(false) }
-    var editingScheduleRule by remember { mutableStateOf<AwayModeScheduleRule?>(null) }
-    var pendingPresetSwitch by remember { mutableStateOf<AwayModePreset?>(null) }
+    var pendingCarrierCostAction by rememberSaveable(stateSaver = PendingCarrierCostActionSaver) {
+        mutableStateOf<PendingCarrierCostAction?>(null)
+    }
+    var showCustomExpiryDialog by rememberSaveable { mutableStateOf(false) }
+    var showScheduleEditorDialog by rememberSaveable { mutableStateOf(false) }
+    var editingScheduleRule by rememberSaveable(stateSaver = AwayModeScheduleRuleSaver) {
+        mutableStateOf<AwayModeScheduleRule?>(null)
+    }
+    var pendingPresetSwitch by rememberSaveable(stateSaver = AwayModePresetSaver) {
+        mutableStateOf<AwayModePreset?>(null)
+    }
     val awayModeStatus = settings.resolveStatus(nowEpochMillis = nowEpochMillis, zoneId = zoneId)
     val shouldAutoExpandConfig = shouldAutoExpandAwayModeConfig(settings = settings, status = awayModeStatus)
-    var isConfigurationExpanded by remember { mutableStateOf(shouldAutoExpandConfig) }
+    var isConfigurationExpanded by rememberSaveable { mutableStateOf(shouldAutoExpandConfig) }
     LaunchedEffect(shouldAutoExpandConfig) {
         if (shouldAutoExpandConfig) {
             isConfigurationExpanded = true
@@ -225,9 +234,13 @@ internal fun SettingsAwayModeCard(
     val expiryChoiceState = rememberAwayModeExpiryChoiceState(settings.expiresAtEpochMillis)
     val activeExpiryChoice = expiryChoiceState.activeChoiceFor(settings.expiresAtEpochMillis)
     val persistedMessage = settings.messageForPreset(settings.activePreset)
-    var messageDraft by remember(settings.activePreset, persistedMessage) { mutableStateOf(persistedMessage) }
-    var exclusionDraft by remember { mutableStateOf("") }
-    var exclusionErrorOutcome by remember { mutableStateOf<AwayModeExclusionAddOutcome?>(null) }
+    var messageDraft by rememberSaveable(settings.activePreset, persistedMessage) {
+        mutableStateOf(persistedMessage)
+    }
+    var exclusionDraft by rememberSaveable { mutableStateOf("") }
+    var exclusionErrorOutcome by rememberSaveable(stateSaver = AwayModeExclusionAddOutcomeSaver) {
+        mutableStateOf<AwayModeExclusionAddOutcome?>(null)
+    }
     val latestOnPickedExclusionEventConsumed by rememberUpdatedState(onPickedExclusionEventConsumed)
     LaunchedEffect(pickedExclusionEvent?.id) {
         val event = pickedExclusionEvent ?: return@LaunchedEffect
@@ -530,10 +543,116 @@ private class AwayModeExpiryChoiceState(
     }
 }
 
+private val AwayModePresetSaver: Saver<AwayModePreset?, String> =
+    Saver(
+        save = { it?.name.orEmpty() },
+        restore = { saved ->
+            if (saved.isEmpty()) null else AwayModePreset.entries.firstOrNull { it.name == saved }
+        },
+    )
+
+private val AwayModeExclusionAddOutcomeSaver: Saver<AwayModeExclusionAddOutcome?, String> =
+    Saver(
+        save = { it?.name.orEmpty() },
+        restore = { saved ->
+            if (saved.isEmpty()) null else AwayModeExclusionAddOutcome.entries.firstOrNull { it.name == saved }
+        },
+    )
+
+private fun encodeScheduleRule(rule: AwayModeScheduleRule): List<Any> =
+    listOf(
+        rule.id,
+        rule.label,
+        rule.enabled,
+        rule.activeDays.joinToString(",") { it.value.toString() },
+        rule.startMinutesOfDay,
+        rule.endMinutesOfDay,
+        rule.preset.name,
+    )
+
+private fun decodeScheduleRule(
+    values: List<Any?>,
+    offset: Int = 0,
+): AwayModeScheduleRule? {
+    val id = values.getOrNull(offset) as? String ?: return null
+    val label = values.getOrNull(offset + 1) as? String ?: ""
+    val enabled = values.getOrNull(offset + 2) as? Boolean ?: true
+    val daysRaw = values.getOrNull(offset + 3) as? String ?: ""
+    val activeDays =
+        daysRaw
+            .split(",")
+            .mapNotNull { token -> token.toIntOrNull()?.let { runCatching { DayOfWeek.of(it) }.getOrNull() } }
+            .toSet()
+            .ifEmpty { AwayModeScheduleRule.WEEKDAYS }
+    val startMinutes = values.getOrNull(offset + 4) as? Int ?: AwayModeScheduleRule.DEFAULT_START_MINUTES
+    val endMinutes = values.getOrNull(offset + 5) as? Int ?: AwayModeScheduleRule.DEFAULT_END_MINUTES
+    val presetName = values.getOrNull(offset + 6) as? String
+    val preset = AwayModePreset.entries.firstOrNull { it.name == presetName } ?: AwayModePreset.DRIVING
+    return AwayModeScheduleRule(
+        id = id,
+        label = label,
+        enabled = enabled,
+        activeDays = activeDays,
+        startMinutesOfDay = startMinutes,
+        endMinutesOfDay = endMinutes,
+        preset = preset,
+    )
+}
+
+private val AwayModeScheduleRuleSaver: Saver<AwayModeScheduleRule?, Any> =
+    listSaver(
+        save = { rule -> if (rule == null) emptyList() else encodeScheduleRule(rule) },
+        restore = { saved -> if (saved.isEmpty()) null else decodeScheduleRule(saved) },
+    )
+
+private val PendingCarrierCostActionSaver: Saver<PendingCarrierCostAction?, Any> =
+    listSaver(
+        save = { action ->
+            when (action) {
+                null -> emptyList()
+                PendingCarrierCostAction.EnableManual -> listOf("MANUAL")
+                is PendingCarrierCostAction.EnableScheduleRule -> listOf("ENABLE_RULE", action.ruleId)
+                is PendingCarrierCostAction.UpsertScheduleRule ->
+                    buildList<Any> {
+                        add("UPSERT_RULE")
+                        addAll(encodeScheduleRule(action.rule))
+                    }
+            }
+        },
+        restore = { saved ->
+            when (saved.firstOrNull() as? String) {
+                "MANUAL" -> PendingCarrierCostAction.EnableManual
+                "ENABLE_RULE" -> (saved.getOrNull(1) as? String)?.let { PendingCarrierCostAction.EnableScheduleRule(it) }
+                "UPSERT_RULE" -> decodeScheduleRule(saved, offset = 1)?.let { PendingCarrierCostAction.UpsertScheduleRule(it) }
+                else -> null
+            }
+        },
+    )
+
+private val AwayModeExpiryChoiceStateSaver: Saver<AwayModeExpiryChoiceState, Any> =
+    listSaver(
+        save = { state ->
+            when (val choice = state.selectedChoice) {
+                AwayModeExpiryChoice.Manual -> listOf("MANUAL")
+                AwayModeExpiryChoice.Custom -> listOf("CUSTOM")
+                is AwayModeExpiryChoice.Preset -> listOf("PRESET", choice.minutes)
+            }
+        },
+        restore = { saved ->
+            val choice =
+                when (saved.firstOrNull() as? String) {
+                    "CUSTOM" -> AwayModeExpiryChoice.Custom
+                    "PRESET" -> (saved.getOrNull(1) as? Int)?.let { AwayModeExpiryChoice.Preset(it) } ?: AwayModeExpiryChoice.Manual
+                    else -> AwayModeExpiryChoice.Manual
+                }
+            AwayModeExpiryChoiceState(initialChoice = choice)
+        },
+    )
+
 @Composable
 private fun rememberAwayModeExpiryChoiceState(expiresAtEpochMillis: Long?): AwayModeExpiryChoiceState {
     val state =
-        remember {
+        rememberSaveable(saver = AwayModeExpiryChoiceStateSaver) {
             AwayModeExpiryChoiceState(
                 initialChoice =
                     if (expiresAtEpochMillis == null) {

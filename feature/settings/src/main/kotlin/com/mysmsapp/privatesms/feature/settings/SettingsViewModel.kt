@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.ClipboardCopyResult
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.runSuspendCatching
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.CustomSmsParserRuleRepository
@@ -120,6 +121,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlin.math.ceil
@@ -262,6 +264,7 @@ data class SettingsUiState(
     val promoOptOutErrorMessage: String? = null,
     val pendingSettingsRulesImport: SettingsAndRulesPreparedImport? = null,
     val isSettingsRulesTransferInProgress: Boolean = false,
+    val settingsRulesImportApplyError: String? = null,
 ) {
     val systemHealthChecklist: SystemHealthChecklistState
         get() =
@@ -4853,40 +4856,69 @@ class SettingsViewModel private constructor(
                 )
         }
 
+    private val settingsRulesTransferInFlight = AtomicBoolean(false)
+
     fun onExportSettingsAndRulesToStream(openOutputStream: () -> OutputStream?) {
         val gateway = settingsAndRulesTransferGateway
         if (gateway == null) {
             emitSettingsRulesSnackbar(context.getString(R.string.settings_export_settings_rules_failed))
             return
         }
+        if (!settingsRulesTransferInFlight.compareAndSet(false, true)) return
+        _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
-            val result =
-                withContext(ioDispatcher) {
-                    val stream = openOutputStream()
-                    if (stream == null) {
-                        SettingsAndRulesExportResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+            try {
+                val result =
+                    withContext(ioDispatcher) {
+                        runSuspendCatching {
+                            val stream = openOutputStream()
+                            if (stream == null) {
+                                SettingsAndRulesExportResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                            } else {
+                                stream.use { output -> gateway.exportToStream(output) }
+                            }
+                        }.getOrElse {
+                            SettingsAndRulesExportResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                        }
+                    }
+                val message =
+                    when (result) {
+                        is SettingsAndRulesExportResult.Success ->
+                            context.getString(
+                                R.string.settings_export_settings_rules_success,
+                                result.counts.settingsCount,
+                                result.counts.customFoldersCount + result.counts.totalRulesCount,
+                            )
+
+                        is SettingsAndRulesExportResult.Failure ->
+                            context.getString(R.string.settings_export_settings_rules_failed)
+                    }
+                _uiState.update {
+                    it.copy(
+                        isSettingsRulesTransferInProgress = false,
+                        snackbarEvent = newSnackbarEvent(message),
+                    )
+                }
+            } finally {
+                settingsRulesTransferInFlight.set(false)
+                _uiState.update {
+                    if (it.isSettingsRulesTransferInProgress) {
+                        it.copy(isSettingsRulesTransferInProgress = false)
                     } else {
-                        stream.use { output -> gateway.exportToStream(output) }
+                        it
                     }
                 }
-            val message =
-                when (result) {
-                    is SettingsAndRulesExportResult.Success ->
-                        context.getString(
-                            R.string.settings_export_settings_rules_success,
-                            result.counts.settingsCount,
-                            result.counts.customFoldersCount + result.counts.totalRulesCount,
-                        )
+            }
+        }
+    }
 
-                    is SettingsAndRulesExportResult.Failure ->
-                        context.getString(R.string.settings_export_settings_rules_failed)
-                }
-            _uiState.update {
-                it.copy(
-                    isSettingsRulesTransferInProgress = false,
-                    snackbarEvent = newSnackbarEvent(message),
-                )
+    private fun releaseSettingsRulesTransferLock() {
+        settingsRulesTransferInFlight.set(false)
+        _uiState.update {
+            if (it.isSettingsRulesTransferInProgress) {
+                it.copy(isSettingsRulesTransferInProgress = false)
+            } else {
+                it
             }
         }
     }
@@ -4897,37 +4929,53 @@ class SettingsViewModel private constructor(
             emitSettingsRulesSnackbar(context.getString(R.string.settings_import_settings_rules_io_failed))
             return
         }
+        if (!settingsRulesTransferInFlight.compareAndSet(false, true)) return
+        _uiState.update {
+            it.copy(
+                isSettingsRulesTransferInProgress = true,
+                settingsRulesImportApplyError = null,
+            )
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
-            val result =
-                withContext(ioDispatcher) {
-                    val stream = openInputStream()
-                    if (stream == null) {
-                        SettingsAndRulesParseResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
-                    } else {
-                        stream.use { input -> gateway.parseImportPreview(input) }
+            try {
+                val result =
+                    withContext(ioDispatcher) {
+                        runSuspendCatching {
+                            val stream = openInputStream()
+                            if (stream == null) {
+                                SettingsAndRulesParseResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                            } else {
+                                stream.use { input -> gateway.parseImportPreview(input) }
+                            }
+                        }.getOrElse {
+                            SettingsAndRulesParseResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                        }
                     }
-                }
-            when (result) {
-                is SettingsAndRulesParseResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            isSettingsRulesTransferInProgress = false,
-                            pendingSettingsRulesImport = result.prepared,
-                        )
+                when (result) {
+                    is SettingsAndRulesParseResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                isSettingsRulesTransferInProgress = false,
+                                pendingSettingsRulesImport = result.prepared,
+                                settingsRulesImportApplyError = null,
+                            )
+                        }
                     }
-                }
 
-                is SettingsAndRulesParseResult.Failure -> {
-                    val errorMsg = mapSettingsRulesTransferError(result.reason)
-                    _uiState.update {
-                        it.copy(
-                            isSettingsRulesTransferInProgress = false,
-                            pendingSettingsRulesImport = null,
-                            snackbarEvent = newSnackbarEvent(errorMsg),
-                        )
+                    is SettingsAndRulesParseResult.Failure -> {
+                        val errorMsg = mapSettingsRulesTransferError(result.reason)
+                        _uiState.update {
+                            it.copy(
+                                isSettingsRulesTransferInProgress = false,
+                                pendingSettingsRulesImport = null,
+                                settingsRulesImportApplyError = null,
+                                snackbarEvent = newSnackbarEvent(errorMsg),
+                            )
+                        }
                     }
                 }
+            } finally {
+                releaseSettingsRulesTransferLock()
             }
         }
     }
@@ -4939,35 +4987,66 @@ class SettingsViewModel private constructor(
             emitSettingsRulesSnackbar(context.getString(R.string.settings_import_settings_rules_io_failed))
             return
         }
+        if (!settingsRulesTransferInFlight.compareAndSet(false, true)) return
+        _uiState.update {
+            it.copy(
+                isSettingsRulesTransferInProgress = true,
+                settingsRulesImportApplyError = null,
+            )
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSettingsRulesTransferInProgress = true) }
-            val result =
-                withContext(ioDispatcher) {
-                    gateway.applyPreparedImport(prepared)
-                }
-            val message =
+            try {
+                val result =
+                    withContext(ioDispatcher) {
+                        runSuspendCatching {
+                            gateway.applyPreparedImport(prepared)
+                        }.getOrElse {
+                            SettingsAndRulesApplyResult.Failure(SettingsAndRulesTransferError.IO_ERROR)
+                        }
+                    }
                 when (result) {
-                    is SettingsAndRulesApplyResult.Success ->
-                        context.getString(
-                            R.string.settings_import_settings_rules_success,
-                            result.appliedCounts.settingsCount,
-                            result.appliedCounts.customFoldersCount + result.appliedCounts.totalRulesCount,
-                        )
+                    is SettingsAndRulesApplyResult.Success -> {
+                        val message =
+                            context.getString(
+                                R.string.settings_import_settings_rules_success,
+                                result.appliedCounts.settingsCount,
+                                result.appliedCounts.customFoldersCount + result.appliedCounts.totalRulesCount,
+                            )
+                        _uiState.update {
+                            it.copy(
+                                isSettingsRulesTransferInProgress = false,
+                                pendingSettingsRulesImport = null,
+                                settingsRulesImportApplyError = null,
+                                snackbarEvent = newSnackbarEvent(message),
+                            )
+                        }
+                        refreshSmsSignatureSettings()
+                    }
 
-                    is SettingsAndRulesApplyResult.Failure -> mapSettingsRulesTransferError(result.reason)
+                    is SettingsAndRulesApplyResult.Failure -> {
+                        val errorMsg = mapSettingsRulesTransferError(result.reason)
+                        _uiState.update {
+                            it.copy(
+                                isSettingsRulesTransferInProgress = false,
+                                settingsRulesImportApplyError = errorMsg,
+                            )
+                        }
+                    }
                 }
-            _uiState.update {
-                it.copy(
-                    isSettingsRulesTransferInProgress = false,
-                    pendingSettingsRulesImport = null,
-                    snackbarEvent = newSnackbarEvent(message),
-                )
+            } finally {
+                releaseSettingsRulesTransferLock()
             }
         }
     }
 
     fun onDismissSettingsAndRulesImport() {
-        _uiState.update { it.copy(pendingSettingsRulesImport = null) }
+        if (settingsRulesTransferInFlight.get()) return
+        _uiState.update {
+            it.copy(
+                pendingSettingsRulesImport = null,
+                settingsRulesImportApplyError = null,
+            )
+        }
     }
 
     fun onSettingsAndRulesPickerUnavailable() {

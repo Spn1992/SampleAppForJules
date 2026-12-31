@@ -137,6 +137,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsInteractiveSurfaceDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
@@ -1349,8 +1350,8 @@ fun BackupSettingsScreen(
                             viewer.selectedConversationLabel.ifBlank {
                                 viewer.selectedConversationKey.orEmpty()
                             }
-                        viewer != null -> BackupSubScreen.ARCHIVE_VIEWER.titleText()
-                        else -> currentSubScreen.titleText()
+                        viewer != null -> BackupSubScreen.ARCHIVE_VIEWER.titleText(state.isDriveSupportedInFlavor)
+                        else -> currentSubScreen.titleText(state.isDriveSupportedInFlavor)
                     }
                 val topBarSubtitle =
                     if (isThreadReader) {
@@ -1582,6 +1583,7 @@ fun BackupSettingsScreen(
                                 state = state,
                                 onClickSchedule = onClickSchedule,
                                 onClickRetention = onClickRetention,
+                                showTitle = state.isDriveSupportedInFlavor,
                             )
 
                             if (state.isDriveSupportedInFlavor && state.driveStatus.enabled) {
@@ -1629,6 +1631,7 @@ fun BackupSettingsScreen(
                             BackupSecurityAndRecoverySection(
                                 onClickSetPassphrase = onClickSetPassphrase,
                                 onClickRecoveryKey = onClickRecoveryKey,
+                                showTitle = false,
                             )
                         }
 
@@ -1641,6 +1644,7 @@ fun BackupSettingsScreen(
                                 preBackupEstimateError = state.preBackupEstimateError,
                                 onSelectDateRangePreset = onSelectDateRangePreset,
                                 onOpenConversationPicker = onOpenConversationPicker,
+                                showTitle = false,
                             )
                         }
 
@@ -1653,6 +1657,7 @@ fun BackupSettingsScreen(
                                 onClickImportXml = onClickImportXml,
                                 onClickExportPlaintext = onClickExportPlaintext,
                                 onCancelPlaintextExport = onCancelPlaintextExport,
+                                showTitle = false,
                             )
                         }
 
@@ -2285,6 +2290,12 @@ private fun RetentionOptionRow(
     }
 }
 
+private val ScheduleFrequencySaver: Saver<ScheduleFrequency, String> =
+    Saver(
+        save = { it.name },
+        restore = { name -> ScheduleFrequency.entries.firstOrNull { it.name == name } ?: ScheduleFrequency.MANUAL },
+    )
+
 @Composable
 internal fun BackupScheduleDialog(
     scheduleConfig: BackupScheduleConfig,
@@ -2296,14 +2307,20 @@ internal fun BackupScheduleDialog(
     onSaveScheduleWithSkipUnchanged: ((ScheduleFrequency, Boolean, Boolean, Int, Int, Boolean) -> Unit)? = null,
     onSaveScheduleDraft: ((BackupScheduleConfig) -> Unit)? = null,
 ) {
-    var draftFrequency by remember(scheduleConfig) { mutableStateOf(scheduleConfig.frequency) }
-    var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
-    var draftRequiresBatteryNotLow by remember(scheduleConfig) { mutableStateOf(scheduleConfig.requiresBatteryNotLow) }
-    var draftRequiresDeviceIdle by remember(scheduleConfig) { mutableStateOf(scheduleConfig.requiresDeviceIdle) }
-    var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
-    var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
-    var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
-    var draftDayOfWeek by remember(scheduleConfig) {
+    var draftFrequency by rememberSaveable(scheduleConfig, stateSaver = ScheduleFrequencySaver) {
+        mutableStateOf(scheduleConfig.frequency)
+    }
+    var draftChargingOnly by rememberSaveable(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
+    var draftRequiresBatteryNotLow by rememberSaveable(scheduleConfig) {
+        mutableStateOf(scheduleConfig.requiresBatteryNotLow)
+    }
+    var draftRequiresDeviceIdle by rememberSaveable(scheduleConfig) {
+        mutableStateOf(scheduleConfig.requiresDeviceIdle)
+    }
+    var draftWifiOnly by rememberSaveable(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
+    var draftHourOfDay by rememberSaveable(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
+    var draftMinute by rememberSaveable(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
+    var draftDayOfWeek by rememberSaveable(scheduleConfig) {
         mutableIntStateOf(
             scheduleConfig.dayOfWeek.coerceIn(
                 BackupScheduleConfig.MIN_DAY_OF_WEEK,
@@ -2311,9 +2328,11 @@ internal fun BackupScheduleDialog(
             ),
         )
     }
-    var draftSkipUnchanged by remember(scheduleConfig) { mutableStateOf(scheduleConfig.skipScheduledIfUnchanged) }
-    var showTimePickerDialog by remember { mutableStateOf(false) }
-    var showDiscardConfirmDialog by remember(scheduleConfig) { mutableStateOf(false) }
+    var draftSkipUnchanged by rememberSaveable(scheduleConfig) {
+        mutableStateOf(scheduleConfig.skipScheduledIfUnchanged)
+    }
+    var showTimePickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showDiscardConfirmDialog by rememberSaveable(scheduleConfig) { mutableStateOf(false) }
     val draftConfig =
         scheduleConfig.copy(
             frequency = draftFrequency,
@@ -3857,15 +3876,11 @@ private fun BackupScheduleWeekdaySelector(
                             MaterialTheme.colorScheme.surfaceContainerLow
                         },
                     border =
-                        BorderStroke(
-                            width = 1.dp,
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                },
-                        ),
+                        if (isSelected) {
+                            PrivateSmsInteractiveSurfaceDefaults.prominentBorder()
+                        } else {
+                            PrivateSmsInteractiveSurfaceDefaults.border()
+                        },
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)

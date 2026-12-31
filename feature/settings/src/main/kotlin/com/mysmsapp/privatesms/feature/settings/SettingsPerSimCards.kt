@@ -40,10 +40,18 @@ internal fun SettingsPerSimNotificationChannelsSection(
     simChannels: List<NotificationChannelStatus>,
     onToggleEnabled: (Boolean) -> Unit,
     onOpenChannelSettings: (String) -> Unit,
+    showTitle: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsToggleRow(
-            title = stringResource(R.string.settings_notifications_per_sim_title),
+            title =
+                stringResource(
+                    if (showTitle) {
+                        R.string.settings_notifications_per_sim_title
+                    } else {
+                        R.string.settings_notifications_per_sim_enable_title
+                    },
+                ),
             subtitle = stringResource(R.string.settings_notifications_per_sim_subtitle),
             checked = enabled,
             onCheckedChange = onToggleEnabled,
