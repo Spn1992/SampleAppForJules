@@ -1,0 +1,198 @@
+package com.mysmsapp.privatesms.feature.blocking
+
+import android.content.Context
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveN1297StarterSpamPacksUiTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val testDispatcher = StandardTestDispatcher()
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var repository: BlockingRepository
+    private val createdViewModels = mutableListOf<BlockingViewModel>()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        repository =
+            BlockingRepository(
+                blockRuleDao = database.blockRuleDao(),
+                passbookDao = database.passbookDao(),
+                singleMessageOverrideDao = database.singleMessageOverrideDao(),
+                blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao(), database.trustedSenderDao()),
+                appMetadataDao = database.appMetadataDao(),
+                trustedSenderDao = database.trustedSenderDao(),
+                database = database,
+            )
+    }
+
+    @After
+    fun tearDown() {
+        createdViewModels.forEach { it.viewModelScope.cancel() }
+        createdViewModels.clear()
+        database.close()
+        Dispatchers.resetMain()
+    }
+
+    private fun createViewModel(): BlockingViewModel =
+        BlockingViewModel(
+            repository = repository,
+            report1909Dispatcher = Report1909Dispatcher { _, _ -> Report1909DispatchResult.Queued },
+            ioDispatcher = testDispatcher,
+            computeDispatcher = testDispatcher,
+            previewDebounceMillis = 0L,
+            ruleSearchDebounceMillis = 0L,
+        ).also { createdViewModels.add(it) }
+
+    @Test
+    fun emptyState_displaysStarterPackCardsAlongsideAddRuleButtonAndAppliesWithUndo() =
+        runTest(testDispatcher) {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            composeRule.setContent {
+                MySmsTheme {
+                    val state by viewModel.uiState.collectAsState()
+                    BlockingScreen(
+                        state = state,
+                        onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
+                        onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+                        onApplyStarterPack = viewModel::applyStarterSpamPack,
+                        onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
+                        onDismissStatusBanner = viewModel::dismissStatusBanner,
+                    )
+                }
+            }
+
+            composeRule
+                .onNodeWithTag("blocking_empty_add_button")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+            composeRule.onNodeWithTag("blocking_starter_packs_section").performScrollTo().assertIsDisplayed()
+            composeRule
+                .onNodeWithText("Starter spam packs")
+                .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            composeRule
+                .onNodeWithTag("blocking_starter_pack_apply_loan_offers")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+
+            advanceUntilIdle()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("blocking_rules_list").assertIsDisplayed()
+            composeRule.onNodeWithTag("blocking_status_banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("blocking_status_banner_undo").assertIsDisplayed().performClick()
+
+            advanceUntilIdle()
+            composeRule.waitForIdle()
+
+            assertEquals(0, database.blockRuleDao().getAllRules().size)
+            composeRule.onNodeWithTag("blocking_empty_state").performScrollTo().assertIsDisplayed()
+        }
+
+    @Test
+    fun overflowMenu_opensStarterPacksSheetForReturningUserAndMergesPreservingExistingRules() =
+        runTest(testDispatcher) {
+            repository.addRule(BlockingRuleKind.SENDER, "+15559990000")
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            composeRule.setContent {
+                MySmsTheme {
+                    val state by viewModel.uiState.collectAsState()
+                    BlockingScreen(
+                        state = state,
+                        onOpenStarterSpamPacks = viewModel::openStarterSpamPacks,
+                        onDismissStarterSpamPacks = viewModel::dismissStarterSpamPacks,
+                        onApplyStarterPack = viewModel::applyStarterSpamPack,
+                        onUndoStarterPackApply = viewModel::undoLastStarterPackApply,
+                        onDismissStatusBanner = viewModel::dismissStatusBanner,
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("blocking_more_options_button").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("blocking_starter_packs_menu_item").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("blocking_starter_packs_sheet").assertIsDisplayed()
+            composeRule
+                .onNodeWithTag("blocking_starter_pack_apply_political_spam")
+                .performScrollTo()
+                .assertIsDisplayed()
+                .performClick()
+
+            advanceUntilIdle()
+            composeRule.waitForIdle()
+
+            val expectedTotal = 1 + StarterSpamPacks.findById(StarterSpamPackId.POLITICAL_SPAM).ruleCount
+            assertEquals(expectedTotal, database.blockRuleDao().getAllRules().size)
+            composeRule.onNodeWithTag("blocking_status_banner").assertIsDisplayed()
+            composeRule.onNodeWithTag("blocking_status_banner_undo").assertIsDisplayed().performClick()
+
+            advanceUntilIdle()
+            composeRule.waitForIdle()
+
+            assertEquals(1, database.blockRuleDao().getAllRules().size)
+        }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi", fontScale = 2.0f)
+    fun emptyStateStarterPacks_remainAccessibleAtLargeFontScale() {
+        composeRule.setContent {
+            MySmsTheme {
+                BlockingScreen(
+                    state = BlockingUiState(contentState = BlockingContentState.Empty),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("blocking_empty_add_button").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("blocking_starter_pack_apply_promotional_texts")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+}
