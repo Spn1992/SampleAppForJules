@@ -114,6 +114,12 @@ object PassbookAnalyticsTestTags {
     fun cashflowForecastBillRow(billId: String): String = "passbook_cashflow_forecast_bill_$billId"
 
     fun recurringBillRow(index: Int): String = "passbook_recurring_bill_$index"
+
+    fun categoryGroupMomBadge(groupId: String): String = "passbook_insights_group_mom_badge_$groupId"
+
+    fun categoryMomBadge(categoryKey: PassbookCategoryKey): String = "passbook_insights_category_mom_badge_${categoryKey.rawKey}"
+
+    fun merchantMomBadge(index: Int): String = "passbook_insights_merchant_mom_badge_$index"
 }
 
 @Suppress("LongMethod")
@@ -221,7 +227,7 @@ private fun CategoryGroupRollupHeaderRow(
                 R.string.passbook_insights_group_collapsed_state
             },
         )
-    val rowCd =
+    val baseRowCd =
         if (hideBalances) {
             stringResource(
                 R.string.passbook_insights_group_row_masked_cd,
@@ -237,6 +243,18 @@ private fun CategoryGroupRollupHeaderRow(
                 rollup.sharePercent,
                 rollup.transactionCount,
             )
+        }
+    val momSpokenText =
+        formatMomDeltaSpokenText(
+            deltaPaise = rollup.momDeltaPaise,
+            deltaPercent = rollup.momDeltaPercent,
+            hideBalances = hideBalances,
+        )
+    val rowCd =
+        if (momSpokenText != null) {
+            stringResource(R.string.passbook_insights_row_with_mom_cd, baseRowCd, momSpokenText)
+        } else {
+            baseRowCd
         }
     val toggleLabel =
         stringResource(
@@ -291,7 +309,13 @@ private fun CategoryGroupRollupHeaderRow(
                     Text(
                         text = passbookMaskedAmountWithShare(amountDisplay.visualText, rollup.sharePercent, hideBalances),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = groupColors.accent,
+                        color = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = groupColors.accent),
+                    )
+                    PassbookMomDeltaBadge(
+                        deltaPaise = rollup.momDeltaPaise,
+                        deltaPercent = rollup.momDeltaPercent,
+                        hideBalances = hideBalances,
+                        testTag = PassbookAnalyticsTestTags.categoryGroupMomBadge(rollup.group.id),
                     )
                     Icon(
                         imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -333,7 +357,7 @@ private fun CategoryBreakdownRow(
         }
     val amountDisplay = passbookMaskedAmountDisplay(item.amountPaise, hideBalances)
     val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
-    val rowCd =
+    val baseRowCd =
         if (hideBalances) {
             stringResource(
                 R.string.passbook_insights_category_row_masked_cd,
@@ -350,11 +374,23 @@ private fun CategoryBreakdownRow(
                 item.transactionCount,
             )
         }
+    val momSpokenText =
+        formatMomDeltaSpokenText(
+            deltaPaise = item.momDeltaPaise,
+            deltaPercent = item.momDeltaPercent,
+            hideBalances = hideBalances,
+        )
+    val rowCd =
+        if (momSpokenText != null) {
+            stringResource(R.string.passbook_insights_row_with_mom_cd, baseRowCd, momSpokenText)
+        } else {
+            baseRowCd
+        }
     AnalyticsBreakdownRow(
         title = "$categoryLabel · $countText",
         valueText = passbookMaskedAmountWithShare(amountDisplay.visualText, item.sharePercent, hideBalances),
         progress = item.shareFraction.coerceIn(0f, 1f),
-        accentColor = categoryColors.accent,
+        accentColor = passbookPrivacyStatusColor(hideBalances = hideBalances, visibleColor = categoryColors.accent),
         hideBalances = hideBalances,
         isSelected = isSelected,
         testTag = rowTag,
@@ -366,6 +402,14 @@ private fun CategoryBreakdownRow(
                 colorToken = item.colorToken,
                 badgeSize = 22.dp,
                 iconSize = 13.dp,
+            )
+        },
+        trailingBadge = {
+            PassbookMomDeltaBadge(
+                deltaPaise = item.momDeltaPaise,
+                deltaPercent = item.momDeltaPercent,
+                hideBalances = hideBalances,
+                testTag = PassbookAnalyticsTestTags.categoryMomBadge(item.categoryKey),
             )
         },
     )
@@ -447,7 +491,7 @@ private fun TopMerchantRow(
         item.merchantDisplayName.ifBlank {
             stringResource(R.string.passbook_unknown_merchant)
         }
-    val rowCd =
+    val baseRowCd =
         if (hideBalances) {
             stringResource(
                 R.string.passbook_insights_merchant_row_masked_cd,
@@ -464,6 +508,26 @@ private fun TopMerchantRow(
                 item.transactionCount,
             )
         }
+    val momSpokenText =
+        formatMomDeltaSpokenText(
+            deltaPaise = item.momDeltaPaise,
+            deltaPercent = item.momDeltaPercent,
+            hideBalances = hideBalances,
+        )
+    val rowCd =
+        if (momSpokenText != null) {
+            stringResource(R.string.passbook_insights_row_with_mom_cd, baseRowCd, momSpokenText)
+        } else {
+            baseRowCd
+        }
+    val merchantBadge: @Composable () -> Unit = {
+        PassbookMomDeltaBadge(
+            deltaPaise = item.momDeltaPaise,
+            deltaPercent = item.momDeltaPercent,
+            hideBalances = hideBalances,
+            testTag = PassbookAnalyticsTestTags.merchantMomBadge(index),
+        )
+    }
     if (onSetBudgetClick == null) {
         AnalyticsBreakdownRow(
             title = "${index + 1}. $merchantName · $countText",
@@ -475,6 +539,7 @@ private fun TopMerchantRow(
             testTag = PassbookAnalyticsTestTags.merchantRow(index),
             contentDescription = rowCd,
             onClick = onClick,
+            trailingBadge = merchantBadge,
         )
     } else {
         val budgetActionCd =
@@ -502,6 +567,7 @@ private fun TopMerchantRow(
                     testTag = PassbookAnalyticsTestTags.merchantRow(index),
                     contentDescription = rowCd,
                     onClick = onClick,
+                    trailingBadge = merchantBadge,
                 )
             }
             IconButton(
@@ -620,6 +686,7 @@ private fun AnalyticsBreakdownRow(
     contentDescription: String,
     onClick: (() -> Unit)?,
     leadingContent: (@Composable () -> Unit)? = null,
+    trailingBadge: (@Composable () -> Unit)? = null,
 ) {
     AnalyticsSelectableRowContainer(
         isSelected = isSelected,
@@ -660,11 +727,17 @@ private fun AnalyticsBreakdownRow(
                             },
                     )
                 }
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = accentColor,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = accentColor,
+                    )
+                    trailingBadge?.invoke()
+                }
             }
             PassbookPrivacyGatedProgressBar(
                 hideBalances = hideBalances,
@@ -871,6 +944,78 @@ internal fun AnalyticsSelectableRowContainer(
                 },
         content = content,
     )
+}
+
+@Composable
+private fun PassbookMomDeltaBadge(
+    deltaPaise: Long?,
+    deltaPercent: Int?,
+    hideBalances: Boolean,
+    testTag: String,
+) {
+    if (hideBalances || deltaPaise == null) return
+    val badgeText = formatMomDeltaBadgeText(deltaPaise = deltaPaise, deltaPercent = deltaPercent)
+    val (containerColor, contentColor) = momDeltaBadgeColors(deltaPaise = deltaPaise)
+    Surface(
+        shape = MaterialTheme.shapes.extraSmall,
+        color = containerColor,
+        modifier = Modifier.testTag(testTag),
+    ) {
+        Text(
+            text = badgeText,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun formatMomDeltaBadgeText(
+    deltaPaise: Long,
+    deltaPercent: Int?,
+): String {
+    val absDisplay = passbookMaskedAmountDisplay(abs(deltaPaise), hideBalances = false)
+    return when {
+        deltaPaise == 0L -> stringResource(R.string.passbook_insights_mom_flat)
+        deltaPaise > 0L && deltaPercent != null ->
+            stringResource(R.string.passbook_insights_mom_up, absDisplay.visualText, abs(deltaPercent))
+        deltaPaise > 0L ->
+            stringResource(R.string.passbook_insights_mom_up_new, absDisplay.visualText)
+        deltaPercent != null ->
+            stringResource(R.string.passbook_insights_mom_down, absDisplay.visualText, abs(deltaPercent))
+        else ->
+            stringResource(R.string.passbook_insights_mom_down_no_pct, absDisplay.visualText)
+    }
+}
+
+@Composable
+private fun momDeltaBadgeColors(deltaPaise: Long): Pair<Color, Color> =
+    when {
+        deltaPaise > 0L -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        deltaPaise < 0L -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+@Composable
+private fun formatMomDeltaSpokenText(
+    deltaPaise: Long?,
+    deltaPercent: Int?,
+    hideBalances: Boolean,
+): String? {
+    if (hideBalances || deltaPaise == null) return null
+    val absDisplay = passbookMaskedAmountDisplay(abs(deltaPaise), hideBalances = false)
+    return when {
+        deltaPaise == 0L -> stringResource(R.string.passbook_insights_mom_flat_cd)
+        deltaPaise > 0L && deltaPercent != null ->
+            stringResource(R.string.passbook_insights_mom_up_cd, absDisplay.spokenText, abs(deltaPercent))
+        deltaPaise > 0L ->
+            stringResource(R.string.passbook_insights_mom_up_new_cd, absDisplay.spokenText)
+        deltaPercent != null ->
+            stringResource(R.string.passbook_insights_mom_down_cd, absDisplay.spokenText, abs(deltaPercent))
+        else ->
+            stringResource(R.string.passbook_insights_mom_down_no_pct_cd, absDisplay.spokenText)
+    }
 }
 
 @Composable

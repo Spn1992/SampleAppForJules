@@ -16,6 +16,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,8 @@ object PassbookManualCashTestTags {
     const val NOTE_INPUT = "passbook_cash_note_input"
     const val TAGS_INPUT = "passbook_cash_tags_input"
     const val SAVE_BUTTON = "passbook_cash_save_button"
+    const val SAVE_AND_ADD_ANOTHER_BUTTON = "passbook_cash_save_and_add_another_button"
+    const val BATCH_SAVED_STATUS = "passbook_cash_batch_saved_status"
     const val CANCEL_BUTTON = "passbook_cash_cancel_button"
     const val DELETE_BUTTON = "passbook_cash_delete_button"
     const val DELETE_CONFIRM_DIALOG = "passbook_cash_delete_confirm_dialog"
@@ -223,10 +226,17 @@ internal fun PassbookManualCashEditorSheet(
     availableAccounts: List<FinancialAccountRef> = emptyList(),
     manualAccounts: List<PassbookManualAccount> = emptyList(),
     accountNicknames: Map<String, String> = emptyMap(),
+    prefillDraft: ManualCashExpense? = null,
+    allowSaveAndAddAnother: Boolean = existingExpense == null,
 ) {
     val isEditing = existingExpense != null
+    val seedExpense = existingExpense ?: prefillDraft
+    val effectiveInitialCategoryKey =
+        initialCategoryKey ?: seedExpense?.category?.let(PassbookCategoryKey::of)
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
-    val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
+    val stateKey = Triple(existingExpense?.id, existingExpense?.updatedAtEpochMillis, prefillDraft)
+    var batchResetNonce by remember(stateKey) { mutableIntStateOf(0) }
+    var batchSavedCount by remember(stateKey) { mutableIntStateOf(0) }
 
     val accountOptions =
         remember(availableAccounts, manualAccounts, accountNicknames) {
@@ -240,12 +250,13 @@ internal fun PassbookManualCashEditorSheet(
 
     val amountState =
         rememberPassbookPrivacyAmountState(
-            savedPaise = existingExpense?.amountPaise,
+            savedPaise = if (batchResetNonce == 0) seedExpense?.amountPaise else null,
             hideBalances = hideBalances,
             stateKey,
+            batchResetNonce,
         )
     val initialDirection =
-        when (existingExpense?.direction) {
+        when (seedExpense?.direction) {
             TransactionDirection.CREDIT -> TransactionDirection.CREDIT
             TransactionDirection.NEUTRAL -> TransactionDirection.NEUTRAL
             else -> TransactionDirection.DEBIT
@@ -254,25 +265,26 @@ internal fun PassbookManualCashEditorSheet(
         mutableStateOf(initialDirection)
     }
     val initialAccountId =
-        existingExpense?.accountId?.trim()?.takeIf { it.isNotEmpty() } ?: MANUAL_CASH_ACCOUNT_ID
+        seedExpense?.accountId?.trim()?.takeIf { it.isNotEmpty() } ?: MANUAL_CASH_ACCOUNT_ID
     var selectedAccountId by remember(stateKey) {
         mutableStateOf(initialAccountId)
     }
-    val initialDestinationAccountId = existingExpense?.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
+    val initialDestinationAccountId = seedExpense?.counterpartyAccountId?.trim()?.takeIf { it.isNotEmpty() }
     var selectedDestinationAccountId by remember(stateKey) {
         mutableStateOf(initialDestinationAccountId)
     }
-    val initialAdjustNetWorthBalance = existingExpense?.adjustsManualNetWorthBalance ?: true
+    val initialAdjustNetWorthBalance = seedExpense?.adjustsManualNetWorthBalance ?: true
     var adjustNetWorthBalance by remember(stateKey) { mutableStateOf(initialAdjustNetWorthBalance) }
     var showSameAccountError by remember(stateKey) { mutableStateOf(false) }
     var activePickerTarget by remember { mutableStateOf<ManualEntryAccountPickerTarget?>(null) }
 
-    val initialMerchantText = existingExpense?.merchantName.orEmpty()
+    val initialMerchantText = if (batchResetNonce == 0) seedExpense?.merchantName.orEmpty() else ""
     var merchantText by remember(stateKey) {
-        mutableStateOf(initialMerchantText)
+        mutableStateOf(seedExpense?.merchantName.orEmpty())
     }
-    var selectedCategoryKey by remember(stateKey, initialCategoryKey) {
-        mutableStateOf(initialCategoryKey)
+    val baselineCategoryKey = if (batchResetNonce == 0) effectiveInitialCategoryKey else null
+    var selectedCategoryKey by remember(stateKey, effectiveInitialCategoryKey) {
+        mutableStateOf(effectiveInitialCategoryKey)
     }
     var selectedEpochMillis by remember(stateKey, initialEpochMillis) {
         mutableLongStateOf(initialEpochMillis)
@@ -280,13 +292,16 @@ internal fun PassbookManualCashEditorSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
-    val initialNoteText = existingExpense?.note.orEmpty()
+    val initialNoteText = if (batchResetNonce == 0) seedExpense?.note.orEmpty() else ""
     var noteText by remember(stateKey) {
-        mutableStateOf(initialNoteText)
+        mutableStateOf(seedExpense?.note.orEmpty())
     }
-    val initialTags = remember(stateKey) { existingExpense?.tags.orEmpty() }
+    val initialTags =
+        remember(stateKey, batchResetNonce) {
+            if (batchResetNonce == 0) seedExpense?.tags.orEmpty() else emptyList()
+        }
     var tagsText by remember(stateKey) {
-        mutableStateOf(existingExpense?.let { formatTransactionTags(it.tags) }.orEmpty())
+        mutableStateOf(seedExpense?.let { formatTransactionTags(it.tags) }.orEmpty())
     }
     var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
@@ -309,7 +324,7 @@ internal fun PassbookManualCashEditorSheet(
         resolveSelectedAccountOption(
             accountId = selectedAccountId,
             optionsById = accountOptionsById,
-            existingExpense = existingExpense,
+            existingExpense = seedExpense,
         )
     val manualAccountIds = remember(manualAccounts) { manualAccounts.mapTo(HashSet()) { it.accountId } }
     val selectedDestinationOption = selectedDestinationAccountId?.let(accountOptionsById::get)
@@ -327,13 +342,13 @@ internal fun PassbookManualCashEditorSheet(
     val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
         amountDirty ||
-            selectedDirection != initialDirection ||
-            selectedAccountId != initialAccountId ||
-            selectedDestinationAccountId != initialDestinationAccountId ||
-            (involvesManualNetWorthAccount && adjustNetWorthBalance != initialAdjustNetWorthBalance) ||
+            (batchResetNonce == 0 && selectedDirection != initialDirection) ||
+            (batchResetNonce == 0 && selectedAccountId != initialAccountId) ||
+            (batchResetNonce == 0 && selectedDestinationAccountId != initialDestinationAccountId) ||
+            (batchResetNonce == 0 && involvesManualNetWorthAccount && adjustNetWorthBalance != initialAdjustNetWorthBalance) ||
             merchantText.trim() != initialMerchantText.trim() ||
-            selectedCategoryKey != initialCategoryKey ||
-            selectedEpochMillis != initialEpochMillis ||
+            selectedCategoryKey != baselineCategoryKey ||
+            (batchResetNonce == 0 && selectedEpochMillis != initialEpochMillis) ||
             noteText.trim() != initialNoteText.trim() ||
             parseTransactionTags(tagsText) != initialTags ||
             isRepeatEnabled
@@ -346,6 +361,102 @@ internal fun PassbookManualCashEditorSheet(
         }
     }
 
+    val attemptSave: (Boolean) -> Unit = { keepOpenForAnother ->
+        val paise = amountState.resolveRequiredPaise()
+        val transferAccountsValid =
+            !isTransfer || isTransferAccountSelectionValid(selectedAccountId, selectedDestinationAccountId)
+        val trimmedMerchant =
+            if (isTransfer && merchantText.trim().isEmpty() && selectedDestinationOption != null) {
+                "Transfer: ${selectedSourceOption.displayLabel} -> ${selectedDestinationOption.displayLabel}"
+            } else {
+                merchantText.trim()
+            }
+        val (remainingValid, parsedRemaining) =
+            if (!isTransfer && isRepeatEnabled && allowRepeatToggle) {
+                parseOptionalRemainingCount(remainingCountText)
+            } else {
+                true to null
+            }
+        showAmountError = paise == null
+        showMerchantError = !isTransfer && trimmedMerchant.isEmpty()
+        showSameAccountError = !transferAccountsValid
+        showRemainingCountError = !remainingValid
+        val saveAsRecurring = !isTransfer && isRepeatEnabled && allowRepeatToggle
+        val repeatEndDateValid = !saveAsRecurring || !showRepeatEndDateError
+        val canSaveEntry = paise != null && trimmedMerchant.isNotEmpty()
+        val canSaveTransferAndRecurrence = transferAccountsValid && remainingValid && repeatEndDateValid
+        if (canSaveEntry && canSaveTransferAndRecurrence) {
+            if (saveAsRecurring && onSaveRecurringTemplate != null) {
+                val template =
+                    buildActiveManualRecurringTemplate(
+                        merchantName = trimmedMerchant,
+                        amountPaise = paise,
+                        direction = selectedDirection,
+                        categoryKey = selectedCategoryKey,
+                        note = noteText,
+                        tagsText = tagsText,
+                        cadence = selectedCadence,
+                        startDate = repeatStartDate,
+                        endDate = repeatEndDate,
+                        remainingCount = parsedRemaining,
+                        postingMode = selectedPostingMode,
+                        reminderEnabled = repeatReminderEnabled,
+                        reminderLeadDays = repeatReminderLeadDays,
+                    )
+                onSaveRecurringTemplate(template)
+            } else {
+                val resolvedState =
+                    if (isTransfer) {
+                        FinancialTransactionState.INTERNAL_TRANSFER
+                    } else {
+                        existingExpense
+                            ?.state
+                            ?.takeUnless { it == FinancialTransactionState.INTERNAL_TRANSFER }
+                            ?: FinancialTransactionState.POSTED_EXPENSE
+                    }
+                val resolvedCategoryKey = if (isTransfer) null else selectedCategoryKey
+                val updated =
+                    buildSavedManualEntry(
+                        existingExpense = existingExpense,
+                        merchantName = trimmedMerchant,
+                        amountPaise = paise,
+                        categoryKey = resolvedCategoryKey,
+                        occurredAtEpochMillis = selectedEpochMillis,
+                        note = noteText.trim(),
+                        tags = parseTransactionTags(tagsText),
+                        state = resolvedState,
+                        direction = selectedDirection,
+                        sourceOption = selectedSourceOption,
+                        counterpartyAccountId = if (isTransfer) selectedDestinationAccountId else null,
+                        adjustsManualNetWorthBalance = involvesManualNetWorthAccount && adjustNetWorthBalance,
+                    )
+                if (onSaveWithCategoryKey != null) {
+                    onSaveWithCategoryKey(updated, resolvedCategoryKey)
+                } else {
+                    onSave(updated)
+                }
+            }
+            if (keepOpenForAnother) {
+                batchResetNonce += 1
+                batchSavedCount += 1
+                merchantText = ""
+                noteText = ""
+                tagsText = ""
+                selectedCategoryKey = null
+                showAmountError = false
+                showMerchantError = false
+                showSameAccountError = false
+                showRemainingCountError = false
+                isRepeatEnabled = false
+                repeatEndDate = null
+                remainingCountText = ""
+            } else {
+                onDismiss()
+            }
+        }
+    }
+
+    val showSaveAndAddAnother = !isEditing && allowSaveAndAddAnother
     PassbookManualEntryFormShell(
         title =
             stringResource(
@@ -353,85 +464,7 @@ internal fun PassbookManualCashEditorSheet(
             ),
         sheetTestTag = PassbookManualCashTestTags.DIALOG_SHEET,
         onRequestDismiss = requestDismiss,
-        onPrimaryActionClick = {
-            val paise = amountState.resolveRequiredPaise()
-            val transferAccountsValid =
-                !isTransfer || isTransferAccountSelectionValid(selectedAccountId, selectedDestinationAccountId)
-            val trimmedMerchant =
-                if (isTransfer && merchantText.trim().isEmpty() && selectedDestinationOption != null) {
-                    "Transfer: ${selectedSourceOption.displayLabel} -> ${selectedDestinationOption.displayLabel}"
-                } else {
-                    merchantText.trim()
-                }
-            val (remainingValid, parsedRemaining) =
-                if (!isTransfer && isRepeatEnabled && allowRepeatToggle) {
-                    parseOptionalRemainingCount(remainingCountText)
-                } else {
-                    true to null
-                }
-            showAmountError = paise == null
-            showMerchantError = !isTransfer && trimmedMerchant.isEmpty()
-            showSameAccountError = !transferAccountsValid
-            showRemainingCountError = !remainingValid
-            val saveAsRecurring = !isTransfer && isRepeatEnabled && allowRepeatToggle
-            val repeatEndDateValid = !saveAsRecurring || !showRepeatEndDateError
-            val canSaveEntry = paise != null && trimmedMerchant.isNotEmpty()
-            val canSaveTransferAndRecurrence = transferAccountsValid && remainingValid && repeatEndDateValid
-            if (canSaveEntry && canSaveTransferAndRecurrence) {
-                if (saveAsRecurring && onSaveRecurringTemplate != null) {
-                    val template =
-                        buildActiveManualRecurringTemplate(
-                            merchantName = trimmedMerchant,
-                            amountPaise = paise,
-                            direction = selectedDirection,
-                            categoryKey = selectedCategoryKey,
-                            note = noteText,
-                            tagsText = tagsText,
-                            cadence = selectedCadence,
-                            startDate = repeatStartDate,
-                            endDate = repeatEndDate,
-                            remainingCount = parsedRemaining,
-                            postingMode = selectedPostingMode,
-                            reminderEnabled = repeatReminderEnabled,
-                            reminderLeadDays = repeatReminderLeadDays,
-                        )
-                    onSaveRecurringTemplate(template)
-                    onDismiss()
-                } else {
-                    val resolvedState =
-                        if (isTransfer) {
-                            FinancialTransactionState.INTERNAL_TRANSFER
-                        } else {
-                            existingExpense
-                                ?.state
-                                ?.takeUnless { it == FinancialTransactionState.INTERNAL_TRANSFER }
-                                ?: FinancialTransactionState.POSTED_EXPENSE
-                        }
-                    val resolvedCategoryKey = if (isTransfer) null else selectedCategoryKey
-                    val updated =
-                        buildSavedManualEntry(
-                            existingExpense = existingExpense,
-                            merchantName = trimmedMerchant,
-                            amountPaise = paise,
-                            categoryKey = resolvedCategoryKey,
-                            occurredAtEpochMillis = selectedEpochMillis,
-                            note = noteText.trim(),
-                            tags = parseTransactionTags(tagsText),
-                            state = resolvedState,
-                            direction = selectedDirection,
-                            sourceOption = selectedSourceOption,
-                            counterpartyAccountId = if (isTransfer) selectedDestinationAccountId else null,
-                            adjustsManualNetWorthBalance = involvesManualNetWorthAccount && adjustNetWorthBalance,
-                        )
-                    if (onSaveWithCategoryKey != null) {
-                        onSaveWithCategoryKey(updated, resolvedCategoryKey)
-                    } else {
-                        onSave(updated)
-                    }
-                    onDismiss()
-                }
-            }
-        },
+        onPrimaryActionClick = { attemptSave(false) },
         cancelButtonTestTag = PassbookManualCashTestTags.CANCEL_BUTTON,
         primaryButtonTestTag = PassbookManualCashTestTags.SAVE_BUTTON,
         showDiscardConfirm = showDiscardConfirm,
@@ -444,7 +477,33 @@ internal fun PassbookManualCashEditorSheet(
         deleteButtonLabel = stringResource(R.string.passbook_cash_delete_button),
         deleteButtonTestTag = PassbookManualCashTestTags.DELETE_BUTTON,
         onDeleteClick = { showDeleteConfirm = true },
+        secondaryActionLabel =
+            if (showSaveAndAddAnother) {
+                stringResource(R.string.passbook_cash_save_and_add_another_button)
+            } else {
+                null
+            },
+        secondaryActionTestTag =
+            if (showSaveAndAddAnother) {
+                PassbookManualCashTestTags.SAVE_AND_ADD_ANOTHER_BUTTON
+            } else {
+                null
+            },
+        onSecondaryActionClick =
+            if (showSaveAndAddAnother) {
+                { attemptSave(true) }
+            } else {
+                null
+            },
     ) {
+        if (batchSavedCount > 0) {
+            AccessibleInlineStatusText(
+                text = stringResource(R.string.passbook_cash_batch_saved_status, batchSavedCount),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag(PassbookManualCashTestTags.BATCH_SAVED_STATUS),
+            )
+        }
         PassbookManualDirectionSelector(
             selectedDirection = selectedDirection,
             onSelectDirection = { next ->
@@ -803,6 +862,53 @@ private fun resolveSelectedAccountOption(
                 )
             }
         ?: defaultCashWalletAccountOption()
+
+@Suppress("LongParameterList")
+internal fun buildDuplicateManualCashDraft(
+    transaction: com.mysmsapp.privatesms.core.model.FinancialTransaction,
+    manualCashExpense: ManualCashExpense?,
+    merchantName: String,
+    categoryKey: PassbookCategoryKey?,
+    note: String,
+    tags: List<String>,
+    state: FinancialTransactionState,
+    referenceTimeMillis: Long,
+): ManualCashExpense {
+    val resolvedDirection = manualCashExpense?.direction ?: transaction.direction
+    val isTransfer = resolvedDirection == TransactionDirection.NEUTRAL
+    val resolvedState = resolveDuplicateManualCashState(isTransfer = isTransfer, state = state)
+    return ManualCashExpense(
+        merchantName = firstNonBlank(merchantName, manualCashExpense?.merchantName, transaction.merchantDisplayName),
+        amountPaise = manualCashExpense?.amountPaise ?: transaction.amountPaise,
+        category = if (isTransfer) null else categoryKey?.builtInOrNull,
+        occurredAtEpochMillis = referenceTimeMillis,
+        note = note.trim(),
+        tags = tags,
+        updatedAtEpochMillis = referenceTimeMillis,
+        state = resolvedState,
+        direction = resolvedDirection,
+        accountId = firstNonBlank(manualCashExpense?.accountId, transaction.accountId, MANUAL_CASH_ACCOUNT_ID),
+        institution = firstNonBlank(manualCashExpense?.institution, transaction.institution, MANUAL_CASH_INSTITUTION),
+        accountKind = manualCashExpense?.accountKind ?: transaction.accountKind,
+        last4 = manualCashExpense?.last4 ?: transaction.last4,
+        counterpartyAccountId = if (isTransfer) manualCashExpense?.counterpartyAccountId else null,
+        adjustsManualNetWorthBalance = manualCashExpense?.adjustsManualNetWorthBalance ?: false,
+    )
+}
+
+private fun resolveDuplicateManualCashState(
+    isTransfer: Boolean,
+    state: FinancialTransactionState,
+): FinancialTransactionState =
+    if (isTransfer) {
+        FinancialTransactionState.INTERNAL_TRANSFER
+    } else {
+        state.takeUnless { it == FinancialTransactionState.INTERNAL_TRANSFER }
+            ?: FinancialTransactionState.POSTED_EXPENSE
+    }
+
+private fun firstNonBlank(vararg candidates: String?): String =
+    candidates.firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }.orEmpty()
 
 @Suppress("LongParameterList")
 private fun buildSavedManualEntry(

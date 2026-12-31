@@ -451,6 +451,14 @@ internal fun FinancePassbookSection(
                             )?.id
                     },
                 ),
+            com.mysmsapp.privatesms.feature.finance.LocalPassbookSavedFilterPresetCallbacks provides
+                com.mysmsapp.privatesms.feature.finance.PassbookSavedFilterPresetCallbacks(
+                    onSaveCurrentFilters = passbookViewModel::saveCurrentFiltersAsPreset,
+                    onRenamePreset = passbookViewModel::renameSavedFilterPreset,
+                    onOverwritePreset = passbookViewModel::overwriteSavedFilterPresetWithCurrentFilters,
+                    onDeletePreset = passbookViewModel::deleteSavedFilterPreset,
+                    onApplyPreset = passbookViewModel::applySavedFilterPreset,
+                ),
         ) {
             PassbookScreen(
                 state = passbookState,

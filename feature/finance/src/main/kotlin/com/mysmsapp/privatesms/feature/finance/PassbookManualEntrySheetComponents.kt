@@ -85,6 +85,7 @@ internal fun PassbookManualDirectionSelector(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookManualEntryFormShell(
     title: String,
@@ -102,6 +103,9 @@ internal fun PassbookManualEntryFormShell(
     onDeleteClick: (() -> Unit)? = null,
     primaryActionLabel: String = stringResource(R.string.passbook_cash_save_button),
     cancelActionLabel: String = stringResource(R.string.passbook_cancel),
+    secondaryActionLabel: String? = null,
+    secondaryActionTestTag: String? = null,
+    onSecondaryActionClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     FlagSecureScreenEffect(enabled = true)
@@ -155,6 +159,22 @@ internal fun PassbookManualEntryFormShell(
                 cancelButtonTestTag = cancelButtonTestTag,
                 primaryButtonTestTag = primaryButtonTestTag,
                 cancelLabel = cancelActionLabel,
+                leadingAction =
+                    if (secondaryActionLabel != null && secondaryActionTestTag != null && onSecondaryActionClick != null) {
+                        {
+                            PrivateSmsOutlinedButton(
+                                onClick = onSecondaryActionClick,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(secondaryActionTestTag),
+                            ) {
+                                Text(secondaryActionLabel)
+                            }
+                        }
+                    } else {
+                        null
+                    },
             )
         }
     }

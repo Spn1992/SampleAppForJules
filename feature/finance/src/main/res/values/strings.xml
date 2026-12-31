@@ -195,6 +195,10 @@
     <string name="passbook_budget_rollover_breakdown_zero_cd">Base limit %1$s, no carryover yet, effective limit %2$s</string>
     <string name="passbook_budget_rollover_breakdown_masked_cd">Base limit %1$s, carryover hidden, effective limit %2$s</string>
     <string name="passbook_budget_progress_with_rollover_cd">%1$s. %2$s</string>
+    <string name="passbook_budget_pace_line">Day %1$d/%2$d · %3$s/day left · Est. %4$s</string>
+    <string name="passbook_budget_pace_line_ahead_cd">Day %1$d of %2$d, pacing ahead of budget. %3$s per day safe to spend. Projected month-end spend %4$s</string>
+    <string name="passbook_budget_pace_line_on_track_cd">Day %1$d of %2$d, on pace. %3$s per day safe to spend. Projected month-end spend %4$s</string>
+    <string name="passbook_budget_progress_with_pace_cd">%1$s. %2$s</string>
     <string name="passbook_budget_left_to_budget_income_label">Income</string>
     <string name="passbook_budget_left_to_budget_allocated_label">Budgeted</string>
     <string name="passbook_budget_left_to_budget_remaining_label">Left to budget</string>
@@ -278,12 +282,15 @@
     <string name="passbook_cash_pick_date_button">Pick date</string>
     <string name="passbook_cash_date_picker_ok">OK</string>
     <string name="passbook_cash_save_button">Save cash expense</string>
+    <string name="passbook_cash_save_and_add_another_button">Save &amp; add another</string>
+    <string name="passbook_cash_batch_saved_status">Saved %1$d entry. Ready for the next one.</string>
     <string name="passbook_cash_delete_button">Delete cash expense</string>
     <string name="passbook_cash_delete_confirm_title">Delete cash expense?</string>
     <string name="passbook_cash_delete_confirm_body">Permanently delete %1$s (%2$s)? This cannot be undone.</string>
     <string name="passbook_cash_delete_confirm_action">Delete permanently</string>
     <string name="passbook_detail_cash_entry_header">Manual Cash Expense</string>
     <string name="passbook_detail_edit_cash_button">Edit cash entry</string>
+    <string name="passbook_detail_duplicate_button">Duplicate</string>
     <string name="passbook_detail_delete_cash_button">Delete</string>
     <string name="passbook_detail_note_label">Personal Note (optional)</string>
     <string name="passbook_detail_note_placeholder">Add a note for search or receipts…</string>
@@ -355,6 +362,17 @@
     <string name="passbook_insights_trends_up_no_pct">Up %1$s vs %2$s</string>
     <string name="passbook_insights_trends_masked">Spend change hidden vs %1$s</string>
     <string name="passbook_insights_trends_bar_cd">%1$s: %2$s spent</string>
+    <string name="passbook_insights_mom_up">▲ +%1$s (+%2$d%%)</string>
+    <string name="passbook_insights_mom_up_new">▲ +%1$s · New</string>
+    <string name="passbook_insights_mom_down">▼ -%1$s (-%2$d%%)</string>
+    <string name="passbook_insights_mom_down_no_pct">▼ -%1$s</string>
+    <string name="passbook_insights_mom_flat">0%% MoM</string>
+    <string name="passbook_insights_mom_up_cd">Up %1$s (%2$d percent) compared to last month</string>
+    <string name="passbook_insights_mom_up_new_cd">New spend this month, up %1$s from zero last month</string>
+    <string name="passbook_insights_mom_down_cd">Down %1$s (%2$d percent) compared to last month</string>
+    <string name="passbook_insights_mom_down_no_pct_cd">Down %1$s compared to last month</string>
+    <string name="passbook_insights_mom_flat_cd">Unchanged compared to last month</string>
+    <string name="passbook_insights_row_with_mom_cd">%1$s. %2$s</string>
     <string name="passbook_accounts_manage_button">Manage</string>
     <plurals name="passbook_accounts_hidden_banner">
         <item quantity="one">%1$d hidden account excluded · Manage</item>
@@ -1818,4 +1836,30 @@
     <string name="passbook_recurring_alerts_dialog_subtitle">Notify before upcoming recurring bills and subscriptions renew. Applies as the default lead time for items without a custom schedule.</string>
     <string name="passbook_recurring_alerts_permission_blocked">Notifications are currently blocked for this app. Allow notifications in system settings to receive renewal alerts.</string>
     <string name="passbook_recurring_alerts_done">Done</string>
+
+    <!-- Saved Filter Presets -->
+    <string name="passbook_save_filter_button">Save filter</string>
+    <string name="passbook_saved_preset_chip_cd">Filter preset %1$s</string>
+    <string name="passbook_saved_preset_chip_selected_cd">Filter preset %1$s, active. Tap to clear</string>
+    <string name="passbook_saved_preset_options_cd">More options for %1$s</string>
+    <string name="passbook_saved_preset_menu_rename">Rename</string>
+    <string name="passbook_saved_preset_menu_overwrite">Update with current filters</string>
+    <string name="passbook_saved_preset_menu_delete">Delete</string>
+    <string name="passbook_saved_preset_save_title">Save filter preset</string>
+    <string name="passbook_saved_preset_rename_title">Rename filter preset</string>
+    <string name="passbook_saved_preset_name_label">Preset name</string>
+    <string name="passbook_saved_preset_name_placeholder">e.g. Dining under ₹500</string>
+    <string name="passbook_saved_preset_save_confirm">Save</string>
+    <string name="passbook_saved_preset_rename_confirm">Rename</string>
+    <string name="passbook_saved_preset_summary_prefix">Includes: %1$s</string>
+    <string name="passbook_saved_preset_delete_title">Delete filter preset?</string>
+    <string name="passbook_saved_preset_delete_body">Remove saved filter \"%1$s\"?</string>
+    <string name="passbook_saved_preset_error_blank">Enter a preset name.</string>
+    <string name="passbook_saved_preset_error_duplicate">A preset with this name already exists.</string>
+    <string name="passbook_saved_preset_error_empty_filters">Apply at least one filter before saving a preset.</string>
+    <string name="passbook_saved_preset_error_limit">You can save up to 25 filter presets.</string>
+    <string name="passbook_saved_preset_error_locked">Unlock Passbook to manage filter presets.</string>
+    <string name="passbook_saved_preset_skipped_account">Applied \"%1$s\" (saved account is hidden or unavailable).</string>
+    <string name="passbook_saved_preset_skipped_category">Applied \"%1$s\" (saved category was deleted).</string>
+    <string name="passbook_saved_preset_skipped_account_and_category">Applied \"%1$s\" (saved account and category are no longer available).</string>
 </resources>

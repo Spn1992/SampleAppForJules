@@ -116,6 +116,7 @@ object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_CASH_WALLET_OPENING_BALANCE: String = "passbook_local_cash_wallet_opening_balance_json"
     const val METADATA_KEY_OFFLINE_FX_RATES: String = "passbook_local_offline_fx_rates_json"
     const val METADATA_KEY_RECONCILIATION_CHECKPOINTS: String = "passbook_local_reconciliation_checkpoints_json"
+    const val METADATA_KEY_SAVED_FILTER_PRESETS: String = "passbook_local_saved_filter_presets_json"
     const val DEFAULT_MANUAL_CASH_ACCOUNT_ID: String = "manual_cash_wallet"
     const val DEFAULT_MANUAL_CASH_INSTITUTION: String = "Cash"
     const val DEFAULT_MANUAL_CASH_LAST4: String = "0000"
