@@ -777,7 +777,52 @@ class OfflineSearchViewModel(
     fun toggleAmountOnly() {
         pendingRetryAction = null
         _uiState.update { current ->
-            current.copy(filters = current.filters.copy(amountOnly = !current.filters.amountOnly))
+            val disableAmount = current.filters.amountOnly || current.filters.hasAmountRange
+            current.copy(
+                filters =
+                    if (disableAmount) {
+                        current.filters.copy(
+                            amountOnly = false,
+                            minAmount = null,
+                            maxAmount = null,
+                        )
+                    } else {
+                        current.filters.copy(amountOnly = true)
+                    },
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun setAmountRange(
+        minAmount: Double?,
+        maxAmount: Double?,
+    ) {
+        pendingRetryAction = null
+        val (normalizedMin, normalizedMax) = normalizeAmountBounds(minAmount, maxAmount)
+        _uiState.update { current ->
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        minAmount = normalizedMin,
+                        maxAmount = normalizedMax,
+                    ),
+            )
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun clearAmountFilter() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(
+                filters =
+                    current.filters.copy(
+                        amountOnly = false,
+                        minAmount = null,
+                        maxAmount = null,
+                    ),
+            )
         }
         scheduleSearch(debounce = false, recordRecent = false)
     }

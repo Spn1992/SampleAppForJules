@@ -136,11 +136,19 @@ data class SearchFilterCriteria(
     val customFolderName: String? = null,
     val customStartMillis: Long? = null,
     val customEndMillis: Long? = null,
+    val minAmount: Double? = null,
+    val maxAmount: Double? = null,
     val sortOrder: SearchSortOrder = SearchSortOrder.NEWEST_FIRST,
     val resultGrouping: SearchResultGrouping = SearchResultGrouping.MESSAGES,
 ) {
     val hasCustomDateRange: Boolean
         get() = customStartMillis != null || customEndMillis != null
+
+    val hasAmountRange: Boolean
+        get() {
+            val (normalizedMin, normalizedMax) = normalizeAmountBounds(minAmount, maxAmount)
+            return normalizedMin != null || normalizedMax != null
+        }
 
     val normalizedCustomFolderName: String?
         get() = customFolderName?.trim()?.takeIf { it.isNotEmpty() }
@@ -184,7 +192,7 @@ data class SearchFilterCriteria(
             if (unreadOnly) count++
             if (draftsOnly) count++
             if (linksOnly) count++
-            if (amountOnly) count++
+            if (amountOnly || hasAmountRange) count++
             return count
         }
 }
@@ -198,6 +206,29 @@ internal fun normalizeDateBounds(
     } else {
         startMillis to endMillis
     }
+
+internal fun normalizeAmountBounds(
+    minAmount: Double?,
+    maxAmount: Double?,
+): Pair<Double?, Double?> {
+    val cleanMin = minAmount?.takeIf { it.isFinite() && it >= 0.0 }?.let { if (it == 0.0) 0.0 else it }
+    val cleanMax = maxAmount?.takeIf { it.isFinite() && it >= 0.0 }?.let { if (it == 0.0) 0.0 else it }
+    return if (cleanMin != null && cleanMax != null && cleanMin > cleanMax) {
+        cleanMax to cleanMin
+    } else {
+        cleanMin to cleanMax
+    }
+}
+
+internal fun extractCurrencyAmounts(text: String): List<Double> {
+    if (text.isBlank()) return emptyList()
+    return MessageSearchRepository.AMOUNT_REGEX
+        .findAll(text)
+        .mapNotNull { match ->
+            val rawNumber = match.groupValues[1].ifEmpty { match.groupValues[2] }
+            rawNumber.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+        }.toList()
+}
 
 data class SearchContactSuggestion(
     val threadId: Long,
@@ -1922,7 +1953,7 @@ class MessageSearchRepository private constructor(
     }
 
     private fun requiresFullBody(filters: SearchFilterCriteria): Boolean =
-        filters.amountOnly || filters.linksOnly || filters.mediaFilter == SearchMediaFilter.VIDEOS
+        filters.amountOnly || filters.hasAmountRange || filters.linksOnly || filters.mediaFilter == SearchMediaFilter.VIDEOS
 
     private suspend fun loadFullBodiesIfNeeded(
         records: List<MessageMetaRecord>,
@@ -1988,7 +2019,7 @@ class MessageSearchRepository private constructor(
             unreadOnly = normalizedFilters.unreadOnly,
             contactFilterPattern = buildAsciiSqlContactPattern(filters.contactFilter),
             isOutbound = resolveSqlOutboundFlag(normalizedFilters.directionFilter),
-            amountOnly = normalizedFilters.amountOnly,
+            amountOnly = normalizedFilters.amountOnly || normalizedFilters.hasAmountRange,
             linksOnly = normalizedFilters.linksOnly,
             category = normalizedFilters.category?.name,
             customFolderName = normalizedFilters.normalizedCustomFolderName,
@@ -3133,6 +3164,7 @@ class MessageSearchRepository private constructor(
         archivedThreadIndex: ArchivedThreadIndex = ArchivedThreadIndex.Empty,
     ): Boolean =
         filters.amountOnly ||
+            filters.hasAmountRange ||
             filters.linksOnly ||
             filters.mediaFilter == SearchMediaFilter.VIDEOS ||
             filters.senderTypeFilter != SearchSenderTypeFilter.ANY ||
@@ -4162,7 +4194,7 @@ class MessageSearchRepository private constructor(
         ) {
             return false
         }
-        if (filters.amountOnly && !containsAmount(candidateBody)) return false
+        if ((filters.amountOnly || filters.hasAmountRange) && !matchesAmountFilter(candidateBody, filters)) return false
         if (filters.unreadOnly && record.isRead) return false
         if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
         if (filters.linksOnly && !containsLink(candidateBody)) return false
@@ -4225,7 +4257,19 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    private fun containsAmount(preview: String): Boolean = AMOUNT_REGEX.containsMatchIn(preview)
+    private fun matchesAmountFilter(
+        candidateBody: String,
+        filters: SearchFilterCriteria,
+    ): Boolean {
+        val amounts = extractCurrencyAmounts(candidateBody)
+        if (amounts.isEmpty()) return false
+        val (minAmount, maxAmount) = normalizeAmountBounds(filters.minAmount, filters.maxAmount)
+        if (minAmount == null && maxAmount == null) return true
+        return amounts.any { value ->
+            (minAmount == null || value >= minAmount) &&
+                (maxAmount == null || value <= maxAmount)
+        }
+    }
 
     private fun containsLink(preview: String): Boolean = LINK_REGEX.containsMatchIn(preview)
 
@@ -4572,9 +4616,10 @@ class MessageSearchRepository private constructor(
         private val FTS_WHITESPACE_REGEX = Regex("\\s+")
         private val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
         private val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
-        private val AMOUNT_REGEX =
+        internal val AMOUNT_REGEX =
             Regex(
-                pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
+                pattern =
+                    """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*(?:inr|rs\.?|rupees)\b""",
             )
         private val LINK_REGEX =
             Regex(
