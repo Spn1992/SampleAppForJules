@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,9 +59,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
@@ -71,6 +74,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelec
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -191,7 +197,10 @@ internal fun PassbookAccountBalanceHistorySheet(
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
-                                    .testTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE),
+                                    .testTag(PassbookAccountBalanceHistoryTestTags.LOADING_STATE)
+                                    .semantics(mergeDescendants = true) {
+                                        liveRegion = LiveRegionMode.Polite
+                                    },
                         ) {
                             Row(
                                 modifier =
@@ -204,7 +213,10 @@ internal fun PassbookAccountBalanceHistorySheet(
                                 AccessibleProgressIndicator(
                                     contentDescription = loadingLabel,
                                     variant = AccessibleProgressIndicatorVariant.Circular,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier =
+                                        Modifier
+                                            .size(20.dp)
+                                            .clearAndSetSemantics {},
                                     strokeWidth = 2.5.dp,
                                 )
                                 Text(
@@ -915,9 +927,17 @@ private fun AccountBalanceCheckpointRow(
             txnAmountDisplay.spokenText,
             balanceSpoken,
         )
-    val isLargeFont = LocalDensity.current.fontScale >= 1.3f
+    val fontScale = LocalDensity.current.fontScale
+    val deltaPaise = checkpoint.deltaFromPreviousPaise
+    val deltaColor =
+        when {
+            hideBalances || deltaPaise == null -> MaterialTheme.colorScheme.onSurfaceVariant
+            deltaPaise > 0L -> MaterialTheme.colorScheme.primary
+            deltaPaise < 0L -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
 
-    Row(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -928,55 +948,112 @@ private fun AccountBalanceCheckpointRow(
                     contentDescription = rowCd,
                     role = Role.Button,
                 ).padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = checkpoint.merchantDisplayName,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = if (isLargeFont) 3 else 2,
-                overflow = TextOverflow.Ellipsis,
+        val reflow = shouldReflowAdaptiveLayout(maxWidth = maxWidth, fontScale = fontScale)
+        val merchantMaxLines =
+            adaptiveMaxLines(
+                fontScale = fontScale,
+                availableWidth = maxWidth,
+                standardMaxLines = 2,
             )
-            Text(
-                text = "$dateText · ${txnAmountDisplay.visualText}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = if (isLargeFont) 3 else 1,
-                overflow = TextOverflow.Ellipsis,
+        val subtitleMaxLines =
+            adaptiveMaxLines(
+                fontScale = fontScale,
+                availableWidth = maxWidth,
+                standardMaxLines = 1,
             )
-        }
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = balanceDisplay.visualText,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.End,
+        val textOverflow =
+            adaptiveTextOverflow(
+                fontScale = fontScale,
+                availableWidth = maxWidth,
             )
-            if (deltaVisual != null) {
-                val deltaPaise = checkpoint.deltaFromPreviousPaise
-                val deltaColor =
-                    when {
-                        hideBalances -> MaterialTheme.colorScheme.onSurfaceVariant
-                        deltaPaise > 0L -> MaterialTheme.colorScheme.primary
-                        deltaPaise < 0L -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+        if (reflow) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = checkpoint.merchantDisplayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = merchantMaxLines,
+                        overflow = textOverflow,
+                    )
+                    Text(
+                        text = "$dateText · ${txnAmountDisplay.visualText}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = subtitleMaxLines,
+                        overflow = textOverflow,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = balanceDisplay.visualText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (deltaVisual != null) {
+                        Text(
+                            text = deltaVisual,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = deltaColor,
+                        )
                     }
-                Text(
-                    text = deltaVisual,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = deltaColor,
-                    textAlign = TextAlign.End,
-                )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = checkpoint.merchantDisplayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = merchantMaxLines,
+                        overflow = textOverflow,
+                    )
+                    Text(
+                        text = "$dateText · ${txnAmountDisplay.visualText}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = subtitleMaxLines,
+                        overflow = textOverflow,
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = balanceDisplay.visualText,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.End,
+                    )
+                    if (deltaVisual != null) {
+                        Text(
+                            text = deltaVisual,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = deltaColor,
+                            textAlign = TextAlign.End,
+                        )
+                    }
+                }
             }
         }
     }
