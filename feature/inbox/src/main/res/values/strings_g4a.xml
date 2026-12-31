@@ -95,6 +95,8 @@
     <string name="inbox_export_confirm_save_cta">Save %1$s</string>
     <string name="inbox_export_confirm_share_cta">Share %1$s</string>
     <string name="inbox_export_saving_feedback">Saving %1$s transcript…</string>
+    <string name="inbox_export_loading_full_history_feedback">Loading full conversation history…</string>
+    <string name="inbox_export_interrupted_feedback">Export was interrupted before saving. Please open Export chat and try again.</string>
     <string name="inbox_export_scope_full_title">Full conversation</string>
     <string name="inbox_export_scope_loaded_title">Loaded messages only (%1$d)</string>
     <string name="inbox_export_format_txt_title">Plain text (TXT)</string>

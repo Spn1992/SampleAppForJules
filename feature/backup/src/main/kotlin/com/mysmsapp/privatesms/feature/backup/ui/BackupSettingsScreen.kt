@@ -81,6 +81,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,6 +123,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ActivityLaunchResult
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.ExportDateRangePreset
 import com.mysmsapp.privatesms.core.common.SafeActivityLauncher
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
@@ -269,7 +272,7 @@ fun BackupSettingsRoute(
     var awaitingFinancePinForAction by remember { mutableStateOf(false) }
     var offerPinSetupInBanner by remember { mutableStateOf(false) }
     var recoveryAuthError by remember { mutableStateOf<String?>(null) }
-    var isLaunchingPlaintextExportPicker by remember { mutableStateOf(false) }
+    var isLaunchingPlaintextExportPicker by rememberSaveable { mutableStateOf(false) }
     var isLaunchingArchiveViewerExportPicker by remember { mutableStateOf(false) }
     val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
     val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
@@ -366,7 +369,11 @@ fun BackupSettingsRoute(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            viewModel.onRevokeBackupAuthState()
+            val isConfigChange = latestActivity?.isChangingConfigurations == true
+            viewModel.onRevokeBackupAuthState(
+                preservePendingPlaintextExport = isConfigChange && isLaunchingPlaintextExportPicker,
+                preserveArchiveViewerForExport = isConfigChange && isLaunchingArchiveViewerExportPicker,
+            )
         }
     }
 
@@ -547,7 +554,9 @@ fun BackupSettingsRoute(
         )
     }
 
-    var pendingPlaintextExport by remember { mutableStateOf<PendingPlaintextExportRequest?>(null) }
+    var pendingPlaintextExport by rememberSaveable(stateSaver = PendingPlaintextExportRequestSaver) {
+        mutableStateOf<PendingPlaintextExportRequest?>(null)
+    }
     var pendingArchiveViewerExport by remember { mutableStateOf<PendingArchiveViewerThreadExportRequest?>(null) }
 
     val openXmlImportLauncher =
@@ -586,6 +595,13 @@ fun BackupSettingsRoute(
                     },
                     includeMmsMedia = request.includeMmsMedia,
                     includedThreadIds = request.includedThreadIds,
+                )
+            } else if (targetUri != null) {
+                val appContentResolver = context.contentResolver
+                viewModel.onPlaintextExportOrphanedDestination(
+                    onDeleteEmptyDestination = {
+                        DocumentsContract.deleteDocument(appContentResolver, targetUri)
+                    },
                 )
             } else {
                 viewModel.onCancelPlaintextExportAuth()
@@ -1977,6 +1993,61 @@ internal data class PendingPlaintextExportRequest(
     val includeMmsMedia: Boolean = true,
     val includedThreadIds: Set<Long> = emptySet(),
 )
+
+private const val PLAINTEXT_EXPORT_FORMAT_INDEX = 0
+private const val PLAINTEXT_EXPORT_INCLUDE_VAULT_INDEX = 1
+private const val PLAINTEXT_EXPORT_PRESET_INDEX = 2
+private const val PLAINTEXT_EXPORT_START_INDEX = 3
+private const val PLAINTEXT_EXPORT_END_INDEX = 4
+private const val PLAINTEXT_EXPORT_INCLUDE_MMS_INDEX = 5
+private const val PLAINTEXT_EXPORT_THREAD_IDS_INDEX = 6
+
+internal val PendingPlaintextExportRequestSaver: Saver<PendingPlaintextExportRequest?, Any> =
+    listSaver(
+        save = { request ->
+            if (request == null) {
+                emptyList()
+            } else {
+                listOf(
+                    request.format.name,
+                    request.includeVaultAndTrash,
+                    request.dateRange.preset.name,
+                    request.dateRange.startEpochMs,
+                    request.dateRange.endEpochMs,
+                    request.includeMmsMedia,
+                    request.includedThreadIds.toLongArray(),
+                )
+            }
+        },
+        restore = { restored -> restorePendingPlaintextExportRequest(restored) },
+    )
+
+private fun restorePendingPlaintextExportRequest(restored: List<Any?>): PendingPlaintextExportRequest? {
+    if (restored.isEmpty()) return null
+    val formatName = restored.getOrNull(PLAINTEXT_EXPORT_FORMAT_INDEX) as? String ?: return null
+    val format = PlaintextExportFormat.entries.firstOrNull { it.name == formatName } ?: return null
+    val includeVaultAndTrash = restored.getOrNull(PLAINTEXT_EXPORT_INCLUDE_VAULT_INDEX) as? Boolean ?: return null
+    val presetName = restored.getOrNull(PLAINTEXT_EXPORT_PRESET_INDEX) as? String
+    val preset =
+        presetName?.let { name -> ExportDateRangePreset.entries.firstOrNull { it.name == name } }
+            ?: ExportDateRangePreset.ALL_MESSAGES
+    val startEpochMs = restored.getOrNull(PLAINTEXT_EXPORT_START_INDEX) as? Long
+    val endEpochMs = restored.getOrNull(PLAINTEXT_EXPORT_END_INDEX) as? Long
+    val includeMmsMedia = restored.getOrNull(PLAINTEXT_EXPORT_INCLUDE_MMS_INDEX) as? Boolean ?: true
+    val includedThreadIds = (restored.getOrNull(PLAINTEXT_EXPORT_THREAD_IDS_INDEX) as? LongArray)?.toSet().orEmpty()
+    return PendingPlaintextExportRequest(
+        format = format,
+        includeVaultAndTrash = includeVaultAndTrash,
+        dateRange =
+            ExportDateRangeFilter(
+                preset = preset,
+                startEpochMs = startEpochMs,
+                endEpochMs = endEpochMs,
+            ),
+        includeMmsMedia = includeMmsMedia,
+        includedThreadIds = includedThreadIds,
+    )
+}
 
 internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
     when (val op = state.failedOperation) {

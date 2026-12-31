@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -119,6 +120,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -131,6 +133,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -186,6 +191,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.ConversationSignatureOverride
 import com.mysmsapp.privatesms.core.common.ExportDateRangeFilter
+import com.mysmsapp.privatesms.core.common.ExportDateRangePreset
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
@@ -3160,6 +3166,8 @@ private data class ChatExportFeedbackStrings(
     val failed: String,
     val shareFailed: String,
     val retryCta: String,
+    val loadingFullHistory: String,
+    val interrupted: String,
 ) {
     fun emptyFor(filter: ExportDateRangeFilter): String = if (filter.isUnfiltered) empty else dateRangeEmpty
 }
@@ -3315,8 +3323,16 @@ private suspend fun executeDocumentUriExport(
 ): Result<ChatExportResult> {
     val useFullHistory =
         request.scope == ChatExportScope.FULL_CONVERSATION && saveContext.state.hasMoreOlderMessages
+    val exportMessages =
+        runSuspendCatching {
+            loadExportMessagesForFlow(saveContext.state, useFullHistory, snapshotToUse)
+        }.getOrElse { error ->
+            withContext(Dispatchers.IO) {
+                runCatching { DocumentsContract.deleteDocument(saveContext.context.contentResolver, targetUri) }
+            }
+            return Result.failure(error)
+        }
     return runSuspendCatching {
-        val exportMessages = loadExportMessagesForFlow(saveContext.state, useFullHistory, snapshotToUse)
         PerChatExporter.exportToUri(
             context = saveContext.context,
             uri = targetUri,
@@ -3396,23 +3412,89 @@ private fun shouldLoadFullHistoryForPreview(
         !(selectedDateRange.isUnfiltered && state.messages.isNotEmpty()) &&
         cachedSnapshot == null
 
+internal data class PendingLocalChatExportState(
+    val format: ChatExportFormat? = null,
+    val scope: ChatExportScope = ChatExportScope.FULL_CONVERSATION,
+    val dateRange: ExportDateRangeFilter = ExportDateRangeFilter.allMessages(),
+)
+
+private const val PENDING_CHAT_EXPORT_FORMAT_INDEX = 0
+private const val PENDING_CHAT_EXPORT_SCOPE_INDEX = 1
+private const val PENDING_CHAT_EXPORT_PRESET_INDEX = 2
+private const val PENDING_CHAT_EXPORT_START_INDEX = 3
+private const val PENDING_CHAT_EXPORT_END_INDEX = 4
+
+internal val PendingLocalChatExportStateSaver: Saver<PendingLocalChatExportState, Any> =
+    listSaver(
+        save = { state ->
+            listOf(
+                state.format?.name,
+                state.scope.name,
+                state.dateRange.preset.name,
+                state.dateRange.startEpochMs,
+                state.dateRange.endEpochMs,
+            )
+        },
+        restore = { restored ->
+            val formatName = restored.getOrNull(PENDING_CHAT_EXPORT_FORMAT_INDEX) as? String
+            val format = formatName?.let { name -> ChatExportFormat.entries.firstOrNull { it.name == name } }
+            val scopeName = restored.getOrNull(PENDING_CHAT_EXPORT_SCOPE_INDEX) as? String
+            val scope =
+                scopeName?.let { name -> ChatExportScope.entries.firstOrNull { it.name == name } }
+                    ?: ChatExportScope.FULL_CONVERSATION
+            val presetName = restored.getOrNull(PENDING_CHAT_EXPORT_PRESET_INDEX) as? String
+            val preset =
+                presetName?.let { name -> ExportDateRangePreset.entries.firstOrNull { it.name == name } }
+                    ?: ExportDateRangePreset.ALL_MESSAGES
+            val startEpochMs = restored.getOrNull(PENDING_CHAT_EXPORT_START_INDEX) as? Long
+            val endEpochMs = restored.getOrNull(PENDING_CHAT_EXPORT_END_INDEX) as? Long
+            PendingLocalChatExportState(
+                format = format,
+                scope = scope,
+                dateRange =
+                    ExportDateRangeFilter(
+                        preset = preset,
+                        startEpochMs = startEpochMs,
+                        endEpochMs = endEpochMs,
+                    ),
+            )
+        },
+    )
+
 private class ConversationChatExportState(
     initialScope: ChatExportScope,
+    private val pendingLocalExportState: MutableState<PendingLocalChatExportState>,
 ) {
     var showExportFormatDialog by mutableStateOf(false)
     var selectedExportFormat by mutableStateOf(ChatExportFormat.TXT)
-    var pendingExportFormat by mutableStateOf<ChatExportFormat?>(null)
-    var pendingExportScope by mutableStateOf(ChatExportScope.FULL_CONVERSATION)
+    var pendingExportFormat: ChatExportFormat?
+        get() = pendingLocalExportState.value.format
+        set(value) {
+            pendingLocalExportState.value = pendingLocalExportState.value.copy(format = value)
+        }
+    var pendingExportScope: ChatExportScope
+        get() = pendingLocalExportState.value.scope
+        set(value) {
+            pendingLocalExportState.value = pendingLocalExportState.value.copy(scope = value)
+        }
     var selectedExportScope by mutableStateOf(initialScope)
     var selectedExportDelivery by mutableStateOf(ChatExportDelivery.SAVE_TO_DEVICE)
     var selectedExportDateRange by mutableStateOf(ExportDateRangeFilter.allMessages())
-    var pendingExportDateRange by mutableStateOf(ExportDateRangeFilter.allMessages())
+    var pendingExportDateRange: ExportDateRangeFilter
+        get() = pendingLocalExportState.value.dateRange
+        set(value) {
+            pendingLocalExportState.value = pendingLocalExportState.value.copy(dateRange = value)
+        }
     var isExportInProgress by mutableStateOf(false)
     var exportProgressMessage by mutableStateOf<String?>(null)
     var exportPreviewMatchedCount by mutableStateOf<Int?>(null)
     var isCountingExportMatches by mutableStateOf(false)
     var cachedFullExportMessages by mutableStateOf<List<ExportableChatMessage>?>(null)
     var lastFailedExportRequest by mutableStateOf<PendingChatExportRequest?>(null)
+
+    fun clearPendingExport() {
+        pendingLocalExportState.value = PendingLocalChatExportState()
+    }
 
     fun clearCacheIfIdle() {
         if (pendingExportFormat == null && !isExportInProgress) {
@@ -3462,6 +3544,17 @@ private fun ExportPreviewCountEffect(
     }
 }
 
+private fun deleteOrphanedLocalExportDocument(
+    context: Context,
+    targetUri: Uri,
+    coroutineScope: CoroutineScope,
+) {
+    val contentResolver = context.contentResolver
+    coroutineScope.launch(Dispatchers.IO) {
+        runCatching { DocumentsContract.deleteDocument(contentResolver, targetUri) }
+    }
+}
+
 @Composable
 private fun rememberLocalExportDocumentLauncher(
     saveContext: ChatExportSaveContext,
@@ -3473,9 +3566,15 @@ private fun rememberLocalExportDocumentLauncher(
     val format = exportState.pendingExportFormat
     val scope = exportState.pendingExportScope
     val dateRangeFilter = exportState.pendingExportDateRange
-    exportState.pendingExportFormat = null
-    if (targetUri == null || format == null || exportState.isExportInProgress) {
+    exportState.clearPendingExport()
+    if (targetUri == null) {
         if (!exportState.isExportInProgress) exportState.cachedFullExportMessages = null
+        return@rememberLauncherForActivityResult
+    }
+    if (format == null || exportState.isExportInProgress) {
+        if (!exportState.isExportInProgress) exportState.cachedFullExportMessages = null
+        deleteOrphanedLocalExportDocument(saveContext.context, targetUri, coroutineScope)
+        reportActionFeedback(saveContext.feedbackStrings.interrupted)
         return@rememberLauncherForActivityResult
     }
     val request =
@@ -3574,7 +3673,11 @@ private fun launchChatExportRequest(
                 coroutineScope = coroutineScope,
                 callbacks =
                     SaveToDeviceValidationCallbacks(
-                        onLoadingChanged = { exportState.isExportInProgress = it },
+                        onLoadingChanged = { isLoading ->
+                            exportState.isExportInProgress = isLoading
+                            exportState.exportProgressMessage =
+                                if (isLoading) saveContext.feedbackStrings.loadingFullHistory else null
+                        },
                         onLaunchPicker = { callbacks.onLaunchDocumentPicker(normalizedRequest) },
                         onLoadedAndLaunchPicker = {
                             exportState.cachedFullExportMessages = it
@@ -3607,7 +3710,14 @@ private fun rememberConversationChatExportHandle(
     val coroutineScope = rememberCoroutineScope()
     val accessibilityManager = LocalAccessibilityManager.current
     val initialScope = if (state.hasMoreOlderMessages) ChatExportScope.FULL_CONVERSATION else ChatExportScope.LOADED_ONLY
-    val exportState = remember(state.threadHeader.rawSender) { ConversationChatExportState(initialScope) }
+    val pendingLocalExportState =
+        rememberSaveable(state.threadHeader.rawSender, stateSaver = PendingLocalChatExportStateSaver) {
+            mutableStateOf(PendingLocalChatExportState())
+        }
+    val exportState =
+        remember(state.threadHeader.rawSender, pendingLocalExportState) {
+            ConversationChatExportState(initialScope, pendingLocalExportState)
+        }
     LaunchedEffect(state.threadHeader.rawSender, state.hasMoreOlderMessages) {
         exportState.selectedExportScope = initialScope
     }
@@ -3624,6 +3734,8 @@ private fun rememberConversationChatExportHandle(
             failed = stringResource(R.string.inbox_export_failed_feedback),
             shareFailed = stringResource(R.string.inbox_export_share_failed_feedback),
             retryCta = stringResource(R.string.inbox_retry_cta),
+            loadingFullHistory = stringResource(R.string.inbox_export_loading_full_history_feedback),
+            interrupted = stringResource(R.string.inbox_export_interrupted_feedback),
         )
     val saveContext =
         ChatExportSaveContext(
@@ -3679,7 +3791,7 @@ private fun rememberConversationChatExportHandle(
                                 CreateExportDocumentRequest(normalizedRequest.format, suggestedName),
                             )
                         }.onFailure {
-                            exportState.pendingExportFormat = null
+                            exportState.clearPendingExport()
                             exportState.cachedFullExportMessages = null
                             showExportFailureSnackbar(feedbackStrings.failed, normalizedRequest)
                         }
