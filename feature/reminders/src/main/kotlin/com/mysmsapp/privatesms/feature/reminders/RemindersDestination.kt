@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -93,6 +94,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -141,6 +143,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.SearchFilterBackHandl
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.accessibleLabelWithContext
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.contextualActionSemantics
 import com.mysmsapp.privatesms.core.designsystem.component.rememberNotificationPermissionGuard
 import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
@@ -231,6 +235,8 @@ object RemindersTestTags {
     const val PAYMENT_LINK_LOCKED_NOTICE = "reminders_payment_link_locked_notice"
     const val PAYMENT_LINK_UNLOCK_BUTTON = "reminders_payment_link_unlock_button"
     const val PAYMENT_LINK_EMPTY_STATE = "reminders_payment_link_empty_state"
+    const val PAYMENT_LINK_SELECTED_NOTICE = "reminders_payment_link_selected_notice"
+    const val PAYMENT_LINK_CANDIDATES_GROUP = "reminders_payment_link_candidates_group"
     const val PAYMENT_LINK_CLEAR_BUTTON = "reminders_payment_link_clear_button"
 
     fun paymentLinkCandidateRow(transactionId: String): String = "reminder_payment_link_candidate_$transactionId"
@@ -1886,12 +1892,15 @@ private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
                 }
             }
         } else {
+            val labelMaxLines = adaptiveMaxLines(standardMaxLines = 1, availableWidth = maxWidth)
+            val labelOverflow = adaptiveTextOverflow(availableWidth = maxWidth)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f, fill = false),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1903,7 +1912,8 @@ private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
                                 lineHeight = 26.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
-                        maxLines = 1,
+                        maxLines = labelMaxLines,
+                        overflow = labelOverflow,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier =
                             Modifier
@@ -1927,7 +1937,8 @@ private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
                     ) {
                         Text(
                             text = stringResource(R.string.reminders_scheduled_sms_button),
-                            maxLines = 1,
+                            maxLines = labelMaxLines,
+                            overflow = labelOverflow,
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -3565,7 +3576,7 @@ private fun formatPaiseForDecimalInput(amountPaise: Long): String {
 
 @Suppress("LongMethod", "LongParameterList")
 @Composable
-private fun BillPaymentPassbookLinkSection(
+internal fun BillPaymentPassbookLinkSection(
     isFinanceLocked: Boolean,
     hidePassbookBalances: Boolean,
     candidates: List<PassbookDebitCandidateUiModel>,
@@ -3646,21 +3657,42 @@ private fun BillPaymentPassbookLinkSection(
                     } else {
                         InrCurrencyFormatter.formatRupeesFromPaise(selectedCandidate.amountPaise)
                     }
+                val selectedNoticeText =
+                    stringResource(
+                        R.string.reminder_bill_payment_link_selected_notice,
+                        selectedCandidate.merchantDisplayName,
+                        amountDisplay,
+                    )
+                val selectedNoticeCd =
+                    if (hidePassbookBalances) {
+                        stringResource(
+                            R.string.reminder_bill_payment_link_selected_notice,
+                            selectedCandidate.merchantDisplayName,
+                            stringResource(R.string.reminder_bill_payment_amount_hidden_cd),
+                        )
+                    } else {
+                        null
+                    }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text =
-                            stringResource(
-                                R.string.reminder_bill_payment_link_selected_notice,
-                                selectedCandidate.merchantDisplayName,
-                                amountDisplay,
-                            ),
+                        text = selectedNoticeText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.weight(1f),
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag(RemindersTestTags.PAYMENT_LINK_SELECTED_NOTICE)
+                                .then(
+                                    if (selectedNoticeCd != null) {
+                                        Modifier.semantics { contentDescription = selectedNoticeCd }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                     )
                     TextButton(
                         onClick = onClearSelection,
@@ -3674,14 +3706,23 @@ private fun BillPaymentPassbookLinkSection(
                     }
                 }
             }
-            candidates.take(MAX_VISIBLE_PASSBOOK_CANDIDATES).forEach { candidate ->
-                BillPaymentPassbookCandidateRow(
-                    candidate = candidate,
-                    isSelected = candidate.transactionId == selectedTransactionId,
-                    hideBalances = hidePassbookBalances,
-                    enabled = !isSavingPayment,
-                    onClick = { onSelectCandidate(candidate) },
-                )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .testTag(RemindersTestTags.PAYMENT_LINK_CANDIDATES_GROUP),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                candidates.take(MAX_VISIBLE_PASSBOOK_CANDIDATES).forEach { candidate ->
+                    BillPaymentPassbookCandidateRow(
+                        candidate = candidate,
+                        isSelected = candidate.transactionId == selectedTransactionId,
+                        hideBalances = hidePassbookBalances,
+                        enabled = !isSavingPayment,
+                        onClick = { onSelectCandidate(candidate) },
+                    )
+                }
             }
         }
     }
@@ -3709,6 +3750,20 @@ private fun BillPaymentPassbookCandidateRow(
         }
     val rowDescription =
         "${candidate.merchantDisplayName}, $spokenAmount, ${candidate.formattedOccurredAt}, ${candidate.accountLabel}"
+    val availableWidth = LocalConfiguration.current.screenWidthDp.dp
+    val fontScale = LocalDensity.current.fontScale
+    val stackAmount = fontScale >= AdaptiveLayoutDefaults.REFLOW_FONT_SCALE
+    val labelMaxLines =
+        adaptiveMaxLines(
+            fontScale = fontScale,
+            availableWidth = availableWidth,
+            standardMaxLines = 1,
+        )
+    val labelOverflow =
+        adaptiveTextOverflow(
+            fontScale = fontScale,
+            availableWidth = availableWidth,
+        )
     Surface(
         shape = MaterialTheme.shapes.medium,
         color =
@@ -3758,22 +3813,31 @@ private fun BillPaymentPassbookCandidateRow(
                     text = candidate.merchantDisplayName,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = labelMaxLines,
+                    overflow = labelOverflow,
                 )
                 Text(
                     text = "${candidate.formattedOccurredAt} · ${candidate.accountLabel}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = labelMaxLines,
+                    overflow = labelOverflow,
+                )
+                if (stackAmount) {
+                    Text(
+                        text = visibleAmount,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            if (!stackAmount) {
+                Text(
+                    text = visibleAmount,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            Text(
-                text = visibleAmount,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
         }
     }
 }
