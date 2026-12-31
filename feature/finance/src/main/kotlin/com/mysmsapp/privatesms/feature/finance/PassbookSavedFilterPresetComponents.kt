@@ -1,5 +1,8 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -19,41 +24,54 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveChipLabel
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.currentChipAvailableWidth
+import com.mysmsapp.privatesms.core.designsystem.component.shouldWrapChipLabel
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.MAX_SAVED_FILTER_PRESET_NAME_LENGTH
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @Immutable
 data class PassbookSavedFilterPresetCallbacks(
     val onSaveCurrentFilters: ((String) -> PassbookSavedFilterPresetSaveResult)? = null,
     val onRenamePreset: ((String, String) -> PassbookSavedFilterPresetSaveResult)? = null,
     val onOverwritePreset: ((String) -> PassbookSavedFilterPresetSaveResult)? = null,
+    val onRestorePreset: ((PassbookSavedFilterPreset) -> Unit)? = null,
     val onDeletePreset: ((String) -> Unit)? = null,
     val onApplyPreset: ((String) -> Unit)? = null,
+    val onDismissFeedback: (() -> Unit)? = null,
 )
 
 val LocalPassbookSavedFilterPresetCallbacks =
@@ -62,6 +80,7 @@ val LocalPassbookSavedFilterPresetCallbacks =
 object PassbookSavedFilterPresetTestTags {
     const val PRESET_STRIP = "passbook_saved_filter_preset_strip"
     const val PRESET_FEEDBACK_STATUS = "passbook_saved_filter_preset_feedback"
+    const val PRESET_FEEDBACK_DISMISS_BUTTON = "passbook_saved_filter_preset_feedback_dismiss"
     const val SAVE_DIALOG = "passbook_save_filter_preset_dialog"
     const val SAVE_NAME_INPUT = "passbook_save_filter_preset_name_input"
     const val SAVE_FACET_SUMMARY = "passbook_save_filter_preset_facet_summary"
@@ -89,6 +108,7 @@ internal fun PassbookSavedFilterPresetStrip(
     onRequestRenamePreset: (PassbookSavedFilterPreset) -> Unit,
     onOverwritePreset: (PassbookSavedFilterPreset) -> Unit,
     onRequestDeletePreset: (PassbookSavedFilterPreset) -> Unit,
+    onDismissFeedback: (() -> Unit)? = null,
 ) {
     if (presets.isEmpty() && feedback == null) return
     Column(
@@ -120,15 +140,44 @@ internal fun PassbookSavedFilterPresetStrip(
         }
         if (feedback != null) {
             val feedbackText = formatPresetFeedbackMessage(feedback)
-            AccessibleInlineStatusText(
-                text = feedbackText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Row(
                 modifier =
                     Modifier
-                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                        .testTag(PassbookSavedFilterPresetTestTags.PRESET_FEEDBACK_STATUS),
-            )
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = if (onDismissFeedback != null) 4.dp else 16.dp,
+                            top = 2.dp,
+                            bottom = 2.dp,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AccessibleInlineStatusText(
+                    text = feedbackText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag(PassbookSavedFilterPresetTestTags.PRESET_FEEDBACK_STATUS),
+                )
+                if (onDismissFeedback != null) {
+                    IconButton(
+                        onClick = onDismissFeedback,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag(PassbookSavedFilterPresetTestTags.PRESET_FEEDBACK_DISMISS_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.passbook_saved_preset_feedback_dismiss_cd),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -145,6 +194,9 @@ private fun SavedFilterPresetChipItem(
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember(preset.id) { mutableStateOf(false) }
+    val availableWidth = currentChipAvailableWidth()
+    val shouldWrap = shouldWrapChipLabel(availableWidth = availableWidth)
+    val maxChipWidth = (availableWidth - 32.dp - 48.dp).coerceAtLeast(120.dp)
     val chipDescription =
         if (selected) {
             stringResource(R.string.passbook_saved_preset_chip_selected_cd, preset.name)
@@ -156,14 +208,14 @@ private fun SavedFilterPresetChipItem(
             selected = selected,
             onClick = onApply,
             label = {
-                Text(
+                AdaptiveChipLabel(
                     text = preset.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    availableWidth = availableWidth,
                 )
             },
             modifier =
                 Modifier
+                    .then(if (shouldWrap) Modifier.widthIn(max = maxChipWidth) else Modifier)
                     .heightIn(min = 48.dp)
                     .semantics { contentDescription = chipDescription }
                     .testTag(PassbookSavedFilterPresetTestTags.presetChip(preset.id)),
@@ -243,10 +295,11 @@ internal fun PassbookSaveOrRenameFilterPresetDialog(
     error: PassbookSavedFilterPresetSaveError?,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    onClearError: () -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
-    var nameInput by remember(initialName, isRename) { mutableStateOf(initialName) }
-    val errorText = presetErrorMessage(error)
+    var nameInput by rememberSaveable(initialName, isRename) { mutableStateOf(initialName) }
+    val errorText = error?.let { stringResource(presetErrorMessageResId(it)) }
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
         title =
@@ -273,11 +326,14 @@ internal fun PassbookSaveOrRenameFilterPresetDialog(
                     value = nameInput,
                     onValueChange = { updated ->
                         nameInput = updated.take(MAX_SAVED_FILTER_PRESET_NAME_LENGTH)
+                        onClearError()
                     },
                     label = stringResource(R.string.passbook_saved_preset_name_label),
                     placeholder = stringResource(R.string.passbook_saved_preset_name_placeholder),
                     singleLine = true,
                     isError = errorText != null,
+                    errorMessage = errorText,
+                    errorTestTag = PassbookSavedFilterPresetTestTags.SAVE_ERROR_TEXT,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -295,14 +351,6 @@ internal fun PassbookSaveOrRenameFilterPresetDialog(
                                         contentDescription = facetSummarySpoken
                                     }
                                 }.testTag(PassbookSavedFilterPresetTestTags.SAVE_FACET_SUMMARY),
-                    )
-                }
-                if (errorText != null) {
-                    Text(
-                        text = errorText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag(PassbookSavedFilterPresetTestTags.SAVE_ERROR_TEXT),
                     )
                 }
             }
@@ -339,43 +387,79 @@ internal fun PassbookDeleteFilterPresetDialog(
     onConfirmDelete: () -> Unit,
 ) {
     FlagSecureScreenEffect(enabled = true)
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+    DestructiveActionConfirmDialog(
         title = stringResource(R.string.passbook_saved_preset_delete_title),
+        impactSummary = stringResource(R.string.passbook_saved_preset_delete_body, presetName),
+        confirmLabel = stringResource(R.string.passbook_saved_preset_menu_delete),
+        cancelLabel = stringResource(R.string.passbook_cancel),
+        onConfirm = onConfirmDelete,
+        onDismiss = onDismiss,
+        dialogTestTag = PassbookSavedFilterPresetTestTags.DELETE_CONFIRM_DIALOG,
+        confirmTestTag = PassbookSavedFilterPresetTestTags.DELETE_CONFIRM_BUTTON,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        modifier = Modifier.testTag(PassbookSavedFilterPresetTestTags.DELETE_CONFIRM_DIALOG),
-        text = { Text(stringResource(R.string.passbook_saved_preset_delete_body, presetName)) },
-        confirmButton = {
-            Button(
-                onClick = onConfirmDelete,
-                modifier = Modifier.testTag(PassbookSavedFilterPresetTestTags.DELETE_CONFIRM_BUTTON),
-            ) {
-                Text(stringResource(R.string.passbook_saved_preset_menu_delete))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.passbook_cancel))
-            }
-        },
     )
 }
 
-@Composable
-private fun presetErrorMessage(error: PassbookSavedFilterPresetSaveError?): String? =
+internal fun presetErrorMessageResId(error: PassbookSavedFilterPresetSaveError): Int =
     when (error) {
-        null -> null
         PassbookSavedFilterPresetSaveError.BLANK_NAME ->
-            stringResource(R.string.passbook_saved_preset_error_blank)
+            R.string.passbook_saved_preset_error_blank
         PassbookSavedFilterPresetSaveError.DUPLICATE_NAME ->
-            stringResource(R.string.passbook_saved_preset_error_duplicate)
+            R.string.passbook_saved_preset_error_duplicate
         PassbookSavedFilterPresetSaveError.NO_SAVEABLE_FILTERS ->
-            stringResource(R.string.passbook_saved_preset_error_empty_filters)
+            R.string.passbook_saved_preset_error_empty_filters
         PassbookSavedFilterPresetSaveError.LIMIT_REACHED ->
-            stringResource(R.string.passbook_saved_preset_error_limit)
+            R.string.passbook_saved_preset_error_limit
         PassbookSavedFilterPresetSaveError.LOCKED ->
-            stringResource(R.string.passbook_saved_preset_error_locked)
+            R.string.passbook_saved_preset_error_locked
     }
+
+@Suppress("LongParameterList")
+internal fun handleOverwriteSavedFilterPreset(
+    preset: PassbookSavedFilterPreset,
+    callbacks: PassbookSavedFilterPresetCallbacks,
+    coroutineScope: CoroutineScope,
+    snackbarHostState: SnackbarHostState,
+    accessibilityManager: AccessibilityManager?,
+    resources: Resources,
+) {
+    val overwriteCallback = callbacks.onOverwritePreset ?: return
+    val previousSnapshot = preset
+    when (val result = overwriteCallback.invoke(preset.id)) {
+        is PassbookSavedFilterPresetSaveResult.Saved -> {
+            val restoreCallback = callbacks.onRestorePreset
+            val updatedMessage =
+                resources.getString(
+                    R.string.passbook_saved_preset_updated_snackbar,
+                    result.preset.name,
+                )
+            val actionLabel =
+                if (restoreCallback != null) {
+                    resources.getString(R.string.passbook_bulk_undo_action)
+                } else {
+                    null
+                }
+            coroutineScope.launch {
+                val snackbarResult =
+                    showAccessibleActionSnackbar(
+                        snackbarHostState = snackbarHostState,
+                        accessibilityManager = accessibilityManager,
+                        message = updatedMessage,
+                        actionLabel = actionLabel,
+                    )
+                if (snackbarResult == SnackbarResult.ActionPerformed) {
+                    restoreCallback?.invoke(previousSnapshot)
+                }
+            }
+        }
+        is PassbookSavedFilterPresetSaveResult.Error -> {
+            val errorMessage = resources.getString(presetErrorMessageResId(result.reason))
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(message = errorMessage)
+            }
+        }
+    }
+}
 
 @Suppress("LongParameterList")
 @Composable
@@ -454,36 +538,61 @@ internal fun buildSavedFilterFacetSummary(
 
 @Stable
 internal class PassbookSavedFilterPresetUiController(
-    val callbacks: PassbookSavedFilterPresetCallbacks,
+    callbacks: PassbookSavedFilterPresetCallbacks,
+    private val showSaveDialogState: MutableState<Boolean>,
+    private val renamingPresetIdState: MutableState<String?>,
+    private val deletingPresetIdState: MutableState<String?>,
+    private val dialogErrorNameState: MutableState<String?>,
 ) {
-    var showSaveDialog by mutableStateOf(false)
-        private set
-    var renamingPreset by mutableStateOf<PassbookSavedFilterPreset?>(null)
-        private set
-    var deletingPreset by mutableStateOf<PassbookSavedFilterPreset?>(null)
-        private set
-    var dialogError by mutableStateOf<PassbookSavedFilterPresetSaveError?>(null)
-        private set
+    var callbacks: PassbookSavedFilterPresetCallbacks = callbacks
+        internal set
+
+    var showSaveDialog: Boolean
+        get() = showSaveDialogState.value
+        private set(value) {
+            showSaveDialogState.value = value
+        }
+
+    var renamingPresetId: String?
+        get() = renamingPresetIdState.value
+        private set(value) {
+            renamingPresetIdState.value = value
+        }
+
+    var deletingPresetId: String?
+        get() = deletingPresetIdState.value
+        private set(value) {
+            deletingPresetIdState.value = value
+        }
+
+    var dialogError: PassbookSavedFilterPresetSaveError?
+        get() =
+            dialogErrorNameState.value?.let { name ->
+                PassbookSavedFilterPresetSaveError.entries.firstOrNull { it.name == name }
+            }
+        private set(value) {
+            dialogErrorNameState.value = value?.name
+        }
 
     fun openSaveDialog() {
         dialogError = null
-        renamingPreset = null
+        renamingPresetId = null
         showSaveDialog = true
     }
 
     fun openRenameDialog(preset: PassbookSavedFilterPreset) {
         dialogError = null
         showSaveDialog = false
-        renamingPreset = preset
+        renamingPresetId = preset.id
     }
 
     fun openDeleteDialog(preset: PassbookSavedFilterPreset) {
-        deletingPreset = preset
+        deletingPresetId = preset.id
     }
 
     fun dismissSaveOrRename() {
         showSaveDialog = false
-        renamingPreset = null
+        renamingPresetId = null
         dialogError = null
     }
 
@@ -491,14 +600,32 @@ internal class PassbookSavedFilterPresetUiController(
         dialogError = error
     }
 
+    fun clearDialogError() {
+        if (dialogErrorNameState.value != null) {
+            dialogError = null
+        }
+    }
+
     fun dismissDelete() {
-        deletingPreset = null
+        deletingPresetId = null
+    }
+
+    fun reconcileWithPresets(presets: List<PassbookSavedFilterPreset>) {
+        val pendingRenameId = renamingPresetId
+        if (pendingRenameId != null && presets.none { it.id == pendingRenameId }) {
+            renamingPresetId = null
+            dialogError = null
+        }
+        val pendingDeleteId = deletingPresetId
+        if (pendingDeleteId != null && presets.none { it.id == pendingDeleteId }) {
+            deletingPresetId = null
+        }
     }
 
     fun clearAll() {
         showSaveDialog = false
-        renamingPreset = null
-        deletingPreset = null
+        renamingPresetId = null
+        deletingPresetId = null
         dialogError = null
     }
 }
@@ -506,7 +633,21 @@ internal class PassbookSavedFilterPresetUiController(
 @Composable
 internal fun rememberPassbookSavedFilterPresetUiController(isFinanceLocked: Boolean): PassbookSavedFilterPresetUiController {
     val callbacks = LocalPassbookSavedFilterPresetCallbacks.current
-    val controller = remember(callbacks) { PassbookSavedFilterPresetUiController(callbacks) }
+    val showSaveDialogState = rememberSaveable { mutableStateOf(false) }
+    val renamingPresetIdState = rememberSaveable { mutableStateOf<String?>(null) }
+    val deletingPresetIdState = rememberSaveable { mutableStateOf<String?>(null) }
+    val dialogErrorNameState = rememberSaveable { mutableStateOf<String?>(null) }
+    val controller =
+        remember(showSaveDialogState, renamingPresetIdState, deletingPresetIdState, dialogErrorNameState) {
+            PassbookSavedFilterPresetUiController(
+                callbacks = callbacks,
+                showSaveDialogState = showSaveDialogState,
+                renamingPresetIdState = renamingPresetIdState,
+                deletingPresetIdState = deletingPresetIdState,
+                dialogErrorNameState = dialogErrorNameState,
+            )
+        }
+    controller.callbacks = callbacks
     LaunchedEffect(isFinanceLocked) {
         if (isFinanceLocked) controller.clearAll()
     }
@@ -524,7 +665,13 @@ internal fun PassbookSavedFilterPresetDialogsHost(
     hideBalances: Boolean,
 ) {
     if (isFinanceLocked) return
-    val renamingPreset = controller.renamingPreset
+    val presets = effectiveState.savedFilterPresets
+    val renamingPresetId = controller.renamingPresetId
+    val deletingPresetId = controller.deletingPresetId
+    LaunchedEffect(presets, renamingPresetId, deletingPresetId) {
+        controller.reconcileWithPresets(presets)
+    }
+    val renamingPreset = renamingPresetId?.let { id -> presets.firstOrNull { it.id == id } }
     if (controller.showSaveDialog || renamingPreset != null) {
         val facetSummary =
             if (renamingPreset == null) {
@@ -552,6 +699,7 @@ internal fun PassbookSavedFilterPresetDialogsHost(
             facetSummarySpoken = facetSummary?.second,
             error = controller.dialogError,
             onDismiss = controller::dismissSaveOrRename,
+            onClearError = controller::clearDialogError,
             onConfirm = { rawName ->
                 val result =
                     if (renamingPreset != null) {
@@ -568,7 +716,7 @@ internal fun PassbookSavedFilterPresetDialogsHost(
             },
         )
     }
-    val deletingPreset = controller.deletingPreset
+    val deletingPreset = deletingPresetId?.let { id -> presets.firstOrNull { it.id == id } }
     if (deletingPreset != null) {
         PassbookDeleteFilterPresetDialog(
             presetName = deletingPreset.name,

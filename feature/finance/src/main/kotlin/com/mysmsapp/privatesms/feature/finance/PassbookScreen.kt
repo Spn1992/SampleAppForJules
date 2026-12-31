@@ -377,6 +377,7 @@ fun PassbookScreen(
     val savedFilterPresetController = rememberPassbookSavedFilterPresetUiController(state.isFinanceLocked)
     val context = LocalContext.current
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showBulkCategorySheet by rememberSaveable { mutableStateOf(false) }
@@ -2391,7 +2392,7 @@ fun PassbookScreen(
                                     },
                                 onApplySavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onApplyPreset != null) {
-                                        { preset -> savedFilterPresetController.callbacks.onApplyPreset.invoke(preset.id) }
+                                        { preset -> savedFilterPresetController.callbacks.onApplyPreset?.invoke(preset.id) }
                                     } else {
                                         null
                                     },
@@ -2403,13 +2404,28 @@ fun PassbookScreen(
                                     },
                                 onOverwriteSavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onOverwritePreset != null) {
-                                        { preset -> savedFilterPresetController.callbacks.onOverwritePreset.invoke(preset.id) }
+                                        { preset ->
+                                            handleOverwriteSavedFilterPreset(
+                                                preset = preset,
+                                                callbacks = savedFilterPresetController.callbacks,
+                                                coroutineScope = coroutineScope,
+                                                snackbarHostState = snackbarHostState,
+                                                accessibilityManager = accessibilityManager,
+                                                resources = resources,
+                                            )
+                                        }
                                     } else {
                                         null
                                     },
                                 onRequestDeleteSavedFilterPreset =
                                     if (!state.isFinanceLocked && savedFilterPresetController.callbacks.onDeletePreset != null) {
                                         savedFilterPresetController::openDeleteDialog
+                                    } else {
+                                        null
+                                    },
+                                onDismissSavedFilterPresetFeedback =
+                                    if (!state.isFinanceLocked) {
+                                        savedFilterPresetController.callbacks.onDismissFeedback
                                     } else {
                                         null
                                     },
