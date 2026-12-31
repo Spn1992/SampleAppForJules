@@ -447,6 +447,20 @@ internal fun resolveAllPassbookCategoryGroups(customGroups: List<PassbookCategor
 }
 
 /**
+ * Indexes [customGroups] by [normalizeCategoryGroupId] in O(G), preserving first-match precedence
+ * when multiple entries share the same normalized ID.
+ */
+internal fun indexPassbookCategoryGroupsById(customGroups: List<PassbookCategoryGroup>): Map<String, PassbookCategoryGroup> {
+    if (customGroups.isEmpty()) return emptyMap()
+    val indexed = LinkedHashMap<String, PassbookCategoryGroup>(customGroups.size)
+    for (group in customGroups) {
+        val normalizedId = normalizeCategoryGroupId(group.id) ?: continue
+        indexed.putIfAbsent(normalizedId, group)
+    }
+    return indexed
+}
+
+/**
  * Resolves a [groupId] to its [PassbookCategoryGroup], safely falling back to [PassbookDefaultCategoryGroups.OTHER].
  */
 internal fun resolvePassbookCategoryGroup(
@@ -457,6 +471,19 @@ internal fun resolvePassbookCategoryGroup(
     PassbookDefaultCategoryGroups.fromIdOrNull(normalized)?.let { return it }
     return customGroups.firstOrNull { normalizeCategoryGroupId(it.id) == normalized }
         ?: PassbookDefaultCategoryGroups.OTHER
+}
+
+/**
+ * Resolves a [groupId] to its [PassbookCategoryGroup] in O(1) using a pre-indexed map keyed by
+ * [normalizeCategoryGroupId], safely falling back to [PassbookDefaultCategoryGroups.OTHER].
+ */
+internal fun resolvePassbookCategoryGroup(
+    groupId: String?,
+    customGroupsById: Map<String, PassbookCategoryGroup>,
+): PassbookCategoryGroup {
+    val normalized = normalizeCategoryGroupId(groupId) ?: return PassbookDefaultCategoryGroups.OTHER
+    PassbookDefaultCategoryGroups.fromIdOrNull(normalized)?.let { return it }
+    return customGroupsById[normalized] ?: PassbookDefaultCategoryGroups.OTHER
 }
 
 /**
@@ -554,6 +581,19 @@ internal fun extractMerchantRuleAlphanumericKey(raw: String): String =
             }
         }
     }
+
+/**
+ * Indexes [customCategories] by [PassbookCustomCategory.id] in O(K), preserving first-match
+ * precedence when duplicate IDs are present.
+ */
+internal fun indexPassbookCustomCategoriesById(customCategories: List<PassbookCustomCategory>): Map<String, PassbookCustomCategory> {
+    if (customCategories.isEmpty()) return emptyMap()
+    val indexed = LinkedHashMap<String, PassbookCustomCategory>(customCategories.size)
+    for (category in customCategories) {
+        indexed.putIfAbsent(category.id, category)
+    }
+    return indexed
+}
 
 internal fun resolvePassbookCategory(
     key: PassbookCategoryKey,
