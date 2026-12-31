@@ -3,11 +3,13 @@ package com.mysmsapp.privatesms.feature.finance
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,16 +26,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleInlineStatusText
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveKeyValueRow
@@ -43,7 +54,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
-import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.TransactionReconciliationStatus
 
 @Composable
@@ -100,6 +111,10 @@ internal fun PassbookAccountReconciliationSheet(
     onDismiss: () -> Unit,
 ) {
     val statementInputState = rememberSaveable(summary.account.accountId) { mutableStateOf("") }
+    val maskedAccountHeader =
+        remember(accountDisplayName, summary.account.last4) {
+            formatMaskedAccountHeader(accountDisplayName, summary.account.last4)
+        }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -120,16 +135,18 @@ internal fun PassbookAccountReconciliationSheet(
         ) {
             item(key = "reconciliation_header", contentType = "header") {
                 ReconciliationSheetHeader(
-                    account = summary.account,
-                    accountDisplayName = accountDisplayName,
+                    maskedAccountHeader = maskedAccountHeader,
                     checkpoint = summary.checkpoint,
+                    currencyCode = summary.currencyCode,
                     hideBalances = hideBalances,
                 )
             }
             item(key = "reconciliation_statement", contentType = "statement_controls") {
                 ReconciliationStatementSection(
                     statementInputState = statementInputState,
+                    accountHeaderLabel = maskedAccountHeader,
                     clearedBalancePaise = summary.clearedBalancePaise,
+                    currencyCode = summary.currencyCode,
                     hideBalances = hideBalances,
                     onLockReconciled = onLockReconciled,
                     onCreateAdjustment = onCreateAdjustment,
@@ -170,6 +187,7 @@ internal fun PassbookAccountReconciliationSheet(
                         candidate = candidate,
                         hideBalances = hideBalances,
                         onToggle = onToggle,
+                        currencyCode = summary.currencyCode,
                     )
                 }
             }
@@ -177,22 +195,47 @@ internal fun PassbookAccountReconciliationSheet(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ReconciliationStatementSection(
     statementInputState: MutableState<String>,
+    accountHeaderLabel: String,
     clearedBalancePaise: Long,
+    currencyCode: String,
     hideBalances: Boolean,
     onLockReconciled: (statementBalancePaise: Long) -> Unit,
     onCreateAdjustment: (differencePaise: Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val statementInput = statementInputState.value
-    val parsedStatementPaise = PassbookReconciliationCalculator.parseStatementBalancePaise(statementInput)
-    val isInputInvalid = statementInput.isNotBlank() && parsedStatementPaise == null
+    var isNegativeState by rememberSaveable(accountHeaderLabel) { mutableStateOf(false) }
+    val hasExplicitMinus = statementInput.trimStart().startsWith("-")
+    val isNegative = isNegativeState || hasExplicitMinus
+    val effectiveStatementInput =
+        if (statementInput.isNotBlank() && isNegative && !hasExplicitMinus) {
+            "-$statementInput"
+        } else {
+            statementInput
+        }
+    val parsedStatementPaise =
+        PassbookReconciliationCalculator.parseStatementBalancePaise(
+            rawInput = effectiveStatementInput,
+            currencyCode = currencyCode,
+        )
+    val isInputInvalid = statementInput.isNotBlank() && statementInput.trim() != "-" && parsedStatementPaise == null
     val differencePaise =
         PassbookReconciliationCalculator.computeDifferencePaise(
             statementBalancePaise = parsedStatementPaise,
             clearedBalancePaise = clearedBalancePaise,
+        )
+    val signToggleCd = stringResource(R.string.passbook_reconcile_sign_toggle_cd)
+    val signStateDesc =
+        stringResource(
+            if (isNegative) {
+                R.string.passbook_reconcile_sign_state_negative
+            } else {
+                R.string.passbook_reconcile_sign_state_positive
+            },
         )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -200,27 +243,68 @@ private fun ReconciliationStatementSection(
             clearedBalancePaise = clearedBalancePaise,
             differencePaise = differencePaise,
             hideBalances = hideBalances,
+            currencyCode = currencyCode,
         )
-        PrivateSmsLabeledTextField(
-            value = statementInput,
-            onValueChange = { statementInputState.value = it },
-            label = stringResource(R.string.passbook_reconcile_statement_input_label),
-            placeholder = stringResource(R.string.passbook_reconcile_statement_input_placeholder),
-            singleLine = true,
-            isError = isInputInvalid,
-            supportingText =
-                if (isInputInvalid) {
-                    stringResource(R.string.passbook_reconcile_statement_input_invalid)
-                } else {
-                    null
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            OutlinedButton(
+                onClick = {
+                    if (statementInputState.value.trimStart().startsWith("-")) {
+                        statementInputState.value = statementInputState.value.trimStart().removePrefix("-")
+                        isNegativeState = false
+                    } else {
+                        isNegativeState = !isNegativeState
+                    }
                 },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT),
-        )
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_SIGN_TOGGLE)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = signToggleCd
+                            stateDescription = signStateDesc
+                        },
+            ) {
+                Text(
+                    text = if (isNegative) "−" else "+",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            PrivateSmsLabeledTextField(
+                value = statementInput,
+                onValueChange = { updated ->
+                    statementInputState.value = updated
+                    if (updated.trimStart().startsWith("-")) {
+                        isNegativeState = true
+                    }
+                },
+                label = stringResource(R.string.passbook_reconcile_statement_input_label),
+                placeholder = stringResource(R.string.passbook_reconcile_statement_input_placeholder),
+                singleLine = true,
+                isError = isInputInvalid,
+                supportingText =
+                    if (isInputInvalid) {
+                        stringResource(R.string.passbook_reconcile_statement_input_invalid)
+                    } else {
+                        null
+                    },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_STATEMENT_INPUT),
+            )
+        }
         ReconciliationSheetActions(
+            accountHeaderLabel = accountHeaderLabel,
+            currencyCode = currencyCode,
+            hideBalances = hideBalances,
             parsedStatementPaise = parsedStatementPaise,
             differencePaise = differencePaise,
             onLockReconciled = onLockReconciled,
@@ -232,12 +316,11 @@ private fun ReconciliationStatementSection(
 
 @Composable
 private fun ReconciliationSheetHeader(
-    account: FinancialAccountRef,
-    accountDisplayName: String,
+    maskedAccountHeader: String,
     checkpoint: AccountReconciliationCheckpoint?,
+    currencyCode: String,
     hideBalances: Boolean,
 ) {
-    val maskedLabel = formatMaskedAccountHeader(accountDisplayName, account.last4)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SectionHeader(
             title = stringResource(R.string.passbook_reconcile_sheet_title),
@@ -245,7 +328,7 @@ private fun ReconciliationSheetHeader(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = maskedLabel,
+            text = maskedAccountHeader,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -261,6 +344,7 @@ private fun ReconciliationSheetHeader(
                     paise = checkpoint.lastReconciledBalancePaise,
                     hideBalances = hideBalances,
                     showNegativeSign = true,
+                    currencyCode = currencyCode,
                 )
             val checkpointText =
                 if (hideBalances) {
@@ -287,12 +371,14 @@ internal fun ReconciliationBalanceCard(
     clearedBalancePaise: Long,
     differencePaise: Long?,
     hideBalances: Boolean,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     val clearedDisplay =
         passbookMaskedAmountDisplay(
             paise = clearedBalancePaise,
             hideBalances = hideBalances,
             showNegativeSign = true,
+            currencyCode = currencyCode,
         )
     val diffDisplay =
         differencePaise?.let {
@@ -300,14 +386,17 @@ internal fun ReconciliationBalanceCard(
                 paise = it,
                 hideBalances = hideBalances,
                 showNegativeSign = true,
+                currencyCode = currencyCode,
             )
         }
+    val zeroAmountFormatted = InrCurrencyFormatter.formatAmount(0L, currencyCode)
     val differenceVisual =
         when {
             differencePaise == null -> stringResource(R.string.passbook_reconcile_difference_pending)
             differencePaise == 0L && hideBalances ->
                 stringResource(R.string.passbook_reconcile_difference_matched_masked)
-            differencePaise == 0L -> stringResource(R.string.passbook_reconcile_difference_matched)
+            differencePaise == 0L ->
+                stringResource(R.string.passbook_reconcile_difference_matched, zeroAmountFormatted)
             else -> diffDisplay?.visualText.orEmpty()
         }
     val differenceSpoken =
@@ -398,8 +487,12 @@ internal fun ReconciliationBalanceCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ReconciliationSheetActions(
+    accountHeaderLabel: String,
+    currencyCode: String,
+    hideBalances: Boolean,
     parsedStatementPaise: Long?,
     differencePaise: Long?,
     onLockReconciled: (Long) -> Unit,
@@ -408,11 +501,33 @@ private fun ReconciliationSheetActions(
 ) {
     val canLock = parsedStatementPaise != null && differencePaise == 0L
     val canCreateAdjustment = differencePaise != null && differencePaise != 0L
+    var pendingAdjustmentPaise by remember { mutableStateOf<Long?>(null) }
+
+    val confirmedAdjustmentPaise = pendingAdjustmentPaise
+    if (confirmedAdjustmentPaise != null && !hideBalances) {
+        ReconciliationAdjustmentConfirmDialog(
+            accountHeaderLabel = accountHeaderLabel,
+            differencePaise = confirmedAdjustmentPaise,
+            currencyCode = currencyCode,
+            onConfirm = {
+                pendingAdjustmentPaise = null
+                if (!hideBalances) {
+                    onCreateAdjustment(confirmedAdjustmentPaise)
+                }
+            },
+            onDismiss = { pendingAdjustmentPaise = null },
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (canCreateAdjustment) {
             OutlinedButton(
-                onClick = { onCreateAdjustment(differencePaise) },
+                onClick = {
+                    if (!hideBalances) {
+                        pendingAdjustmentPaise = differencePaise
+                    }
+                },
+                enabled = !hideBalances,
                 shape = CircleShape,
                 modifier =
                     Modifier
@@ -423,9 +538,22 @@ private fun ReconciliationSheetActions(
                 Text(stringResource(R.string.passbook_reconcile_adjustment_cta))
             }
             AccessibleInlineStatusText(
-                text = stringResource(R.string.passbook_reconcile_adjustment_helper),
+                text =
+                    stringResource(
+                        if (hideBalances) {
+                            R.string.passbook_reconcile_adjustment_privacy_guard_helper
+                        } else {
+                            R.string.passbook_reconcile_adjustment_helper
+                        },
+                    ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    if (hideBalances) {
+                        Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_PRIVACY_HELPER)
+                    } else {
+                        Modifier
+                    },
             )
         }
         AdaptiveActionRow(
@@ -463,10 +591,73 @@ private fun ReconciliationSheetActions(
 }
 
 @Composable
+private fun ReconciliationAdjustmentConfirmDialog(
+    accountHeaderLabel: String,
+    differencePaise: Long,
+    currencyCode: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val direction = PassbookReconciliationCalculator.adjustmentDirectionForDifference(differencePaise)
+    val directionLabel =
+        stringResource(
+            if (direction == TransactionDirection.CREDIT) {
+                R.string.passbook_reconcile_adjustment_direction_credit
+            } else {
+                R.string.passbook_reconcile_adjustment_direction_debit
+            },
+        )
+    val formattedAmount =
+        InrCurrencyFormatter.formatAmount(
+            amountMinorUnits = kotlin.math.abs(differencePaise),
+            currencyCode = currencyCode,
+        )
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.passbook_reconcile_adjustment_confirm_title),
+        modifier = Modifier.testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_DIALOG),
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_PROCEED),
+            ) {
+                Text(stringResource(R.string.passbook_reconcile_adjustment_confirm_cta))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_CANCEL),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    ) {
+        Text(
+            text =
+                stringResource(
+                    R.string.passbook_reconcile_adjustment_confirm_body,
+                    directionLabel,
+                    formattedAmount,
+                    accountHeaderLabel,
+                ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
 internal fun ReconciliationCandidateRow(
     candidate: AccountReconciliationCandidate,
     hideBalances: Boolean,
     onToggle: () -> Unit,
+    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
 ) {
     LocalReconciliationCandidateRowCompositionObserver.current?.invoke(candidate.transaction.id)
     val isCleared = candidate.status == TransactionReconciliationStatus.CLEARED
@@ -481,6 +672,7 @@ internal fun ReconciliationCandidateRow(
             paise = candidate.signedDeltaPaise,
             hideBalances = hideBalances,
             showNegativeSign = true,
+            currencyCode = currencyCode,
         )
     val statusLabel =
         stringResource(

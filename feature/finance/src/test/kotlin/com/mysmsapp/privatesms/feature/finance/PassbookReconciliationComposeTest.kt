@@ -38,6 +38,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -226,6 +227,10 @@ class PassbookReconciliationComposeTest {
             .onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_BUTTON)
             .performScrollTo()
             .performClick()
+        composeRule.waitForIdle()
+        assertNull("Adjustment must not write before dialog confirmation", adjustmentDifferencePaise)
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookReconciliationTestTags.RECONCILE_ADJUSTMENT_CONFIRM_PROCEED).performClick()
         composeRule.waitForIdle()
         assertEquals(1_500_00L, adjustmentDifferencePaise)
 
@@ -552,7 +557,10 @@ class PassbookReconciliationComposeTest {
         }
     }
 
-    private fun sampleReconciliationSummary(transactionCount: Int = 1): AccountReconciliationSummary {
+    private fun sampleReconciliationSummary(
+        transactionCount: Int = 1,
+        currencyCode: String = "INR",
+    ): AccountReconciliationSummary {
         val account =
             FinancialAccountRef(
                 accountId = "hdfc_1234",
@@ -582,6 +590,7 @@ class PassbookReconciliationComposeTest {
                     occurredAtEpochMillis = 2000L + (transactionCount - index) * 1000L,
                     paymentRail = PaymentRail.UPI,
                     direction = TransactionDirection.DEBIT,
+                    currencyCode = currencyCode,
                 )
             }
         return PassbookReconciliationCalculator.computeSummary(
@@ -617,6 +626,7 @@ class PassbookReconciliationComposeTest {
         }
 
     private fun mountPassbookScreen(viewModel: PassbookViewModel) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         composeRule.setContent {
             MySmsTheme {
                 val state by viewModel.uiState.collectAsState()
@@ -627,7 +637,15 @@ class PassbookReconciliationComposeTest {
                             onToggleTransactionCleared = viewModel::toggleTransactionClearedStatus,
                             onBulkSetReconciliationStatus = viewModel::bulkSetReconciliationStatus,
                             onCompleteAccountReconciliation = viewModel::completeAccountReconciliation,
-                            onCreateReconciliationAdjustment = viewModel::createReconciliationAdjustment,
+                            onCreateReconciliationAdjustment = { accountId, differencePaise ->
+                                viewModel
+                                    .createReconciliationAdjustment(
+                                        accountId = accountId,
+                                        differencePaise = differencePaise,
+                                        merchantName = context.getString(R.string.passbook_reconcile_adjustment_merchant),
+                                        note = context.getString(R.string.passbook_reconcile_adjustment_note),
+                                    )?.id
+                            },
                         ),
                 ) {
                     PassbookScreen(
@@ -641,6 +659,7 @@ class PassbookReconciliationComposeTest {
                         onOpenSourceSms = {},
                         onSearchQueryChange = viewModel::setSearchQuery,
                         onClearAllFilters = viewModel::clearActivityFilters,
+                        onDeleteManualCashExpense = viewModel::deleteManualCashExpense,
                         selectedTab = state.selectedTab,
                         onSelectTab = viewModel::selectTab,
                         onToggleActivitySelectionMode = viewModel::toggleActivitySelectionMode,

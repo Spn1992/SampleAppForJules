@@ -488,20 +488,29 @@ private fun formatBulkReconciliationSnackbarMessage(
     skippedCount: Int,
     isCleared: Boolean,
 ): String =
-    if (skippedCount > 0) {
-        val pluralRes =
-            if (isCleared) {
-                R.plurals.passbook_bulk_snackbar_marked_cleared_with_skipped
-            } else {
-                R.plurals.passbook_bulk_snackbar_marked_uncleared_with_skipped
-            }
-        resources.getQuantityString(pluralRes, affectedCount, affectedCount, skippedCount)
-    } else {
-        val pluralRes =
-            if (isCleared) {
-                R.plurals.passbook_bulk_snackbar_marked_cleared
-            } else {
-                R.plurals.passbook_bulk_snackbar_marked_uncleared
-            }
-        resources.getQuantityString(pluralRes, affectedCount, affectedCount)
+    when {
+        affectedCount == 0 && skippedCount > 0 ->
+            resources.getQuantityString(
+                R.plurals.passbook_bulk_snackbar_reconciled_only_skipped,
+                skippedCount,
+                skippedCount,
+            )
+        skippedCount > 0 -> {
+            val pluralRes =
+                if (isCleared) {
+                    R.plurals.passbook_bulk_snackbar_marked_cleared_with_skipped
+                } else {
+                    R.plurals.passbook_bulk_snackbar_marked_uncleared_with_skipped
+                }
+            resources.getQuantityString(pluralRes, affectedCount, affectedCount, skippedCount)
+        }
+        else -> {
+            val pluralRes =
+                if (isCleared) {
+                    R.plurals.passbook_bulk_snackbar_marked_cleared
+                } else {
+                    R.plurals.passbook_bulk_snackbar_marked_uncleared
+                }
+            resources.getQuantityString(pluralRes, affectedCount, affectedCount)
+        }
     }

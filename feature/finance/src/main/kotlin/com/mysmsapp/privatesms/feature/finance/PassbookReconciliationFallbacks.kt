@@ -77,10 +77,21 @@ internal fun executeBulkReconciliationAction(
             (existing[txnId]?.reconciliationStatus ?: TransactionReconciliationStatus.UNCLEARED) !=
                 TransactionReconciliationStatus.RECONCILED
         }
-    if (unlocked.isEmpty()) return
+    val skipped = selectedIds.size - unlocked.size
+    if (unlocked.isEmpty()) {
+        if (skipped > 0) {
+            val kind =
+                if (targetStatus == TransactionReconciliationStatus.CLEARED) {
+                    PassbookBulkActionKind.MarkedCleared(affectedCount = 0, skippedReconciledCount = skipped)
+                } else {
+                    PassbookBulkActionKind.MarkedUncleared(affectedCount = 0, skippedReconciledCount = skipped)
+                }
+            onLocalFeedback(kind, PassbookBulkUndoAction.ReconciliationStatus(emptyMap()))
+        }
+        return
+    }
     val prior = unlocked.associateWith { existing[it] }
     store.batchSetReconciliationStatus(transactionIds = unlocked, status = targetStatus)
-    val skipped = selectedIds.size - unlocked.size
     val kind =
         if (targetStatus == TransactionReconciliationStatus.CLEARED) {
             PassbookBulkActionKind.MarkedCleared(affectedCount = unlocked.size, skippedReconciledCount = skipped)
@@ -152,14 +163,13 @@ internal fun executeCreateReconciliationAdjustmentFallback(
     state: PassbookUiState,
     accountId: String,
     differencePaise: Long,
-    callback: ((String, Long) -> Unit)?,
-) {
+    callback: ((String, Long) -> String?)?,
+): String? {
     if (callback != null) {
-        callback(accountId, differencePaise)
-        return
+        return callback(accountId, differencePaise)
     }
-    val direction = PassbookReconciliationCalculator.adjustmentDirectionForDifference(differencePaise) ?: return
-    val account = (state.summary.accounts + state.hiddenAccounts).firstOrNull { it.accountId == accountId } ?: return
+    val direction = PassbookReconciliationCalculator.adjustmentDirectionForDifference(differencePaise) ?: return null
+    val account = (state.summary.accounts + state.hiddenAccounts).firstOrNull { it.accountId == accountId } ?: return null
     val entry =
         ManualCashExpense(
             merchantName = context.getString(R.string.passbook_reconcile_adjustment_merchant),
@@ -177,4 +187,5 @@ internal fun executeCreateReconciliationAdjustmentFallback(
     val store = PassbookLocalMetadataStoreRegistry.getOrCreate(context)
     store.upsertManualCashExpense(entry)
     store.batchSetReconciliationStatus(setOf(entry.id), TransactionReconciliationStatus.CLEARED)
+    return entry.id
 }

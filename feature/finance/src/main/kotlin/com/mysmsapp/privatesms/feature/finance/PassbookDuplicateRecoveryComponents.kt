@@ -327,7 +327,12 @@ internal fun rememberPassbookDuplicateMergeController(
             return@LaunchedEffect
         }
         val message = formatBulkActionSnackbarMessage(resources, feedback.kind)
-        val undoLabel = resources.getString(R.string.passbook_bulk_undo_action)
+        val undoLabel =
+            if (feedback.kind.affectedCount > 0) {
+                resources.getString(R.string.passbook_bulk_undo_action)
+            } else {
+                null
+            }
         val result =
             showAccessibleActionSnackbar(
                 snackbarHostState = snackbarHostState,

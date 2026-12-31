@@ -1697,6 +1697,10 @@
         <item quantity="one">Marked %1$d transaction uncleared (%2$d reconciled skipped)</item>
         <item quantity="other">Marked %1$d transactions uncleared (%2$d reconciled skipped)</item>
     </plurals>
+    <plurals name="passbook_bulk_snackbar_reconciled_only_skipped">
+        <item quantity="one">Skipped %1$d locked reconciled transaction</item>
+        <item quantity="other">Skipped %1$d locked reconciled transactions</item>
+    </plurals>
     <string name="passbook_reconciliation_filter_all">All statuses</string>
     <string name="passbook_reconciliation_filter_uncleared">Uncleared</string>
     <string name="passbook_reconciliation_filter_cleared">Cleared</string>
@@ -1723,7 +1727,7 @@
     <string name="passbook_reconcile_statement_input_placeholder">Enter statement balance</string>
     <string name="passbook_reconcile_statement_input_invalid">Enter a valid amount.</string>
     <string name="passbook_reconcile_difference_label">Difference</string>
-    <string name="passbook_reconcile_difference_matched">Balanced (₹0.00)</string>
+    <string name="passbook_reconcile_difference_matched">Balanced (%1$s)</string>
     <string name="passbook_reconcile_difference_matched_masked">Balanced</string>
     <string name="passbook_reconcile_difference_pending">Enter statement balance</string>
     <string name="passbook_reconcile_unlocked_heading">Unlocked transactions (%1$d cleared, %2$d uncleared)</string>
@@ -1731,6 +1735,15 @@
     <string name="passbook_reconcile_lock_cta">Lock Reconciled</string>
     <string name="passbook_reconcile_adjustment_cta">Create Adjustment</string>
     <string name="passbook_reconcile_adjustment_helper">Creates a local manual cash adjustment entry without modifying or deleting SMS records.</string>
+    <string name="passbook_reconcile_adjustment_privacy_guard_helper">Disable Privacy Mode to review the difference before creating a reconciliation adjustment.</string>
+    <string name="passbook_reconcile_adjustment_confirm_title">Create reconciliation adjustment?</string>
+    <string name="passbook_reconcile_adjustment_confirm_body">Add a cleared %1$s adjustment of %2$s to %3$s? Bank SMS records will not be modified.</string>
+    <string name="passbook_reconcile_adjustment_confirm_cta">Create adjustment</string>
+    <string name="passbook_reconcile_adjustment_direction_credit">credit</string>
+    <string name="passbook_reconcile_adjustment_direction_debit">debit</string>
+    <string name="passbook_reconcile_sign_toggle_cd">Toggle statement balance sign</string>
+    <string name="passbook_reconcile_sign_state_positive">Positive balance</string>
+    <string name="passbook_reconcile_sign_state_negative">Negative balance</string>
     <string name="passbook_reconcile_adjustment_merchant">Reconciliation adjustment</string>
     <string name="passbook_reconcile_adjustment_note">Created during offline account reconciliation</string>
     <string name="passbook_reconcile_snackbar_locked">Account reconciled and cleared transactions locked</string>

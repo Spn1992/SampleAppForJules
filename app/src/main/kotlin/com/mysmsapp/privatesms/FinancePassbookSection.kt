@@ -412,7 +412,21 @@ internal fun FinancePassbookSection(
                         passbookViewModel.completeAccountReconciliation(accountId, statementBalancePaise)
                     },
                     onCreateReconciliationAdjustment = { accountId, differencePaise ->
-                        passbookViewModel.createReconciliationAdjustment(accountId, differencePaise)
+                        passbookViewModel
+                            .createReconciliationAdjustment(
+                                accountId = accountId,
+                                differencePaise = differencePaise,
+                                merchantName =
+                                    activity.getString(
+                                        com.mysmsapp.privatesms.feature.finance.R.string
+                                            .passbook_reconcile_adjustment_merchant,
+                                    ),
+                                note =
+                                    activity.getString(
+                                        com.mysmsapp.privatesms.feature.finance.R.string
+                                            .passbook_reconcile_adjustment_note,
+                                    ),
+                            )?.id
                     },
                 ),
         ) {
