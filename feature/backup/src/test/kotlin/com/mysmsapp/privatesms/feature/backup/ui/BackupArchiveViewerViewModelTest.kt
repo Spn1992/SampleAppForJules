@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import androidx.lifecycle.ViewModelStore
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -66,6 +67,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -113,43 +116,19 @@ class BackupArchiveViewerViewModelTest {
         ioDispatcher: CoroutineDispatcher = testDispatcher,
         factoryProvider: ArchiveViewerOpenHelperFactoryProvider = testFactoryProvider,
         store: ViewModelStore = viewModelStore,
-    ): BackupSettingsViewModel {
-        val configRepo = FakeBackupConfigRepository()
-        val logger = PrivacySafeLogger()
-        val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger)
-        val orchestrator =
-            BackupOrchestrator(
-                configRepository = configRepo,
-                safStorage = safStorage,
-                driveSyncClient = NoOpDriveSyncClient,
-                logger = logger,
-                dispatcherProvider = testDispatcherProvider,
-            )
-        val restoreManager =
-            BackupRestoreManager(
-                store = restoreStore,
-                logger = logger,
-                dispatcherProvider = testDispatcherProvider,
-            )
-        return registerBackupViewModelInStore(
-            store,
-            BackupSettingsViewModel(
-                configRepository = configRepo,
-                orchestrator = orchestrator,
-                restoreManager = restoreManager,
-                archiveStreamOpener = archiveStreamOpener,
-                dispatcherProvider = testDispatcherProvider,
-                options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
-                vaultAuthSessionManager = vaultAuthSessionManager,
-                archiveViewerEnvironment =
-                    ArchiveViewerEnvironment(
-                        context = context,
-                        cacheRoot = cacheRoot,
-                        factoryProvider = factoryProvider,
-                    ),
-            ),
+    ): BackupSettingsViewModel =
+        buildArchiveViewerTestViewModel(
+            tempFolder = tempFolder,
+            context = context,
+            cacheRoot = cacheRoot,
+            dispatcherProvider = testDispatcherProvider,
+            restoreStore = restoreStore,
+            archiveStreamOpener = archiveStreamOpener,
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            ioDispatcher = ioDispatcher,
+            factoryProvider = factoryProvider,
+            store = store,
         )
-    }
 
     @Test
     fun safViewBackup_unlocksIntoEphemeralViewerAndHandsOffSingleConversationRestoreWithoutLiveWrites() =
@@ -668,80 +647,218 @@ class BackupArchiveViewerViewModelTest {
     fun onCloseArchiveViewer_returnsImmediatelyDuringInFlightBackgroundReadAndDeletesDbAsync() =
         runTest(testDispatcher) {
             verifyNonBlockingTeardownDuringGatedRead(
-                passphrase = "vm-viewer-nonblocking-close",
-                displayName = "nonblocking-close.psmsbak",
-                triggerTeardown = { viewModel, _ ->
-                    viewModel.onCloseArchiveViewer()
-                    assertNull(viewModel.uiState.value.archiveViewer)
-                },
-            )
+                cacheRoot,
+                "vm-viewer-nonblocking-close",
+                "nonblocking-close.psmsbak",
+                { io, f, s, op -> createViewModel(InMemorySmsRestoreStore(), op, ioDispatcher = io, factoryProvider = f, store = s) },
+                { testDispatcher.scheduler.advanceUntilIdle() },
+            ) { vm, _ ->
+                vm.onCloseArchiveViewer()
+                assertNull(vm.uiState.value.archiveViewer)
+            }
         }
 
     @Test
     fun onCleared_returnsImmediatelyDuringInFlightReadAndCompletesAsyncTeardown() =
         runTest(testDispatcher) {
             verifyNonBlockingTeardownDuringGatedRead(
-                passphrase = "vm-viewer-oncleared-async",
-                displayName = "oncleared-async.psmsbak",
-                triggerTeardown = { _, viewModelStore -> viewModelStore.clear() },
-            )
+                cacheRoot,
+                "vm-viewer-oncleared-async",
+                "oncleared-async.psmsbak",
+                { io, f, s, op -> createViewModel(InMemorySmsRestoreStore(), op, ioDispatcher = io, factoryProvider = f, store = s) },
+                { testDispatcher.scheduler.advanceUntilIdle() },
+            ) { _, localStore -> localStore.clear() }
         }
 
-    private fun verifyNonBlockingTeardownDuringGatedRead(
-        passphrase: String,
-        displayName: String,
-        triggerTeardown: (BackupSettingsViewModel, ViewModelStore) -> Unit,
-    ) {
-        val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
-        val gateArmed = AtomicBoolean(false)
-        val readEntered = CountDownLatch(1)
-        val allowReadFinish = CountDownLatch(1)
-        val bgExecutorService = Executors.newFixedThreadPool(2)
-        val bgExecutor = bgExecutorService.asCoroutineDispatcher()
-        val localViewModelStore = ViewModelStore()
-        try {
-            val viewModel =
-                createViewModel(
-                    restoreStore = InMemorySmsRestoreStore(),
-                    archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
-                    ioDispatcher = bgExecutor,
-                    factoryProvider = createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish),
-                    store = localViewModelStore,
-                )
-            testDispatcher.scheduler.advanceUntilIdle()
-            val passphraseChars = passphrase.toCharArray()
-            openPassphraseArchiveInViewer(viewModel, archiveBytes, passphraseChars, displayName)
-            assertTrue(awaitViewerReady(viewModel) { testDispatcher.scheduler.advanceUntilIdle() })
+    private fun vaultLockTestEnv(): VaultLockTestEnv =
+        VaultLockTestEnv(tempFolder, context, cacheRoot, testDispatcherProvider, testFactoryProvider, viewModelStore)
 
-            gateArmed.set(true)
-            viewModel.onArchiveViewerOpenConversation("+15551112222")
-            assertTrue(awaitLatchWithIdle(readEntered) { testDispatcher.scheduler.advanceUntilIdle() })
+    @Test
+    fun staleFlagSearchAndThreadOpen_afterVaultLockSession_leaksZeroProtectedRecordsAndFallsBackToLockedState() =
+        runTest(testDispatcher) { verifyStaleFlagLockCase(vaultLockTestEnv()) { advanceUntilIdle() } }
 
-            triggerTeardown(viewModel, localViewModelStore)
+    @Test
+    fun inactivityTimeoutExpiration_whileViewerOpen_fallsBackToLockedStateWithoutLeakingProtectedData() =
+        runTest(testDispatcher) { verifyTimeoutLockCase(vaultLockTestEnv()) { advanceUntilIdle() } }
 
-            assertEquals("Teardown must not block on active background read", 1L, allowReadFinish.count)
-            assertTrue("Passphrase must be zeroized immediately", passphraseChars.all { it == '\u0000' })
+    @Test
+    fun replayFailedVaultRefresh_afterVaultLocks_ignoresStaleUnlockedFlagAndStaysLocked() =
+        runTest(testDispatcher) { verifyFailedVaultRefreshReplayCase(vaultLockTestEnv()) { advanceUntilIdle() } }
 
-            allowReadFinish.countDown()
-            assertTrue("Background teardown must delete DB files after read finishes", awaitNoViewerDbFilesRemain(cacheRoot))
-        } finally {
-            allowReadFinish.countDown()
-            try {
-                localViewModelStore.clear()
-            } finally {
-                shutdownAndAwaitExecutors(bgExecutorService)
-                bgExecutor.close()
-            }
-        }
-    }
+    @Test
+    fun inFlightSearchPausedBeforeVaultLock_resumedAfterLock_doesNotWriteProtectedHitsIntoUiState() =
+        runTest(testDispatcher) { verifyInFlightSearchAfterVaultLockCase(vaultLockTestEnv()) { advanceUntilIdle() } }
+
+    @Test
+    fun lockFollowedByUnlockWhilePreLockQueryPending_generationCounterPreventsStaleOverwrite() =
+        runTest(testDispatcher) { verifyLockThenUnlockGenerationGuardCase(vaultLockTestEnv()) { advanceUntilIdle() } }
+}
+
+private class VaultLockTestEnv(
+    private val tempFolder: TemporaryFolder,
+    private val context: Context,
+    private val cacheRoot: File,
+    private val dispatcherProvider: DispatcherProvider,
+    private val defaultFactory: ArchiveViewerOpenHelperFactoryProvider,
+    val viewModelStore: ViewModelStore,
+) {
+    fun createVm(
+        bytes: ByteArray,
+        vaultAuth: VaultAuthSessionManager,
+        io: CoroutineDispatcher = dispatcherProvider.io,
+        factory: ArchiveViewerOpenHelperFactoryProvider = defaultFactory,
+    ): BackupSettingsViewModel =
+        buildArchiveViewerTestViewModel(
+            tempFolder = tempFolder,
+            context = context,
+            cacheRoot = cacheRoot,
+            dispatcherProvider = dispatcherProvider,
+            restoreStore = InMemorySmsRestoreStore(),
+            archiveStreamOpener = BackupArchiveStreamOpener { ByteArrayInputStream(bytes) },
+            vaultAuthSessionManager = vaultAuth,
+            ioDispatcher = io,
+            factoryProvider = factory,
+            store = viewModelStore,
+        )
+}
+
+private fun verifyStaleFlagLockCase(
+    env: VaultLockTestEnv,
+    pump: () -> Unit,
+) {
+    val auth = createLockedVaultAuthManager(realPin = "123456")
+    verifyStaleVaultLockBlocksSearchAndThread(
+        auth,
+        "stale-lock.psmsbak",
+        "+15551110021",
+        "+15559990021",
+        "STALE_LOCK_SECRET_MARKER",
+        { env.createVm(it, auth) },
+        { auth.lockVaultSession() },
+        pump,
+    )
+}
+
+private fun verifyTimeoutLockCase(
+    env: VaultLockTestEnv,
+    pump: () -> Unit,
+) {
+    val nowMs = AtomicLong(1_000L)
+    val auth = createLockedVaultAuthManager("123456", clockMillis = { nowMs.get() }, inactivityTimeoutMillis = 60_000L)
+    verifyStaleVaultLockBlocksSearchAndThread(
+        auth,
+        "timeout-lock.psmsbak",
+        "+15551110022",
+        "+15559990022",
+        "TIMEOUT_SECRET_MARKER",
+        { env.createVm(it, auth) },
+        { nowMs.addAndGet(120_000L) },
+        pump,
+    )
+}
+
+private fun verifyFailedVaultRefreshReplayCase(
+    env: VaultLockTestEnv,
+    pump: () -> Unit,
+) {
+    val nextFailure = AtomicReference<(() -> Throwable)?>(null)
+    val auth = createLockedVaultAuthManager(realPin = "123456")
+    verifyFailedVaultRefreshReplayAfterLock(
+        auth,
+        "+15559990023",
+        nextFailure,
+        { env.createVm(it, auth, factory = createFailOnceVmFactoryProvider(nextFailure)) },
+        pump,
+    )
+}
+
+private fun verifyInFlightSearchAfterVaultLockCase(
+    env: VaultLockTestEnv,
+    pump: () -> Unit,
+) {
+    val auth = createLockedVaultAuthManager(realPin = "123456")
+    verifyInFlightSearchAfterVaultLock(
+        env.viewModelStore,
+        auth,
+        "TOCTOU_SECRET_MARKER",
+        { bytes, io, factory -> env.createVm(bytes, auth, io, factory) },
+        pump,
+    )
+}
+
+private fun verifyLockThenUnlockGenerationGuardCase(
+    env: VaultLockTestEnv,
+    pump: () -> Unit,
+) {
+    val auth = createLockedVaultAuthManager(realPin = "123456")
+    verifyLockThenUnlockGenerationGuard(
+        env.viewModelStore,
+        auth,
+        { bytes, io, factory -> env.createVm(bytes, auth, io, factory) },
+        pump,
+    )
+}
+
+@Suppress("LongParameterList")
+private fun buildArchiveViewerTestViewModel(
+    tempFolder: TemporaryFolder,
+    context: Context,
+    cacheRoot: File,
+    dispatcherProvider: DispatcherProvider,
+    restoreStore: InMemorySmsRestoreStore,
+    archiveStreamOpener: BackupArchiveStreamOpener,
+    vaultAuthSessionManager: VaultAuthSessionManager?,
+    ioDispatcher: CoroutineDispatcher,
+    factoryProvider: ArchiveViewerOpenHelperFactoryProvider,
+    store: ViewModelStore,
+): BackupSettingsViewModel {
+    val configRepo = FakeBackupConfigRepository()
+    val logger = PrivacySafeLogger()
+    val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder()), logger)
+    val orchestrator =
+        BackupOrchestrator(
+            configRepository = configRepo,
+            safStorage = safStorage,
+            driveSyncClient = NoOpDriveSyncClient,
+            logger = logger,
+            dispatcherProvider = dispatcherProvider,
+        )
+    val restoreManager =
+        BackupRestoreManager(
+            store = restoreStore,
+            logger = logger,
+            dispatcherProvider = dispatcherProvider,
+        )
+    return registerBackupViewModelInStore(
+        store,
+        BackupSettingsViewModel(
+            configRepository = configRepo,
+            orchestrator = orchestrator,
+            restoreManager = restoreManager,
+            archiveStreamOpener = archiveStreamOpener,
+            dispatcherProvider = dispatcherProvider,
+            options = BackupSettingsViewModelOptions(ioDispatcher = ioDispatcher),
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            archiveViewerEnvironment =
+                ArchiveViewerEnvironment(
+                    context = context,
+                    cacheRoot = cacheRoot,
+                    factoryProvider = factoryProvider,
+                ),
+        ),
+    )
 }
 
 private fun createLockedVaultAuthManager(
     realPin: String,
     decoyPin: String? = null,
+    clockMillis: () -> Long = System::currentTimeMillis,
+    inactivityTimeoutMillis: Long = VaultAuthSessionManager.DEFAULT_INACTIVITY_TIMEOUT_MILLIS,
 ): VaultAuthSessionManager =
     VaultAuthSessionManager(
         pinStore = InMemoryVaultPinStore(),
+        clockMillis = clockMillis,
+        inactivityTimeoutMillis = inactivityTimeoutMillis,
         pbkdf2Iterations = 1_000,
     ).apply {
         configureVaultPin(realPin.toCharArray(), hasExistingProtectedVaultItems = false)
@@ -1066,4 +1183,281 @@ private fun awaitLatchWithIdle(
         if (latch.await(10L, TimeUnit.MILLISECONDS)) return true
     }
     return false
+}
+
+private fun awaitViewerCondition(
+    viewModel: BackupSettingsViewModel,
+    pump: () -> Unit,
+    predicate: (BackupArchiveViewerUiState) -> Boolean,
+): Boolean {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+    while (System.nanoTime() < deadline) {
+        pump()
+        val viewer = viewModel.uiState.value.archiveViewer
+        if (viewer != null && predicate(viewer)) return true
+        Thread.sleep(10L)
+    }
+    return false
+}
+
+private fun createFailOnceVmFactoryProvider(nextFailure: AtomicReference<(() -> Throwable)?>): ArchiveViewerOpenHelperFactoryProvider =
+    ArchiveViewerOpenHelperFactoryProvider {
+        val delegateFactory = FrameworkSQLiteOpenHelperFactory()
+        SupportSQLiteOpenHelper.Factory { config ->
+            val delegateHelper = delegateFactory.create(config)
+            object : SupportSQLiteOpenHelper by delegateHelper {
+                override val readableDatabase: SupportSQLiteDatabase
+                    get() {
+                        nextFailure.getAndSet(null)?.let { throw it() }
+                        return delegateHelper.readableDatabase
+                    }
+            }
+        }
+    }
+
+@Suppress("LongParameterList")
+private fun verifyNonBlockingTeardownDuringGatedRead(
+    cacheRoot: File,
+    passphrase: String,
+    displayName: String,
+    createVm: (
+        CoroutineDispatcher,
+        ArchiveViewerOpenHelperFactoryProvider,
+        ViewModelStore,
+        BackupArchiveStreamOpener,
+    ) -> BackupSettingsViewModel,
+    pump: () -> Unit,
+    triggerTeardown: (BackupSettingsViewModel, ViewModelStore) -> Unit,
+) {
+    val archiveBytes = buildTwoThreadArchiveBytes(passphrase)
+    val gateArmed = AtomicBoolean(false)
+    val readEntered = CountDownLatch(1)
+    val allowReadFinish = CountDownLatch(1)
+    val bgExecutorService = Executors.newFixedThreadPool(2)
+    val bgExecutor = bgExecutorService.asCoroutineDispatcher()
+    val localViewModelStore = ViewModelStore()
+    try {
+        val viewModel =
+            createVm(
+                bgExecutor,
+                createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish),
+                localViewModelStore,
+                BackupArchiveStreamOpener { ByteArrayInputStream(archiveBytes) },
+            )
+        pump()
+        val passphraseChars = passphrase.toCharArray()
+        openPassphraseArchiveInViewer(viewModel, archiveBytes, passphraseChars, displayName)
+        assertTrue(awaitViewerReady(viewModel, pump))
+
+        gateArmed.set(true)
+        viewModel.onArchiveViewerOpenConversation("+15551112222")
+        assertTrue(awaitLatchWithIdle(readEntered, pump))
+
+        triggerTeardown(viewModel, localViewModelStore)
+
+        assertEquals("Teardown must not block on active background read", 1L, allowReadFinish.count)
+        assertTrue("Passphrase must be zeroized immediately", passphraseChars.all { it == '\u0000' })
+
+        allowReadFinish.countDown()
+        assertTrue("Background teardown must delete DB files after read finishes", awaitNoViewerDbFilesRemain(cacheRoot))
+    } finally {
+        allowReadFinish.countDown()
+        try {
+            localViewModelStore.clear()
+        } finally {
+            shutdownAndAwaitExecutors(bgExecutorService)
+            bgExecutor.close()
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun verifyStaleVaultLockBlocksSearchAndThread(
+    vaultAuth: VaultAuthSessionManager,
+    displayName: String,
+    publicAddr: String,
+    vaultAddr: String,
+    marker: String,
+    createVm: (ByteArray) -> BackupSettingsViewModel,
+    triggerLock: () -> Unit,
+    pump: () -> Unit,
+) {
+    val recoveryKey = RecoveryKey.generate()
+    val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, publicAddr, vaultAddr, marker)
+    val viewModel = createVm(archiveBytes)
+    pump()
+    openArchiveInViewer(viewModel, archiveBytes, recoveryKey, displayName)
+    pump()
+    vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+    viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+    pump()
+    assertEquals(
+        2,
+        viewModel.uiState.value.archiveViewer
+            ?.totalConversations,
+    )
+
+    triggerLock()
+    viewModel.onArchiveViewerSearchQueryChange(marker)
+    pump()
+
+    val afterSearch = checkNotNull(viewModel.uiState.value.archiveViewer)
+    assertFalse(afterSearch.isVaultUnlocked)
+    assertEquals(1, afterSearch.totalConversations)
+    assertEquals(1, afterSearch.hiddenProtectedMessageCount)
+    assertTrue(afterSearch.searchHits.none { it.body.contains(marker) })
+
+    viewModel.onArchiveViewerOpenConversation(vaultAddr)
+    pump()
+
+    val afterOpen = checkNotNull(viewModel.uiState.value.archiveViewer)
+    assertFalse(afterOpen.isVaultUnlocked)
+    assertTrue(afterOpen.threadMessages.isEmpty())
+    assertEquals(0, afterOpen.threadTotalMessageCount)
+}
+
+@Suppress("LongParameterList")
+private fun verifyFailedVaultRefreshReplayAfterLock(
+    vaultAuth: VaultAuthSessionManager,
+    vaultAddr: String,
+    nextFailure: AtomicReference<(() -> Throwable)?>,
+    createVm: (ByteArray) -> BackupSettingsViewModel,
+    pump: () -> Unit,
+) {
+    val recoveryKey = RecoveryKey.generate()
+    val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, "+15551110023", vaultAddr, "REPLAY_SECRET")
+    val viewModel = createVm(archiveBytes)
+    pump()
+    openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "replay-lock.psmsbak")
+    pump()
+
+    vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+    nextFailure.set { SQLiteException("SQLITE_BUSY") }
+    viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+    pump()
+    assertNotNull(
+        viewModel.uiState.value.archiveViewer
+            ?.errorMessage,
+    )
+
+    vaultAuth.lockVaultSession()
+    viewModel.onRetryArchiveViewer()
+    pump()
+
+    val viewer = checkNotNull(viewModel.uiState.value.archiveViewer)
+    assertNull(viewer.errorMessage)
+    assertFalse(viewer.isVaultUnlocked)
+    assertEquals(1, viewer.totalConversations)
+    assertEquals(1, viewer.hiddenProtectedMessageCount)
+    assertTrue(viewer.conversations.none { it.conversationKey == vaultAddr })
+}
+
+private fun runWithGatedBgExecutor(
+    viewModelStore: ViewModelStore,
+    createVm: (CoroutineDispatcher, ArchiveViewerOpenHelperFactoryProvider) -> BackupSettingsViewModel,
+    block: (BackupSettingsViewModel, AtomicBoolean, CountDownLatch, CountDownLatch) -> Unit,
+) {
+    val gateArmed = AtomicBoolean(false)
+    val readEntered = CountDownLatch(1)
+    val allowReadFinish = CountDownLatch(1)
+    val bgExecutorService = Executors.newFixedThreadPool(2)
+    val bgExecutor = bgExecutorService.asCoroutineDispatcher()
+    try {
+        val viewModel = createVm(bgExecutor, createGatedVmFactoryProvider(gateArmed, readEntered, allowReadFinish))
+        block(viewModel, gateArmed, readEntered, allowReadFinish)
+    } finally {
+        allowReadFinish.countDown()
+        try {
+            viewModelStore.clear()
+        } finally {
+            shutdownAndAwaitExecutors(bgExecutorService)
+            bgExecutor.close()
+        }
+    }
+}
+
+private fun verifyInFlightSearchAfterVaultLock(
+    viewModelStore: ViewModelStore,
+    vaultAuth: VaultAuthSessionManager,
+    marker: String,
+    createVm: (ByteArray, CoroutineDispatcher, ArchiveViewerOpenHelperFactoryProvider) -> BackupSettingsViewModel,
+    pump: () -> Unit,
+) {
+    val recoveryKey = RecoveryKey.generate()
+    val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, "+15551110024", "+15559990024", marker)
+    runWithGatedBgExecutor(
+        viewModelStore = viewModelStore,
+        createVm = { io, factory -> createVm(archiveBytes, io, factory) },
+    ) { viewModel, gateArmed, readEntered, allowReadFinish ->
+        pump()
+        openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "toctou-race.psmsbak")
+        assertTrue(awaitViewerReady(viewModel, pump))
+        vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+        viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+        assertTrue(awaitViewerCondition(viewModel, pump) { it.isVaultUnlocked && it.totalConversations == 2 })
+
+        gateArmed.set(true)
+        viewModel.onArchiveViewerSearchQueryChange(marker)
+        assertTrue(awaitLatchWithIdle(readEntered, pump))
+
+        vaultAuth.lockVaultSession()
+        viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = false, showUnlockBanner = true)
+        allowReadFinish.countDown()
+        assertTrue(awaitViewerCondition(viewModel, pump) { !it.isVaultUnlocked && it.totalConversations == 1 })
+        pump()
+
+        val viewer = checkNotNull(viewModel.uiState.value.archiveViewer)
+        assertFalse(viewer.isVaultUnlocked)
+        assertTrue(viewer.searchHits.none { it.body.contains(marker) })
+        assertEquals(1, viewer.hiddenProtectedMessageCount)
+    }
+}
+
+private fun verifyLockThenUnlockGenerationGuard(
+    viewModelStore: ViewModelStore,
+    vaultAuth: VaultAuthSessionManager,
+    createVm: (ByteArray, CoroutineDispatcher, ArchiveViewerOpenHelperFactoryProvider) -> BackupSettingsViewModel,
+    pump: () -> Unit,
+) {
+    val recoveryKey = RecoveryKey.generate()
+    val publicAddr = "+15551110025"
+    val vaultAddr = "+15559990025"
+    val archiveBytes = buildSinglePublicAndVaultArchiveBytes(recoveryKey, publicAddr, vaultAddr, "PRE_LOCK_STALE_MARKER")
+    runWithGatedBgExecutor(
+        viewModelStore = viewModelStore,
+        createVm = { io, factory -> createVm(archiveBytes, io, factory) },
+    ) { viewModel, gateArmed, readEntered, allowReadFinish ->
+        pump()
+        openArchiveInViewer(viewModel, archiveBytes, recoveryKey, "lock-unlock-gen.psmsbak")
+        assertTrue(awaitViewerReady(viewModel, pump))
+        vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+        viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+        assertTrue(awaitViewerCondition(viewModel, pump) { it.isVaultUnlocked && it.totalConversations == 2 })
+
+        gateArmed.set(true)
+        viewModel.onArchiveViewerOpenConversation(vaultAddr)
+        assertTrue(awaitLatchWithIdle(readEntered, pump))
+
+        vaultAuth.lockVaultSession()
+        viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = false, showUnlockBanner = true)
+        vaultAuth.unlockVaultWithPinForMode("123456".toCharArray())
+        viewModel.onArchiveViewerVaultAccessChanged(isVaultUnlocked = true, showUnlockBanner = false)
+        assertTrue(awaitViewerCondition(viewModel, pump) { it.isVaultUnlocked && it.totalConversations == 2 })
+
+        viewModel.onArchiveViewerOpenConversation(publicAddr)
+        assertTrue(
+            awaitViewerCondition(viewModel, pump) {
+                it.selectedConversationKey == publicAddr && !it.isLoadingMoreMessages && it.threadMessages.size == 1
+            },
+        )
+
+        allowReadFinish.countDown()
+        Thread.sleep(50L)
+        pump()
+
+        val viewer = checkNotNull(viewModel.uiState.value.archiveViewer)
+        assertTrue(viewer.isVaultUnlocked)
+        assertEquals(publicAddr, viewer.selectedConversationKey)
+        assertEquals(listOf("Public message"), viewer.threadMessages.map { it.body })
+    }
 }
