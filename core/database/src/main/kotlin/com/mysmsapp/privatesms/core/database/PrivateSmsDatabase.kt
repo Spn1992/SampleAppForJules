@@ -4039,6 +4039,44 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v75 -> v76 (Wave N1281): Non-destructive idempotent schema migration adding nullable
+     * conversation-binding columns (`source_thread_id`, `normalized_sender_key`, and
+     * `conversation_sender`) and supporting indexes (`idx_rem_source_thread`,
+     * `idx_rem_norm_sender`) to `reminders` so notification-shade snoozed reminders support
+     * query-time vault/block suppression, thread/sender purging, and privacy-aware conversation
+     * deep-linking without affecting standalone manual custom reminders.
+     */
+    val MIGRATION_75_76: Migration =
+        object : Migration(75, 76) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`reminders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("source_thread_id" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `source_thread_id` INTEGER")
+                }
+                if ("normalized_sender_key" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `normalized_sender_key` TEXT")
+                }
+                if ("conversation_sender" !in existingColumns) {
+                    db.execSQL("ALTER TABLE `reminders` ADD COLUMN `conversation_sender` TEXT")
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_source_thread` ON `reminders` (`source_thread_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_rem_norm_sender` ON `reminders` (`normalized_sender_key`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -4115,6 +4153,7 @@ object DatabaseMigrations {
             MIGRATION_72_73,
             MIGRATION_73_74,
             MIGRATION_74_75,
+            MIGRATION_75_76,
         )
 }
 
@@ -4175,7 +4214,7 @@ object DatabaseMigrations {
         CustomSmsParserRuleEntity::class,
         BackupWatermarkGenerationEntity::class,
     ],
-    version = 75,
+    version = 76,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

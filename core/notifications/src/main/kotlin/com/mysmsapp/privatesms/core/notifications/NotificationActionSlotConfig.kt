@@ -74,6 +74,48 @@ enum class NotificationShadeMuteDuration(
 }
 
 /**
+ * Timed snooze duration presets applied when tapping the notification shade Snooze action.
+ * Defaults to 1 hour ([NotificationActionContract.DEFAULT_REMINDER_SNOOZE_MILLIS]).
+ */
+enum class NotificationShadeSnoozeDuration(
+    val minutes: Int,
+    val storageValue: String,
+) {
+    FIFTEEN_MINUTES(minutes = 15, storageValue = "15M"),
+    THIRTY_MINUTES(minutes = 30, storageValue = "30M"),
+    ONE_HOUR(minutes = 60, storageValue = "1H"),
+    THREE_HOURS(minutes = 180, storageValue = "3H"),
+    EIGHT_HOURS(minutes = 480, storageValue = "8H"),
+    ;
+
+    val durationMillis: Long
+        get() = minutes * MILLIS_PER_MINUTE
+
+    companion object {
+        private const val MILLIS_PER_MINUTE: Long = 60L * 1000L
+        val DEFAULT: NotificationShadeSnoozeDuration = ONE_HOUR
+        val MIN_DURATION_MILLIS: Long = FIFTEEN_MINUTES.durationMillis
+        val MAX_DURATION_MILLIS: Long = EIGHT_HOURS.durationMillis
+
+        fun fromStorageValue(raw: String?): NotificationShadeSnoozeDuration {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return DEFAULT
+            val upper = trimmed.uppercase(Locale.ROOT)
+            entries
+                .firstOrNull { it.storageValue == upper || it.name == upper }
+                ?.let { return it }
+            val numeric = trimmed.toLongOrNull() ?: return DEFAULT
+            return entries.firstOrNull {
+                it.minutes.toLong() == numeric || it.durationMillis == numeric
+            } ?: DEFAULT
+        }
+
+        fun fromDurationMillisOrNull(durationMillis: Long): NotificationShadeSnoozeDuration? =
+            entries.firstOrNull { it.durationMillis == durationMillis }
+    }
+}
+
+/**
  * Result of assigning a [NotificationActionSlotOption] to a notification action slot,
  * including swap metadata when the chosen action was already assigned to another slot.
  */
@@ -84,7 +126,7 @@ data class NotificationActionSlotAssignmentResult(
 )
 
 /**
- * Ordered three-slot action button configuration and default shade mute duration for
+ * Ordered three-slot action button configuration and default shade mute/snooze durations for
  * incoming non-OTP SMS/MMS notifications.
  */
 data class NotificationActionSlotsConfig(
@@ -92,12 +134,16 @@ data class NotificationActionSlotsConfig(
     val slot2: NotificationActionSlotOption = NotificationActionSlotOption.MARK_AS_READ,
     val slot3: NotificationActionSlotOption = NotificationActionSlotOption.DELETE,
     val defaultMuteDuration: NotificationShadeMuteDuration = NotificationShadeMuteDuration.DEFAULT,
+    val defaultSnoozeDuration: NotificationShadeSnoozeDuration = NotificationShadeSnoozeDuration.DEFAULT,
 ) {
     val orderedSlots: List<NotificationActionSlotOption>
         get() = listOf(slot1, slot2, slot3)
 
     val hasMuteAction: Boolean
         get() = NotificationActionSlotOption.MUTE in orderedSlots
+
+    val hasSnoozeAction: Boolean
+        get() = NotificationActionSlotOption.SNOOZE in orderedSlots
 
     val isDefaultSlots: Boolean
         get() =
@@ -106,7 +152,10 @@ data class NotificationActionSlotsConfig(
                 slot3 == DEFAULT.slot3
 
     val isDefault: Boolean
-        get() = isDefaultSlots && defaultMuteDuration == DEFAULT.defaultMuteDuration
+        get() =
+            isDefaultSlots &&
+                defaultMuteDuration == DEFAULT.defaultMuteDuration &&
+                defaultSnoozeDuration == DEFAULT.defaultSnoozeDuration
 
     /**
      * Ensures no duplicate active (non-[NotificationActionSlotOption.NONE]) actions appear across
@@ -186,12 +235,14 @@ data class NotificationActionSlotsConfig(
             slot2Raw: String?,
             slot3Raw: String?,
             muteDurationRaw: String?,
+            snoozeDurationRaw: String? = null,
         ): NotificationActionSlotsConfig =
             NotificationActionSlotsConfig(
                 slot1 = NotificationActionSlotOption.fromStorageValue(slot1Raw, DEFAULT.slot1),
                 slot2 = NotificationActionSlotOption.fromStorageValue(slot2Raw, DEFAULT.slot2),
                 slot3 = NotificationActionSlotOption.fromStorageValue(slot3Raw, DEFAULT.slot3),
                 defaultMuteDuration = NotificationShadeMuteDuration.fromStorageValue(muteDurationRaw),
+                defaultSnoozeDuration = NotificationShadeSnoozeDuration.fromStorageValue(snoozeDurationRaw),
             ).normalize()
     }
 }

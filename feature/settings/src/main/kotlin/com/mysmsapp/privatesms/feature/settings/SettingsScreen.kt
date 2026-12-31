@@ -116,6 +116,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionSlotOption
 import com.mysmsapp.privatesms.core.notifications.NotificationPreviewPrivacyMode
 import com.mysmsapp.privatesms.core.notifications.NotificationShadeMuteDuration
+import com.mysmsapp.privatesms.core.notifications.NotificationShadeSnoozeDuration
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthOrchestrator
@@ -167,6 +168,7 @@ object SettingsTestTags {
     const val SETTINGS_NOTIFICATION_ACTIONS_PRIVACY_NOTICE = "settings_notification_actions_privacy_notice"
     const val SETTINGS_NOTIFICATION_ACTIONS_PICKER_SHEET = "settings_notification_actions_picker_sheet"
     const val SETTINGS_NOTIFICATION_ACTIONS_MUTE_DURATION_SECTION = "settings_notification_actions_mute_duration_section"
+    const val SETTINGS_NOTIFICATION_ACTIONS_SNOOZE_DURATION_SECTION = "settings_notification_actions_snooze_duration_section"
     const val SETTINGS_NOTIFICATION_ACTIONS_RESET_BUTTON = "settings_notification_actions_reset_button"
     const val SETTINGS_CONTACTS_CARD = "settings_contacts_card"
     const val SETTINGS_CONTACTS_GRANT_BUTTON = "settings_contacts_grant_button"
@@ -310,6 +312,9 @@ object SettingsTestTags {
 
     fun notificationShadeMuteDurationOption(duration: NotificationShadeMuteDuration): String =
         "settings_notification_shade_mute_duration_${duration.storageValue.lowercase()}"
+
+    fun notificationShadeSnoozeDurationOption(duration: NotificationShadeSnoozeDuration): String =
+        "settings_notification_shade_snooze_duration_${duration.storageValue.lowercase()}"
 
     fun otpRetentionOption(window: OtpRetentionWindow): String = "settings_otp_retention_${window.name.lowercase()}"
 
@@ -809,6 +814,7 @@ fun SettingsRoute(
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
             onSelectNotificationActionSlot = viewModel::onSelectNotificationActionSlot,
             onSelectNotificationShadeMuteDuration = viewModel::onSelectNotificationShadeMuteDuration,
+            onSelectNotificationShadeSnoozeDuration = viewModel::onSelectNotificationShadeSnoozeDuration,
             onResetNotificationActionSlots = viewModel::onResetNotificationActionSlots,
             onTogglePerSimNotificationChannels = viewModel::onTogglePerSimNotificationChannels,
             onUpdateQuietHours = viewModel::onUpdateQuietHours,
@@ -995,6 +1001,7 @@ fun SettingsScreen(
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectNotificationActionSlot: (Int, NotificationActionSlotOption) -> Unit = { _, _ -> },
     onSelectNotificationShadeMuteDuration: (NotificationShadeMuteDuration) -> Unit = {},
+    onSelectNotificationShadeSnoozeDuration: (NotificationShadeSnoozeDuration) -> Unit = {},
     onResetNotificationActionSlots: () -> Unit = {},
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
     onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
@@ -1868,6 +1875,7 @@ fun SettingsScreen(
                                     previewPrivacyMode = uiState.notificationPreviewPrivacyMode,
                                     onSelectSlotAction = onSelectNotificationActionSlot,
                                     onSelectShadeMuteDuration = onSelectNotificationShadeMuteDuration,
+                                    onSelectShadeSnoozeDuration = onSelectNotificationShadeSnoozeDuration,
                                     onResetToDefaults = onResetNotificationActionSlots,
                                 )
                             }

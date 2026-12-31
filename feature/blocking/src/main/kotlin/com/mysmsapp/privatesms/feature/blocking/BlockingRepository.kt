@@ -251,6 +251,7 @@ class BlockingRepository internal constructor(
     private val extractedOfferDao: ExtractedOfferDao? = null,
     private val reminderScheduleDao: ReminderScheduleDao? = null,
     private val purgeRemindersForSourceMessageIds: (suspend (Collection<Long>, Long) -> Int)? = null,
+    private val purgeRemindersForNormalizedSenderKeys: (suspend (Collection<String>, Long) -> Int)? = null,
 ) {
     private val resolvedClassificationAuditDao: ClassificationAuditDao?
         get() = classificationAuditDao ?: database?.classificationAuditDao()
@@ -324,6 +325,12 @@ class BlockingRepository internal constructor(
         purgeRemindersForSourceMessageIds = { sourceMessageIds, nowEpochMillis ->
             scheduleCoordinator.get().purgeRemindersForSourceMessageIds(
                 sourceMessageIds = sourceMessageIds,
+                nowEpochMillis = nowEpochMillis,
+            )
+        },
+        purgeRemindersForNormalizedSenderKeys = { normalizedSenderKeys, nowEpochMillis ->
+            scheduleCoordinator.get().purgeRemindersForNormalizedSenderKeys(
+                normalizedSenderKeys = normalizedSenderKeys,
                 nowEpochMillis = nowEpochMillis,
             )
         },
@@ -1607,39 +1614,53 @@ class BlockingRepository internal constructor(
     }
 
     @Suppress("TooGenericExceptionCaught")
+    private suspend fun runQuietly(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Privacy-safe: never log sender addresses, patterns, or message bodies.
+        }
+    }
+
     private suspend fun purgeDerivedArtifactsForActiveBlockRules(nowEpochMillis: Long) {
         val offerDao = resolvedExtractedOfferDao
         val reminderDao = resolvedReminderScheduleDao
-        val hasOfferCleanup = offerDao != null
-        val hasReminderCleanup =
-            reminderDao != null && passbookDao != null && purgeRemindersForSourceMessageIds != null
-        if (!hasOfferCleanup && !hasReminderCleanup) return
+        val messagePurger = purgeRemindersForSourceMessageIds
+        val senderPurger = purgeRemindersForNormalizedSenderKeys
+        val messageDao = passbookDao
+        val hasWork =
+            offerDao != null ||
+                (reminderDao != null && messageDao != null && messagePurger != null) ||
+                (reminderDao != null && senderPurger != null)
+        if (!hasWork) return
 
         val snapshot = blockRuleMatcher.loadCompiledSnapshot()
         if (snapshot.isEmpty) return
 
         if (offerDao != null) {
-            try {
-                pruneBlockedOffers(offerDao, snapshot)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Privacy-safe: never log sender addresses, patterns, or message bodies.
-            }
+            runQuietly { pruneBlockedOffers(offerDao, snapshot) }
         }
-        if (reminderDao != null && passbookDao != null && purgeRemindersForSourceMessageIds != null) {
-            try {
+        if (reminderDao != null && messageDao != null && messagePurger != null) {
+            runQuietly {
                 purgeBlockedReminders(
                     reminderDao = reminderDao,
-                    messageDao = passbookDao,
-                    purger = purgeRemindersForSourceMessageIds,
+                    messageDao = messageDao,
+                    purger = messagePurger,
                     snapshot = snapshot,
                     nowEpochMillis = nowEpochMillis,
                 )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Privacy-safe: never log sender addresses, patterns, or message bodies.
+            }
+        }
+        if (reminderDao != null && senderPurger != null) {
+            runQuietly {
+                purgeBlockedRemindersBySenderKey(
+                    reminderDao = reminderDao,
+                    purger = senderPurger,
+                    snapshot = snapshot,
+                    nowEpochMillis = nowEpochMillis,
+                )
             }
         }
     }
@@ -1691,6 +1712,23 @@ class BlockingRepository internal constructor(
             }
         if (matchingSourceIds.isNotEmpty()) {
             purger.invoke(matchingSourceIds, nowEpochMillis)
+        }
+    }
+
+    private suspend fun purgeBlockedRemindersBySenderKey(
+        reminderDao: ReminderScheduleDao,
+        purger: suspend (Collection<String>, Long) -> Int,
+        snapshot: CompiledBlockRuleSnapshot,
+        nowEpochMillis: Long,
+    ) {
+        val senderKeys = reminderDao.getDistinctReminderNormalizedSenderKeys()
+        if (senderKeys.isEmpty()) return
+        val matchingSenderKeys =
+            senderKeys.filter { senderKey ->
+                blockRuleMatcher.isBlocked(snapshot, senderKey, "")
+            }
+        if (matchingSenderKeys.isNotEmpty()) {
+            purger.invoke(matchingSenderKeys, nowEpochMillis)
         }
     }
 
