@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
+import android.os.RemoteException
 import android.provider.Telephony
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
@@ -354,6 +355,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     }
 
     private data class PendingInsert(
+        val incoming: SmsMessageRecord,
+        val customFolderName: String?,
+        val fingerprint: String,
+        val slotKey: String,
+        val values: ContentValues,
+    )
+
+    private data class PendingOverwrite(
+        val existingId: Long?,
+        val oldFingerprint: String?,
         val incoming: SmsMessageRecord,
         val customFolderName: String?,
         val fingerprint: String,
@@ -791,6 +802,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             entities.size
         }
     }
+
+    override suspend fun currentOnDeviceVaultScope(): OnDeviceVaultScope? =
+        withRestoreIoContext {
+            val db = databaseProvider.get()
+            val snapshot =
+                loadPinnedRestoreVaultSnapshotOrNull(db, db.vaultTrashDao())
+                    ?: return@withRestoreIoContext null
+            val keys = LinkedHashSet<String>(snapshot.vaultedThreads.size + snapshot.vaultedNormalizedAddresses.size)
+            for (rule in snapshot.vaultedThreads) {
+                RestoreMetadataKeyNormalizer
+                    .normalizeAddressOrGroupKeyOrNull(rule.normalizedAddressKey)
+                    ?.let(keys::add)
+            }
+            for (address in snapshot.vaultedNormalizedAddresses) {
+                RestoreMetadataKeyNormalizer
+                    .normalizeAddressOrGroupKeyOrNull(address)
+                    ?.let(keys::add)
+            }
+            OnDeviceVaultScope(
+                conversationKeys = keys,
+                threadIds = snapshot.vaultedThreadIds,
+            )
+        }
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun loadPinnedRestoreVaultSnapshotOrNull(
@@ -1929,8 +1963,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         var conflictsOverwritten = 0
         val metadataLinksToPersist = mutableListOf<ClassificationMetadataLink>()
         val pendingInserts = ArrayList<PendingInsert>(INSERT_BATCH_CHUNK_SIZE)
-        val pendingFingerprints = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
-        val pendingSlots = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
+        val pendingInsertFingerprints = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
+        val pendingInsertSlots = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
+        val pendingOverwrites = ArrayList<PendingOverwrite>(INSERT_BATCH_CHUNK_SIZE)
+        val pendingOverwriteFingerprints = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
+        val pendingOverwriteSlots = HashSet<String>(INSERT_BATCH_CHUNK_SIZE * 2)
     }
 
     private suspend fun mergeSmsBatchWithIndex(
@@ -1949,6 +1986,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 processIncomingSmsInBatch(incoming, customFolderName, index, conflictPolicy, state)
             }
             flushPendingInsertBatch(index, state)
+            flushPendingOverwriteBatch(index, state)
 
             if (state.metadataLinksToPersist.isNotEmpty()) {
                 persistClassificationMetadata(state.metadataLinksToPersist)
@@ -1981,8 +2019,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     ) {
         val fp = MessageDeduplicator.messageFingerprint(incoming)
         val slotKey = MessageDeduplicator.slotIdentityKey(incoming)
-        if (fp in state.pendingFingerprints || slotKey in state.pendingSlots) {
+        if (fp in state.pendingInsertFingerprints || slotKey in state.pendingInsertSlots) {
             flushPendingInsertBatch(index, state)
+        }
+        if (fp in state.pendingOverwriteFingerprints || slotKey in state.pendingOverwriteSlots) {
+            flushPendingOverwriteBatch(index, state)
         }
 
         if (index.providerIdByFingerprint.containsKey(fp)) {
@@ -2008,8 +2049,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 values = toSmsContentValues(incoming),
             ),
         )
-        state.pendingFingerprints.add(fp)
-        state.pendingSlots.add(slotKey)
+        state.pendingInsertFingerprints.add(fp)
+        state.pendingInsertSlots.add(slotKey)
         if (state.pendingInserts.size >= INSERT_BATCH_CHUNK_SIZE) {
             flushPendingInsertBatch(index, state)
         }
@@ -2031,19 +2072,42 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
         val existingId = index.providerIdBySlot[slotKey]
         val oldFp = index.fingerprintBySlot[slotKey]
-        val overwrittenLocalId = overwriteConflictingRow(existingId = existingId, incoming = incoming)
-        if (!overwrittenLocalId.succeeded) return
-
-        state.conflictsOverwritten++
+        state.pendingOverwrites.add(
+            PendingOverwrite(
+                existingId = existingId,
+                oldFingerprint = oldFp,
+                incoming = incoming,
+                customFolderName = customFolderName,
+                fingerprint = fp,
+                slotKey = slotKey,
+                values = toSmsContentValues(incoming),
+            ),
+        )
+        state.pendingOverwriteFingerprints.add(fp)
         if (oldFp != null) {
-            index.providerIdByFingerprint.remove(oldFp)
+            state.pendingOverwriteFingerprints.add(oldFp)
         }
-        index.providerIdByFingerprint[fp] = overwrittenLocalId.providerMessageId
-        index.providerIdBySlot[slotKey] = overwrittenLocalId.providerMessageId
-        index.fingerprintBySlot[slotKey] = fp
-        val linkedId = overwrittenLocalId.providerMessageId
-        if (linkedId != null && hasRestorableClassificationMetadata(incoming, customFolderName)) {
-            state.metadataLinksToPersist += ClassificationMetadataLink(linkedId, incoming, customFolderName)
+        state.pendingOverwriteSlots.add(slotKey)
+        if (state.pendingOverwrites.size >= INSERT_BATCH_CHUNK_SIZE) {
+            flushPendingOverwriteBatch(index, state)
+        }
+    }
+
+    private fun recordOverwrittenRow(
+        item: PendingOverwrite,
+        providerMessageId: Long?,
+        index: SmsRestoreSessionIndex,
+        state: BatchMergeState,
+    ) {
+        state.conflictsOverwritten++
+        if (item.oldFingerprint != null) {
+            index.providerIdByFingerprint.remove(item.oldFingerprint)
+        }
+        index.providerIdByFingerprint[item.fingerprint] = providerMessageId
+        index.providerIdBySlot[item.slotKey] = providerMessageId
+        index.fingerprintBySlot[item.slotKey] = item.fingerprint
+        if (providerMessageId != null && hasRestorableClassificationMetadata(item.incoming, item.customFolderName)) {
+            state.metadataLinksToPersist += ClassificationMetadataLink(providerMessageId, item.incoming, item.customFolderName)
         }
     }
 
@@ -2195,8 +2259,69 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
         }
         state.pendingInserts.clear()
-        state.pendingFingerprints.clear()
-        state.pendingSlots.clear()
+        state.pendingInsertFingerprints.clear()
+        state.pendingInsertSlots.clear()
+    }
+
+    private fun flushPendingOverwriteBatch(
+        index: SmsRestoreSessionIndex,
+        state: BatchMergeState,
+    ) {
+        if (state.pendingOverwrites.isEmpty()) return
+        val batchable = state.pendingOverwrites.filter { it.existingId != null }
+        val results = if (batchable.isNotEmpty()) tryApplyOverwriteBatch(batchable) else null
+        var batchIdx = 0
+        for (item in state.pendingOverwrites) {
+            val batchResult =
+                if (item.existingId != null) {
+                    val result = results?.getOrNull(batchIdx)
+                    batchIdx++
+                    result
+                } else {
+                    null
+                }
+            val updatedCount = batchResult?.count ?: 0
+            if (updatedCount > 0) {
+                recordOverwrittenRow(item, item.existingId, index, state)
+            } else {
+                val fallback =
+                    overwriteConflictingRow(
+                        existingId = item.existingId,
+                        incoming = item.incoming,
+                        skipUpdateAttempt = batchResult != null,
+                    )
+                if (fallback.succeeded) {
+                    recordOverwrittenRow(item, fallback.providerMessageId, index, state)
+                }
+            }
+        }
+        state.pendingOverwrites.clear()
+        state.pendingOverwriteFingerprints.clear()
+        state.pendingOverwriteSlots.clear()
+    }
+
+    private fun tryApplyOverwriteBatch(pendingOverwrites: List<PendingOverwrite>): Array<android.content.ContentProviderResult>? {
+        val authority = Telephony.Sms.CONTENT_URI.authority ?: return null
+        val ops = ArrayList<ContentProviderOperation>(pendingOverwrites.size)
+        for (item in pendingOverwrites) {
+            val existingId = item.existingId ?: return null
+            val targetUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, existingId)
+            ops.add(
+                ContentProviderOperation
+                    .newUpdate(targetUri)
+                    .withValues(item.values)
+                    .build(),
+            )
+        }
+        return try {
+            context.contentResolver.applyBatch(authority, ops)
+        } catch (_: UnsupportedOperationException) {
+            null
+        } catch (_: OperationApplicationException) {
+            null
+        } catch (_: RemoteException) {
+            null
+        }
     }
 
     private fun tryApplyInsertBatch(pendingInserts: List<PendingInsert>): Array<android.content.ContentProviderResult>? {
@@ -2227,16 +2352,19 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun overwriteConflictingRow(
         existingId: Long?,
         incoming: SmsMessageRecord,
+        skipUpdateAttempt: Boolean = false,
     ): OverwriteOutcome {
         val values = toSmsContentValues(incoming)
         if (existingId != null) {
             val targetUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, existingId)
-            val updatedRows =
-                runCatching {
-                    context.contentResolver.update(targetUri, values, null, null)
-                }.getOrDefault(0)
-            if (updatedRows > 0) {
-                return OverwriteOutcome(succeeded = true, providerMessageId = existingId)
+            if (!skipUpdateAttempt) {
+                val updatedRows =
+                    runCatching {
+                        context.contentResolver.update(targetUri, values, null, null)
+                    }.getOrDefault(0)
+                if (updatedRows > 0) {
+                    return OverwriteOutcome(succeeded = true, providerMessageId = existingId)
+                }
             }
             runCatching {
                 context.contentResolver.delete(targetUri, null, null)

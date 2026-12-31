@@ -1526,8 +1526,8 @@ class BackupProductionWiringTest {
         assertEquals("Full restore must query Telephony.Sms exactly once", 1, smsProvider.queryCallCount())
         assertEquals("New inserts must use applyBatch, not per-row insert", 0, smsProvider.directInsertCallCount())
         assertTrue(
-            "Expected chunked applyBatch IPCs in 10..16, got ${smsProvider.applyBatchCallCount()}",
-            smsProvider.applyBatchCallCount() in 10..16,
+            "Expected chunked applyBatch IPCs in 15..24 (1000 inserts + 500 batched overwrites), got ${smsProvider.applyBatchCallCount()}",
+            smsProvider.applyBatchCallCount() in 15..24,
         )
         assertTrue(
             "Expected batched ClassificationAuditDao SELECTs (<= 16, not 2000), got ${auditSelectQueries.get()}",

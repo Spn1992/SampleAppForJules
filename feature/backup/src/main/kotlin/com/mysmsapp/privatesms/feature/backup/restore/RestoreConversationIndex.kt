@@ -146,6 +146,7 @@ internal object RestoreMetadataKeyNormalizer {
 
     private const val THREAD_KEY_PREFIX: String = "thread:"
     private const val ADDR_KEY_PREFIX: String = "addr:"
+    private const val SENDER_KEY_PREFIX: String = "sender:"
     private const val INSERT_ADDRESS_TOKEN: String = "insert-address-token"
 
     /**
@@ -200,10 +201,34 @@ internal object RestoreMetadataKeyNormalizer {
         return when {
             trimmedKey.startsWith(ADDR_KEY_PREFIX, ignoreCase = true) ->
                 normalizeAddressOrGroupKeyOrNull(trimmedKey.substring(ADDR_KEY_PREFIX.length))
+            trimmedKey.startsWith(SENDER_KEY_PREFIX, ignoreCase = true) ->
+                normalizeAddressOrGroupKeyOrNull(trimmedKey.substring(SENDER_KEY_PREFIX.length))
+                    ?: normalizeAddressOrGroupKeyOrNull(normalizedAddressKey)
             trimmedKey.startsWith(THREAD_KEY_PREFIX, ignoreCase = true) ->
                 normalizeAddressOrGroupKeyOrNull(normalizedAddressKey)
             else -> null
         }
+    }
+
+    /**
+     * Returns `true` when [conversationKey] matches any key in [blockedVaultKeys], either
+     * directly or via any individual normalized participant in a comma-separated group key.
+     */
+    fun isBlockedByVaultKeys(
+        conversationKey: String,
+        blockedVaultKeys: Set<String>,
+    ): Boolean {
+        if (blockedVaultKeys.isEmpty()) return false
+        if (conversationKey in blockedVaultKeys) return true
+        if (',' in conversationKey) {
+            return conversationKey
+                .split(',')
+                .any { participant ->
+                    val trimmed = participant.trim()
+                    trimmed.isNotEmpty() && trimmed in blockedVaultKeys
+                }
+        }
+        return false
     }
 
     /**
