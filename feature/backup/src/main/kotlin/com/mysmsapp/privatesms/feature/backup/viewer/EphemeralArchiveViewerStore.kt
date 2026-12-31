@@ -155,6 +155,21 @@ class EphemeralArchiveViewerStore private constructor(
         }
     }
 
+    internal fun markAllConversationsAsVault() {
+        withOpenWriteLock {
+            val db = helper.writableDatabase
+            db.transaction {
+                val stmt = db.compileStatement(MARK_ALL_CONV_VAULT_SQL)
+                try {
+                    stmt.executeUpdateDelete()
+                } finally {
+                    stmt.close()
+                }
+            }
+            summariesDirty = true
+        }
+    }
+
     internal fun putMediaPreviewBlob(
         mediaKey: String,
         contentType: String,
@@ -823,6 +838,13 @@ class EphemeralArchiveViewerStore private constructor(
             SET storage_scope = 'VAULT'
             WHERE conversation_key = ?
               AND storage_scope = 'INBOX'
+            """
+
+        private const val MARK_ALL_CONV_VAULT_SQL =
+            """
+            UPDATE viewer_messages
+            SET storage_scope = 'VAULT'
+            WHERE storage_scope = 'INBOX'
             """
 
         private const val DELETE_CONVERSATION_SUMMARIES_SQL =
