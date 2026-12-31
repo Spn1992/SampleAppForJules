@@ -48,7 +48,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveHeaderRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
 import com.mysmsapp.privatesms.core.designsystem.component.decorativeSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -357,39 +360,41 @@ private fun StarredMessageHeaderRow(
     isUnread: Boolean,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = senderTitle,
-            modifier = Modifier.weight(1f),
-            style =
-                MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
-                ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (formattedTimestamp.isNotEmpty()) {
+    AdaptiveHeaderRow(
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 4.dp,
+        minWidthForInline = 200.dp,
+        titleContent = { titleModifier ->
             Text(
-                text = formattedTimestamp,
-                modifier = Modifier.padding(start = 8.dp),
+                text = senderTitle,
+                modifier = titleModifier,
                 style =
-                    MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
                     ),
-                color =
-                    if (isUnread) {
-                        extended.accentForeground
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = adaptiveMaxLines(),
+                overflow = adaptiveTextOverflow(),
             )
-        }
-    }
+        },
+        trailingContent = {
+            if (formattedTimestamp.isNotEmpty()) {
+                Text(
+                    text = formattedTimestamp,
+                    style =
+                        MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                    color =
+                        if (isUnread) {
+                            extended.accentForeground
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+        },
+    )
 }
 
 @Composable

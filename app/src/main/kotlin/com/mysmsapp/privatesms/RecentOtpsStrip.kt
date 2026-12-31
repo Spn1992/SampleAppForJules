@@ -54,6 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveMaxLines
+import com.mysmsapp.privatesms.core.designsystem.component.adaptiveTextOverflow
+import com.mysmsapp.privatesms.core.designsystem.component.currentChipAvailableWidth
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -431,9 +434,10 @@ private fun RecentOtpCard(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
+    val availableCardWidth = (currentChipAvailableWidth() - 32.dp).coerceIn(216.dp, 320.dp)
     val cardBaseModifier =
         Modifier
-            .widthIn(min = 216.dp, max = 320.dp)
+            .widthIn(min = 216.dp, max = availableCardWidth)
             .semantics {
                 if (expired) {
                     stateDescription = expiredStateCd
@@ -545,8 +549,8 @@ private fun RecentOtpCard(
                                 textDecoration = if (expired) TextDecoration.LineThrough else TextDecoration.None,
                             ),
                         color = primaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = adaptiveMaxLines(),
+                        overflow = adaptiveTextOverflow(),
                     )
                 }
                 Button(
