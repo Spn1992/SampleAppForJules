@@ -22,7 +22,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -208,18 +207,11 @@ internal fun QuarantineSelectionBar(
         ) {
             Text(text = stringResource(R.string.blocking_quarantine_block_selected_cta))
         }
-        OutlinedButton(
+        PrivateSmsOutlinedButton(
             onClick = onDeleteSelected,
             enabled = selectedCount > 0,
-            shape = CircleShape,
-            colors =
-                ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("blocking_quarantine_bulk_delete_btn"),
+            isError = true,
+            modifier = Modifier.testTag("blocking_quarantine_bulk_delete_btn"),
         ) {
             Text(text = stringResource(R.string.blocking_quarantine_delete_selected_cta))
         }

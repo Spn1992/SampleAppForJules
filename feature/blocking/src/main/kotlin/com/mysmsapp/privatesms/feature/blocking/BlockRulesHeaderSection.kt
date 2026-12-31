@@ -12,17 +12,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
@@ -113,53 +111,54 @@ internal fun BlockRulesHeaderSection(
             )
         }
 
-        Row(
+        AdaptiveActionRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
                     .testTag("blocking_rules_action_row"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PrivateSmsSearchField(
-                value = state.ruleSearchQuery,
-                onValueChange = onSearchQueryChange,
-                label = stringResource(R.string.blocking_rules_search_label),
-                placeholder = stringResource(R.string.blocking_rules_search_placeholder),
-                clearButtonContentDescription = stringResource(R.string.blocking_rules_search_clear_cd),
-                clearButtonTestTag = "blocking_rules_search_clear_btn",
-                shape = MaterialTheme.shapes.large,
-                colors = OutlinedTextFieldDefaults.colors(),
-                leadingIcon = Icons.Filled.Search,
-                clearIcon = Icons.Filled.Close,
-                singleLineLabelAndPlaceholder = true,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .testTag("blocking_rules_search_input"),
-            )
-            if (showSelectAction) {
-                TextButton(
-                    onClick = onToggleSelectionMode,
+            minWidthForInline = 328.dp,
+            primaryAction = { searchModifier ->
+                PrivateSmsSearchField(
+                    value = state.ruleSearchQuery,
+                    onValueChange = onSearchQueryChange,
+                    label = stringResource(R.string.blocking_rules_search_label),
+                    placeholder = stringResource(R.string.blocking_rules_search_placeholder),
+                    clearButtonContentDescription = stringResource(R.string.blocking_rules_search_clear_cd),
+                    clearButtonTestTag = "blocking_rules_search_clear_btn",
+                    shape = MaterialTheme.shapes.large,
+                    colors = OutlinedTextFieldDefaults.colors(),
+                    leadingIcon = Icons.Filled.Search,
+                    clearIcon = Icons.Filled.Close,
+                    singleLineLabelAndPlaceholder = true,
                     modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("blocking_rules_select_btn"),
-                ) {
-                    Text(
-                        text =
-                            stringResource(
-                                if (isSelectionMode) {
-                                    R.string.blocking_cancel
-                                } else {
-                                    R.string.blocking_rules_select_cta
-                                },
-                            ),
-                    )
+                        searchModifier
+                            .testTag("blocking_rules_search_input"),
+                )
+            },
+            secondaryAction = { buttonModifier ->
+                if (showSelectAction) {
+                    TextButton(
+                        onClick = onToggleSelectionMode,
+                        modifier =
+                            buttonModifier
+                                .heightIn(min = 48.dp)
+                                .testTag("blocking_rules_select_btn"),
+                    ) {
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isSelectionMode) {
+                                        R.string.blocking_cancel
+                                    } else {
+                                        R.string.blocking_rules_select_cta
+                                    },
+                                ),
+                        )
+                    }
                 }
-            }
-        }
+            },
+        )
 
         // Rule type filter row
         PrivateSmsSingleSelectChipGroup(
@@ -240,18 +239,11 @@ internal fun BlockRulesSelectionBar(
         ) {
             Text(text = stringResource(R.string.blocking_rules_resume_selected_cta))
         }
-        OutlinedButton(
+        PrivateSmsOutlinedButton(
             onClick = onDeleteSelected,
             enabled = selectedCount > 0,
-            shape = CircleShape,
-            colors =
-                ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error,
-                ),
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("blocking_rules_bulk_delete_btn"),
+            isError = true,
+            modifier = Modifier.testTag("blocking_rules_bulk_delete_btn"),
         ) {
             Text(text = stringResource(R.string.blocking_rules_delete_selected_cta))
         }
