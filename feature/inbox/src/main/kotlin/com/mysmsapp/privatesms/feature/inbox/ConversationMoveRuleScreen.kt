@@ -3328,7 +3328,7 @@ private suspend fun executeDocumentUriExport(
             loadExportMessagesForFlow(saveContext.state, useFullHistory, snapshotToUse)
         }.getOrElse { error ->
             withContext(Dispatchers.IO) {
-                runCatching { DocumentsContract.deleteDocument(saveContext.context.contentResolver, targetUri) }
+                runSuspendCatching { DocumentsContract.deleteDocument(saveContext.context.contentResolver, targetUri) }
             }
             return Result.failure(error)
         }
@@ -3551,7 +3551,7 @@ private fun deleteOrphanedLocalExportDocument(
 ) {
     val contentResolver = context.contentResolver
     coroutineScope.launch(Dispatchers.IO) {
-        runCatching { DocumentsContract.deleteDocument(contentResolver, targetUri) }
+        runSuspendCatching { DocumentsContract.deleteDocument(contentResolver, targetUri) }
     }
 }
 

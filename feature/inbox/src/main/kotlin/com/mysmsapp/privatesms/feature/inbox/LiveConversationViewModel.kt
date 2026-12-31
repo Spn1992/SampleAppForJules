@@ -1575,9 +1575,9 @@ class LiveConversationViewModel(
         generation: Long,
     ): ThreadChangeSignature? =
         coroutineScope {
-            val persistedSimDeferred =
+            val initialMetadataDeferred =
                 async {
-                    loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
+                    loadInitialBindMetadata(threadId = resolvedThreadId, address = normalized)
                 }
             val signatureDeferred =
                 async {
@@ -1603,14 +1603,14 @@ class LiveConversationViewModel(
                     )
                 }
 
-            val loadedPersistedSubId = persistedSimDeferred.await()
+            val loadedInitialMetadata = initialMetadataDeferred.await()
             if (bindGeneration.get() != generation) {
                 initialPageDeferred.cancel()
                 failedMessagesDeferred.cancel()
                 signatureDeferred.cancel()
                 return@coroutineScope null
             }
-            persistedThreadSubscriptionId = loadedPersistedSubId
+            persistedThreadSubscriptionId = loadedInitialMetadata.persistedSubscriptionId
 
             val initialPage = initialPageDeferred.await()
             val failedRefs = failedMessagesDeferred.await()
@@ -1625,6 +1625,7 @@ class LiveConversationViewModel(
                 preserveOlderPages = false,
                 expectedGeneration = generation,
                 failedRefs = failedRefs,
+                keepArchivedChatsArchived = loadedInitialMetadata.keepArchivedChatsArchived,
             )
             if (bindGeneration.get() != generation) {
                 signatureDeferred.cancel()
@@ -2511,6 +2512,7 @@ class LiveConversationViewModel(
         preserveOlderPages: Boolean,
         expectedGeneration: Long,
         failedRefs: List<FailedThreadMessageRef>? = null,
+        keepArchivedChatsArchived: Boolean? = null,
     ): Boolean {
         if (bindGeneration.get() != expectedGeneration) {
             return false
@@ -2558,6 +2560,7 @@ class LiveConversationViewModel(
                 threadId = threadId,
                 address = senderAddress,
                 activityTimestampEpochMs = latestTimestampMs,
+                keepArchivedChatsArchived = keepArchivedChatsArchived,
             )
         }
         return true
@@ -3223,17 +3226,24 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
         activityTimestampEpochMs: Long,
+        keepArchivedChatsArchived: Boolean? = null,
     ) {
         val dao = threadTriageStateDao ?: return
         val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
         if (candidateKeys.isEmpty()) return
         val unarchivedAny =
             withContext(ioDispatcher) {
-                val keepArchivedChatsArchived =
-                    parseKeepArchivedChatsArchived(
-                        appMetadataDao?.getByKey(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED)?.metadataValue,
-                    )
-                if (keepArchivedChatsArchived) return@withContext false
+                val shouldKeepArchived =
+                    keepArchivedChatsArchived
+                        ?: parseKeepArchivedChatsArchived(
+                            runSuspendCatching {
+                                appMetadataDao
+                                    ?.getByKeys(listOf(KEY_KEEP_ARCHIVED_CHATS_ARCHIVED))
+                                    ?.firstOrNull { it.metadataKey == KEY_KEEP_ARCHIVED_CHATS_ARCHIVED }
+                                    ?.metadataValue
+                            }.getOrNull(),
+                        )
+                if (shouldKeepArchived) return@withContext false
                 val now = System.currentTimeMillis()
                 val updatedRows =
                     dao
@@ -3556,12 +3566,17 @@ class LiveConversationViewModel(
         }
     }
 
-    private suspend fun loadPersistedThreadSim(
+    private data class InitialBindMetadata(
+        val persistedSubscriptionId: Int?,
+        val keepArchivedChatsArchived: Boolean,
+    )
+
+    private suspend fun loadInitialBindMetadata(
         threadId: Long,
         address: String,
-    ): Int? =
+    ): InitialBindMetadata =
         withContext(ioDispatcher) {
-            val dao = appMetadataDao ?: return@withContext null
+            val dao = appMetadataDao ?: return@withContext InitialBindMetadata(null, false)
             val primaryKey = threadSimMetadataKey(threadId = threadId, address = address)
             val addressKey =
                 if (threadId > 0L) {
@@ -3569,23 +3584,25 @@ class LiveConversationViewModel(
                 } else {
                     null
                 }
-            val keys = listOfNotNull(primaryKey, addressKey).distinct()
-            if (keys.isEmpty()) return@withContext null
+            val keys = listOfNotNull(primaryKey, addressKey, KEY_KEEP_ARCHIVED_CHATS_ARCHIVED).distinct()
             val valuesByKey =
-                runCatching {
+                runSuspendCatching {
                     dao.getByKeys(keys).associateBy({ it.metadataKey }, { it.metadataValue })
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
                 }.getOrDefault(emptyMap())
+            val keepArchivedChatsArchived =
+                parseKeepArchivedChatsArchived(valuesByKey[KEY_KEEP_ARCHIVED_CHATS_ARCHIVED])
             val primaryValue = primaryKey?.let { valuesByKey[it]?.toIntOrNull() }
-            if (primaryValue != null && primaryValue >= 0) {
-                return@withContext primaryValue
-            }
             val fallbackValue = addressKey?.let { valuesByKey[it]?.toIntOrNull() }
-            if (fallbackValue != null && fallbackValue >= 0) {
-                return@withContext fallbackValue
-            }
-            null
+            val persistedSubId =
+                when {
+                    primaryValue != null && primaryValue >= 0 -> primaryValue
+                    fallbackValue != null && fallbackValue >= 0 -> fallbackValue
+                    else -> null
+                }
+            InitialBindMetadata(
+                persistedSubscriptionId = persistedSubId,
+                keepArchivedChatsArchived = keepArchivedChatsArchived,
+            )
         }
 
     private suspend fun persistThreadSimSelection(
