@@ -58,7 +58,8 @@ import com.mysmsapp.privatesms.core.security.BackupUnlockCredential as CoreBacku
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
 
 data class DeferredSidecarPreviewWork(
-    val pendingBlobImages: Map<String, String>,
+    val publicPendingBlobImages: Map<String, String>,
+    val protectedPendingBlobImages: Map<String, String> = emptyMap(),
     val blobTable: Map<String, SidecarBlobReference>,
     val blobSource: SidecarBlobSource,
     val previewBudget: ArchiveMediaPreviewBudget = ArchiveMediaPreviewBudget(),
@@ -163,6 +164,7 @@ class BackupArchiveViewerIndexer(
         ndjsonInputStream: InputStream,
         existingPreview: RestoreArchivePreview? = null,
         verifiedPayloadSha256: String = "",
+        includeProtectedVaultInPreview: Boolean = false,
         blobSource: SidecarBlobSource? = null,
         deferSidecarPreviewCaching: Boolean = false,
     ): IndexedArchiveViewerResult {
@@ -174,7 +176,7 @@ class BackupArchiveViewerIndexer(
                 populateStoreFromNdjson(
                     store = store,
                     inputStream = ndjsonInputStream,
-                    includeProtectedVaultInPreview = false,
+                    includeProtectedVaultInPreview = includeProtectedVaultInPreview,
                     blobSource = blobSource,
                     deferSidecarPreviewCaching = deferSidecarPreviewCaching,
                     onDeferredSidecarPreviewWork = deferredWorkRef::set,
@@ -362,29 +364,79 @@ class BackupArchiveViewerIndexer(
         }
         val shouldSkipSidecarPreviewCaching = state.failClosedVaultMetadata && !state.includeProtectedVaultInPreview
         if (!shouldSkipSidecarPreviewCaching && blobSource != null && state.pendingBlobImages.isNotEmpty()) {
-            if (deferSidecarPreviewCaching) {
-                onDeferredSidecarPreviewWork(
-                    DeferredSidecarPreviewWork(
-                        pendingBlobImages = LinkedHashMap(state.pendingBlobImages),
-                        blobTable = LinkedHashMap(state.blobTable),
-                        blobSource = blobSource,
-                        previewBudget = previewBudget,
-                    ),
-                )
-            } else {
-                cachePendingSidecarImagePreviewsForViewer(
-                    store = store,
-                    request =
-                        SidecarPreviewWorkRequest(
-                            pendingBlobImages = state.pendingBlobImages,
-                            blobTable = state.blobTable,
-                            blobSource = blobSource,
-                        ),
-                    budget = state.mediaBudget,
-                )
-            }
+            scheduleOrCacheSidecarPreviews(
+                store = store,
+                state = state,
+                blobSource = blobSource,
+                deferSidecarPreviewCaching = deferSidecarPreviewCaching,
+                onDeferredSidecarPreviewWork = onDeferredSidecarPreviewWork,
+            )
         }
         return state.buildPreview()
+    }
+
+    private suspend fun scheduleOrCacheSidecarPreviews(
+        store: EphemeralArchiveViewerStore,
+        state: NdjsonIndexingState,
+        blobSource: SidecarBlobSource,
+        deferSidecarPreviewCaching: Boolean,
+        onDeferredSidecarPreviewWork: (DeferredSidecarPreviewWork) -> Unit,
+    ) {
+        val (publicPendingBlobImages, protectedPendingBlobImages) =
+            partitionPendingSidecarBlobImages(store, state.pendingBlobImages)
+        if (deferSidecarPreviewCaching) {
+            onDeferredSidecarPreviewWork(
+                DeferredSidecarPreviewWork(
+                    publicPendingBlobImages = publicPendingBlobImages,
+                    protectedPendingBlobImages = protectedPendingBlobImages,
+                    blobTable = LinkedHashMap(state.blobTable),
+                    blobSource = blobSource,
+                    previewBudget = previewBudget,
+                ),
+            )
+            return
+        }
+        cacheSidecarPreviewQueue(store, publicPendingBlobImages, state.blobTable, blobSource, state.mediaBudget)
+        if (state.includeProtectedVaultInPreview) {
+            cacheSidecarPreviewQueue(store, protectedPendingBlobImages, state.blobTable, blobSource, state.mediaBudget)
+        }
+    }
+
+    private suspend fun cacheSidecarPreviewQueue(
+        store: EphemeralArchiveViewerStore,
+        pendingBlobImages: Map<String, String>,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource,
+        budget: ArchiveMediaPreviewSessionBudget,
+    ) {
+        if (pendingBlobImages.isEmpty()) return
+        cachePendingSidecarImagePreviewsForViewer(
+            store = store,
+            request =
+                SidecarPreviewWorkRequest(
+                    pendingBlobImages = pendingBlobImages,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                ),
+            budget = budget,
+        )
+    }
+
+    private fun partitionPendingSidecarBlobImages(
+        store: EphemeralArchiveViewerStore,
+        pendingBlobImages: Map<String, String>,
+    ): Pair<Map<String, String>, Map<String, String>> {
+        val protectedOnlyKeys = store.queryProtectedOnlyMediaKeys()
+        val publicPending = LinkedHashMap<String, String>(pendingBlobImages.size)
+        val protectedPending = LinkedHashMap<String, String>()
+        for ((sha, contentType) in pendingBlobImages) {
+            if (sha in protectedOnlyKeys) {
+                protectedPending[sha] = contentType
+            } else {
+                publicPending[sha] = contentType
+            }
+        }
+        return publicPending to protectedPending
     }
 
     private fun processNdjsonRecord(

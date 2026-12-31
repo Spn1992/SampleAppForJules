@@ -3472,7 +3472,7 @@ class BackupSettingsViewModel
                                 configRepository = configRepository,
                                 clockEpochMs = clockEpochMs,
                                 resources = resources,
-                                includeProtectedVaultInPreview = canAccessRealVault(),
+                                includeProtectedVaultInPreview = effectiveArchiveViewerVaultUnlocked(),
                             )
                         activateArchiveViewerSession(session)
                     } catch (e: CancellationException) {
@@ -3548,7 +3548,7 @@ class BackupSettingsViewModel
                         configRepository = configRepository,
                         clockEpochMs = clockEpochMs,
                         resources = resources,
-                        includeProtectedVaultInPreview = canAccessRealVault(),
+                        includeProtectedVaultInPreview = effectiveArchiveViewerVaultUnlocked(),
                     )
                 credentialClaimed.set(true)
                 activateArchiveViewerSession(session)
@@ -3620,7 +3620,7 @@ class BackupSettingsViewModel
             session: ActiveArchiveViewerSession?,
             viewerSnapshot: BackupArchiveViewerUiState?,
         ) {
-            session?.previewCache?.clear()
+            session?.onVaultLocked()
             resetArchiveViewerQueryScope()
             val showBanner = archiveViewerShowVaultUnlockBanner
             _uiState.update { state ->
@@ -3770,7 +3770,12 @@ class BackupSettingsViewModel
                     }
                 }
                 if (overviewUnlocked && !canAccessRealVault()) {
+                    session.onVaultLocked()
                     effectiveArchiveViewerVaultUnlocked()
+                } else if (overviewUnlocked) {
+                    session.onVaultUnlocked()
+                } else {
+                    session.onVaultLocked()
                 }
             } finally {
                 if (!activated) {
@@ -4194,7 +4199,9 @@ class BackupSettingsViewModel
             archiveViewerShowVaultUnlockBanner = showUnlockBanner
             val session = activeArchiveViewerSession?.takeUnless { it.isClosed }
             if (wasVaultUnlocked && !effectiveUnlocked) {
-                session?.previewCache?.clear()
+                session?.onVaultLocked()
+            } else if (effectiveUnlocked) {
+                session?.onVaultUnlocked()
             }
             if (!changed) {
                 if (!effectiveUnlocked && _uiState.value.archiveViewer?.isVaultUnlocked == true) {
@@ -4237,7 +4244,7 @@ class BackupSettingsViewModel
             val effectiveUnlocked = isVaultUnlocked && canAccessRealVault()
             if (isVaultUnlocked && !effectiveUnlocked) {
                 archiveViewerVaultUnlocked = false
-                session.previewCache.clear()
+                session.onVaultLocked()
                 resetArchiveViewerQueryScope()
             }
             val generation = archiveViewerVaultAccessGeneration.get()

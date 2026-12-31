@@ -407,6 +407,7 @@ internal data class SidecarPreviewCachingOptions(
     val onKeysReady: (Collection<String>) -> Unit = {},
     val onKeyFailed: (String) -> Unit = {},
     val hasActiveWaiter: (String) -> Boolean = { false },
+    val shouldContinue: () -> Boolean = { true },
 )
 
 internal data class SidecarPreviewWorkRequest(
@@ -421,7 +422,7 @@ internal suspend fun cachePendingSidecarImagePreviewsForViewer(
     budget: ArchiveMediaPreviewSessionBudget,
     options: SidecarPreviewCachingOptions = SidecarPreviewCachingOptions(),
 ) {
-    if (request.pendingBlobImages.isEmpty() || store.isClosed) return
+    if (request.pendingBlobImages.isEmpty() || store.isClosed || !options.shouldContinue()) return
     val pendingShas = request.pendingBlobImages.keys.toList()
     val writeBuffer = options.writeBuffer ?: SidecarPreviewWriteBuffer(options.writeBatchSize)
     val context =
@@ -440,7 +441,10 @@ internal suspend fun cachePendingSidecarImagePreviewsForViewer(
         runConcurrentSidecarPreviewWorkers(pendingShas, workerCount, context)
     }
 
-    flushBufferedPreviewBatch(store, writeBuffer.drainAll(), options.onKeysReady)
+    val remaining = writeBuffer.drainAll()
+    if (options.shouldContinue()) {
+        flushBufferedPreviewBatch(store, remaining, options.onKeysReady, options.shouldContinue)
+    }
     stripUncachedPreviewKeysBestEffort(store, context.uncachedKeys)
 }
 
@@ -461,7 +465,7 @@ private suspend fun runSequentialSidecarPreviewLoop(
 ) {
     for (sha in pendingShas) {
         currentCoroutineContext().ensureActive()
-        if (context.store.isClosed) break
+        if (context.store.isClosed || !context.options.shouldContinue()) break
         processSingleSidecarPreview(sha, context)
     }
 }
@@ -477,7 +481,7 @@ private suspend fun runConcurrentSidecarPreviewWorkers(
             launch(context.options.ioDispatcher) {
                 while (true) {
                     currentCoroutineContext().ensureActive()
-                    if (context.store.isClosed) break
+                    if (context.store.isClosed || !context.options.shouldContinue()) break
                     val index = nextIndex.getAndIncrement()
                     if (index >= pendingShas.size) break
                     processSingleSidecarPreview(pendingShas[index], context)
@@ -534,6 +538,8 @@ private suspend fun processSingleSidecarPreview(
             blobSource = context.request.blobSource,
             budget = context.budget,
         )
+    currentCoroutineContext().ensureActive()
+    if (context.store.isClosed || !context.options.shouldContinue()) return
     val transcoded =
         when (outcome) {
             is SidecarPreviewFetchOutcome.Success -> outcome.preview
@@ -564,7 +570,7 @@ private suspend fun processSingleSidecarPreview(
             forceFlush = context.options.hasActiveWaiter(sha256Hex),
         )
     if (batchToFlush.isNotEmpty()) {
-        flushBufferedPreviewBatch(context.store, batchToFlush, context.options.onKeysReady)
+        flushBufferedPreviewBatch(context.store, batchToFlush, context.options.onKeysReady, context.options.shouldContinue)
     }
 }
 
@@ -573,8 +579,9 @@ internal suspend fun retrySingleSidecarImagePreviewForViewer(
     sha256Hex: String,
     request: SidecarPreviewWorkRequest,
     budget: ArchiveMediaPreviewSessionBudget,
+    shouldContinue: () -> Boolean = { true },
 ): Boolean {
-    if (sha256Hex.isBlank() || store.isClosed) return false
+    if (sha256Hex.isBlank() || store.isClosed || !shouldContinue()) return false
     if (budget.isCached(sha256Hex)) return true
     val outcome =
         downloadAndTranscodeSidecarBlobPreview(
@@ -584,7 +591,7 @@ internal suspend fun retrySingleSidecarImagePreviewForViewer(
             budget = budget,
         )
     currentCoroutineContext().ensureActive()
-    if (store.isClosed) return false
+    if (store.isClosed || !shouldContinue()) return false
     val transcoded =
         when (outcome) {
             is SidecarPreviewFetchOutcome.Success -> outcome.preview
@@ -609,6 +616,7 @@ internal suspend fun retrySingleSidecarImagePreviewForViewer(
                 ),
             ),
         onKeysReady = {},
+        shouldFlush = shouldContinue,
     )
 }
 
@@ -616,8 +624,9 @@ internal fun flushBufferedPreviewBatch(
     store: EphemeralArchiveViewerStore,
     batch: List<ArchiveMediaBlob>,
     onKeysReady: (Collection<String>) -> Unit,
+    shouldFlush: () -> Boolean = { true },
 ): Boolean {
-    if (batch.isEmpty() || store.isClosed) return false
+    if (batch.isEmpty() || store.isClosed || !shouldFlush()) return false
     return try {
         store.putMediaPreviewBlobBatch(batch)
         onKeysReady(batch.map { it.mediaKey })
